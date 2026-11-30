@@ -35,11 +35,27 @@ tauri-plugin-notification = "2"
 # Decodes the app icon PNGs for the window and tray. Already in the build
 # through tray-icon and muda; the same version, named directly.
 png = "0.18"
+# First-run setup: checks the pinned uv archive's SHA-256. The version
+# already in the build through other crates.
+sha2 = "0.10"
+# First-run setup: the resumable uv download. Blocking, rustls with its
+# own root certificates, no gzip (a ranged download needs the raw bytes).
+ureq = { version = "=3.4.2", default-features = false, features = ["rustls"] }
 
 # WebKitGTK's security manager, to let the app's page load local video.
 # Same major as the copy wry uses.
 [target.'cfg(target_os = "linux")'.dependencies]
 webkit2gtk = "2.0"
+
+# Free disk space before first-run setup downloads (statvfs). Already in
+# the build through other crates.
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+# Free disk space before first-run setup downloads (GetDiskFreeSpaceExW).
+# Already in the build through other crates.
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Storage_FileSystem"] }
 
 [profile.release]
 codegen-units = 1

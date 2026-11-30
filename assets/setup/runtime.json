@@ -1,0 +1,43 @@
+{
+  "format": 1,
+  "uv": {
+    "version": "0.12.21",
+    "files": {
+      "linux-x86_64": {
+        "name": "uv-x86_64-unknown-linux-gnu.tar.gz",
+        "url": "https://github.com/astral-sh/uv/releases/download/0.12.21/uv-x86_64-unknown-linux-gnu.tar.gz",
+        "size": 19782662,
+        "sha256": "23f02075b652bb1df64178cfae41b5caf160822e720e2663568f3f5d63bc52c0"
+      },
+      "linux-aarch64": {
+        "name": "uv-aarch64-unknown-linux-gnu.tar.gz",
+        "url": "https://github.com/astral-sh/uv/releases/download/0.12.21/uv-aarch64-unknown-linux-gnu.tar.gz",
+        "size": 18943621,
+        "sha256": "030b69227b40af8c1981b7301793dc66e71ed3c796ea8688209dd268bd91ec51"
+      },
+      "windows-x86_64": {
+        "name": "uv-x86_64-pc-windows-msvc.zip",
+        "url": "https://github.com/astral-sh/uv/releases/download/0.12.21/uv-x86_64-pc-windows-msvc.zip",
+        "size": 17992232,
+        "sha256": "5d223efa0bf00208c3853246af09420419dfbd352536aa6bb8163d6170e23890"
+      }
+    }
+  },
+  "python": {
+    "version": "3.12.14",
+    "request": "cpython-3.12.14"
+  },
+  "packages": {
+    "cpu": {
+      "requirements": "requirements-cpu.txt",
+      "download_bytes": 400000000,
+      "disk_bytes": 900000000
+    },
+    "gpu": {
+      "requirements": "requirements-gpu.txt",
+      "download_bytes": 4500000000,
+      "disk_bytes": 9000000000
+    }
+  },
+  "sizes_measured_on": "Kubuntu 26.04 and Windows 11, x86_64, uv-managed CPython 3.12, onnxruntime 1.26 (CPU) or onnxruntime-gpu 1.26 with the CUDA 12 wheels (GPU); download_bytes is the download cache after setup, disk_bytes the peak with that cache, rounded up"
+}

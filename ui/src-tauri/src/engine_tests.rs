@@ -13,7 +13,9 @@ fn repo() -> PathBuf {
 }
 
 fn python() -> PathBuf {
-    locate_python(&repo()).expect("a Python 3 interpreter (PYTHON_BIN or python3 on PATH)")
+    locate_python(&repo())
+        .or_else(python_on_path)
+        .expect("a Python 3 interpreter (PYTHON_BIN or python3 on PATH)")
 }
 
 /// A temporary folder, removed when dropped.

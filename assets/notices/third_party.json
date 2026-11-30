@@ -1081,6 +1081,12 @@
    "home": "https://github.com/rust-random/getrandom",
    "license": "MIT OR Apache-2.0",
    "name": "getrandom",
+   "version": "0.2.17"
+  },
+  {
+   "home": "https://github.com/rust-random/getrandom",
+   "license": "MIT OR Apache-2.0",
+   "name": "getrandom",
    "version": "0.3.4"
   },
   {
@@ -2068,6 +2074,12 @@
    "version": "0.17.2"
   },
   {
+   "home": "https://github.com/briansmith/ring",
+   "license": "Apache-2.0 AND ISC",
+   "name": "ring",
+   "version": "0.17.14"
+  },
+  {
    "home": "https://github.com/rust-lang/rustc-hash",
    "license": "Apache-2.0 OR MIT",
    "name": "rustc-hash",
@@ -2084,6 +2096,24 @@
    "license": "Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT",
    "name": "rustix",
    "version": "1.1.6"
+  },
+  {
+   "home": "https://github.com/rustls/rustls",
+   "license": "Apache-2.0 OR ISC OR MIT",
+   "name": "rustls",
+   "version": "0.23.46"
+  },
+  {
+   "home": "https://github.com/rustls/pki-types",
+   "license": "MIT OR Apache-2.0",
+   "name": "rustls-pki-types",
+   "version": "1.16.0"
+  },
+  {
+   "home": "https://github.com/rustls/webpki",
+   "license": "ISC",
+   "name": "rustls-webpki",
+   "version": "0.103.17"
   },
   {
    "home": "https://github.com/dtolnay/rustversion",
@@ -2348,6 +2378,12 @@
    "license": "MIT",
    "name": "strsim",
    "version": "0.11.1"
+  },
+  {
+   "home": "https://github.com/dalek-cryptography/subtle",
+   "license": "BSD-3-Clause",
+   "name": "subtle",
+   "version": "2.6.1"
   },
   {
    "home": "https://github.com/Brendonovich/swift-rs",
@@ -2710,6 +2746,24 @@
    "version": "1.13.3"
   },
   {
+   "home": "https://github.com/briansmith/untrusted",
+   "license": "ISC",
+   "name": "untrusted",
+   "version": "0.9.0"
+  },
+  {
+   "home": "https://github.com/algesten/ureq",
+   "license": "MIT OR Apache-2.0",
+   "name": "ureq",
+   "version": "3.4.2"
+  },
+  {
+   "home": "https://github.com/algesten/ureq-proto",
+   "license": "MIT OR Apache-2.0",
+   "name": "ureq-proto",
+   "version": "0.6.5"
+  },
+  {
    "home": "https://github.com/servo/rust-url",
    "license": "MIT OR Apache-2.0",
    "name": "url",
@@ -2720,6 +2774,12 @@
    "license": "MIT",
    "name": "urlpattern",
    "version": "0.6.0"
+  },
+  {
+   "home": "https://github.com/algesten/utf8-zero",
+   "license": "MIT OR Apache-2.0",
+   "name": "utf8-zero",
+   "version": "0.8.1"
   },
   {
    "home": "https://github.com/hsivonen/utf8_iter",
@@ -2860,6 +2920,12 @@
    "version": "2.0.2"
   },
   {
+   "home": "https://github.com/rustls/webpki-roots",
+   "license": "CDLA-Permissive-2.0",
+   "name": "webpki-roots",
+   "version": "1.0.12"
+  },
+  {
    "home": "https://github.com/wravery/webview2-rs",
    "license": "MIT",
    "name": "webview2-com",
@@ -2977,6 +3043,12 @@
    "home": "https://github.com/microsoft/windows-rs",
    "license": "MIT OR Apache-2.0",
    "name": "windows-sys",
+   "version": "0.52.0"
+  },
+  {
+   "home": "https://github.com/microsoft/windows-rs",
+   "license": "MIT OR Apache-2.0",
+   "name": "windows-sys",
    "version": "0.61.2"
   },
   {
@@ -2984,6 +3056,12 @@
    "license": "MIT OR Apache-2.0",
    "name": "windows-targets",
    "version": "0.42.2"
+  },
+  {
+   "home": "https://github.com/microsoft/windows-rs",
+   "license": "MIT OR Apache-2.0",
+   "name": "windows-targets",
+   "version": "0.52.6"
   },
   {
    "home": "https://github.com/microsoft/windows-rs",
@@ -3006,8 +3084,20 @@
   {
    "home": "https://github.com/microsoft/windows-rs",
    "license": "MIT OR Apache-2.0",
+   "name": "windows_aarch64_gnullvm",
+   "version": "0.52.6"
+  },
+  {
+   "home": "https://github.com/microsoft/windows-rs",
+   "license": "MIT OR Apache-2.0",
    "name": "windows_aarch64_msvc",
    "version": "0.42.2"
+  },
+  {
+   "home": "https://github.com/microsoft/windows-rs",
+   "license": "MIT OR Apache-2.0",
+   "name": "windows_aarch64_msvc",
+   "version": "0.52.6"
   },
   {
    "home": "https://github.com/microsoft/windows-rs",
@@ -3018,8 +3108,26 @@
   {
    "home": "https://github.com/microsoft/windows-rs",
    "license": "MIT OR Apache-2.0",
+   "name": "windows_i686_gnu",
+   "version": "0.52.6"
+  },
+  {
+   "home": "https://github.com/microsoft/windows-rs",
+   "license": "MIT OR Apache-2.0",
+   "name": "windows_i686_gnullvm",
+   "version": "0.52.6"
+  },
+  {
+   "home": "https://github.com/microsoft/windows-rs",
+   "license": "MIT OR Apache-2.0",
    "name": "windows_i686_msvc",
    "version": "0.42.2"
+  },
+  {
+   "home": "https://github.com/microsoft/windows-rs",
+   "license": "MIT OR Apache-2.0",
+   "name": "windows_i686_msvc",
+   "version": "0.52.6"
   },
   {
    "home": "https://github.com/microsoft/windows-rs",
@@ -3030,14 +3138,32 @@
   {
    "home": "https://github.com/microsoft/windows-rs",
    "license": "MIT OR Apache-2.0",
+   "name": "windows_x86_64_gnu",
+   "version": "0.52.6"
+  },
+  {
+   "home": "https://github.com/microsoft/windows-rs",
+   "license": "MIT OR Apache-2.0",
    "name": "windows_x86_64_gnullvm",
    "version": "0.42.2"
   },
   {
    "home": "https://github.com/microsoft/windows-rs",
    "license": "MIT OR Apache-2.0",
+   "name": "windows_x86_64_gnullvm",
+   "version": "0.52.6"
+  },
+  {
+   "home": "https://github.com/microsoft/windows-rs",
+   "license": "MIT OR Apache-2.0",
    "name": "windows_x86_64_msvc",
    "version": "0.42.2"
+  },
+  {
+   "home": "https://github.com/microsoft/windows-rs",
+   "license": "MIT OR Apache-2.0",
+   "name": "windows_x86_64_msvc",
+   "version": "0.52.6"
   },
   {
    "home": "https://github.com/winnow-rs/winnow",
@@ -3152,6 +3278,12 @@
    "license": "Unicode-3.0",
    "name": "zerofrom-derive",
    "version": "0.1.8"
+  },
+  {
+   "home": "https://github.com/RustCrypto/utils",
+   "license": "Apache-2.0 OR MIT",
+   "name": "zeroize",
+   "version": "1.9.2"
   },
   {
    "home": "https://github.com/unicode-org/icu4x",
