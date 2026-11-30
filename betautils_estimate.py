@@ -28,6 +28,8 @@ import json
 
 
 RECENT_RUNS = 10
+# A timing without a kind is a video's: every timing written before photos ran as jobs.
+VIDEO = 'video'
 
 # What makes detection speed comparable between two runs, and render speed.
 DETECT_IDENTITY = ( 'backend', 'variant', 'sizes', 'gpu', 'nn_batch_size', 'reverse' )
@@ -80,15 +82,18 @@ def _matches( timing, wanted, keys ):
     return all( got.get( key ) == wanted.get( key ) for key in keys )
 
 
-def rates( timings, wanted ):
+def rates( timings, wanted, kind=VIDEO ):
     """
     { detect, render, overhead, detect_runs, render_runs } from timings,
-    newest first, that match wanted. A rate is None when no run gives it.
+    newest first, that match wanted and are of this kind ('video', or
+    'photo' for betautils_photo's timings: a photo's one frame costs
+    differently from a video's frames, so the two never share a median).
+    A rate is None when no run gives it.
     """
     import statistics
     detect, render, overhead = [], [], []
     for timing in timings:
-        if not isinstance( timing, dict ):
+        if not isinstance( timing, dict ) or timing.get( 'kind', VIDEO ) != kind:
             continue
         detect_seconds = timing.get( 'detect_seconds' ) or 0
         render_seconds = timing.get( 'render_seconds' ) or 0

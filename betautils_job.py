@@ -127,9 +127,13 @@ def output_folder_for( path ):
     """
     Where a chosen file's output goes: its folder's mirror under the
     output folder when it sits under the input folder, as the command
-    line has always done, else the output folder itself.
+    line has always done, else the output folder itself. A photo uses the
+    picture folders (betautils_photo.output_folder_for).
     """
     import betaconst
+    import betautils_photo as bu_photo
+    if bu_photo.is_photo_name( path ):
+        return bu_photo.output_folder_for( path )
     root = os.path.abspath( betaconst.video_path_uncensored )
     folder = os.path.dirname( os.path.abspath( path ) )
     try:
@@ -369,6 +373,7 @@ class Runner:
         return self.pipeline.bu_detector.get_detector().get_session()
 
     def _run_files( self, job ):
+        import betautils_photo as bu_photo
         pipeline = self.pipeline
         logger = self.logger
         pipeline._log_run_banner( logger )
@@ -405,10 +410,17 @@ class Runner:
                 if governor is not None:
                     governor.start_file()
                 try:
-                    outcome = pipeline.process_one_video(
-                        folder, fname, entry.censored_folder, index, total, session,
-                        preview_mode_enabled, preview_max_seconds, active_encode_preset,
-                        logger, reporter=reporter )
+                    if bu_photo.is_photo_name( fname ):
+                        # A photo has no preview slice and no encode: the
+                        # whole photo is censored either way.
+                        outcome = bu_photo.process_one_photo(
+                            folder, fname, entry.censored_folder, index, total, session, logger,
+                            reporter=reporter )
+                    else:
+                        outcome = pipeline.process_one_video(
+                            folder, fname, entry.censored_folder, index, total, session,
+                            preview_mode_enabled, preview_max_seconds, active_encode_preset,
+                            logger, reporter=reporter )
                 finally:
                     bu_log.set_progress_sink( previous_sink )
                     if governor is not None:
