@@ -8,12 +8,14 @@ mod app_icon;
 mod cli;
 mod engine;
 mod files;
+mod firstrun;
 #[cfg(target_os = "linux")]
 mod linux;
 mod logging;
 mod look;
 mod models;
 mod paths;
+mod setup;
 mod startup;
 mod tray;
 mod unsaved;
@@ -63,6 +65,8 @@ struct StartupInfo {
     help_topic: Option<String>,
     /// The `--measure-scrub` option.
     measure_scrub: bool,
+    /// This start shows the first-run screens (`setup_status` has the detail).
+    first_run: bool,
     /// The `--open` video, already allowed, so the page's first render can
     /// start it; or why it could not be opened.
     open: Option<video::PlayableVideo>,
@@ -89,7 +93,7 @@ fn show_window(window: &WebviewWindow, shown: &Shown, why: &str) {
 
 /// Records a startup step; closes the app once `--measure-startup` has its
 /// report.
-fn mark(app: &tauri::AppHandle, name: &str) {
+pub(crate) fn mark(app: &tauri::AppHandle, name: &str) {
     if app.state::<Startup>().mark(name) {
         // The same path as the user closing the window.
         if let Some(window) = app.get_webview_window("main") {
@@ -226,9 +230,14 @@ const EXIT_WATCHDOG: Duration = Duration::from_secs(3);
 /// cleanly, but the app did not exit the normal way, so 0 would hide it.
 const EXIT_FORCED: i32 = 2;
 
-fn create_engine(app: &tauri::AppHandle, transcript: Option<std::path::PathBuf>) -> Engine {
+fn create_engine(
+    app: &tauri::AppHandle,
+    transcript: Option<std::path::PathBuf>,
+    runtime_python: Option<std::path::PathBuf>,
+) -> Engine {
     let mut config = engine::Config::new(VERSION);
     config.transcript = transcript;
+    config.runtime_python = runtime_python;
     let status_app = app.clone();
     let event_app = app.clone();
     Engine::new(
@@ -255,9 +264,18 @@ fn setup(
     mut startup: StartupInfo,
     open: Option<std::path::PathBuf>,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let engine = create_engine(app.handle(), transcript);
-    engine.start();
+    let first_run = firstrun::FirstRun::new(engine::locate_engine_dir());
+    let engine = create_engine(app.handle(), transcript, first_run.runtime_python());
+    let status = first_run.status();
+    startup.first_run = status.first_run;
+    if status.first_run && !status.venv_ready {
+        // The engine starts once setup has installed its Python.
+        log::info!("first run: the engine waits for setup");
+    } else {
+        engine.start();
+    }
     app.manage(engine);
+    app.manage(first_run);
 
     if let Some(path) = open {
         match video::allow(app.handle(), &path) {
@@ -340,6 +358,7 @@ pub fn run() -> i32 {
         search: options.search.clone(),
         help_topic: options.help_topic.clone(),
         measure_scrub: options.measure_scrub,
+        first_run: false,
         open: None,
         open_error: None,
     };
@@ -414,7 +433,12 @@ pub fn run() -> i32 {
             app_icon::set_app_icon,
             app_icon::app_icon_image,
             set_unsaved,
-            close_window
+            close_window,
+            firstrun::setup_status,
+            firstrun::setup_probe,
+            firstrun::setup_start,
+            firstrun::setup_cancel,
+            firstrun::setup_finish
         ])
         .build(tauri::generate_context!());
     let app = match app {
