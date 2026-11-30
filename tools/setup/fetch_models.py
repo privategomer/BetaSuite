@@ -10,9 +10,10 @@ installs, switches and removes the same files.
   320n         the default detector: always installed
   person       the person models for reverse mode, by person backend
                (yolo11_seg: n, s, m; rf_detr_seg: nano, small, medium).
-               Unset, it asks at a terminal, defaulting to yolo11_seg plus
-               any backend already partly installed; with --yes or no
-               terminal it takes that default
+               Unset, it asks at a terminal, defaulting to none plus any
+               backend already partly installed; with --yes or no
+               terminal it takes that default. Reverse mode downloads the
+               person model it uses the first time person windows run
   extras       640m and RetinaNet, with --extra-models
 
 A file at a model's place that is not the pinned one is moved aside to
@@ -43,10 +44,11 @@ MODEL_DIR = bu_models.model_dir()
 REQUIRED = [ 'nudenet-320n' ]
 EXTRAS = [ 'nudenet-640m', 'nudenet-retinanet' ]
 PERSON_ROWS = bu_models.entries( kind='person' )
-# Person backends in the order the prompt lists them, and the default
-# choice: the shipped person_backend['selected'].
+# Person backends in the order the prompt lists them. None by default:
+# reverse mode fetches the person model it uses the first time person
+# windows run (betautils_person.model_to_fetch), never at setup.
 PERSON_BACKENDS = list( dict.fromkeys( row['backend'] for row in PERSON_ROWS ) )
-DEFAULT_PERSON_BACKENDS = [ 'yolo11_seg' ]
+DEFAULT_PERSON_BACKENDS = []
 
 
 def relaunch_in_venv():
@@ -143,7 +145,8 @@ def ask_person_backends( present_files, log, ask=None, interactive=None ):
     if not interactive:
         log.info( "auto-answer '%s': person backends to install"%( ','.join( default ) or 'none', ) )
         return default
-    log.info( 'Person models (reverse mode person windows only). Choose one or more to install:' )
+    log.info( 'Person models (reverse mode person windows only; the one in use is downloaded when '
+              'person windows first run). Choose any to install now:' )
     for line in person_backend_menu( present_files ):
         log.info( line )
     prompt = 'Person backends: numbers or names, all, none [%s] '%( ','.join( default ) or 'none', )

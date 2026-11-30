@@ -367,6 +367,40 @@ class Runner:
         with bu_gov_run.attached( self.governor, betaconfig ):
             self._run_files( job )
 
+    def _fetch_person_model( self, job ):
+        """
+        Reverse mode's person model, fetched before the first file when
+        person windows are on and the hosted model is not there yet
+        (betautils_person.model_to_fetch). A pause or cancel stops the
+        download, which the next run resumes; a download that fails stops
+        the job with its models code (model.download_failed, ...).
+        """
+        import time
+        import betautils_models as bu_models
+        import betautils_person as bu_person
+        row = bu_person.model_to_fetch()
+        if row is None:
+            return
+        index = job.next_index
+        self.send( 'job.decision', { 'job': job.id, 'file': index, 'code': 'person_model.fetch',
+                                     'params': { 'model': row['id'], 'bytes': row['size'] } } )
+        started = time.monotonic()
+
+        def progress( done, total ):
+            elapsed = max( 1e-6, time.monotonic() - started )
+            self.send( 'job.progress', { 'job': job.id, 'file': index, 'stage': 'download',
+                                         'done': int( done ), 'total': int( total ),
+                                         'rate': round( done / elapsed, 2 ) } )
+        try:
+            bu_person.fetch_model( row, self.logger, progress if self._emit is not None else None,
+                                   should_stop=bu_signals.interrupted )
+        except bu_models.Stopped:
+            bu_signals.check()
+            raise
+        except bu_models.ModelError as err:
+            self.logger.warning( "person windows: the person model could not be fetched (%s)"%( err.code, ) )
+            raise JobStopped( err.code, err.params )
+
     def _session( self ):
         if self._load_session is not None:
             return self._load_session()
@@ -394,6 +428,7 @@ class Runner:
             # while it loads) still removes the run marker on the way out.
             bu_signals.check()    # a stop asked for before the model loads
             session = self._session()
+            self._fetch_person_model( job )
             total = len( job.files )
             for index in range( job.next_index, total ):
                 bu_signals.check()

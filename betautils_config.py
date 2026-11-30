@@ -794,9 +794,12 @@ def _validate_person_backend( errors ):
         model_path = bu_paths.resolve( bu_person.resolve_config( selected )['model_path'] )
     except ValueError:
         return
-    if not os.path.exists( model_path ):
-        errors.append( bu_settings.rule( 'person_backend.model_missing', "reverse['person_windows'] is on but the person model %s is missing. Run setup "
-                       "again or install it from the Models page (tools/setup/fetch_models.py), or set "
+    # A hosted model that is not there yet is fetched when the run starts
+    # (betautils_person.model_to_fetch); only one nobody can fetch is an error.
+    if not os.path.exists( model_path ) and bu_person.model_to_fetch( selected ) is None:
+        errors.append( bu_settings.rule( 'person_backend.model_missing', "reverse['person_windows'] is on but the person model %s is missing, and it "
+                       "is not a model BetaSuite can fetch. Point model_path at the file, install a "
+                       "model with setup or the Models page (tools/setup/fetch_models.py), or set "
                        "reverse['person_windows']['enabled'] = False"%( model_path, ) ) )
 
 

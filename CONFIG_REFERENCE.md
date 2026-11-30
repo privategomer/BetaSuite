@@ -3445,8 +3445,14 @@ Adapters live in `segmenters/`, beside the detectors in `detectors/`.
 
 | Backend | Variants | Status |
 |---|---|---|
-| `yolo11_seg` | `n`, `s` (default), `m` | Ultralytics YOLO11-seg, COCO class 'person'. AGPL-3.0. Exported to ONNX by setup (its default choice), on the user's machine |
-| `rf_detr_seg` | `nano`, `small` (default), `medium` | Roboflow RF-DETR-Seg, COCO class 'person'. Apache-2.0, every size. Exported to ONNX by setup when chosen there (not by default), on the user's machine |
+| `rf_detr_seg` (default) | `nano` (default), `small`, `medium` | Roboflow RF-DETR-Seg, COCO class 'person'. Apache-2.0, every size |
+| `yolo11_seg` | `n`, `s` (default), `m` | Ultralytics YOLO11-seg, COCO class 'person'. AGPL-3.0 |
+
+Every size of both is hosted pre-exported (see SETUP.md, Models). The
+size a run needs is downloaded the first time person windows run, before
+the job's first file, the way the Models page installs a model; setup
+installs none unless asked. A `model_path` the project does not host must
+already exist, or the config check refuses to start.
 
 | Setting (`person_backend['yolo11_seg']`) | Default | What it does |
 |---|---|---|
@@ -3454,16 +3460,16 @@ Adapters live in `segmenters/`, beside the detectors in `detectors/`.
 | `picture_size` | `640` | the longer side of the model input. The shorter side is padded only to the next multiple of 32, so a 16:9 frame runs at 640x384 |
 | `min_prob` | `0.35` | person score floor |
 | `nms_iou` | `0.5` | overlap at which two candidates are one person |
-| `batch_size` | `4` | frames per model call |
+| `batch_size` | `4` | frames per model call; `None` picks 4 on a GPU and 1 on the processor |
 
 | Setting (`person_backend['rf_detr_seg']`) | Default | What it does |
 |---|---|---|
-| `model_variant` | `'small'` | which size; `model_path` overrides the file. The picture size comes with it: 312, 384 or 432 pixels square for `nano`, `small`, `medium` |
+| `model_variant` | `'nano'` | which size; `model_path` overrides the file. The picture size comes with it: 312, 384 or 432 pixels square for `nano`, `small`, `medium` |
 | `min_prob` | `0.35` | person score floor |
-| `batch_size` | `4` | frames per model call. Faster at 4 on a GPU, at 1 on a CPU |
+| `batch_size` | `None` | frames per model call. `None` picks 4 when the model runs on a GPU and 1 on the processor, the faster choice on each (below) |
 
 RF-DETR-Seg has no `picture_size` and no `nms_iou`. The picture size is
-fixed in the `.onnx` file when setup exports it (rfdetr exports no
+fixed in the `.onnx` file when it is exported (rfdetr exports no
 other way), and the adapter reads it from there; setting
 `picture_size` is a validation error rather than a silent no-op. Every
 frame is stretched to that square, the way Roboflow trains and runs the
@@ -3475,9 +3481,9 @@ because merging could also swallow a second, overlapping person, and an
 outline that is not a man's has to stay to be cut out of his.
 
 **Runtime.** The models run through onnxruntime like the detectors, so
-the runtime environment has no PyTorch. Setup exports them once from
-Ultralytics' pinned `.pt` releases in a throwaway environment
-(see SETUP.md, Models). The decoder was checked against Ultralytics' own
+the runtime environment has no PyTorch. Maintainers export them once
+from the upstream weights in a throwaway environment
+(`tools/release/export_models.py`) and host the files. The decoder was checked against Ultralytics' own
 predictor on its sample images: the same people, the same scores, box
 IoU 1.00 and mask IoU 0.98 to 0.997.
 
@@ -3517,9 +3523,29 @@ RF-DETR-Seg 2XL) agree on, 167 people over the 96 frames: YOLO11s found
 RF-DETR finds 20 to 30 more people beyond those, which may be people
 YOLO missed or false finds; outline quality cannot be ranked this way,
 since each family's outlines agree best with its own big model. Check
-the preview images `betabench persons` writes before switching. The
-shipped backend stays `yolo11_seg`: RF-DETR-Seg is the faster choice on
-a GPU, not on a CPU, and not clearly more accurate.
+the preview images `betabench persons` writes before switching.
+
+**The default: RF-DETR-Seg nano.** `betabench persons` compares every
+model with the one in use on the same frames: which outlines match (mask
+IoU 0.5), how each frame's outlines are attributed from the detector's
+own boxes, and whether the windows shown agree. Over 416 frames from 52
+source videos (720p to 1080p, nudenet_v3 640m as the detector), against
+YOLO11-seg s:
+
+| | outlines | only this model (with a body part inside) | frames with a man shown | windows lost / gained | GPU ms a frame |
+|---|---|---|---|---|---|
+| `yolo11_seg` `s` | 532 | | 26 | | 25.7 (batch 1) |
+| `rf_detr_seg` `nano` | 691 | 251 (137) | 28 | 5 / 7 | 12.0 (batch 4) |
+| `rf_detr_seg` `small` | 697 | 247 (139) | 26 | 4 / 4 | 17.0 (batch 4) |
+| `rf_detr_seg` `medium` | 705 | 250 (136) | 28 | 2 / 4 | 23.9 (batch 4) |
+
+Nano shows a man's window on as many frames as YOLO11s, finds about 30%
+more people (over half of the extra outlines hold a detected body part,
+so most are people YOLO missed), and is about twice as fast on a GPU. On
+the processor it is slower: on an idle machine, two runs, nano 157 to
+184 ms a frame at batch 1 against YOLO11s 115 to 117 ms at batch 4. The
+person pass overlaps detection, so on the processor the cost is part of
+that difference, not all of it.
 
 ---
 

@@ -783,7 +783,7 @@ _ENTRIES = [
        minimum=0, maximum=1, min_open=True, max_open=True, moves=( CENSOR, ),
        when=( 'person_windows_on', 'person_backend_selected' ), probe=0.6 ),
     S( 'person_backend.<person_backend>.batch_size', 'int', 'person_batch_size', 'person-segmentation',
-       minimum=1, probe=2 ),
+       minimum=1, nullable=True, none_means='4 with a GPU, 1 on the processor', probe=2 ),
 
     # --- input handling ---
     S( 'move_completed_sources', 'bool', 'move_completed_sources', 'move_completed_sources',
