@@ -127,9 +127,11 @@
 #                               (--with-encode).
 #      betabench.py reverse     What reverse mode would cost to render,
 #                               from this run's caches (--with-reverse).
-#      betabench.py persons     Each person-segmentation size's speed and
-#                               mask previews, for reverse mode's person
-#                               windows (--with-persons).
+#      betabench.py persons     Each person-segmentation size's speed,
+#                               mask previews, and agreement with the
+#                               person model in use (outlines matched,
+#                               attribution, windows shown), for reverse
+#                               mode's person windows (--with-persons).
 #
 #   8. auto_tune.py             A dry run of the staged tuner: what it
 #                               would change and why, writing nothing.
@@ -544,7 +546,7 @@ where "cut-burst merge, best variant:" "$LOG_DIR/analyze_cut_bursts.json"
 where "reverse mode, men found:" "$LOG_DIR/person_windows.json"
 where "encoder speed and quality:" "$LOG_DIR/betabench_encode/results.json"
 where "reverse-mode cost:" "$LOG_DIR/betabench_reverse/results.json"
-where "person models (speed, masks):" "$LOG_DIR/betabench_persons/results.json"
+where "person models (speed, masks, agreement):" "$LOG_DIR/betabench_persons/results.json"
 where "decode/detect/render timing:" "$LOG_DIR/betabench_hardware/results.json"
 echo "  every step's full output:           $LOG_DIR/<step>.log"
 echo

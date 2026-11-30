@@ -54,8 +54,10 @@ from YOUR hardware and YOUR footage, and prints the setting it suggests.
                  would hold on. Not part of 'all'.
     persons      Each person-segmentation model and size (reverse mode's
                  person windows) on real frames: ms per frame per batch
-                 size, people found, and preview images with the masks
-                 drawn. Not part of 'all'.
+                 size, people found, preview images with the masks
+                 drawn, and agreement with the person model in use
+                 (outlines matched, attribution, windows shown). Not
+                 part of 'all'.
     cache        The cache-only ones: structure, geometry, hysteresis,
                  suppression, dedup. No model, no timing; what the
                  analysis hub runs every time.
@@ -3863,6 +3865,171 @@ def _person_preview( frame, people ):
     return out
 
 
+def _person_frame_mask( person, frame_h, frame_w ):
+    """A person's mask as a frame-sized boolean array."""
+    import cv2
+    import numpy as np
+    import betautils_person as bu_person
+    out = np.zeros( ( frame_h, frame_w ), dtype=bool )
+    mx, my, mw, mh = ( int( round( v ) ) for v in person['mask_box'] )
+    x0, y0 = max( 0, mx ), max( 0, my )
+    x1, y1 = min( frame_w, mx + mw ), min( frame_h, my + mh )
+    if mw <= 0 or mh <= 0 or x1 <= x0 or y1 <= y0:
+        return out
+    mask = cv2.resize( bu_person.mask_of( person ), ( mw, mh ), interpolation=cv2.INTER_LINEAR )
+    out[ y0:y1, x0:x1 ] = mask[ y0 - my:y1 - my, x0 - mx:x1 - mx ] >= bu_person.INSIDE
+    return out
+
+
+def _window_frame_mask( window, frame_h, frame_w ):
+    """A still's window (x, y, w, h, alpha) or None, as a frame-sized boolean array."""
+    import numpy as np
+    out = np.zeros( ( frame_h, frame_w ), dtype=bool )
+    if window is None:
+        return out
+    x, y, w, h, alpha = window
+    out[ y:y + h, x:x + w ] = alpha >= 128
+    return out
+
+
+def _mask_iou( a, b ):
+    """Intersection over union of two boolean masks; None when both are empty."""
+    import numpy as np
+    union = int( np.logical_or( a, b ).sum() )
+    if not union:
+        return None
+    return int( np.logical_and( a, b ).sum() ) / float( union )
+
+
+def _match_people( reference, candidate, min_iou ):
+    """
+    One-to-one matching of two models' people on one frame, by mask IoU,
+    best pair first (greedy: a frame holds a handful of people, and the
+    best-first order is what a person would pick by eye).
+
+    Args:
+        reference, candidate: lists of frame-sized boolean masks.
+        min_iou: a pair below this is not the same person.
+
+    Returns:
+        ( [ ( ref_index, cand_index, iou ), ... ], unmatched reference
+        indexes, unmatched candidate indexes )
+    """
+    pairs = []
+    for ref_index, ref_mask in enumerate( reference ):
+        for cand_index, cand_mask in enumerate( candidate ):
+            overlap = _mask_iou( ref_mask, cand_mask ) or 0.0
+            if overlap >= min_iou:
+                pairs.append( ( overlap, ref_index, cand_index ) )
+    pairs.sort( reverse=True )
+    used_ref, used_cand, matched = set(), set(), []
+    for overlap, ref_index, cand_index in pairs:
+        if ref_index in used_ref or cand_index in used_cand:
+            continue
+        used_ref.add( ref_index )
+        used_cand.add( cand_index )
+        matched.append( ( ref_index, cand_index, overlap ) )
+    return ( matched,
+             [ index for index in range( len( reference ) ) if index not in used_ref ],
+             [ index for index in range( len( candidate ) ) if index not in used_cand ] )
+
+
+def _still_attribution( people, evidence ):
+    """
+    How one frame's outlines are attributed, the way a photo is (no
+    tracks): Counter of outlines, outlines_<male|female|mixed|no_evidence>
+    and outlines_shown (male outlines the backstop kept).
+    """
+    import collections
+    import betautils_person as bu_person
+    import betautils_reverse as bu_reverse
+    settings = bu_reverse.settings()['person_windows']
+    male_labels, female_labels = set( settings['male_labels'] ), set( settings['female_labels'] )
+    tally = collections.Counter()
+    for male, female, _points in bu_person._sample_evidence( people, evidence, male_labels, female_labels ):
+        tally['outlines'] += 1
+        if male and not female:
+            tally['outlines_male'] += 1
+        elif male and female:
+            tally['outlines_mixed'] += 1
+        elif female:
+            tally['outlines_female'] += 1
+        else:
+            tally['outlines_no_evidence'] += 1
+    tally['outlines_shown'] += len( bu_person.male_people_in_still( people, evidence )['show'] )
+    return tally
+
+
+COMPARISON_COUNTS = ( 'outlines', 'outlines_male', 'outlines_female', 'outlines_mixed',
+                      'outlines_no_evidence', 'outlines_shown', 'matched', 'reference_only',
+                      'model_only', 'frames_man_shown', 'frames_window_lost', 'frames_window_gained' )
+
+
+def compare_person_models( frames, raw_by_frame, people_by_model, reference, min_iou=0.5 ):
+    """
+    Each model's people and windows against the reference model's, frame
+    by frame.
+
+    Args:
+        frames: the BGR frames (only their shapes are read).
+        raw_by_frame: the detector's raw boxes per frame, every picture size.
+        people_by_model: { 'backend:variant': [ people per frame ] }.
+        reference: the key in people_by_model the others are compared to.
+        min_iou: mask IoU at which two outlines are the same person.
+
+    Returns:
+        one row per model: people, matched / reference-only / model-only
+        outlines and their median mask IoU, attribution counts, frames
+        with a man shown, and how the shown windows compare with the
+        reference's (median window IoU where either shows a man; frames
+        where only the reference shows one, and only this model).
+    """
+    import collections
+    import betautils_person as bu_person
+    shapes = [ frame.shape[:2] for frame in frames ]
+    evidence_by_frame = []
+    for ( frame_h, frame_w ), raw in zip( shapes, raw_by_frame ):
+        grouped = bu_person.evidence_detections( raw, frame_w, frame_h )
+        evidence_by_frame.append( [ box for group in grouped.values() for box in group ] )
+
+    def windows_of( key ):
+        return [ _window_frame_mask( bu_person.window_mask_for_still( people, raw, frame_w, frame_h ),
+                                     frame_h, frame_w )
+                 for people, raw, ( frame_h, frame_w ) in zip( people_by_model[key], raw_by_frame, shapes ) ]
+
+    reference_windows = windows_of( reference )
+    rows = []
+    for key in sorted( people_by_model ):
+        tally = collections.Counter()
+        matched_ious, window_ious = [], []
+        candidate_windows = reference_windows if key == reference else windows_of( key )
+        for index, ( frame_h, frame_w ) in enumerate( shapes ):
+            people = people_by_model[key][index]
+            tally.update( _still_attribution( people, evidence_by_frame[index] ) )
+            ref_masks = [ _person_frame_mask( p, frame_h, frame_w ) for p in people_by_model[reference][index] ]
+            masks = [ _person_frame_mask( p, frame_h, frame_w ) for p in people ]
+            matched, ref_only, own_only = _match_people( ref_masks, masks, min_iou )
+            tally['matched'] += len( matched )
+            tally['reference_only'] += len( ref_only )
+            tally['model_only'] += len( own_only )
+            matched_ious.extend( overlap for _r, _c, overlap in matched )
+            ref_shown, own_shown = reference_windows[index].any(), candidate_windows[index].any()
+            tally['frames_man_shown'] += int( own_shown )
+            tally['frames_window_lost'] += int( ref_shown and not own_shown )
+            tally['frames_window_gained'] += int( own_shown and not ref_shown )
+            overlap = _mask_iou( reference_windows[index], candidate_windows[index] )
+            if overlap is not None:
+                window_ious.append( overlap )
+        counts = dict.fromkeys( COMPARISON_COUNTS, 0 )
+        counts.update( tally )
+        row = dict( counts, model=key, frames=len( shapes ),
+                    people=tally['matched'] + tally['model_only'],
+                    median_person_iou=statistics.median( matched_ious ) if matched_ious else None,
+                    median_window_iou=statistics.median( window_ious ) if window_ious else None )
+        rows.append( row )
+    return rows
+
+
 def bench_persons( args, logger ):
     """
     Each person-segmentation model and size on real frames: speed per
@@ -3874,6 +4041,13 @@ def bench_persons( args, logger ):
     is skipped with the setup step that creates it. --person-variants
     applies to every backend, and each backend skips the names that are
     not its own sizes, so 's small' measures YOLO11 s beside RF-DETR small.
+
+    Then every measured model is compared with a reference (default: the
+    person model in use; --person-reference backend:variant) on the same
+    frames: which outlines match, how each is attributed from the
+    detector's own boxes on that frame (as a photo is: no tracks), and
+    whether the shown windows agree. Speed alone cannot choose a default:
+    a faster model that loses men's windows changes what the user sees.
     """
     import cv2
     import betautils_person as bu_person
@@ -3897,6 +4071,10 @@ def bench_persons( args, logger ):
     preview_dir = os.path.join( args.run_dir, 'person_previews' )
     batch_sizes = args.batch_sizes or [ 1, 4 ]
     rows = []
+    people_by_model = {}
+    reference = getattr( args, 'person_reference', None ) or '%s:%s'%(
+        bu_person.selected_backend_name(),
+        bu_person.resolve_config().get( 'model_variant' ) )
     for backend in ( args.person_backends or bu_person.registered_backend_names() ):
         if not bu_person.is_implemented( backend ):
             logger.info( "  %-12s skipped: not implemented yet"%( backend, ) )
@@ -3942,13 +4120,15 @@ def bench_persons( args, logger ):
                     logger.info( "  %-12s %-3s batch %-2d %8.2f ms/frame (%.2f-%.2f)  %4d people  [%s]"%(
                         backend, variant, batch, row['ms_per_frame'], row['ms_min'], row['ms_max'],
                         found, provider ) )
+                per_frame = [ segmenter.persons_for_imgs( [ frame ], session, [ 0.0 ], config )
+                              for frame in frames ]
+                people_by_model[ '%s:%s'%( backend, variant ) ] = per_frame
                 out_dir = os.path.join( preview_dir, '%s-%s'%( backend, variant ) )
                 os.makedirs( out_dir, exist_ok=True )
                 step = max( 1, len( frames ) // PERSON_PREVIEW_FRAMES )
                 for index in range( 0, len( frames ), step )[ :PERSON_PREVIEW_FRAMES ]:
-                    people = segmenter.persons_for_imgs( [ frames[index] ], session, [ 0.0 ], config )
                     cv2.imwrite( os.path.join( out_dir, 'frame%03d.jpg'%( index, ) ),
-                                 _person_preview( frames[index], people ) )
+                                 _person_preview( frames[index], per_frame[index] ) )
             finally:
                 if previous is None:
                     os.environ.pop( bu_person.VARIANT_OVERRIDE_ENV_VAR, None )
@@ -3966,7 +4146,50 @@ def bench_persons( args, logger ):
     if timed:
         logger.info( "mask previews: %s (compare sizes on the same frames)"%( preview_dir, ) )
     logger.info( "=== end of person models summary ===" )
-    return { 'persons': { 'rows': rows, 'preview_dir': preview_dir if timed else None } }
+
+    comparison = []
+    if reference not in people_by_model:
+        if people_by_model:
+            logger.warning( "persons: reference %s was not measured, so no comparison "
+                            "(measured: %s)"%( reference, ', '.join( sorted( people_by_model ) ) ) )
+    else:
+        detector = bu_detector.get_detector()
+        try:
+            detector_session = detector.get_session()
+        except FileNotFoundError as err:
+            logger.warning( "persons: no comparison, the detector is needed for attribution: %s"%( err, ) )
+            return { 'persons': { 'rows': rows, 'preview_dir': preview_dir if timed else None,
+                                  'reference': None, 'comparison': [] } }
+        raw_by_frame = []
+        for frame in frames:
+            raw = []
+            for size in bu_detector.get_picture_sizes():
+                raw.extend( detector.raw_boxes_for_img( frame, size, detector_session, 0.0 ) )
+            raw_by_frame.append( raw )
+        comparison = compare_person_models( frames, raw_by_frame, people_by_model, reference )
+        logger.info( "" )
+        logger.info( "=== person models against %s (%d frames, detector %s) ==="%(
+            reference, len( frames ), bu_detector.selected_backend_name() ) )
+        logger.info( "%-18s %6s %7s %7s %7s %6s | %5s %6s %5s %5s %5s | %6s %5s %5s %6s"%(
+            'model', 'people', 'matched', 'ref-only', 'own-only', 'p-iou',
+            'male', 'female', 'mixed', 'none', 'shown',
+            'frames', 'lost', 'gained', 'w-iou' ) )
+        for row in comparison:
+            logger.info( "%-18s %6d %7d %7d %7d %6s | %5d %6d %5d %5d %5d | %6d %5d %5d %6s"%(
+                row['model'], row['people'], row['matched'], row['reference_only'], row['model_only'],
+                '-' if row['median_person_iou'] is None else '%.2f'%( row['median_person_iou'], ),
+                row['outlines_male'], row['outlines_female'], row['outlines_mixed'],
+                row['outlines_no_evidence'], row['outlines_shown'],
+                row['frames_man_shown'], row['frames_window_lost'], row['frames_window_gained'],
+                '-' if row['median_window_iou'] is None else '%.2f'%( row['median_window_iou'], ) ) )
+        logger.info( "people: outlines found; matched/ref-only/own-only: against the reference "
+                     "by mask IoU >= 0.5; male..shown: attribution as for a photo; frames: frames "
+                     "with a man shown; lost/gained: frames where only the reference / only this "
+                     "model shows one; w-iou: median IoU of the shown windows" )
+        logger.info( "=== end of person models comparison ===" )
+    return { 'persons': { 'rows': rows, 'preview_dir': preview_dir if timed else None,
+                          'reference': reference if comparison else None,
+                          'comparison': comparison } }
 
 
 
@@ -4103,6 +4326,9 @@ def build_parser():
     parser.add_argument( '--person-variants', nargs='+', default=None,
         help="persons only: model sizes to measure, e.g. n s m small (default: every one "
              "each backend declares; a backend skips the names that are not its sizes)" )
+    parser.add_argument( '--person-reference', default=None, metavar='BACKEND:VARIANT',
+        help="persons only: the model the others are compared with, e.g. yolo11_seg:s "
+             "(default: the person model in use)" )
     parser.add_argument( '--no-blur-approximation', action='store_true',
         help="force blur_fast_approximation off for this measurement" )
 
