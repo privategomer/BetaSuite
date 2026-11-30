@@ -919,8 +919,8 @@ class TestPersonModelComparison( Harness ):
                             ref['outlines_shown'], ref['frames_man_shown'], ref['frames_window_lost'] ),
                           ( 2, 2, 1, 1, 1, 1, 0 ) )
         self.assertEqual( ref['median_window_iou'], 1.0 )
-        self.assertEqual( ( new['people'], new['matched'], new['reference_only'], new['model_only'] ),
-                          ( 1, 1, 1, 0 ) )
+        self.assertEqual( ( new['people'], new['matched'], new['reference_only'], new['model_only'],
+                            new['reference_only_with_parts'] ), ( 1, 1, 1, 0, 1 ) )
         self.assertEqual( ( new['outlines_male'], new['frames_man_shown'], new['frames_window_lost'],
                             new['frames_window_gained'], new['median_window_iou'] ), ( 0, 0, 1, 0, 0.0 ) )
 
@@ -932,6 +932,15 @@ class TestPersonModelComparison( Harness ):
         new = rows['new:b']
         self.assertEqual( ( new['people'], new['matched'], new['reference_only'], new['model_only'],
                             new['frames_window_gained'], new['frames_window_lost'] ), ( 2, 1, 0, 1, 1, 0 ) )
+        self.assertEqual( new['model_only_with_parts'], 1, "the man holds a masculine face" )
+
+    def test_an_outline_with_no_body_part_inside_is_not_counted_as_holding_one( self ):
+        man, woman, raw = self._scene()
+        ghost = _person( 80, 170, 20, 20 )
+        frames = [ np.zeros( ( 200, 200, 3 ), np.uint8 ) ]
+        rows = { row['model']: row for row in self.bench.compare_person_models(
+            frames, [ raw ], { 'ref:a': [ [ woman, ghost ] ], 'new:b': [ [ woman ] ] }, 'ref:a' ) }
+        self.assertEqual( ( rows['new:b']['reference_only'], rows['new:b']['reference_only_with_parts'] ), ( 1, 0 ) )
 
     def test_both_votes_in_one_outline_count_as_mixed_and_show_nothing( self ):
         self.set_reverse( person_windows={ 'male_labels': [ 'face_masc' ], 'female_labels': [ 'face_femme' ] } )

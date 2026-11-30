@@ -3962,7 +3962,8 @@ def _still_attribution( people, evidence ):
 
 COMPARISON_COUNTS = ( 'outlines', 'outlines_male', 'outlines_female', 'outlines_mixed',
                       'outlines_no_evidence', 'outlines_shown', 'matched', 'reference_only',
-                      'model_only', 'frames_man_shown', 'frames_window_lost', 'frames_window_gained' )
+                      'model_only', 'reference_only_with_parts', 'model_only_with_parts',
+                      'frames_man_shown', 'frames_window_lost', 'frames_window_gained' )
 
 
 def compare_person_models( frames, raw_by_frame, people_by_model, reference, min_iou=0.5 ):
@@ -3997,6 +3998,8 @@ def compare_person_models( frames, raw_by_frame, people_by_model, reference, min
                                      frame_h, frame_w )
                  for people, raw, ( frame_h, frame_w ) in zip( people_by_model[key], raw_by_frame, shapes ) ]
 
+    import betautils_reverse as bu_reverse
+    part_floor = bu_reverse.settings()['person_windows']['evidence_min_prob']
     reference_windows = windows_of( reference )
     rows = []
     for key in sorted( people_by_model ):
@@ -4012,6 +4015,15 @@ def compare_person_models( frames, raw_by_frame, people_by_model, reference, min
             tally['matched'] += len( matched )
             tally['reference_only'] += len( ref_only )
             tally['model_only'] += len( own_only )
+            # An outline only one model found is likely a real person when
+            # the body part detector found a part inside it, and likely a
+            # false one when it did not.
+            parts = [ bu_person._centre( box ) for box in raw_by_frame[index] if box['score'] >= part_floor ]
+            tally['reference_only_with_parts'] += sum(
+                any( bu_person._inside_mask( people_by_model[reference][index][i], x, y ) for x, y in parts )
+                for i in ref_only )
+            tally['model_only_with_parts'] += sum(
+                any( bu_person._inside_mask( people[i], x, y ) for x, y in parts ) for i in own_only )
             matched_ious.extend( overlap for _r, _c, overlap in matched )
             ref_shown, own_shown = reference_windows[index].any(), candidate_windows[index].any()
             tally['frames_man_shown'] += int( own_shown )
@@ -4170,20 +4182,22 @@ def bench_persons( args, logger ):
         logger.info( "" )
         logger.info( "=== person models against %s (%d frames, detector %s) ==="%(
             reference, len( frames ), bu_detector.selected_backend_name() ) )
-        logger.info( "%-18s %6s %7s %7s %7s %6s | %5s %6s %5s %5s %5s | %6s %5s %5s %6s"%(
+        logger.info( "%-18s %6s %7s %9s %9s %6s | %5s %6s %5s %5s %5s | %6s %5s %5s %6s"%(
             'model', 'people', 'matched', 'ref-only', 'own-only', 'p-iou',
             'male', 'female', 'mixed', 'none', 'shown',
             'frames', 'lost', 'gained', 'w-iou' ) )
         for row in comparison:
-            logger.info( "%-18s %6d %7d %7d %7d %6s | %5d %6d %5d %5d %5d | %6d %5d %5d %6s"%(
-                row['model'], row['people'], row['matched'], row['reference_only'], row['model_only'],
+            logger.info( "%-18s %6d %7d %9s %9s %6s | %5d %6d %5d %5d %5d | %6d %5d %5d %6s"%(
+                row['model'], row['people'], row['matched'],
+                '%d/%d'%( row['reference_only_with_parts'], row['reference_only'] ),
+                '%d/%d'%( row['model_only_with_parts'], row['model_only'] ),
                 '-' if row['median_person_iou'] is None else '%.2f'%( row['median_person_iou'], ),
                 row['outlines_male'], row['outlines_female'], row['outlines_mixed'],
                 row['outlines_no_evidence'], row['outlines_shown'],
                 row['frames_man_shown'], row['frames_window_lost'], row['frames_window_gained'],
                 '-' if row['median_window_iou'] is None else '%.2f'%( row['median_window_iou'], ) ) )
         logger.info( "people: outlines found; matched/ref-only/own-only: against the reference "
-                     "by mask IoU >= 0.5; male..shown: attribution as for a photo; frames: frames "
+                     "by mask IoU >= 0.5, as with-a-body-part/all; male..shown: attribution as for a photo; frames: frames "
                      "with a man shown; lost/gained: frames where only the reference / only this "
                      "model shows one; w-iou: median IoU of the shown windows" )
         logger.info( "=== end of person models comparison ===" )
