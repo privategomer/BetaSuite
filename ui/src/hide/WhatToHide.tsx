@@ -25,6 +25,14 @@ import {
 import { usePreviews, type Drawn } from './usePreviews';
 
 const DRY_RUN_DELAY_MS = 300;
+
+// What the first run starts from and what its Skip writes: the two labels
+// the shipped tuning covers. The shipped config censors nothing; the app
+// asks on its first run instead.
+export const FIRST_RUN_ITEMS: readonly string[] = [ 'exposed_vulva', 'exposed_breast' ];
+
+export type FirstRunAnswer = 'chosen' | 'skipped';
+
 const VIEWS: readonly View[] = [ 'front', 'back' ];
 const CUSTOM = '';
 
@@ -190,9 +198,12 @@ interface ScreenProps {
   readonly data: Loaded;
   readonly onHelp: ( anchor: string ) => void;
   readonly reload: () => void;
+  // The first run's version: no unsaved-changes guard, no "More" fold, and
+  // Done and Skip instead of Apply. onDone runs once the answer is written.
+  readonly firstRun?: { readonly onDone: ( answer: FirstRunAnswer ) => void };
 }
 
-function Screen( { data, onHelp, reload }: ScreenProps ) {
+function Screen( { data, onHelp, reload, firstRun }: ScreenProps ) {
   const labels = useMemo( () => labelsOf( data ), [ data ] );
   const presets = useMemo( () => [ ...( data.schema.presets ?? [] ) ], [ data ] );
   const groups = useMemo( () => byPart( labels ), [ labels ] );
@@ -207,7 +218,10 @@ function Screen( { data, onHelp, reload }: ScreenProps ) {
   const [ artStyle, setArtStyle ] = useState( typeof saved === 'string' ? saved : DEFAULT_ART_STYLE );
   const [ sex, setSex ] = useState<Sex>( 'female' );
   const [ dress, setDress ] = useState<Dress>( 'unclothed' );
-  const [ pending, setPending ] = useState<Readonly<Record<string, unknown>>>( {} );
+  const [ pending, setPending ] = useState<Readonly<Record<string, unknown>>>( () => (
+    firstRun !== undefined && stringList( data.values.get( ITEMS_PATH )?.value ).length === 0
+      ? { [ ITEMS_PATH ]: [ ...FIRST_RUN_ITEMS ] } : {} ) );
+  const [ firstRunError, setFirstRunError ] = useState<readonly string[] | null>( null );
   const [ active, setActive ] = useState( 0 );
   const [ focused, setFocused ] = useState<string | null>( null );
   const [ answer, setAnswer ] = useState<{ readonly to: Readonly<Record<string, unknown>>; readonly check: Check } | null>( null );
@@ -292,9 +306,32 @@ function Screen( { data, onHelp, reload }: ScreenProps ) {
   // While changes are pending, leaving the screen or closing the window
   // asks first (App, unsaved.ts).
   useEffect( () => {
-    setGuard( pendingCount > 0 ? { count: pendingCount, check, apply, discard } : null );
-  }, [ pendingCount, check, apply, discard ] );
+    if ( firstRun === undefined ) {
+      setGuard( pendingCount > 0 ? { count: pendingCount, check, apply, discard } : null );
+    }
+  }, [ firstRun, pendingCount, check, apply, discard ] );
   useEffect( () => () => { setGuard( null ); }, [] );
+  // The first run's two ways out. Skip writes the default parts with the
+  // shipped looks, whatever was changed on screen; Done writes the screen.
+  const answerFirstRun = ( answer: FirstRunAnswer ) => {
+    if ( firstRun === undefined ) {
+      return;
+    }
+    const values: Readonly<Record<string, unknown>> = answer === 'skipped' ? { [ ITEMS_PATH ]: [ ...FIRST_RUN_ITEMS ] } : pending;
+    log.info( `first run, what to hide: ${answer} (${stringList( values[ ITEMS_PATH ] ?? items ).join( ', ' )})` );
+    setApplying( true );
+    setFirstRunError( null );
+    const write = Object.keys( values ).length === 0 ? Promise.resolve( null ) : setValues( values, false );
+    write.then(
+      () => { firstRun.onDone( answer ); },
+      ( error: unknown ) => {
+        log.warn( `first run, what to hide not saved: ${describeError( error )}` );
+        const refused = refusal( error );
+        setFirstRunError( refused.state === 'refused' ? refused.lines : [ t( 'settings.request_failed' ) ] );
+        setApplying( false );
+      },
+    );
+  };
   const chooseStyle = ( choice: string ) => {
     setArtStyle( choice );
     log.info( `art style: ${choice}` );
@@ -345,7 +382,7 @@ function Screen( { data, onHelp, reload }: ScreenProps ) {
 
   return (
     <div className="hide-screen">
-      <p className="view-intro">{t( 'hide.intro' )}</p>
+      <p className="view-intro">{firstRun === undefined ? t( 'hide.intro' ) : t( 'firstrun.hide.intro' )}</p>
 
       <fieldset className="art-styles">
         <legend>{t( 'hide.style.legend' )}</legend>
@@ -421,7 +458,18 @@ function Screen( { data, onHelp, reload }: ScreenProps ) {
         </section>
       </div>
 
-      {pendingCount > 0 && (
+      {firstRun !== undefined && (
+        <div className="hide-pending firstrun-hide-actions" role="region" aria-label={t( 'firstrun.hide.region' )}>
+          <span>{hidden.size === 0 ? t( 'firstrun.hide.none' ) : t( 'firstrun.hide.count', { count: hidden.size } )}</span>
+          {firstRunError !== null && <span className="firstrun-error" role="alert">{firstRunError.join( ' ' )}</span>}
+          <button type="button" className="primary" disabled={applying || hidden.size === 0} onClick={() => { answerFirstRun( 'chosen' ); }}>
+            {t( 'firstrun.hide.done' )}
+          </button>
+          <button type="button" disabled={applying} onClick={() => { answerFirstRun( 'skipped' ); }}>{t( 'firstrun.hide.skip' )}</button>
+        </div>
+      )}
+
+      {firstRun === undefined && pendingCount > 0 && (
         <div className="hide-pending" role="region" aria-label={t( 'hide.pending.region' )}>
           <span>{t( 'hide.pending.count', { count: pendingCount } )}</span>
           <CostNotice check={check} change={{ values: pending }} onBusyDone={() => { setPending( {} ); reload(); }} />
@@ -430,10 +478,12 @@ function Screen( { data, onHelp, reload }: ScreenProps ) {
         </div>
       )}
 
-      <section className="hide-more" aria-labelledby="hide-more-title">
-        <h3 id="hide-more-title">{t( 'hide.more.title' )}</h3>
-        <SettingsFold screen="what_to_hide" data={data} onHelp={onHelp} onChanged={reload} />
-      </section>
+      {firstRun === undefined && (
+        <section className="hide-more" aria-labelledby="hide-more-title">
+          <h3 id="hide-more-title">{t( 'hide.more.title' )}</h3>
+          <SettingsFold screen="what_to_hide" data={data} onHelp={onHelp} onChanged={reload} />
+        </section>
+      )}
     </div>
   );
 }
@@ -452,6 +502,26 @@ export function WhatToHide( { onHelp }: { onHelp: ( anchor: string ) => void } )
           </p>
         )
         : <Screen data={data} onHelp={onHelp} reload={reload} />}
+    </section>
+  );
+}
+
+// The first run's what-to-hide step: the same screen, answered once.
+export function FirstRunHide( { onDone }: { onDone: ( answer: FirstRunAnswer ) => void } ) {
+  const { settings, reload } = useSettings();
+  const data = settings.state === 'ready' ? settings.data : settings.state === 'loading' ? settings.last : null;
+  const firstRun = useMemo( () => ( { onDone } ), [ onDone ] );
+  return (
+    <section className="hide-view" aria-labelledby="firstrun-hide-title">
+      <h2 id="firstrun-hide-title" className="hide-title">{t( 'firstrun.hide.title' )}</h2>
+      {data === null
+        ? (
+          <p className="settings-wait" role="status">
+            {settings.state === 'failed' ? ( settings.error === null ? t( 'settings.request_failed' ) : errorText( settings.error ) )
+              : t( 'settings.loading' )}
+          </p>
+        )
+        : <Screen data={data} onHelp={() => undefined} reload={reload} firstRun={firstRun} />}
     </section>
   );
 }

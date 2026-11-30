@@ -5,6 +5,7 @@
 // logs and stats are listed only.
 import { useCallback, useEffect, useState } from 'react';
 import { engineRequest, isEngineError } from '../engine/client';
+import { setupStatus } from '../firstrun/api';
 import { useEngineStatus } from '../engine/status';
 import { errorText } from '../i18n/errors';
 import { msgKey, t } from '../i18n/format';
@@ -17,7 +18,15 @@ type Notice = { readonly tone: 'ok' | 'problem'; readonly text: string } | null;
 const CLEANABLE = new Set( [ 'safe', 'costly', 'resume' ] );
 const ASKS = new Set( [ 'costly', 'resume' ] );
 
-function Row( { category, busy, onClean }: { category: Category; busy: boolean; onClean: ( category: Category ) => void } ) {
+interface RowProps {
+  readonly category: Category;
+  readonly busy: boolean;
+  readonly onClean: ( category: Category ) => void;
+  // A line under the policy: for setup downloads, that the first run deleted them.
+  readonly note?: string | null;
+}
+
+function Row( { category, busy, onClean, note }: RowProps ) {
   const [ asking, setAsking ] = useState( false );
   const cleanable = CLEANABLE.has( category.policy ) && category.bytes > 0;
   return (
@@ -28,6 +37,7 @@ function Row( { category, busy, onClean }: { category: Category; busy: boolean; 
         <span className="model-note">{t( 'storage.files', { count: category.files } )}</span>
       </div>
       <p className="model-note">{policyText( category )}</p>
+      {note !== undefined && note !== null && <p className="model-note">{note}</p>}
       {cleanable && !asking && (
         <button type="button" disabled={busy} onClick={() => { if ( ASKS.has( category.policy ) ) { setAsking( true ); } else { onClean( category ); } }}>
           {t( 'storage.clean' )}
@@ -91,6 +101,14 @@ export function StorageView() {
   const [ working, setWorking ] = useState( false );
   const [ notice, setNotice ] = useState<Notice>( null );
   const [ clearing, setClearing ] = useState( false );
+  // Bytes the first run's setup downloads held before it deleted them.
+  const [ setupFreed, setSetupFreed ] = useState<number | null>( null );
+  useEffect( () => {
+    setupStatus().then(
+      ( status ) => { setSetupFreed( status.finished?.cache_freed_bytes ?? null ); },
+      ( error: unknown ) => { log.debug( `setup_status failed: ${describeError( error )}` ); },
+    );
+  }, [] );
 
   const refresh = useCallback( () => {
     storageUsage().then( setUsage, ( error: unknown ) => {
@@ -167,7 +185,9 @@ export function StorageView() {
       </section>
       <ul className="storage-list">
         {usage.categories.map( ( category ) => (
-          <Row key={category.id} category={category} busy={working} onClean={clean} />
+          <Row key={category.id} category={category} busy={working} onClean={clean}
+            note={category.id === 'download_cache' && setupFreed !== null
+              ? t( 'storage.download_cache.deleted', { size: sizeText( setupFreed ) } ) : null} />
         ) )}
       </ul>
       <CacheFolder usage={usage} onChanged={refresh} />

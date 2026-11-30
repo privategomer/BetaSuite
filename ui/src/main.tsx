@@ -1,6 +1,6 @@
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
-import { App } from './App';
+import { Root } from './firstrun/Root';
 import { initCatalog } from './i18n/format';
 import { describeError, log, logUncaughtErrors } from './log';
 import { startupInfo, uiMark, type StartupInfo } from './shell';
@@ -21,7 +21,7 @@ function start( info: StartupInfo | null ): void {
   applyTheme( info?.theme ?? null );
   log.info( `UI locale ${locale.tag}, theme ${info?.theme ?? 'system'}` );
   void uiMark( 'page_script' );
-  createRoot( element ).render( <StrictMode><App startup={info} /></StrictMode> );
+  createRoot( element ).render( <StrictMode><Root startup={info} /></StrictMode> );
 }
 
 startupInfo().then(

@@ -46,6 +46,8 @@ pub struct Status {
     pub finished: Option<setup::state::Finished>,
     /// Why the last run stopped, when it failed.
     pub error: Option<ErrorCode>,
+    /// Where the app's log is, for the failure screen.
+    pub log_folder: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -139,6 +141,7 @@ impl FirstRun {
             package_set: state.and_then(|state| state.package_set),
             finished,
             error: self.last_error.lock().ok().and_then(|error| error.clone()),
+            log_folder: crate::paths::log_dir().map(|dir| dir.display().to_string()),
         }
     }
 }
