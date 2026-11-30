@@ -86,7 +86,7 @@ def photo_output( test, image, raw, seed ):
     os.makedirs( out )
     cv2.imwrite( os.path.join( root, 'figure.png' ), image )
     random.seed( seed )
-    with mock.patch.object( betastare, '_raw_boxes_for_all_sizes', return_value=( [ raw ], False ) ):
+    with mock.patch.object( betastare.bu_photo, 'raw_boxes_for_all_sizes', return_value=( [ raw ], False ) ):
         betastare._process_one_file( root, 'figure.png', out, 1, 1, None, bu_log.get_logger() )
     written = os.listdir( out )
     test.assertEqual( len( written ), 1, written )
