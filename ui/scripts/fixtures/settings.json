@@ -6785,6 +6785,11 @@
      "tip": "setting.reverse_frame_dim.tip"
     }
    },
+   "frame_types": [
+    "bar",
+    "blur",
+    "pixel"
+   ],
    "types": {
     "bar": {
      "color": {
@@ -6866,7 +6871,15 @@
       "tip": "setting.style_sticker_scale.tip"
      }
     }
-   }
+   },
+   "window_keys": [
+    "feather",
+    "height_area_safety",
+    "shape",
+    "type",
+    "weight",
+    "width_area_safety"
+   ]
   }
  }
 }
