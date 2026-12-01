@@ -177,7 +177,8 @@ jobs:
       # Stale third-party notices (a Dependabot bump, say) fail the suite.
       # This job has the UI packages and the crates, so it regenerates the
       # pair and uploads it: the fix is to commit the two files from the
-      # third-party-notices artifact. Nothing here writes to the branch.
+      # third-party-notices artifact. Nothing here writes to the branch; on
+      # Dependabot's pull requests notices-dependabot.yml commits the pair.
       - name: Check the third-party notices
         id: notices
         if: always()
