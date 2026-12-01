@@ -76,6 +76,22 @@ class ReverseEqualsPhotoTest( _CacheDir ):
         # Nothing reverse mode censors is on the figure, so there is no trigger.
         self.check( _reverse( censor={ 'labels': [ 'exposed_penis' ] } ), drawn=False )
 
+    def test_frame_on_draws_the_frame_with_nothing_to_trigger_it( self ):
+        _entry, image, raw = _art( *FIGURE )
+        with bu_store.overrides_applied( _reverse( censor={ 'labels': [ 'exposed_penis' ] } ) ):
+            auto = bu_preview.preview( image, raw, [], 0, cache_dir=self.tmp, mode=bu_preview.REVERSE )
+            on = bu_preview.preview( image, raw, [], 0, cache_dir=self.tmp, mode=bu_preview.REVERSE,
+                                     frame=bu_preview.FRAME_ON )
+        with bu_store.overrides_applied( _reverse( censor={ 'labels': [ 'exposed_penis' ] },
+                                                   empty_frame='obscure' ) ):
+            obscured = bu_preview.preview( image, raw, [], 0, cache_dir=self.tmp, mode=bu_preview.REVERSE )
+        read = lambda result: cv2.imread( result['path'], cv2.IMREAD_COLOR )
+        self.assertTrue( np.array_equal( read( auto ), image ), 'nothing triggers: clear' )
+        self.assertTrue( np.array_equal( read( on ), read( obscured ) ), 'frame on is the obscured frame' )
+        self.assertNotEqual( on['key'], auto['key'] )
+        with self.assertRaises( ValueError ):
+            bu_preview.preview( image, raw, [], 0, cache_dir=self.tmp, frame=bu_preview.FRAME_ON )
+
     def test_an_empty_frame_kept_obscured( self ):
         self.check( _reverse( empty_frame='obscure', censor={ 'labels': [ 'exposed_feet' ] } ) )
 
@@ -142,6 +158,21 @@ class ReverseOverProtocolTest( _EngineTest ):
             with self.subTest( mode=mode ):
                 result = engine.request( 'preview.look', { 'previews': [ { 'art': art, 'mode': mode } ] } )
                 self.assertError( result, 'command.bad_params', { 'field': 'previews.0.mode', 'reason': reason } )
+        for entry, reason in ( ( { 'frame': 'on' }, 'value' ), ( { 'mode': 'reverse', 'frame': 'off' }, 'value' ),
+                               ( { 'mode': 'reverse', 'frame': 1 }, 'type' ) ):
+            with self.subTest( entry=entry ):
+                result = engine.request( 'preview.look', { 'previews': [ dict( entry, art=art ) ] } )
+                self.assertError( result, 'command.bad_params', { 'field': 'previews.0.frame', 'reason': reason } )
+        # Nothing reverse mode censors is on the figure: auto is clear, on is obscured.
+        result = engine.request( 'preview.look', {
+            'previews': [ { 'art': art, 'mode': 'reverse', 'labels': [] },
+                          { 'art': art, 'mode': 'reverse', 'labels': [], 'frame': 'on' } ],
+            'overrides': { 'reverse.censor.labels': [ 'exposed_penis' ] } } )
+        self.assertTrue( result['ok'], result )
+        auto, on = ( cv2.imread( entry['path'], cv2.IMREAD_COLOR ) for entry in result['data']['previews'] )
+        _entry, image, _raw = _art( *FIGURE )
+        self.assertTrue( np.array_equal( auto, image ) )
+        self.assertFalse( np.array_equal( on, image ) )
 
 
 if __name__ == '__main__':

@@ -93,6 +93,13 @@
                   "reverse"
                 ],
                 "description": "normal (the default) or reverse."
+              },
+              "frame": {
+                "enum": [
+                  "auto",
+                  "on"
+                ],
+                "description": "reverse only: auto (the default) draws the frame style when a trigger or a censored label is on the image, as a photo; on draws it whatever triggers it, to show one label inside an obscured frame."
               }
             }
           }

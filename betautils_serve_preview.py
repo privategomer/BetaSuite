@@ -10,6 +10,7 @@ mode 'reverse' draws the entry as reverse mode renders a photo, with
 reverse.enabled on for that entry whatever the settings say (so a client
 can show reverse mode before it is switched on); person windows are not
 drawn. Its default labels are reverse mode's windows and censored labels.
+frame 'on' (reverse only) draws the frame style whatever triggers it.
 
 Each entry is drawn by the real censor code (betautils_preview). labels
 are the labels to censor (default: items_to_censor), so a tile can show a
@@ -86,13 +87,16 @@ def _entry( entry, index ):
     mode = entry.get( 'mode', bu_preview.NORMAL )
     if mode not in bu_preview.MODES:
         raise _bad( where + '.mode', bu_proto.REASON_VALUE if isinstance( mode, str ) else bu_proto.REASON_TYPE )
-    return art, image, boxes, labels, seed, mode
+    frame = entry.get( 'frame', bu_preview.FRAME_AUTO )
+    if frame not in bu_preview.FRAMES or ( frame != bu_preview.FRAME_AUTO and mode != bu_preview.REVERSE ):
+        raise _bad( where + '.frame', bu_proto.REASON_VALUE if isinstance( frame, str ) else bu_proto.REASON_TYPE )
+    return art, image, boxes, labels, seed, mode, frame
 
 
 def _render_all( entries ):
     import betautils_preview as bu_preview
     out = []
-    for art, image_path, boxes, labels, seed, mode in entries:
+    for art, image_path, boxes, labels, seed, mode, frame in entries:
         if art is not None:
             try:
                 item = bu_preview.art_item( art['style'], art['item'] )
@@ -107,7 +111,7 @@ def _render_all( entries ):
         height, width = image.shape[:2]
         raw = bu_preview.raw_detections( boxes, width, height )
         chosen = bu_preview.default_labels() if labels is None else labels
-        result = bu_preview.preview( image, raw, chosen, seed, mode=mode )
+        result = bu_preview.preview( image, raw, chosen, seed, mode=mode, frame=frame )
         # The boxes as given, before any padding: where each label is on
         # the image, for a client to point at.
         result['boxes'] = [ dict( box ) for box in boxes ]
