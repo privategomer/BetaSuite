@@ -108,6 +108,9 @@ pub struct Config {
     pub engine_dir: Option<PathBuf>,
     /// The Python to run it with; found by [`locate_python`] when unset.
     pub python: Option<PathBuf>,
+    /// The venv Python first-run setup installs, used when neither
+    /// `PYTHON_BIN` nor the engine folder's `.venv` gives one.
+    pub runtime_python: Option<PathBuf>,
     /// Extra arguments after `serve`.
     pub args: Vec<String>,
     /// Sent in `hello` as the client's version.
@@ -125,6 +128,7 @@ impl Config {
         Config {
             engine_dir: None,
             python: None,
+            runtime_python: None,
             args: Vec::new(),
             client_version: client_version.to_owned(),
             hello_timeout: Duration::from_secs(30),
@@ -194,8 +198,10 @@ pub fn locate_engine_dir() -> Option<PathBuf> {
         .map(Path::to_path_buf)
 }
 
-/// `PYTHON_BIN` when it names a file, else the engine folder's `.venv`,
-/// else `python3` or `python` on PATH.
+/// A developer's Python: `PYTHON_BIN` when it names a file, else the engine
+/// folder's `.venv`. Without one, the app runs the Python its first run
+/// installed ([`Config::runtime_python`]); a Python on PATH is never used,
+/// since it would hide a missing setup behind an engine without packages.
 pub fn locate_python(engine_dir: &Path) -> Option<PathBuf> {
     if let Some(python) = env::var_os("PYTHON_BIN").map(PathBuf::from) {
         if python.is_file() {
@@ -207,9 +213,13 @@ pub fn locate_python(engine_dir: &Path) -> Option<PathBuf> {
     } else {
         engine_dir.join(".venv").join("bin").join("python")
     };
-    if venv.is_file() {
-        return Some(venv);
-    }
+    venv.is_file().then_some(venv)
+}
+
+/// `python3` or `python` on PATH: for the supervisor tests, which need
+/// only the standard library.
+#[cfg(test)]
+pub fn python_on_path() -> Option<PathBuf> {
     let names: &[&str] = if cfg!(windows) {
         &["python.exe", "python3.exe"]
     } else {
@@ -386,6 +396,12 @@ impl Inner {
             .python
             .clone()
             .or_else(|| locate_python(&engine_dir))
+            .or_else(|| {
+                self.config
+                    .runtime_python
+                    .clone()
+                    .filter(|python| python.is_file())
+            })
             .ok_or_else(|| ErrorCode::new("ui.engine.python_not_found", json!({})))?;
         let mut command = Command::new(&python);
         command

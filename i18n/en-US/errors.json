@@ -78,5 +78,14 @@
  "error.optimize.failed": "Optimize stopped with an error. The log has details.",
  "error.storage.trash_failed": "These files could not go to the trash, so nothing was removed. To remove them anyway, turn on \"Delete for good when clearing storage\" in the settings.",
  "error.feedback.not_a_result": "Feedback can only be given on a censored result the library knows.",
- "error.feedback.no_such_record": "That mark is no longer there."
+ "error.feedback.no_such_record": "That mark is no longer there.",
+ "error.ui.setup.disk_full": "Setup needs about {needed_gb, number} GB free on this disk, and it has {free_gb, number} GB. Free some space, then try again.",
+ "error.ui.setup.download_failed": "{reason, select, network {The download stopped because the connection was lost or is not available. Try again to continue where it stopped.} http {The download server refused the request. Try again later.} other {The download returned a web page instead of the file. Try again later.}}",
+ "error.ui.setup.extract_failed": "A downloaded setup tool could not be unpacked. Try again; the app log has details.",
+ "error.ui.setup.hash_mismatch": "A downloaded file was not the one the app expects, so it was deleted. Try again; if this keeps happening, something on the network may be changing downloads.",
+ "error.ui.setup.io_failed": "Setup could not write its files ({os_error}). Check that the disk is not full or read-only, then try again.",
+ "error.ui.setup.pins_invalid": "The app's list of what to install is missing or damaged. Reinstall the app.",
+ "error.ui.setup.stopped": "Setup was stopped. Start it again to continue where it stopped.",
+ "error.ui.setup.tool_failed": "{step, select, python {Python could not be installed.} venv {The engine's Python environment could not be created.} packages {The engine's packages could not be installed.} other {A setup step failed.}} Try again; the app log has details.",
+ "error.ui.setup.unsupported_platform": "The app cannot set itself up on this kind of computer ({platform}) yet."
 }
