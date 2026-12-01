@@ -592,10 +592,39 @@ fn a_changed_requirement_file_reruns_only_the_packages_step() {
 }
 
 #[test]
-fn a_new_uv_pin_redoes_every_step() {
+fn a_new_uv_pin_redoes_only_uv() {
     let mut world = World::new("new-pin");
     world.run().unwrap();
     world.pins.uv.version = "0.0.2".to_owned();
+    let (result, seen) = world.run_with("cpu", &AtomicBool::new(false));
+    result.unwrap();
+    assert_eq!(
+        world.calls(),
+        ["python install", "venv", "pip install"],
+        "nothing the old uv installed is redone"
+    );
+    let step = |name: &str| {
+        seen.iter().find_map(|progress| match progress {
+            Progress::Step { step, state } if step == name && *state != "running" => Some(*state),
+            _ => None,
+        })
+    };
+    assert_eq!(step("uv"), Some("done"), "the new uv is set up");
+    for name in ["python", "venv", "packages"] {
+        assert_eq!(step(name), Some("skipped"), "{name}");
+    }
+    let stop = AtomicBool::new(false);
+    let fingerprints = world.runner(&stop, &|_| {}).fingerprints().unwrap();
+    let state = State::load(&world.layout.state_file());
+    assert!(state.is_done("uv", &fingerprints.uv));
+    assert!(state.is_done("packages", &fingerprints.packages));
+}
+
+#[test]
+fn a_new_python_pin_redoes_python_the_venv_and_the_packages() {
+    let mut world = World::new("new-python");
+    world.run().unwrap();
+    world.pins.python.request = "3.12.99".to_owned();
     world.run().unwrap();
     assert_eq!(
         world.calls(),
@@ -1244,7 +1273,7 @@ fn a_finished_first_run_is_remembered_when_steps_are_redone() {
     // An update with new pins: the steps are redone, and the first run's
     // screens come back (finished is cleared) but know it finished before,
     // so they reinstall without asking again or touching the settings.
-    world.pins.uv.version = "0.0.2".to_owned();
+    world.pins.python.request = "3.12.99".to_owned();
     assert!(!venv_ready(&world.runner(&stop, &|_| {})));
     world.run().unwrap();
     let state = State::load(&world.layout.state_file());
@@ -1255,12 +1284,17 @@ fn a_finished_first_run_is_remembered_when_steps_are_redone() {
 }
 
 #[test]
-fn a_new_uv_pin_means_the_venv_is_not_ready() {
-    let mut world = World::new("uv-pin-ready");
+fn a_new_python_pin_means_the_venv_is_not_ready() {
+    let mut world = World::new("python-pin-ready");
     world.run().unwrap();
     let stop = AtomicBool::new(false);
     assert!(venv_ready(&world.runner(&stop, &|_| {})));
     world.pins.uv.version = "0.0.2".to_owned();
+    assert!(
+        venv_ready(&world.runner(&stop, &|_| {})),
+        "a new uv alone leaves the installed Python and packages ready"
+    );
+    world.pins.python.request = "3.12.99".to_owned();
     assert!(!venv_ready(&world.runner(&stop, &|_| {})));
 }
 
