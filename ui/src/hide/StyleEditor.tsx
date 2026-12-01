@@ -1,6 +1,7 @@
-// The visual editor for a censor style, in the settings' style slot
-// (settings/structured.tsx). Its fields come from the engine's style schema
-// (config.schema styles), so a new style type or field needs no change
+// The visual editor for a censor style, reverse mode's frame style and a
+// reverse window's style, in the settings' style slot (settings/structured.tsx).
+// Its fields come from the engine's style schema (config.schema styles), so
+// a new style type or field needs no change
 // here. Above it, the value is drawn by the engine onto the label's tile
 // (preview.look, the value sent as a per-run override), so what is seen is
 // what a run renders.
@@ -100,11 +101,63 @@ function Field( { name, field, value, disabled, onChange }: FieldProps ) {
   );
 }
 
+// What a kind of style may be: its types, the fields after its type's own,
+// whether it can be a weighted list, and what a new one starts as. A
+// censor look is any type; reverse mode's frame style is one of the frame
+// types plus how much it darkens; a window always shows the original
+// pixels, so it has only the keys a window takes. From the engine's schema.
+interface Variant {
+  readonly types: readonly string[];
+  readonly typeFields: ( type: string ) => Readonly<Record<string, FieldSchema>>;
+  readonly common: readonly string[];
+  readonly list: boolean;
+  readonly fresh: Style;
+}
+
+function variantOf( kind: string, schema: EditorProps[ 'schema' ] ): Variant {
+  const styles = schema.styles;
+  if ( kind === 'frame_style' ) {
+    return {
+      types: styles.frame_types ?? Object.keys( styles.types ),
+      typeFields: ( type ) => ( { ...( styles.types[ type ] ?? {} ), ...styles.frame_extra } ),
+      common: [],
+      list: false,
+      fresh: { type: 'blur', method: 'triple_box', strength: 7, dim: 0.4 },
+    };
+  }
+  if ( kind === 'window_style' ) {
+    const keys = styles.window_keys ?? [ 'type' ];
+    return {
+      types: [ 'show' ],
+      typeFields: () => ( {} ),
+      common: COMMON_ORDER.filter( ( name ) => keys.includes( name ) ),
+      list: false,
+      fresh: { type: 'show' },
+    };
+  }
+  return { types: Object.keys( styles.types ), typeFields: ( type ) => styles.types[ type ] ?? {}, common: COMMON_ORDER, list: true, fresh: NEW_STYLE };
+}
+
+// The preview a value is drawn into: a label's look on its tile, a window
+// on its tile inside an obscured frame, a frame style on the front figure.
+function previewOf( kind: string, path: string | undefined, artStyle: string ): PreviewRequest {
+  const parts = path?.split( '.' ) ?? [];
+  const front = { style: artStyle, item: figureItem( 'female', 'front', 'unclothed' ) };
+  if ( kind === 'frame_style' ) {
+    return { art: front, mode: 'reverse', frame: 'on' };
+  }
+  if ( kind === 'window_style' && parts[ 2 ] !== undefined ) {
+    return { art: { style: artStyle, item: `tile.${parts[ 2 ]}.female` }, mode: 'reverse', frame: 'on' };
+  }
+  const label = parts[ 0 ] === 'item_overrides' ? parts[ 1 ] : undefined;
+  return label === undefined ? { art: front } : { art: { style: artStyle, item: `tile.${label}.female` }, labels: [ label ] };
+}
+
 export function StyleEditor( props: EditorProps ) {
-  const { schema, value, onChange, disabled, context, path } = props;
-  const styles = stylesOf( value );
+  const { schema, value, onChange, disabled, context, path, entry } = props;
+  const variant = variantOf( entry.kind, schema );
+  const styles = value === undefined || value === null ? [ variant.fresh ] : stylesOf( value );
   const many = Array.isArray( value ) || styles.length > 1;
-  const types = Object.keys( schema.styles.types );
   const common = schema.styles.common;
 
   const emit = ( next: Style[] ) => {
@@ -120,21 +173,19 @@ export function StyleEditor( props: EditorProps ) {
     } ) );
   };
   const setType = ( index: number, type: string ) => {
-    // A new type keeps only the keys every type shares.
+    // A new type keeps only the keys every type shares (and a frame's dim).
+    const kept = ( key: string ) => key in common || key in schema.styles.frame_extra && entry.kind === 'frame_style';
     emit( styles.map( ( style, at ) => ( at === index
-      ? { ...Object.fromEntries( Object.entries( style ).filter( ( [ key ] ) => key in common ) ), type }
+      ? { ...Object.fromEntries( Object.entries( style ).filter( ( [ key ] ) => kept( key ) ) ), type }
       : style ) ) );
   };
 
-  // The value as a run would draw it, on the label's tile when it is a
-  // label's look, else on the front figure. A list draws one of its looks.
-  const label = path?.startsWith( 'item_overrides.' ) === true ? path.split( '.' )[ 1 ] : undefined;
+  // The value as a run would draw it. A list draws one of its looks.
   const styleValue = context.valueOf( ART_STYLE_PATH );
   const artStyle = typeof styleValue === 'string' ? styleValue : DEFAULT_ART_STYLE;
-  const requests = useMemo( () => new Map<string, PreviewRequest>( [ [ 'preview', label === undefined
-    ? { art: { style: artStyle, item: figureItem( 'female', 'front', 'unclothed' ) } }
-    : { art: { style: artStyle, item: `tile.${label}.female` }, labels: [ label ] } ] ] ), [ label, artStyle ] );
-  const previews = usePreviews( requests, path === undefined ? {} : { [ path ]: value }, path !== undefined );
+  const requests = useMemo( () => new Map<string, PreviewRequest>( [ [ 'preview', previewOf( entry.kind, path, artStyle ) ] ] ),
+    [ entry.kind, path, artStyle ] );
+  const previews = usePreviews( requests, path === undefined ? {} : { [ path ]: value ?? variant.fresh }, path !== undefined );
   const drawn = previews.drawn.get( 'preview' );
 
   return (
@@ -146,21 +197,23 @@ export function StyleEditor( props: EditorProps ) {
         </figure>
       )}
       {styles.map( ( style, index ) => {
-        const type = typeof style[ 'type' ] === 'string' ? style[ 'type' ] : 'blur';
-        const own = schema.styles.types[ type ] ?? {};
+        const type = typeof style[ 'type' ] === 'string' ? style[ 'type' ] : variant.types[ 0 ] ?? 'blur';
+        const own = variant.typeFields( type );
         return (
           <fieldset key={index} className="style-card">
             <legend>{t( 'hide.editor.style', { number: index + 1 } )}</legend>
-            <div className="style-field">
-              <label htmlFor={`${props.inputId}-type-${String( index )}`}>{t( 'hide.editor.type' )}</label>
-              <select id={`${props.inputId}-type-${String( index )}`} value={type} disabled={disabled} onChange={( event ) => { setType( index, event.target.value ); }}>
-                {types.map( ( choice ) => <option key={choice} value={choice}>{choice}</option> )}
-              </select>
-            </div>
+            {variant.types.length > 1 && (
+              <div className="style-field">
+                <label htmlFor={`${props.inputId}-type-${String( index )}`}>{t( 'hide.editor.type' )}</label>
+                <select id={`${props.inputId}-type-${String( index )}`} value={type} disabled={disabled} onChange={( event ) => { setType( index, event.target.value ); }}>
+                  {variant.types.map( ( choice ) => <option key={choice} value={choice}>{choice}</option> )}
+                </select>
+              </div>
+            )}
             {Object.entries( own ).map( ( [ name, field ] ) => (
               <Field key={name} name={name} field={field} value={style[ name ]} disabled={disabled} onChange={( next ) => { setField( index, name, next ); }} />
             ) )}
-            {[ ...COMMON_ORDER, ...( many ? [ 'weight' ] : [] ) ].map( ( name ) => {
+            {[ ...variant.common, ...( many ? [ 'weight' ] : [] ) ].map( ( name ) => {
               const field = common[ name ];
               return field === undefined ? null
                 : <Field key={name} name={name} field={field} value={style[ name ]} disabled={disabled} onChange={( next ) => { setField( index, name, next ); }} />;
@@ -173,9 +226,11 @@ export function StyleEditor( props: EditorProps ) {
           </fieldset>
         );
       } )}
-      <button type="button" disabled={disabled} onClick={() => { onChange( [ ...styles.map( ( style ) => ( { weight: 1, ...style } ) ), { ...NEW_STYLE, weight: 1 } ] ); }}>
-        {t( 'hide.editor.add' )}
-      </button>
+      {variant.list && (
+        <button type="button" disabled={disabled} onClick={() => { onChange( [ ...styles.map( ( style ) => ( { weight: 1, ...style } ) ), { ...variant.fresh, weight: 1 } ] ); }}>
+          {t( 'hide.editor.add' )}
+        </button>
+      )}
     </div>
   );
 }

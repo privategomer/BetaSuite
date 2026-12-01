@@ -17,6 +17,10 @@ export interface PreviewRequest {
   readonly art: { readonly style: string; readonly item: string };
   readonly labels?: readonly string[];
   readonly seed?: number;
+  // reverse draws it as reverse mode would; frame 'on' obscures the frame
+  // whatever triggers it, to show one label inside an obscured frame.
+  readonly mode?: 'normal' | 'reverse';
+  readonly frame?: 'auto' | 'on';
 }
 
 export interface PreviewResult {
@@ -28,10 +32,15 @@ export interface PreviewResult {
   readonly boxes: readonly Box[];
 }
 
-export async function previewLook( previews: readonly PreviewRequest[], overrides: Readonly<Record<string, unknown>> ): Promise<PreviewResult[]> {
+// resets draw as if the local config did not set those paths.
+export async function previewLook( previews: readonly PreviewRequest[], overrides: Readonly<Record<string, unknown>>,
+  resets: readonly string[] = [] ): Promise<PreviewResult[]> {
   const data: Record<string, unknown> = { previews };
   if ( Object.keys( overrides ).length > 0 ) {
     data[ 'overrides' ] = overrides;
+  }
+  if ( resets.length > 0 ) {
+    data[ 'resets' ] = resets;
   }
   const answer = await engineRequest( 'preview.look', data ) as { previews: PreviewResult[] };
   return answer.previews;

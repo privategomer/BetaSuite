@@ -30,6 +30,8 @@ const AboutView = lazy( () => import( './about/AboutView' ).then( ( module ) => 
 const HelpPanel = lazy( () => import( './help/HelpPanel' ).then( ( module ) => ( { default: module.HelpPanel } ) ) );
 
 registerStyleEditor( 'censor_style', StyleEditor );
+registerStyleEditor( 'frame_style', StyleEditor );
+registerStyleEditor( 'window_style', StyleEditor );
 
 type View = 'library' | 'player' | 'what_to_hide' | 'models' | 'performance' | 'storage' | 'settings' | 'all_settings' | 'about';
 

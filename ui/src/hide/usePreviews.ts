@@ -28,7 +28,7 @@ function itemKey( request: PreviewRequest ): string {
   return `${request.art.style}/${request.art.item}`;
 }
 
-async function drawAll( requests: ReadonlyMap<string, PreviewRequest>, overrides: Readonly<Record<string, unknown>> ) {
+async function drawAll( requests: ReadonlyMap<string, PreviewRequest>, overrides: Readonly<Record<string, unknown>>, resets: readonly string[] ) {
   const missing = new Set<string>();
   for ( let attempt = 0; attempt <= MAX_MISSING_RETRIES; attempt++ ) {
     const ids = [ ...requests.keys() ].filter( ( id ) => {
@@ -39,7 +39,7 @@ async function drawAll( requests: ReadonlyMap<string, PreviewRequest>, overrides
       return { drawn: new Map<string, Drawn>(), missing };
     }
     try {
-      const results = await previewLook( ids.map( ( id ) => requests.get( id ) as PreviewRequest ), overrides );
+      const results = await previewLook( ids.map( ( id ) => requests.get( id ) as PreviewRequest ), overrides, resets );
       const drawn = new Map<string, Drawn>();
       await Promise.all( results.map( async ( result, index ) => {
         const id = ids[ index ];
@@ -64,10 +64,13 @@ async function drawAll( requests: ReadonlyMap<string, PreviewRequest>, overrides
 
 type Answer = Omit<Previews, 'busy'> & { readonly signature: string | null };
 
-export function usePreviews( requests: ReadonlyMap<string, PreviewRequest>, overrides: Readonly<Record<string, unknown>>, enabled: boolean ): Previews {
+// resets: settings drawn as if the local config did not set them (a
+// pending change that removes them).
+export function usePreviews( requests: ReadonlyMap<string, PreviewRequest>, overrides: Readonly<Record<string, unknown>>, enabled: boolean,
+  resets: readonly string[] = [] ): Previews {
   const [ state, setState ] = useState<Answer>( { drawn: new Map(), missing: new Set(), error: null, signature: null } );
   // Requests and overrides are rebuilt on every render; compare their content.
-  const signature = JSON.stringify( [ [ ...requests.entries() ], overrides ] );
+  const signature = JSON.stringify( [ [ ...requests.entries() ], overrides, resets ] );
 
   useEffect( () => {
     if ( !enabled ) {
@@ -76,7 +79,7 @@ export function usePreviews( requests: ReadonlyMap<string, PreviewRequest>, over
     let live = true;
     const timer = window.setTimeout( () => {
       const started = performance.now();
-      drawAll( requests, overrides ).then(
+      drawAll( requests, overrides, resets ).then(
         ( { drawn, missing } ) => {
           if ( !live ) {
             return;
@@ -98,7 +101,7 @@ export function usePreviews( requests: ReadonlyMap<string, PreviewRequest>, over
       );
     }, DELAY_MS );
     return () => { live = false; window.clearTimeout( timer ); };
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- signature stands for requests and overrides
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- signature stands for requests, overrides and resets
   }, [ signature, enabled ] );
 
   // Busy while the pictures shown were drawn for other requests.

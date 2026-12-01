@@ -159,13 +159,11 @@ export const discardPending = async ( id?: string ) =>
   await engineRequest( 'config.pending_discard', id === undefined ? {} : { id } ) as { discarded: number };
 
 // A change met config.busy: keep it for when the jobs are done.
+// One request, so a change that sets some settings and removes others
+// waits, and is checked, as one.
 export async function changeAfterJobs( change: SettingsChange ): Promise<void> {
-  if ( change.values !== undefined && Object.keys( change.values ).length > 0 ) {
-    await engineRequest( 'config.set', { values: change.values, when: 'after_jobs' } );
-  }
-  if ( change.resets !== undefined && change.resets.length > 0 ) {
-    await engineRequest( 'config.reset', { paths: change.resets, when: 'after_jobs' } );
-  }
+  const resets = change.resets ?? [];
+  await engineRequest( 'config.set', { values: change.values ?? {}, ...( resets.length > 0 ? { resets } : {} ), when: 'after_jobs' } );
 }
 
 // A change met config.busy: pause and apply, or cancel and start again with it.
