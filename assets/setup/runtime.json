@@ -35,8 +35,8 @@
     },
     "gpu": {
       "requirements": "requirements-gpu.txt",
-      "download_bytes": 4500000000,
-      "disk_bytes": 9000000000
+      "download_bytes": 5600000000,
+      "disk_bytes": 11000000000
     }
   },
   "sizes_measured_on": "Kubuntu 26.04 and Windows 11, x86_64, uv-managed CPython 3.12, onnxruntime 1.26 (CPU) or onnxruntime-gpu 1.26 with the CUDA 12 wheels (GPU); download_bytes is the download cache after setup, disk_bytes the peak with that cache, rounded up"

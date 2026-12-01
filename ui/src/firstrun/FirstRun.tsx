@@ -226,6 +226,8 @@ function Failed( { error, set, logFolder, onRetry, onBack }: FailedProps ) {
 
 type ModelState =
   | { readonly state: 'idle' }
+  // No model of this kind is configured (a person model set to a custom file).
+  | { readonly state: 'none' }
   | { readonly state: 'working'; readonly id: string | null }
   | { readonly state: 'ready'; readonly id: string }
   | { readonly state: 'failed'; readonly id: string | null; readonly error: EngineError };
@@ -285,25 +287,99 @@ function useFirstModel( engineReady: boolean ): { model: ModelState; retry: () =
   return { model, retry };
 }
 
-function ModelLine( { model, onRetry }: { model: ModelState; onRetry: () => void } ) {
+// The person model the config selects, for reverse mode. Installed during
+// the first run, after the detector, so reverse mode works offline once
+// setup is done; the engine's own fetch before a job stays a fallback for
+// a model chosen or removed later.
+function usePersonModel( start: boolean ): { person: ModelState; retry: () => void } {
   const events = useModelEvents();
+  const [ person, setPerson ] = useState<ModelState>( { state: 'idle' } );
+  const [ attempt, setAttempt ] = useState( 0 );
+  useEffect( () => {
+    if ( !start ) {
+      return undefined;
+    }
+    const session = { live: true };
+    const live = () => session.live;
+    listModels().then( async ( list ) => {
+      const id = list.in_use.person;
+      const row = id === null ? undefined : list.models.find( ( candidate ) => candidate.id === id );
+      log.info( `first run: person model ${id ?? 'none'}, state ${row?.state ?? 'unknown'}` );
+      if ( !live() ) {
+        return;
+      }
+      if ( id === null ) {
+        setPerson( { state: 'none' } );
+        return;
+      }
+      if ( row?.state === 'installed' ) {
+        setPerson( { state: 'ready', id } );
+        return;
+      }
+      setPerson( { state: 'working', id } );
+      markQueued( id );
+      await installModel( id );
+    } ).catch( ( error: unknown ) => {
+      log.error( `first run: person model step failed: ${describeError( error )}` );
+      if ( live() ) {
+        setPerson( { state: 'failed', id: null, error: typeof error === 'object' && error !== null && 'code' in error ? error as EngineError : NO_ERROR } );
+      }
+    } );
+    return () => { session.live = false; };
+  }, [ start, attempt ] );
+  // A finished download shows as a state change; read the list again then.
+  const workingId = person.state === 'working' ? person.id : null;
+  useEffect( () => {
+    if ( workingId === null || events.active.has( workingId ) ) {
+      return undefined;
+    }
+    const session = { live: true };
+    listModels().then( ( list ) => {
+      const row = list.models.find( ( candidate ) => candidate.id === workingId );
+      if ( session.live && row?.state === 'installed' ) {
+        setPerson( { state: 'ready', id: workingId } );
+      }
+    } ).catch( ( error: unknown ) => { log.warn( `first run: models.list failed: ${describeError( error )}` ); } );
+    return () => { session.live = false; };
+  }, [ workingId, events ] );
+  const retry = useCallback( () => {
+    setPerson( { state: 'idle' } );
+    setAttempt( ( count ) => count + 1 );
+  }, [] );
+  return { person, retry };
+}
+
+interface ModelLineProps {
+  readonly model: ModelState;
+  readonly kind: 'detector' | 'person';
+  readonly onRetry: () => void;
+}
+
+function ModelLine( { model, kind, onRetry }: ModelLineProps ) {
+  const events = useModelEvents();
+  if ( model.state === 'none' ) {
+    return null;
+  }
   const id = model.state === 'idle' ? null : model.id;
   const progress = id === null ? null : events.active.get( id ) ?? null;
   const failure = model.state === 'failed' ? model.error : id === null ? undefined : events.failures.get( id );
+  const person = kind === 'person';
   return (
     <div className="firstrun-model" role="status">
       {failure !== undefined ? (
         <>
-          <span className="firstrun-error">{t( 'firstrun.model.failed', { reason: errorText( failure ) } )}</span>
+          <span className="firstrun-error">
+            {person ? t( 'firstrun.person.failed', { reason: errorText( failure ) } ) : t( 'firstrun.model.failed', { reason: errorText( failure ) } )}
+          </span>
           <button type="button" onClick={onRetry}>{t( 'firstrun.model.retry' )}</button>
         </>
       ) : model.state === 'ready' ? (
-        <span>{t( 'firstrun.model.ready', { name: modelName( model.id ) } )}</span>
+        <span>{person ? t( 'firstrun.person.ready', { name: modelName( model.id ) } ) : t( 'firstrun.model.ready', { name: modelName( model.id ) } )}</span>
       ) : id === null ? (
-        <span>{t( 'firstrun.model.checking' )}</span>
+        <span>{person ? t( 'firstrun.person.waiting' ) : t( 'firstrun.model.checking' )}</span>
       ) : (
         <>
-          <span>{t( 'firstrun.model.installing', { name: modelName( id ) } )}</span>
+          <span>{person ? t( 'firstrun.person.installing', { name: modelName( id ) } ) : t( 'firstrun.model.installing', { name: modelName( id ) } )}</span>
           {progress !== null && progress.total > 0 && (
             <>
               <progress value={progress.bytes} max={progress.total} />
@@ -333,6 +409,7 @@ export function FirstRun( { onDone }: { onDone: () => void } ) {
   const engine = useEngineStatus();
   const engineReady = phase.name === 'engine' && engine.state === 'ready';
   const { model, retry } = useFirstModel( engineReady );
+  const { person, retry: retryPerson } = usePersonModel( model.state === 'ready' );
   const [ startedAt, setStartedAt ] = useState<number | null>( null );
   const elapsed = useElapsed( phase.name === 'installing' ? startedAt : null );
 
@@ -413,7 +490,8 @@ export function FirstRun( { onDone }: { onDone: () => void } ) {
 
   // Both answers in: the model and what to hide. Then the cache goes.
   useEffect( () => {
-    if ( hide === null || model.state !== 'ready' || finishing.current ) {
+    const personDone = person.state === 'ready' || person.state === 'none';
+    if ( hide === null || model.state !== 'ready' || !personDone || finishing.current ) {
       return;
     }
     finishing.current = true;
@@ -428,7 +506,7 @@ export function FirstRun( { onDone }: { onDone: () => void } ) {
         setFinishError( typeof error === 'object' && error !== null && 'code' in error ? error as EngineError : NO_ERROR );
       },
     );
-  }, [ hide, model ] );
+  }, [ hide, model, person ] );
   const onHide = useCallback( ( answer: FirstRunAnswer ) => { setHide( answer ); }, [] );
 
   let body;
@@ -474,7 +552,8 @@ export function FirstRun( { onDone }: { onDone: () => void } ) {
       } else if ( hide === null ) {
         body = (
           <>
-            <ModelLine model={model} onRetry={retry} />
+            <ModelLine model={model} kind="detector" onRetry={retry} />
+            <ModelLine model={person} kind="person" onRetry={retryPerson} />
             <FirstRunHide onDone={onHide} />
           </>
         );
@@ -482,7 +561,8 @@ export function FirstRun( { onDone }: { onDone: () => void } ) {
         body = (
           <section className="firstrun-finishing" aria-labelledby="firstrun-finishing-title">
             <h2 id="firstrun-finishing-title">{t( 'firstrun.finishing.title' )}</h2>
-            <ModelLine model={model} onRetry={retry} />
+            <ModelLine model={model} kind="detector" onRetry={retry} />
+            <ModelLine model={person} kind="person" onRetry={retryPerson} />
             {finishError !== null && <p className="firstrun-error" role="alert">{errorText( finishError )}</p>}
           </section>
         );
