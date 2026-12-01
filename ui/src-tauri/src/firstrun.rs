@@ -44,6 +44,9 @@ pub struct Status {
     pub package_set: Option<String>,
     /// Set once the first run finished: model, hide answer, bytes freed.
     pub finished: Option<setup::state::Finished>,
+    /// A first run finished here before (this one redoes steps after an
+    /// update): reinstall only, never ask again or change the settings.
+    pub completed_before: bool,
     /// Why the last run stopped, when it failed.
     pub error: Option<ErrorCode>,
     /// Where the app's log is, for the failure screen.
@@ -134,14 +137,61 @@ impl FirstRun {
         let state = self.state();
         let finished = state.as_ref().and_then(|state| state.finished.clone());
         let venv_ready = self.venv_ready();
+        let completed_before = state.as_ref().is_some_and(|state| state.completed_before);
         Status {
-            first_run: self.layout.is_some() && !(venv_ready && finished.is_some()),
+            first_run: shows_first_run(self.layout.is_some(), venv_ready, finished.is_some()),
             venv_ready,
             running: self.running.load(Ordering::SeqCst),
             package_set: state.and_then(|state| state.package_set),
             finished,
+            completed_before,
             error: self.last_error.lock().ok().and_then(|error| error.clone()),
             log_folder: crate::paths::log_dir().map(|dir| dir.display().to_string()),
+        }
+    }
+}
+
+/// The first-run screens show on an app install (setup folders found) until
+/// its Python is ready with the current pins and a first run has finished.
+pub fn shows_first_run(app_install: bool, venv_ready: bool, finished: bool) -> bool {
+    app_install && !(venv_ready && finished)
+}
+
+/// The what-to-hide answers `setup_finish` records: the user chose, skipped,
+/// or (a setup redone after an update) the settings were kept as they were.
+pub fn is_hide_answer(hide: &str) -> bool {
+    matches!(hide, "chosen" | "skipped" | "kept")
+}
+
+#[cfg(test)]
+mod unit {
+    use super::*;
+
+    #[test]
+    fn first_run_shows_until_ready_and_finished() {
+        assert!(shows_first_run(true, false, false));
+        assert!(
+            shows_first_run(true, true, false),
+            "model or hide answer left"
+        );
+        assert!(
+            shows_first_run(true, false, true),
+            "steps to redo after an update"
+        );
+        assert!(!shows_first_run(true, true, true));
+        assert!(
+            !shows_first_run(false, false, false),
+            "a developer's Python"
+        );
+    }
+
+    #[test]
+    fn hide_answers_are_the_three_known_ones() {
+        for answer in ["chosen", "skipped", "kept"] {
+            assert!(is_hide_answer(answer), "{answer}");
+        }
+        for answer in ["", "Chosen", "none", "skip"] {
+            assert!(!is_hide_answer(answer), "{answer}");
         }
     }
 }
@@ -304,7 +354,7 @@ pub fn setup_cancel(first_run: tauri::State<'_, FirstRun>) {
 /// and returns the bytes freed.
 #[tauri::command]
 pub fn setup_finish(app: AppHandle, model: String, hide: String) -> Result<u64, ErrorCode> {
-    if hide != "chosen" && hide != "skipped" {
+    if !is_hide_answer(&hide) {
         return Err(ErrorCode::new("ui.setup.pins_invalid", json!({})));
     }
     let first_run = app.state::<FirstRun>();

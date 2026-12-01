@@ -234,8 +234,10 @@ type ModelState =
 
 // Installs and switches to the detector the engine recommends for this
 // machine (it can now see whether CUDA works), the same way the Models
-// page's recommendation does.
-function useFirstModel( engineReady: boolean ): { model: ModelState; retry: () => void } {
+// page's recommendation does. With keep (a first run redone after an
+// update), it only makes sure the detector the settings already name is
+// installed, and changes no setting.
+function useFirstModel( engineReady: boolean, keep: boolean ): { model: ModelState; retry: () => void } {
   const [ model, setModel ] = useState<ModelState>( { state: 'idle' } );
   const [ attempt, setAttempt ] = useState( 0 );
   useEffect( () => {
@@ -248,16 +250,24 @@ function useFirstModel( engineReady: boolean ): { model: ModelState; retry: () =
     const live = () => session.live;
     const fail = ( id: string | null, error: EngineError ) => { if ( live() ) { setModel( { state: 'failed', id, error } ); } };
     listModels().then( async ( list ) => {
-      const id = list.recommended.detector;
-      const gpu = list.gpu.usable;
+      if ( keep && list.in_use.detector === null ) {
+        // A custom detector file: nothing of the catalog's to install.
+        log.info( 'first run: keeping the custom detector' );
+        if ( live() ) {
+          setModel( { state: 'none' } );
+        }
+        return;
+      }
+      const id = keep ? list.in_use.detector ?? list.recommended.detector : list.recommended.detector;
+      const gpu = keep ? list.gpu.enabled : list.gpu.usable;
       const row = list.models.find( ( candidate ) => candidate.id === id );
-      log.info( `first run: detector ${id} (${list.recommended.reason}), state ${row?.state ?? 'unknown'}` );
+      log.info( `first run: detector ${id} (${keep ? 'kept' : list.recommended.reason}), state ${row?.state ?? 'unknown'}` );
       if ( !live() ) {
         return;
       }
       setModel( { state: 'working', id } );
       if ( row?.state === 'installed' ) {
-        if ( list.in_use.detector !== id || list.gpu.enabled !== gpu ) {
+        if ( !keep && ( list.in_use.detector !== id || list.gpu.enabled !== gpu ) ) {
           await switchToModel( id, gpu );
         }
         if ( live() ) {
@@ -279,7 +289,7 @@ function useFirstModel( engineReady: boolean ): { model: ModelState; retry: () =
       fail( null, typeof error === 'object' && error !== null && 'code' in error ? error as EngineError : NO_ERROR );
     } );
     return () => { session.live = false; };
-  }, [ engineReady, attempt ] );
+  }, [ engineReady, keep, attempt ] );
   const retry = useCallback( () => {
     setModel( { state: 'idle' } );
     setAttempt( ( count ) => count + 1 );
@@ -408,8 +418,11 @@ export function FirstRun( { onDone }: { onDone: () => void } ) {
   const finishing = useRef( false );
   const engine = useEngineStatus();
   const engineReady = phase.name === 'engine' && engine.state === 'ready';
-  const { model, retry } = useFirstModel( engineReady );
-  const { person, retry: retryPerson } = usePersonModel( model.state === 'ready' );
+  // A first run redone after an update keeps every setting and asks nothing.
+  const keep = status?.completed_before === true;
+  const { model, retry } = useFirstModel( engineReady, keep );
+  const { person, retry: retryPerson } = usePersonModel( model.state === 'ready' || model.state === 'none' );
+  const answer: FirstRunAnswer | null = keep ? 'kept' : hide;
   const [ startedAt, setStartedAt ] = useState<number | null>( null );
   const elapsed = useElapsed( phase.name === 'installing' ? startedAt : null );
 
@@ -491,14 +504,15 @@ export function FirstRun( { onDone }: { onDone: () => void } ) {
   // Both answers in: the model and what to hide. Then the cache goes.
   useEffect( () => {
     const personDone = person.state === 'ready' || person.state === 'none';
-    if ( hide === null || model.state !== 'ready' || !personDone || finishing.current ) {
+    const modelDone = model.state === 'ready' || model.state === 'none';
+    if ( answer === null || !modelDone || !personDone || finishing.current ) {
       return;
     }
     finishing.current = true;
-    setupFinish( model.id, hide ).then(
+    setupFinish( model.state === 'ready' ? model.id : 'custom', answer ).then(
       ( freed ) => {
         log.info( `first run finished; ${String( freed )} bytes of downloads deleted` );
-        setPhase( { name: 'done', freed, hide } );
+        setPhase( { name: 'done', freed, hide: answer } );
       },
       ( error: unknown ) => {
         log.error( `setup_finish failed: ${describeError( error )}` );
@@ -506,7 +520,7 @@ export function FirstRun( { onDone }: { onDone: () => void } ) {
         setFinishError( typeof error === 'object' && error !== null && 'code' in error ? error as EngineError : NO_ERROR );
       },
     );
-  }, [ hide, model, person ] );
+  }, [ answer, model, person ] );
   const onHide = useCallback( ( answer: FirstRunAnswer ) => { setHide( answer ); }, [] );
 
   let body;
@@ -520,7 +534,7 @@ export function FirstRun( { onDone }: { onDone: () => void } ) {
           {!phase.resumed && (
             <section className="firstrun-welcome" aria-labelledby="firstrun-welcome-title">
               <h2 id="firstrun-welcome-title">{t( 'firstrun.welcome.title' )}</h2>
-              <p>{t( 'firstrun.welcome.text' )}</p>
+              <p>{keep ? t( 'firstrun.welcome.update' ) : t( 'firstrun.welcome.text' )}</p>
             </section>
           )}
           <Choice status={{ ...status, package_set: set }} resumed={phase.resumed} stopped={phase.stopped} onStart={start} />
@@ -549,7 +563,7 @@ export function FirstRun( { onDone }: { onDone: () => void } ) {
         );
       } else if ( engine.state !== 'ready' ) {
         body = <p className="settings-wait" role="status">{t( 'firstrun.engine.waiting' )}</p>;
-      } else if ( hide === null ) {
+      } else if ( answer === null ) {
         body = (
           <>
             <ModelLine model={model} kind="detector" onRetry={retry} />
@@ -572,7 +586,8 @@ export function FirstRun( { onDone }: { onDone: () => void } ) {
       body = (
         <section className="firstrun-done" aria-labelledby="firstrun-done-title">
           <h2 id="firstrun-done-title">{t( 'firstrun.done.title' )}</h2>
-          <p>{phase.hide === 'skipped' ? t( 'firstrun.done.hide_skipped' ) : t( 'firstrun.done.hide_chosen' )}</p>
+          <p>{phase.hide === 'skipped' ? t( 'firstrun.done.hide_skipped' )
+            : phase.hide === 'kept' ? t( 'firstrun.done.hide_kept' ) : t( 'firstrun.done.hide_chosen' )}</p>
           <p>{t( 'firstrun.done.freed', { size: formatBytes( phase.freed ) } )}</p>
           <button type="button" className="primary" onClick={onDone}>{t( 'firstrun.done.start' )}</button>
         </section>

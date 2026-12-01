@@ -1076,6 +1076,7 @@ pub fn finish(runner: &Runner, model: &str, hide: &str) -> Result<u64, Failure> 
         hide: hide.to_owned(),
         cache_freed_bytes: freed,
     });
+    state.completed_before = true;
     state
         .save(&layout.state_file())
         .map_err(|error| Failure::io("finish", &error))?;

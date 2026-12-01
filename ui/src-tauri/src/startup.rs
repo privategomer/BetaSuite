@@ -86,3 +86,41 @@ impl Startup {
         true
     }
 }
+
+#[cfg(test)]
+mod unit {
+    use super::*;
+
+    fn report(name: &str) -> PathBuf {
+        std::env::temp_dir().join(format!(
+            "betasuite-startup-test-{name}-{}.json",
+            std::process::id()
+        ))
+    }
+
+    #[test]
+    fn startup_completes_at_window_and_engine() {
+        let path = report("plain");
+        let startup = Startup::new(Some(path.clone()), false);
+        assert!(!startup.mark("window_shown"));
+        assert!(startup.mark("engine_ready"));
+        assert!(path.is_file());
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn a_first_run_completes_only_at_setup_finished() {
+        let path = report("setup");
+        let startup = Startup::new(Some(path.clone()), false);
+        startup.wait_for_setup();
+        assert!(!startup.mark("window_shown"));
+        assert!(
+            !startup.mark("engine_ready"),
+            "not done while the first run is open"
+        );
+        assert!(!path.exists());
+        assert!(startup.mark("setup_finished"));
+        assert!(path.is_file());
+        let _ = std::fs::remove_file(path);
+    }
+}
