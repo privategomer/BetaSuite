@@ -190,6 +190,8 @@ jobs:
         working-directory: .
         run: |
           pip install -r requirements-cpu.txt -r requirements-dev.txt
+          # the notices list every platform's crates; clippy fetched Linux's only
+          (cd ui/src-tauri && cargo fetch --locked)
           python tools/release/third_party_notices.py --python python --pypi
           echo "::error::Third-party notices are stale: commit THIRD_PARTY_NOTICES.md and assets/notices/third_party.json from the third-party-notices artifact, or run tools/release/third_party_notices.sh"
       - uses: actions/upload-artifact@v7
