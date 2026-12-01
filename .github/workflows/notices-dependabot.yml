@@ -1,0 +1,89 @@
+# Commits regenerated third-party notices to Dependabot's pull requests.
+#
+# A dependency bump leaves the notices stale, so the tests run fails and its
+# UI Linux job uploads the regenerated pair as the third-party-notices
+# artifact (tests.yml). This workflow takes that artifact and commits it to
+# the Dependabot branch. It never checks out or runs code from the pull
+# request beyond reading two data files: the artifact is checked to hold
+# exactly those files, and the JSON must parse. A push made with the
+# workflow token starts no workflow, so it dispatches the tests run on the
+# branch, whose checks land on the new commit.
+
+name: notices for dependabot
+
+on:
+  workflow_run:
+    workflows: [tests]
+    types: [completed]
+
+permissions: {}
+
+concurrency:
+  group: notices-dependabot-${{ github.event.workflow_run.head_branch }}
+  cancel-in-progress: false
+
+jobs:
+  commit:
+    if: >-
+      github.event.workflow_run.event == 'pull_request' &&
+      github.event.workflow_run.conclusion == 'failure' &&
+      github.event.workflow_run.actor.login == 'dependabot[bot]' &&
+      startsWith(github.event.workflow_run.head_branch, 'dependabot/') &&
+      github.event.workflow_run.head_repository.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write   # push the two files to the Dependabot branch
+      actions: write    # read the run's artifact, dispatch the tests run
+    env:
+      BRANCH: ${{ github.event.workflow_run.head_branch }}
+      HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+    steps:
+      - name: Download the regenerated notices
+        id: download
+        continue-on-error: true
+        uses: actions/download-artifact@v7
+        with:
+          name: third-party-notices
+          run-id: ${{ github.event.workflow_run.id }}
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/notices
+      - name: Nothing to commit
+        if: steps.download.outcome != 'success'
+        run: echo "The run uploaded no third-party-notices artifact, so its failure is something else."
+      - uses: actions/checkout@v7
+        if: steps.download.outcome == 'success'
+        with:
+          ref: ${{ github.event.workflow_run.head_branch }}
+          fetch-depth: 1
+      - name: Check and commit the notices
+        if: steps.download.outcome == 'success'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NOTICES: ${{ runner.temp }}/notices   # the runner context exists only in steps
+        run: |
+          set -euo pipefail
+          if [ "$(git rev-parse HEAD)" != "$HEAD_SHA" ]; then
+            echo "The branch moved on since that run; its own run handles it."
+            exit 0
+          fi
+          expected=$'THIRD_PARTY_NOTICES.md\nassets/notices/third_party.json'
+          found="$(cd "$NOTICES" && find . -type f -printf '%P\n' | sort)"
+          if [ "$found" != "$expected" ]; then
+            echo "::error::The artifact holds unexpected files: $found"
+            exit 1
+          fi
+          python3 -c 'import json, sys; json.load(open(sys.argv[1], encoding="utf-8"))' \
+            "$NOTICES/assets/notices/third_party.json"
+          cp "$NOTICES/THIRD_PARTY_NOTICES.md" THIRD_PARTY_NOTICES.md
+          cp "$NOTICES/assets/notices/third_party.json" assets/notices/third_party.json
+          if git diff --quiet; then
+            echo "The notices already match; the failure is something else."
+            exit 0
+          fi
+          git -c user.name='github-actions[bot]' \
+              -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
+              commit -q -m 'Regenerate third-party notices' -- THIRD_PARTY_NOTICES.md assets/notices/third_party.json
+          git push origin "HEAD:refs/heads/$BRANCH"
+          gh workflow run tests.yml --ref "$BRANCH"
+          echo "Committed the notices to $BRANCH and started the tests run."

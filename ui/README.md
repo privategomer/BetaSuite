@@ -33,11 +33,17 @@ CI runs the same, and builds a Windows release binary kept as an artifact for a 
 
 ## The engine
 
-The shell starts the engine as a child process, `python betaengine.py serve`, and speaks the protocol in `protocol/README.md` with it (`src-tauri/src/engine.rs`). It looks for the engine in `BETASUITE_ENGINE_DIR` when that is set, else in the executable's folder or one of its parents, so a binary built in the repository, or copied into a checkout's root, finds it. Python is `PYTHON_BIN` when set, else the checkout's `.venv`, else `python3` or `python` on PATH. Serve mode needs only the standard library. The engine inherits the app's environment, `BETASUITE_DATA_ROOT` included, and runs in the engine's folder.
+The shell starts the engine as a child process, `python betaengine.py serve`, and speaks the protocol in `protocol/README.md` with it (`src-tauri/src/engine.rs`). It looks for the engine in `BETASUITE_ENGINE_DIR` when that is set, else in the executable's folder or one of its parents, so a binary built in the repository, or copied into a checkout's root, finds it. Python is `PYTHON_BIN` when set, else the checkout's `.venv` (a developer's Python), else the one first-run setup installed. A Python on PATH is never used: without a developer's Python the app runs its first run (below). Serve mode needs only the standard library. The engine inherits the app's environment, `BETASUITE_DATA_ROOT` included, and runs in the engine's folder.
 
 Closing the window closes it at once; the app then sends the engine `shutdown`, waits up to 5 s, kills the engine if it is still running, then exits. Exit codes: 0 after a normal close, 1 when the app failed to start, 2 when the window's event loop had not finished 3 s after the close and the process was ended (logged as a warning). If the engine ends on its own, the page is told (`exited`, with the exit code or signal) and can restart it. Every message to and from the engine is recorded in `engine-transcript.jsonl` beside the log (the previous run's copy is kept as `.1`), and the engine's stderr goes into the log at debug.
 
 `cargo test` (in `src-tauri/`) runs the supervisor against the real engine and a fake one: handshake, concurrent requests, rejected lines, the line limit, a stderr flood, kills, shutdown, a stuck engine, a missing engine or Python, and restart.
+
+### First-run setup
+
+Without a developer's Python, the first start sets the engine up itself (`src-tauri/src/setup/`), one resumable step at a time, from the pins in `assets/setup/runtime.json`: a pinned uv (downloaded with resume and checked against its SHA-256), the pinned CPython 3.12 through uv, a venv, and the CPU or GPU requirement file (`nvidia-smi` suggests which). Everything goes to `runtime/` in the app's data folder; downloads go to `setup-downloads` in the cache folder, which is deleted once the model is installed and the first run is finished. uv runs with its cache, Python folder and settings confined there, without `~/.local/bin` shims or Windows registry entries, and ends with the app (a parent-death signal on Linux, a kill-on-close job object on Windows), so a closed or killed app never leaves a uv working in the folder the next start continues in. `setup-state.json` in `runtime/` records each step's fingerprint, so a start after a kill or a lost connection continues at the first step not done, and a changed requirement file reruns only the package step.
+
+`cargo test` runs the steps against a local HTTP server and a fake uv in scratch folders: a kill and a lost or reset connection in the middle of the download, a kill during each uv step, tampered and oversized files, the cache kept until the first run finishes, and a second run that changes nothing.
 
 ### Running a CI build on Windows
 
