@@ -195,6 +195,26 @@ DROP TABLE feedback;
 ALTER TABLE feedback_v5 RENAME TO feedback;
 CREATE INDEX feedback_hash ON feedback( hash, at_seconds );
 """ ),
+    # The sticker library: each sticker once by the SHA-256 of its file,
+    # stored flat in the data folder (file), with the name it came with,
+    # its size in pixels, and the labels it is tagged for. Exists nowhere
+    # else, so it is durable data (betautils_stickers).
+    ( 6, 'stickers', """
+CREATE TABLE stickers (
+    hash   TEXT    PRIMARY KEY,
+    file   TEXT    NOT NULL UNIQUE,
+    name   TEXT    NOT NULL,
+    width  INTEGER NOT NULL,
+    height INTEGER NOT NULL,
+    added  REAL    NOT NULL
+);
+CREATE TABLE sticker_tags (
+    hash  TEXT NOT NULL REFERENCES stickers( hash ) ON DELETE CASCADE,
+    label TEXT NOT NULL,
+    PRIMARY KEY ( hash, label )
+);
+CREATE INDEX sticker_tags_label ON sticker_tags( label );
+""" ),
 )
 
 LATEST_VERSION = MIGRATIONS[-1][0]
