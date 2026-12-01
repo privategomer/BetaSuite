@@ -44,7 +44,8 @@
                 "item",
                 "keys",
                 "preview",
-                "offset"
+                "offset",
+                "kind"
               ],
               "additionalProperties": false,
               "properties": {
@@ -68,7 +69,11 @@
                       "type": "string"
                     },
                     "encode": {
-                      "type": "string"
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "description": "null for a photo, which has no encode settings."
                     }
                   }
                 },
@@ -78,6 +83,13 @@
                 "offset": {
                   "type": "number",
                   "minimum": 0
+                },
+                "kind": {
+                  "enum": [
+                    "video",
+                    "photo"
+                  ],
+                  "description": "video or photo, by the file name's extension (catalog IMAGE_EXTENSIONS for photos)."
                 }
               }
             }
@@ -103,12 +115,18 @@
                 "type": "integer"
               },
               "time": {
-                "type": "number",
-                "description": "Seconds into this result, as the player shows it."
+                "type": [
+                  "number",
+                  "null"
+                ],
+                "description": "Seconds into this result, as the player shows it; null for a photo."
               },
               "at_seconds": {
-                "type": "number",
-                "description": "Seconds into the source (a preview's offset added); what is stored."
+                "type": [
+                  "number",
+                  "null"
+                ],
+                "description": "Seconds into the source (a preview's offset added); what is stored. null for a photo."
               },
               "label": {
                 "enum": [
@@ -157,7 +175,11 @@
                     "type": "string"
                   },
                   "encode": {
-                    "type": "string"
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "description": "null for a photo, which has no encode settings."
                   }
                 }
               },

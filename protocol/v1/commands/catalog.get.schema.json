@@ -46,8 +46,10 @@
         },
         "kind": {
           "enum": [
-            "video"
-          ]
+            "video",
+            "photo"
+          ],
+          "description": "video or photo, by the file name's extension (catalog IMAGE_EXTENSIONS for photos)."
         },
         "size": {
           "type": "integer",
@@ -174,7 +176,11 @@
                 "type": "string"
               },
               "encode_key": {
-                "type": "string"
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "null for a photo."
               },
               "present": {
                 "type": "boolean"

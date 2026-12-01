@@ -756,13 +756,13 @@
       }
     },
     "catalog.thumbnail_failed": {
-      "description": "No thumbnail could be made. reason: not_video (no frame could be decoded) or error (ffmpeg failed or timed out; the engine log has details).",
+      "description": "No thumbnail could be made. reason: not_video (no frame could be decoded), not_photo (a photo that cannot be decoded) or error (ffmpeg failed or timed out; the engine log has details).",
       "properties": {
         "code": { "const": "catalog.thumbnail_failed" },
         "params": {
           "type": "object",
           "required": [ "item", "reason" ],
-          "properties": { "item": { "type": "string" }, "reason": { "enum": [ "not_video", "error" ] } },
+          "properties": { "item": { "type": "string" }, "reason": { "enum": [ "not_video", "not_photo", "error" ] } },
           "additionalProperties": false
         }
       }

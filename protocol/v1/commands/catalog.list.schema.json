@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://betasuite.invalid/protocol/v1/commands/catalog.list.schema.json",
   "title": "catalog.list",
-  "description": "A page of the library: the items with at least one location, filtered and sorted. filter: status, availability and type are lists (type holds profile names, or 'auto' for items without a pin); output keeps items whose censored outputs are present (at least one on disk), missing (every one made was deleted or lost) or none (never made); duplicates true keeps items present at two or more paths; pinned; folder, a watched folder's id. sort: name (default), added_at, size or status, ascending unless descending. total counts the items the filter keeps; pending the files waiting to be hashed; reclaimable_bytes what removing every extra copy would free, over the whole library. status says what happened (done: a run finished, whether or not its output is still there); outputs and outputs_missing count the censored outputs found and lost. A file named as an output, in an output folder or a watched one, is an output, never a source. An item's type says which video type a run gives it and why (when: declared before the run by a pin or a rule, last_run as measured on its last run, at_run when the scan will decide).",
+  "description": "A page of the library: the items with at least one location, filtered and sorted. filter: status, availability and type are lists (type holds profile names, or 'auto' for items without a pin); output keeps items whose censored outputs are present (at least one on disk), missing (every one made was deleted or lost) or none (never made); kind keeps videos, photos or both; duplicates true keeps items present at two or more paths; pinned; folder, a watched folder's id. sort: name (default), added_at, size or status, ascending unless descending. total counts the items the filter keeps; pending the files waiting to be hashed; reclaimable_bytes what removing every extra copy would free, over the whole library. status says what happened (done: a run finished, whether or not its output is still there); outputs and outputs_missing count the censored outputs found and lost. A file named as an output, in an output folder or a watched one, is an output, never a source. An item's type says which video type a run gives it and why (when: declared before the run by a pin or a rule, last_run as measured on its last run, at_run when the scan will decide). A photo is an item like a video: it has no video type to declare (its type is the default's and is ignored by a run), and its outputs are linked through the hash of its decoded pixels, which its output names carry.",
   "$defs": {
     "data": {
       "type": "object",
@@ -77,6 +77,15 @@
                   }
                 }
               }
+            },
+            "kind": {
+              "type": "array",
+              "items": {
+                "enum": [
+                  "video",
+                  "photo"
+                ]
+              }
             }
           }
         },
@@ -140,8 +149,10 @@
               },
               "kind": {
                 "enum": [
-                  "video"
-                ]
+                  "video",
+                  "photo"
+                ],
+                "description": "video or photo, by the file name's extension (catalog IMAGE_EXTENSIONS for photos)."
               },
               "size": {
                 "type": "integer",
