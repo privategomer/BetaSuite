@@ -38,7 +38,6 @@ jobs:
     env:
       BRANCH: ${{ github.event.workflow_run.head_branch }}
       HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
-      NOTICES: ${{ runner.temp }}/notices
     steps:
       - name: Download the regenerated notices
         id: download
@@ -61,6 +60,7 @@ jobs:
         if: steps.download.outcome == 'success'
         env:
           GH_TOKEN: ${{ github.token }}
+          NOTICES: ${{ runner.temp }}/notices   # the runner context exists only in steps
         run: |
           set -euo pipefail
           if [ "$(git rev-parse HEAD)" != "$HEAD_SHA" ]; then
