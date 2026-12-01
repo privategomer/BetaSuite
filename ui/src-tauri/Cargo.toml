@@ -52,10 +52,17 @@ webkit2gtk = "2.0"
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
 
-# Free disk space before first-run setup downloads (GetDiskFreeSpaceExW).
-# Already in the build through other crates.
+# Free disk space before first-run setup downloads (GetDiskFreeSpaceExW),
+# and a job object that ends setup's child processes with the app. Already
+# in the build through other crates.
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61", features = ["Win32_Storage_FileSystem"] }
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_Storage_FileSystem",
+    "Win32_System_JobObjects",
+    "Win32_System_Threading",
+] }
 
 [profile.release]
 codegen-units = 1

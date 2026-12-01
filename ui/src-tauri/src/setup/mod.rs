@@ -429,6 +429,77 @@ fn die_with_parent(command: &mut Command) {
     let _ = command;
 }
 
+/// On Windows, the same guarantee through a job object: every setup child is
+/// put in one job that is set to kill its processes when its last handle
+/// closes, and only this process holds that handle, so a closed or killed
+/// app ends the child and anything the child started after joining.
+#[cfg(windows)]
+mod job {
+    use std::os::windows::io::AsRawHandle;
+    use std::process::Child;
+    use std::sync::OnceLock;
+
+    use windows_sys::Win32::Foundation::HANDLE;
+    use windows_sys::Win32::System::JobObjects::{
+        AssignProcessToJobObject, CreateJobObjectW, JobObjectExtendedLimitInformation,
+        SetInformationJobObject, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
+        JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+    };
+
+    /// The job's handle as an address, so it can sit in a static.
+    static JOB: OnceLock<Option<usize>> = OnceLock::new();
+
+    fn create() -> Option<usize> {
+        // SAFETY: null attributes and name are allowed; info is a zeroed
+        // struct of the size passed, with one flag set.
+        unsafe {
+            let job = CreateJobObjectW(std::ptr::null(), std::ptr::null());
+            if job.is_null() {
+                log::warn!("could not create a job object; setup's children may outlive the app");
+                return None;
+            }
+            let mut info: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = std::mem::zeroed();
+            info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+            let ok = SetInformationJobObject(
+                job,
+                JobObjectExtendedLimitInformation,
+                &info as *const JOBOBJECT_EXTENDED_LIMIT_INFORMATION as *const core::ffi::c_void,
+                std::mem::size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
+            );
+            if ok == 0 {
+                log::warn!("could not set the job object to end its processes with the app");
+                return None;
+            }
+            Some(job as usize)
+        }
+    }
+
+    pub fn adopt(child: &Child) {
+        let Some(job) = *JOB.get_or_init(create) else {
+            return;
+        };
+        // SAFETY: both handles are valid for the call; the child's is owned
+        // by `child`, which outlives it.
+        let ok =
+            unsafe { AssignProcessToJobObject(job as HANDLE, child.as_raw_handle() as HANDLE) };
+        if ok == 0 {
+            log::warn!(
+                "could not put setup's child process {} in the app's job",
+                child.id()
+            );
+        }
+    }
+}
+
+/// Ties a started child to the app's lifetime where the platform needs it
+/// after the start (Windows); Linux does it before the start.
+fn adopt(child: &Child) {
+    #[cfg(windows)]
+    job::adopt(child);
+    #[cfg(not(windows))]
+    let _ = child;
+}
+
 /// Inherited variables that would change what uv or Python do: uv's own
 /// settings (so the pins and folders here are the only ones), an active
 /// virtual environment or conda prefix, and Python's path variables.
@@ -869,6 +940,7 @@ impl Runner<'_> {
                 exit_code: None,
             }
         })?;
+        adopt(&child);
         let tail = read_stderr(&mut child, step);
         let base = expected_bytes.map(|_| tree_bytes(&self.layout.uv_cache()));
         let mut measured = Instant::now();
