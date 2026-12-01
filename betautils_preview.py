@@ -10,6 +10,15 @@ the output.
 
 The figure art and its boxes come from betautils_art.
 
+REVERSE MODE. A preview in mode 'reverse' is what a photo comes out as in
+reverse mode: the frame style over the image, windows showing the
+original, censored labels in their own looks, through the same
+compositor (betautils_censor.censor_img_reverse) and the same opacity
+rule (betautils_reverse.frame_alpha_for_still) as betautils_photo.render.
+Reverse mode must be on in the settings it renders under (the protocol
+turns it on for the entry). Person windows are never drawn: they come
+from a person model run on real footage, and art has no one to find.
+
 Rendered previews are cached as PNGs under the cache folder, named by a
 key over everything that decides their bytes, and the folder is kept
 under a size cap, oldest first.
@@ -28,9 +37,13 @@ import betautils_cache_paths as bu_cache
 import betautils_censor as bu_censor
 import betautils_config as bu_config
 import betautils_detector as bu_detector
+import betautils_reverse as bu_reverse
 import betautils_still as bu_still
 
 KEY_VERSION = 1
+NORMAL = 'normal'
+REVERSE = 'reverse'
+MODES = ( NORMAL, REVERSE )
 CACHE_MAX_BYTES = 64 * 1024 * 1024     # the folder is trimmed back to 3/4 of this
 CACHE_KEEP_FRACTION = 0.75
 
@@ -56,8 +69,11 @@ def parts_for( labels, backend_name=None ):
 
 
 def default_labels():
-    """The labels a run censors: items_to_censor."""
-    return list( betaconfig.items_to_censor )
+    """
+    The labels a run renders: items_to_censor, or while reverse mode is on
+    its windows and censored labels.
+    """
+    return list( bu_config.rendered_labels() )
 
 
 def read_image( path ):
@@ -80,10 +96,12 @@ def _box_identity( box ):
     return { key: box.get( key ) for key in keys }
 
 
-def preview_key( image, boxes, backend_name=None ):
+def preview_key( image, boxes, backend_name=None, mode=NORMAL ):
     """
     The cache key of a preview: the image's pixels, the resolved boxes,
-    every render setting (the censor key's identity) and the censor code.
+    every render setting (the censor key's identity, which holds reverse
+    mode's settings while it is on), the mode and the censor code. A
+    normal preview's key has no mode, so it is the same as before modes.
     """
     backend_name = backend_name or bu_detector.selected_backend_name()
     identity = {
@@ -94,6 +112,8 @@ def preview_key( image, boxes, backend_name=None ):
         'render': bu_cache.censor_identity( backend_name ),
         'code': _censor_source_hash(),
     }
+    if mode != NORMAL:
+        identity['mode'] = mode
     text = json.dumps( identity, sort_keys=True, default=repr )
     return hashlib.sha256( text.encode( 'utf-8' ) ).hexdigest()
 
@@ -105,26 +125,36 @@ def resolve( image, raw, labels, seed, backend_name=None ):
                                  backend_name, random.Random( seed ) )
 
 
-def render( image, boxes ):
-    """The censored image. The input is left as it is."""
-    return bu_censor.censor_img_for_boxes( image.copy(), boxes )
+def render( image, boxes, raw=(), mode=NORMAL ):
+    """
+    The censored image. The input is left as it is. In reverse mode, as
+    betautils_photo.render draws a photo, without person windows.
+    """
+    if mode == NORMAL:
+        return bu_censor.censor_img_for_boxes( image.copy(), boxes )
+    if not bu_reverse.enabled():
+        raise ValueError( 'a reverse preview needs reverse mode on' )
+    frame_alpha = bu_reverse.frame_alpha_for_still( list( raw ), boxes )
+    return bu_censor.censor_img_reverse( image.copy(), boxes, frame_alpha, bu_reverse.settings()['frame_style'], None )
 
 
-def preview( image, raw, labels, seed=0, backend_name=None, cache_dir=None ):
+def preview( image, raw, labels, seed=0, backend_name=None, cache_dir=None, mode=NORMAL ):
     """
     Render (or find in the cache) one preview.
 
     Returns:
         { 'path', 'key', 'cached', 'width', 'height' }
     """
+    if mode not in MODES:
+        raise ValueError( 'mode' )
     boxes = resolve( image, raw, labels, seed, backend_name )
-    key = preview_key( image, boxes, backend_name )
+    key = preview_key( image, boxes, backend_name, mode )
     path = bu_cache.look_preview_path( key, cache_dir )
     height, width = image.shape[:2]
     if os.path.exists( path ):
         os.utime( path )
         return { 'path': path, 'key': key, 'cached': True, 'width': width, 'height': height }
-    out = render( image, boxes )
+    out = render( image, boxes, raw, mode )
     ok, encoded = cv2.imencode( '.png', out )
     if not ok:
         raise BadImage( path )
