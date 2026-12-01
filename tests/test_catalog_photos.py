@@ -170,7 +170,7 @@ class TestSchemaStep( unittest.TestCase ):
     def test_items_get_their_kind_by_name_and_rows_are_kept( self ):
         store = bu_store.Store( self.path )
         self.addCleanup( store.close )
-        self.assertEqual( store.applied, [ 5 ] )
+        self.assertEqual( store.applied, list( range( 5, bu_store.LATEST_VERSION + 1 ) ) )
         kinds = dict( store.read( 'SELECT name, kind FROM items' ) )
         self.assertEqual( kinds, { 'clip.mp4': 'video', 'beach.JPG': 'photo', 'scan.tiff': 'photo',
                                    'odd.webm': 'video' } )
