@@ -43,7 +43,7 @@ PHOTOS_STEP = 5
 
 
 def default_seed_folders():
-    """The input folders a new catalog watches, folder rule on: the videos', then the photos'."""
+    """The input folders a new catalog watches: the videos', then the photos'."""
     import betaconst
     import betautils_paths as bu_paths
     seeds = [ betaconst.video_path_source_backup, betaconst.video_path_uncensored ]
@@ -74,11 +74,15 @@ def photo_seed_folders():
 
 
 def seed( index, folders, logger=None ):
-    """Watch the folders a new catalog starts with, those that exist, folder rule on."""
+    """
+    Watch the folders a new catalog starts with, those that exist: folder
+    rule on, except for the photo input folder (a photo has no video type).
+    """
+    photos = { os.path.normcase( folder ) for folder in photo_seed_folders() }
     for folder in folders:
         if os.path.isdir( folder ):
             try:
-                index.add_folder( folder, type_from_folder=True )
+                index.add_folder( folder, type_from_folder=os.path.normcase( bu_index.norm( folder ) ) not in photos )
             except bu_store.CatalogError as err:
                 if logger is not None:
                     logger.info( "catalog: not watching %s (%s)"%( folder, err.params.get( 'reason' ) ) )

@@ -9,6 +9,7 @@ export type Status = 'new' | 'queued' | 'processing' | 'done' | 'failed';
 export type Availability = 'present' | 'missing' | 'offline';
 export type OutputState = 'present' | 'missing' | 'none';
 export type Sort = 'name' | 'added_at' | 'size' | 'status';
+export type Kind = 'video' | 'photo';
 
 export interface VideoType {
   readonly profile: string | null;
@@ -25,7 +26,7 @@ export interface Censor {
 export interface Item {
   readonly item: string;
   readonly name: string;
-  readonly kind: string;
+  readonly kind: Kind;
   readonly size: number;
   readonly status: Status;
   readonly availability: Availability;
@@ -42,7 +43,8 @@ export interface OutputFile {
   readonly path: string;
   readonly detection_key: string;
   readonly censor_key: string;
-  readonly encode_key: string;
+  // Null for a photo, which has no encode settings.
+  readonly encode_key: string | null;
   readonly present: boolean;
 }
 
@@ -64,6 +66,7 @@ export interface ItemDetail extends Item {
 }
 
 export interface Filters {
+  kind?: Kind[];
   status?: Status[];
   availability?: Availability[];
   type?: string[];

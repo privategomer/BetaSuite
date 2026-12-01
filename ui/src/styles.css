@@ -140,6 +140,16 @@ button.primary:disabled {
   background: var(--color-video-bg);
 }
 
+/* A photo fills the stage's frame and fits in it whole, as a video does. */
+.player-stage img.photo {
+  position: absolute;
+  inset: 0;
+  inline-size: 100%;
+  block-size: 100%;
+  object-fit: contain;
+  background: var(--color-video-bg);
+}
+
 /* The scrub strip's frame, drawn over the video while the track is dragged. */
 .player-strip {
   position: absolute;
@@ -1914,4 +1924,14 @@ button.danger {
   flex-direction: column;
   gap: 0.25rem;
   min-inline-size: 20rem;
+}
+
+/* A watched folder's facts, side by side. */
+.folders .item-why > span {
+  margin-inline-start: 0.5rem;
+}
+
+/* The photo badge, apart from the name before it. */
+.library-table .link + .chip {
+  margin-inline-start: 0.5rem;
 }

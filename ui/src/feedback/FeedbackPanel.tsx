@@ -5,7 +5,8 @@
 // sure". The marks already made on this result are listed under it;
 // choosing one seeks there, and each can be removed. Marks stay in the
 // library catalog on this computer. The player keys it by path, so a new
-// file starts it afresh.
+// file starts it afresh. A photo has no timeline: its marks carry no time,
+// and nothing pauses or seeks.
 import { useEffect, useRef, useState } from 'react';
 import { isEngineError } from '../engine/client';
 import { errorText } from '../i18n/errors';
@@ -26,7 +27,8 @@ interface FeedbackPanelProps {
 
 interface Asking {
   readonly verdict: Verdict;
-  readonly time: number;
+  // Null for a photo.
+  readonly time: number | null;
 }
 
 function failure( reason: unknown ): string {
@@ -34,11 +36,15 @@ function failure( reason: unknown ): string {
 }
 
 function markText( mark: Mark ): string {
-  return t( 'feedback.mark', {
-    time: clock( mark.time ),
-    verdict: mark.verdict,
-    label: mark.label === null ? t( 'feedback.not_sure' ) : labelName( mark.label ),
-  } );
+  const label = mark.label === null ? t( 'feedback.not_sure' ) : labelName( mark.label );
+  return mark.time === null
+    ? t( 'feedback.mark_still', { verdict: mark.verdict, label } )
+    : t( 'feedback.mark', { time: clock( mark.time ), verdict: mark.verdict, label } );
+}
+
+// Marks in the order of their time in the result (a photo's, as made).
+function byTime( a: Mark, b: Mark ): number {
+  return ( a.time ?? 0 ) - ( b.time ?? 0 ) || a.id - b.id;
 }
 
 export function FeedbackPanel( { path, now, pause, seek }: FeedbackPanelProps ) {
@@ -85,9 +91,13 @@ export function FeedbackPanel( { path, now, pause, seek }: FeedbackPanelProps ) 
     return null;
   }
 
+  const still = marks.result.kind === 'photo';
+
   const ask = ( verdict: Verdict, button: HTMLButtonElement ) => {
-    const time = now();
-    pause();
+    const time = still ? null : now();
+    if ( !still ) {
+      pause();
+    }
     opener.current = button;
     setError( null );
     setSaved( null );
@@ -105,9 +115,9 @@ export function FeedbackPanel( { path, now, pause, seek }: FeedbackPanelProps ) 
     }
     setBusy( true );
     addMark( path, asking.time, asking.verdict, label ).then( ( mark ) => {
-      log.info( `feedback: ${mark.verdict} at ${mark.time.toFixed( 3 )} s (${mark.label ?? 'no label'})` );
-      setMarks( { ...marks, records: [ ...marks.records, mark ].sort( ( a, b ) => a.time - b.time || a.id - b.id ) } );
-      setSaved( t( 'feedback.saved', { time: clock( mark.time ) } ) );
+      log.info( `feedback: ${mark.verdict} at ${mark.time === null ? 'a photo' : `${mark.time.toFixed( 3 )} s`} (${mark.label ?? 'no label'})` );
+      setMarks( { ...marks, records: [ ...marks.records, mark ].sort( byTime ) } );
+      setSaved( mark.time === null ? t( 'feedback.saved_still' ) : t( 'feedback.saved', { time: clock( mark.time ) } ) );
       close();
     }, ( reason: unknown ) => {
       log.warn( `feedback.add failed: ${describeError( reason )}` );
@@ -139,7 +149,11 @@ export function FeedbackPanel( { path, now, pause, seek }: FeedbackPanelProps ) 
       {error !== null && <p className="feedback-error" role="alert">{error}</p>}
       {asking !== null && (
         <fieldset className="feedback-ask">
-          <legend>{t( 'feedback.ask', { verdict: asking.verdict, time: clock( asking.time ) } )}</legend>
+          <legend>
+            {asking.time === null
+              ? t( 'feedback.ask_still', { verdict: asking.verdict } )
+              : t( 'feedback.ask', { verdict: asking.verdict, time: clock( asking.time ) } )}
+          </legend>
           <div className="feedback-labels">
             {marks.labels.map( ( label, index ) => (
               <button key={label} type="button" disabled={busy} ref={index === 0 ? firstChoice : undefined}
@@ -154,8 +168,12 @@ export function FeedbackPanel( { path, now, pause, seek }: FeedbackPanelProps ) 
         <ul className="feedback-marks" aria-label={t( 'feedback.marks' )}>
           {marks.records.map( ( mark ) => (
             <li key={mark.id}>
-              <button type="button" className="feedback-mark" onClick={() => { seek( mark.time ); }}
-                title={t( 'feedback.go_to', { time: clock( mark.time ) } )}>{markText( mark )}</button>
+              {mark.time === null
+                ? <span className="feedback-mark">{markText( mark )}</span>
+                : (
+                  <button type="button" className="feedback-mark" onClick={() => { seek( mark.time ?? 0 ); }}
+                    title={t( 'feedback.go_to', { time: clock( mark.time ) } )}>{markText( mark )}</button>
+                )}
               <button type="button" className="feedback-remove" disabled={busy}
                 aria-label={t( 'feedback.remove', { mark: markText( mark ) } )}
                 onClick={() => { remove( mark ); }}>{t( 'feedback.remove_symbol' )}</button>
