@@ -37,11 +37,13 @@ CHANGED_ITEMS_MAX = 1000
 
 SORT_KEYS = ( 'name', 'added_at', 'size', 'status' )
 VIDEO_INPUT_FOLDER_NAMES = ( 'uncensored_vids', 'source' )
+PHOTO_INPUT_FOLDER_NAMES = ( 'uncensored_pics', )
 MIGRATION_RECORD = 'migrated_from.json'
+PHOTOS_STEP = 5
 
 
 def default_seed_folders():
-    """The video input folders a new catalog watches, folder rule on."""
+    """The input folders a new catalog watches, folder rule on: the videos', then the photos'."""
     import betaconst
     import betautils_paths as bu_paths
     seeds = [ betaconst.video_path_source_backup, betaconst.video_path_uncensored ]
@@ -52,8 +54,10 @@ def default_seed_folders():
     except ( OSError, ValueError, AttributeError ):
         folders = []
     for folder in folders:
-        if isinstance( folder, str ) and os.path.basename( os.path.normpath( folder ) ) in VIDEO_INPUT_FOLDER_NAMES:
+        if isinstance( folder, str ) and os.path.basename( os.path.normpath( folder ) ) in (
+                VIDEO_INPUT_FOLDER_NAMES + PHOTO_INPUT_FOLDER_NAMES ):
             seeds.append( folder )
+    seeds.extend( photo_seed_folders() )
     unique, seen = [], set()
     for folder in seeds:
         key = os.path.normcase( bu_index.norm( folder ) )
@@ -61,6 +65,12 @@ def default_seed_folders():
             seen.add( key )
             unique.append( bu_index.norm( folder ) )
     return unique
+
+
+def photo_seed_folders():
+    """The photo input folder, watched from the schema step that added photos (5)."""
+    import betaconst
+    return [ bu_index.norm( betaconst.picture_path_uncensored ) ]
 
 
 def seed( index, folders, logger=None ):
@@ -84,7 +94,8 @@ class Catalog:
     """
 
     def __init__( self, path=None, clock=None, logger=None, on_change=None, busy=None,
-                  hasher=None, interval=None, settle=None, seed_folders=None, thumbnails=True ):
+                  hasher=None, interval=None, settle=None, seed_folders=None, thumbnails=True,
+                  photo_reader=None ):
         import time
         self.logger = logger
         self.store = bu_store.Store( path, clock=clock or time.time, logger=logger )
@@ -99,11 +110,14 @@ class Catalog:
                 self.index, hasher=hasher, busy=busy, on_change=self._changed, logger=logger,
                 interval=bu_scan.DEFAULT_INTERVAL_SECONDS if interval is None else interval,
                 settle=bu_scan.DEFAULT_SETTLE_SECONDS if settle is None else settle,
-                on_indexed=self._indexed if thumbnails else None )
+                on_indexed=self._indexed if thumbnails else None, photo_reader=photo_reader )
             self._busy = busy or ( lambda: False )
             self._thumb_backlog = set()
             if self.store.created:
                 seed( self.index, default_seed_folders() if seed_folders is None else seed_folders, logger )
+            elif PHOTOS_STEP in self.store.applied and seed_folders is None:
+                # A catalog made before photos: it starts watching the photo folder once.
+                seed( self.index, photo_seed_folders(), logger )
             self._data_version = self.store.data_version()
         except BaseException:
             self.store.close()

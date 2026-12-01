@@ -143,18 +143,58 @@ def cache_state( digest, facts, ctx ):
     return bu_estimate.FRESH
 
 
-def answer( files, ctx, timings, hash_of, censor_seen, probe=None, probed=None ):
+def photo_cache_state( pixel_hash, ctx ):
+    """Whether a photo's detections at every size are on disk already."""
+    if pixel_hash is None:
+        return bu_estimate.FRESH
+    import betautils_cache_paths as bu_cache
+    paths = [ bu_cache.pic_hash_path_for( pixel_hash, size, ctx['min_prob'], ctx['backend'] )
+              for size in ctx['sizes'] ]
+    if paths and all( os.path.exists( path ) for path in paths ):
+        return bu_estimate.CACHED
+    if any( os.path.exists( path ) for path in paths ):
+        return bu_estimate.PARTIAL
+    return bu_estimate.FRESH
+
+
+def read_photo( path ):
+    """( pixel hash, width, height ) of a photo the catalog has not decoded, or None."""
+    import betautils_catalog_scan as bu_scan
+    try:
+        return bu_scan.default_photo_reader( path )
+    except Exception:   # an unreadable photo has no estimate, never a failed command
+        return None
+
+
+def _photo_row( path, ctx, measured, photo_of ):
+    facts = photo_of( path ) or read_photo( path )
+    if not facts or not facts[1] or not facts[2]:
+        return None, None
+    detect_cache = photo_cache_state( facts[0], ctx )
+    work = bu_estimate.photo_work( facts[1], facts[2], len( ctx['sizes'] ), detect_cache )
+    return bu_estimate.file_seconds( work, measured ), detect_cache
+
+
+def answer( files, ctx, timings, hash_of, censor_seen, probe=None, probed=None, photo_of=None ):
     """
     job.estimate's result, from a settings context and the history's
     timings. probed: rates a probe measured for this context, used only
-    where the history has none.
+    where the history has none. photo_of( path ): the catalog's
+    ( pixel hash, width, height ) for a photo, or None to decode it here.
     """
+    import betautils_catalog_index as bu_index
+    photo_of = photo_of or ( lambda path: None )
     measured = bu_estimate.rates( timings, ctx['identity'] )
     from_probe = False
     for rate in ( 'detect', 'render' ):
         if measured[rate] is None and probed and probed.get( rate ):
             measured[rate] = probed[rate]
             from_probe = True
+    photo_measured = bu_estimate.photo_rates( timings, ctx['identity'] )
+    for rate in ( 'detect', 'render' ):
+        if photo_measured[rate] is None and measured[rate] is not None:
+            photo_measured[rate] = measured[rate]   # the probe's, as a video's would be
+    kinds = set()
     if measured['detect_runs'] or measured['render_runs']:
         basis = 'history'
     else:
@@ -163,6 +203,17 @@ def answer( files, ctx, timings, hash_of, censor_seen, probe=None, probed=None )
     total = 0.0
     known = True
     for path in files:
+        if bu_index.is_photo_name( os.path.basename( path ) ):
+            kinds.add( bu_index.PHOTO )
+            seconds, detect_cache = _photo_row( path, ctx, photo_measured, photo_of )
+            rows.append( { 'seconds': round( seconds, 1 ) if seconds is not None else None,
+                           'detect_cache': detect_cache } )
+            if seconds is None:
+                known = False
+            else:
+                total += seconds
+            continue
+        kinds.add( bu_index.VIDEO )
         facts = stream_facts( path, probe )
         if facts is None:
             rows.append( { 'seconds': None, 'detect_cache': None } )
@@ -186,7 +237,9 @@ def answer( files, ctx, timings, hash_of, censor_seen, probe=None, probed=None )
         'runs': { 'detect': measured['detect_runs'], 'render': measured['render_runs'] },
         'look_seen': bool( censor_seen( ctx['censor_key'] ) ),
         'probing': False,
-        'missing': [ rate for rate in ( 'detect', 'render' ) if measured[rate] is None ],
+        'missing': [ rate for rate in ( 'detect', 'render' )
+                     if ( bu_index.VIDEO in kinds and measured[rate] is None )
+                     or ( bu_index.PHOTO in kinds and photo_measured[rate] is None ) ],
     }
 
 
@@ -232,7 +285,10 @@ def maybe_probe( server, jobs, files, ctx, hash_of, result, measure=None ):
     with _probe_lock():
         if key in PROBED:
             return
-        path = next( ( path for path in files if ( key, path ) not in _TRIED ), None )
+        # The probe measures a video; a photo's rates fall back to a video's.
+        import betautils_catalog_index as bu_index
+        path = next( ( path for path in files if ( key, path ) not in _TRIED
+                       and not bu_index.is_photo_name( os.path.basename( path ) ) ), None )
         if path is None:
             return
     import betautils_runlock as bu_runlock
@@ -287,14 +343,16 @@ def job_estimate( server, data ):
     catalog = bu_serve_catalog._open_quietly( server )
     if catalog is None:
         timings, hash_of, censor_seen = [], ( lambda path: None ), ( lambda key: False )
+        photo_of = None
     else:
         timings = bu_estimate.comparable_rows( catalog.store )
         hash_of = catalog.index.location_hash
+        photo_of = catalog.index.photo_facts_at
 
         def censor_seen( key ):
             return bool( key ) and bool( catalog.store.read( 'SELECT 1 FROM runs WHERE censor_key = ? LIMIT 1',
                                                              ( key, ) ) )
-    result = answer( files, ctx, timings, hash_of, censor_seen, probed=probed_for( ctx ) )
+    result = answer( files, ctx, timings, hash_of, censor_seen, probed=probed_for( ctx ), photo_of=photo_of )
     if busy_context is None:
         maybe_probe( server, jobs, files, ctx, hash_of, result )
     else:

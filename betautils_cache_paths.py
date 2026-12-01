@@ -835,6 +835,30 @@ def picture_output_path( censored_folder, stem, suffix, image_hash, sizes,
         stem, image_hash, sizes_text, det_key, cen_key, mode_marker, suffix ) )
 
 
+_PICTURE_OUTPUT_NAME = re.compile(
+    r'^(?P<stem>.*)-(?P<hash>[0-9a-f]{16})-(?P<sizes>[0-9]+(?:\+[0-9]+)*)'
+    r'-d(?P<detection_key>[0-9a-f]+)-c(?P<censor_key>[0-9a-f]+)(?P<tail>.*)$' )
+
+
+def parse_picture_output_basename( base ):
+    """
+    The fields picture_output_path put into a name, or None.
+
+    `base` is the output's file name without its extension. Returns a
+    dict with stem, hash (the decoded pixels' hash, not the file's),
+    sizes (list of ints), the detection and censor keys, encode_key None,
+    preview False and tail (the mode marker, as written).
+    """
+    match = _PICTURE_OUTPUT_NAME.match( base )
+    if match is None:
+        return None
+    fields = match.groupdict()
+    fields['sizes'] = [ int( size ) for size in fields['sizes'].split( '+' ) ]
+    fields['encode_key'] = None
+    fields['preview'] = False
+    return fields
+
+
 def chunk_path_for( intermediate_path, chunk_index ):
     """Path for render chunk `chunk_index` of intermediate_path."""
     base, ext = os.path.splitext( intermediate_path )

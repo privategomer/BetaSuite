@@ -81,7 +81,7 @@ def read_old( path, logger=None ):
     return carried
 
 
-def rebuild( path=None, seed_folders=None, hasher=None, logger=None, clock=None ):
+def rebuild( path=None, seed_folders=None, hasher=None, logger=None, clock=None, photo_reader=None ):
     """
     Build the catalog again. Returns a summary dict: items, locations,
     outputs, carried_pins, carried_runs, carried_feedback, carried_missing,
@@ -100,7 +100,7 @@ def rebuild( path=None, seed_folders=None, hasher=None, logger=None, clock=None 
         for leftover in ( new_path, new_path + '-wal', new_path + '-shm' ):
             if os.path.exists( leftover ):
                 os.remove( leftover )
-        summary = _build( new_path, carried, seed_folders, hasher, logger, clock )
+        summary = _build( new_path, carried, seed_folders, hasher, logger, clock, photo_reader )
         if os.path.exists( path ):
             keep_old( path, path + OLD_SUFFIX )
             for side in ( path + '-wal', path + '-shm' ):
@@ -145,7 +145,7 @@ def keep_old( path, target ):
         shutil.copy2( path + '-wal', target + '-wal' )
 
 
-def _build( new_path, carried, seed_folders, hasher, logger, clock ):
+def _build( new_path, carried, seed_folders, hasher, logger, clock, photo_reader=None ):
     store = bu_store.Store( new_path, clock=clock, logger=logger, lock_path=new_path + '.lock' )
     try:
         index = bu_index.Index( store )
@@ -163,7 +163,8 @@ def _build( new_path, carried, seed_folders, hasher, logger, clock ):
                 with store.write() as db:
                     db.execute( 'INSERT OR IGNORE INTO folders ( path, type_from_folder, added_at ) VALUES ( ?, ?, ? )',
                                 ( bu_index.norm( folder ), int( type_from_folder ), clock() ) )
-        scanner = bu_scan.Scanner( index, hasher=hasher, settle=0.0, interval=0 )
+        scanner = bu_scan.Scanner( index, hasher=hasher, settle=0.0, interval=0,
+                                   photo_reader=_carried_photo_reader( index, carried, photo_reader ) )
         scanner.pass_now()
         for item in carried.items.values():
             for location in carried.locations.get( item['hash'], () ):
@@ -173,6 +174,7 @@ def _build( new_path, carried, seed_folders, hasher, logger, clock ):
             scanner.hash_ready()
             if scanner.pending_count() >= before:
                 break
+        scanner.decode_all()   # photos the hashing left, from the old file or decoded
         scanner.pass_now()   # outputs of items the hashing added
         summary = _carry( store, index, carried, clock )
         rows = lambda sql: store.read( sql )[0][0]
@@ -201,6 +203,21 @@ def _carry_known_location( index, location, digest ):
         index.record_hash( location['path'], file_stat, digest, folder['id'] if folder else None )
 
 
+def _carried_photo_reader( index, carried, photo_reader ):
+    """
+    A photo's pixel hash and size as the old file knew them, so a photo
+    found on disk again is not decoded again; the others are decoded.
+    """
+    read = photo_reader or bu_scan.default_photo_reader
+
+    def reader( path ):
+        item = carried.items.get( index.location_hash( path ) )
+        if item is not None and item.get( 'pixel_hash' ):
+            return item['pixel_hash'], item.get( 'width' ), item.get( 'height' )
+        return read( path )
+    return reader
+
+
 def _carry( store, index, carried, clock ):
     pins = runs = missing = 0
     marked = { row['hash'] for row in carried.feedback }
@@ -213,8 +230,12 @@ def _carry( store, index, carried, clock ):
                          or carried.locations.get( digest ) or digest in marked ):
                     continue
                 # Not on disk now: kept, with its paths missing or offline.
-                db.execute( 'INSERT INTO items ( hash, kind, size, name, added_at, status ) VALUES ( ?, ?, ?, ?, ?, ? )',
-                            ( digest, item['kind'], item['size'], item['name'], item['added_at'], bu_index.NEW ) )
+                # A file from before photos has every item as a video; the name says.
+                db.execute( 'INSERT INTO items ( hash, kind, size, name, added_at, status, pixel_hash, width,'
+                            ' height ) VALUES ( ?, ?, ?, ?, ?, ?, ?, ?, ? )',
+                            ( digest, bu_index.kind_of_name( item['name'] ) or item['kind'], item['size'],
+                              item['name'], item['added_at'], bu_index.NEW, item.get( 'pixel_hash' ),
+                              item.get( 'width' ), item.get( 'height' ) ) )
                 for location in carried.locations.get( digest, () ):
                     folder = index.folder_for( location['path'], folders )
                     reachable = folder is None or os.path.isdir( folder['path'] )

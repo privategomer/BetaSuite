@@ -16,6 +16,8 @@ backups to find. So:
     (cache/thumbnails/output-<name hash>.jpg), as the spec allows
 
 The frame is the one at FRAME_AT of the video's length, past any intro.
+A photo is its own frame: OpenCV decodes it from the file into memory,
+and the same rule holds (only the blurred one is written).
 """
 
 import base64
@@ -59,10 +61,29 @@ def frame_command( path, seconds, width ):
              '-frames:v', '1', '-vf', 'scale=%d:-2'%( width ), '-f', 'image2pipe', '-c:v', 'png', 'pipe:1' ]
 
 
+def photo_frame( path, width=REVEAL_SIZE ):
+    """A photo, decoded and shrunk to width (never enlarged), as a BGR array in memory only."""
+    import cv2
+    try:
+        image = cv2.imread( path )
+    except Exception as err:   # OpenCV raises on some unreadable files
+        raise ThumbnailError( 'error' ) from err
+    if image is None:
+        raise ThumbnailError( 'not_video' )
+    height, current = image.shape[:2]
+    if current > width:
+        image = cv2.resize( image, ( width, max( 1, round( height * width / float( current ) ) ) ),
+                            interpolation=cv2.INTER_AREA )
+    return image
+
+
 def grab_frame( path, width=REVEAL_SIZE ):
-    """One frame of the video as a BGR array, in memory only."""
+    """One frame of the video (or the photo itself) as a BGR array, in memory only."""
     import cv2
     import numpy
+    import betautils_catalog_index as bu_index
+    if bu_index.is_photo_name( os.path.basename( path ) ):
+        return photo_frame( path, width )
     import betautils_video as bu_video
     try:
         duration = bu_video.probe_duration_seconds( path ) or 0.0

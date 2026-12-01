@@ -14,6 +14,9 @@ wrote that file (previews are kept only there), then the file's own
 name for an item the catalog knows. Anything else is not a result
 (feedback.not_a_result).
 
+A photo has no timeline: its marks have no time (at_seconds NULL) and
+its results no encode key.
+
 Times are on the source's timeline: a preview slice starts at an offset
 its name records (to a tenth of a second), and that offset is added, so
 a mark made on a preview and one made on the full output line up.
@@ -49,10 +52,9 @@ def preview_offset( name ):
 
 
 def _parse_name( name ):
-    if not name.endswith( '.mp4' ):
-        return None
-    import betautils_cache_paths as bu_cache
-    return bu_cache.parse_video_output_basename( name[:-len( '.mp4' )] )
+    """A result's parsed file name (fields['kind'] video or photo), or None."""
+    import betautils_catalog_scan as bu_scan
+    return bu_scan.output_fields( name )
 
 
 def _labels():
@@ -69,43 +71,58 @@ class Feedback:
 
     def resolve( self, path ):
         """
-        The result at path: { hash, keys: {detection, censor, encode},
-        preview, offset }. Raises CatalogError feedback.not_a_result.
+        The result at path: { hash, kind, keys: {detection, censor,
+        encode}, preview, offset }. Raises CatalogError
+        feedback.not_a_result.
         """
         path = bu_index.norm( path )
         name = os.path.basename( path )
-        rows = self.store.read( 'SELECT hash, detection_key, censor_key, encode_key FROM outputs'
-                                ' WHERE path = ? AND present = 1 ORDER BY seen_at DESC, id DESC LIMIT 1', ( path, ) )
+        rows = self.store.read( 'SELECT o.hash, o.detection_key, o.censor_key, o.encode_key, i.kind FROM outputs o'
+                                ' JOIN items i ON i.hash = o.hash WHERE o.path = ? AND o.present = 1'
+                                ' ORDER BY o.seen_at DESC, o.id DESC LIMIT 1', ( path, ) )
         if rows:
-            return _result( rows[0], False, 0.0 )
-        rows = self.store.read( "SELECT hash, detection_key, censor_key, encode_key, preview FROM runs"
-                                " WHERE output = ? AND outcome IN ( 'processed', 'skipped' )"
-                                " AND detection_key IS NOT NULL AND censor_key IS NOT NULL AND encode_key IS NOT NULL"
-                                " ORDER BY ended_at DESC, id DESC LIMIT 1", ( path, ) )
+            return _result( rows[0], rows[0]['kind'], False, 0.0 )
+        # A photo's run has no encode key; a video's always has one.
+        rows = self.store.read( "SELECT r.hash, r.detection_key, r.censor_key, r.encode_key, r.preview, i.kind"
+                                " FROM runs r JOIN items i ON i.hash = r.hash"
+                                " WHERE r.output = ? AND r.outcome IN ( 'processed', 'skipped' )"
+                                " AND r.detection_key IS NOT NULL AND r.censor_key IS NOT NULL"
+                                " AND ( r.encode_key IS NOT NULL OR i.kind = ? )"
+                                " ORDER BY r.ended_at DESC, r.id DESC LIMIT 1", ( path, bu_index.PHOTO ) )
         if rows and os.path.isfile( path ):
             preview = bool( rows[0]['preview'] )
-            return _result( rows[0], preview, preview_offset( name ) if preview else 0.0 )
+            return _result( rows[0], rows[0]['kind'], preview, preview_offset( name ) if preview else 0.0 )
         fields = _parse_name( name )
-        if fields is not None and os.path.isfile( path ) and self.store.read(
-                'SELECT 1 FROM items WHERE hash = ?', ( fields['hash'], ) ):
-            return _result( fields, fields['preview'], preview_offset( name ) )
+        if fields is not None and os.path.isfile( path ):
+            if fields['kind'] == bu_index.PHOTO:
+                rows = self.store.read( 'SELECT hash FROM items WHERE pixel_hash = ? ORDER BY added_at, hash'
+                                        ' LIMIT 1', ( fields['hash'], ) )
+            else:
+                rows = self.store.read( 'SELECT hash FROM items WHERE hash = ?', ( fields['hash'], ) )
+            if rows:
+                return _result( dict( fields, hash=rows[0]['hash'] ), fields['kind'], fields['preview'],
+                                preview_offset( name ) )
         raise bu_store.CatalogError( 'feedback.not_a_result' )
 
     def add( self, path, time_seconds, verdict, label=None ):
         """
-        Keep one mark made at time_seconds into the result at path.
-        Returns the record, with time on the result's own timeline.
+        Keep one mark made at time_seconds into the result at path (None
+        for a photo, which has no time, and only for one). Returns the
+        record, with time on the result's own timeline.
         """
         if verdict not in VERDICTS:
             raise ValueError( 'verdict' )
         if label is not None and label not in _labels():
             raise ValueError( 'label' )
-        if ( isinstance( time_seconds, bool ) or not isinstance( time_seconds, ( int, float ) )
+        if time_seconds is not None and (
+                isinstance( time_seconds, bool ) or not isinstance( time_seconds, ( int, float ) )
                 or not math.isfinite( time_seconds ) or time_seconds < 0 ):
             raise ValueError( 'time' )
         result = self.resolve( path )
+        if ( time_seconds is None ) != ( result['kind'] == bu_index.PHOTO ):
+            raise ValueError( 'time' )
         keys = result['keys']
-        at = round( float( time_seconds ) + result['offset'], 3 )
+        at = None if time_seconds is None else round( float( time_seconds ) + result['offset'], 3 )
         with self.store.write() as db:
             cursor = db.execute( 'INSERT INTO feedback ( hash, at_seconds, label, verdict, detection_key, censor_key,'
                                  ' encode_key, preview, created_at, app_version ) VALUES ( ?, ?, ?, ?, ?, ?, ?, ?, ?, ? )',
@@ -113,7 +130,7 @@ class Feedback:
                                    keys['encode'], int( result['preview'] ), self.clock(), bu_store._app_version() ) )
             record_id = cursor.lastrowid
         record = self.record( record_id )
-        record['time'] = round( record['at_seconds'] - result['offset'], 3 )
+        record['time'] = _time( record, result )
         return record
 
     def record( self, record_id ):
@@ -141,12 +158,12 @@ class Feedback:
             raise
         keys = result['keys']
         rows = self.store.read( 'SELECT * FROM feedback WHERE hash = ? AND detection_key = ? AND censor_key = ?'
-                                ' AND encode_key = ? ORDER BY at_seconds, id',
+                                ' AND encode_key IS ? ORDER BY at_seconds, id',
                                 ( result['hash'], keys['detection'], keys['censor'], keys['encode'] ) )
         records = []
         for row in rows:
             record = record_out( row )
-            record['time'] = round( record['at_seconds'] - result['offset'], 3 )
+            record['time'] = _time( record, result )
             records.append( record )
         return result, records
 
@@ -160,8 +177,15 @@ class Feedback:
         return row['hash']
 
 
-def _result( row, preview, offset ):
-    return { 'hash': row['hash'],
+def _time( record, result ):
+    """A record's time on the result's own timeline; None for a photo's."""
+    if record['at_seconds'] is None:
+        return None
+    return round( record['at_seconds'] - result['offset'], 3 )
+
+
+def _result( row, kind, preview, offset ):
+    return { 'hash': row['hash'], 'kind': kind,
              'keys': { 'detection': row['detection_key'], 'censor': row['censor_key'], 'encode': row['encode_key'] },
              'preview': bool( preview ), 'offset': offset }
 
