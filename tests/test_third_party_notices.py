@@ -35,6 +35,11 @@ def _data():
         return json.load( handle )
 
 
+STALE = ( 'the committed third-party notices are out of date: run tools/release/third_party_notices.sh '
+          'and commit THIRD_PARTY_NOTICES.md and assets/notices/third_party.json (on a pull request, CI '
+          'uploads the regenerated pair as the third-party-notices artifact)' )
+
+
 def _pairs( rows ):
     return sorted( ( row[ 'name' ], row[ 'version' ] ) for row in rows )
 
@@ -45,32 +50,32 @@ class CurrentTest( unittest.TestCase ):
         with open( os.path.join( REPO, 'ui', 'src-tauri', 'Cargo.lock' ), 'rb' ) as handle:
             lock = tomllib.load( handle )
         locked = sorted( ( pkg[ 'name' ], pkg[ 'version' ] ) for pkg in lock[ 'package' ] if 'source' in pkg )
-        self.assertEqual( _pairs( _data()[ 'rust' ] ), locked )
+        self.assertEqual( _pairs( _data()[ 'rust' ] ), locked, STALE )
 
     def test_npm_packages_are_the_runtime_lockfile( self ):
         with open( os.path.join( REPO, 'ui', 'package-lock.json' ), encoding='utf-8' ) as handle:
             lock = json.load( handle )
         locked = sorted( ( path.split( 'node_modules/' )[-1], version )
                          for path, version in notices.npm_runtime( lock ).items() )
-        self.assertEqual( _pairs( _data()[ 'npm' ] ), locked )
+        self.assertEqual( _pairs( _data()[ 'npm' ] ), locked, STALE )
         self.assertNotIn( 'eslint', [ name for name, _ in locked ] )   # build tools stay out
 
     def test_every_required_python_package_is_listed( self ):
         listed = { notices.canonical( row[ 'name' ] ) for row in _data()[ 'python' ] }
-        self.assertEqual( sorted( set( notices.requirement_names() ) - listed ), [] )
+        self.assertEqual( sorted( set( notices.requirement_names() ) - listed ), [], STALE )
 
     def test_every_model_is_listed_with_its_license( self ):
         with open( os.path.join( REPO, 'assets', 'models', 'catalog.json' ), encoding='utf-8' ) as handle:
             cat = json.load( handle )
         want = sorted( ( m[ 'id' ], cat[ 'licenses' ][ m[ 'license' ] ][ 'spdx' ] ) for m in cat[ 'models' ] )
-        self.assertEqual( sorted( ( row[ 'name' ], row[ 'license' ] ) for row in _data()[ 'models' ] ), want )
+        self.assertEqual( sorted( ( row[ 'name' ], row[ 'license' ] ) for row in _data()[ 'models' ] ), want, STALE )
 
     def test_every_license_passes_the_policy( self ):
         self.assertEqual( notices.audit( _data() ), [] )
 
     def test_markdown_is_rendered_from_the_data( self ):
         with open( notices.MARKDOWN, encoding='utf-8' ) as handle:
-            self.assertEqual( handle.read(), notices.render( _data() ) )
+            self.assertEqual( handle.read(), notices.render( _data() ), STALE )
 
 
 class PolicyTest( unittest.TestCase ):
@@ -102,6 +107,11 @@ class PolicyTest( unittest.TestCase ):
         data = { 'rust': [ { 'name': 'x', 'version': '1', 'license': 'SSPL-1.0' } ],
                  'npm': [], 'python': [], 'downloads': [], 'models': [] }
         self.assertEqual( notices.audit( data ), [ ( 'rust', 'x', 'SSPL-1.0' ) ] )
+
+    def test_keep_python_reuses_the_committed_rows( self ):
+        # CI regenerates with --keep-python, so its Python rows must be the committed ones
+        self.assertEqual( notices.kept_python(), _data()[ 'python' ] )
+        self.assertTrue( notices.kept_python() )
 
 
 if __name__ == '__main__':
