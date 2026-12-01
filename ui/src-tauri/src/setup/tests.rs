@@ -69,6 +69,8 @@ enum Mode {
     Status(u16),
     /// Serve this body instead of the file.
     Body(Vec<u8>),
+    /// Send the body this many bytes at a time, with a pause between.
+    Slow(usize),
 }
 
 #[derive(Default)]
@@ -163,6 +165,19 @@ fn answer(mut stream: TcpStream, file: &[u8], served: &Mutex<Served>) {
         Mode::DropAfter(n) | Mode::ResetAfter(n) | Mode::StallAfter(n) => n.min(body.len()),
         _ => body.len(),
     };
+    if let Mode::Slow(step) = mode {
+        for piece in body.chunks(step) {
+            if stream
+                .write_all(piece)
+                .and_then(|()| stream.flush())
+                .is_err()
+            {
+                return;
+            }
+            thread::sleep(Duration::from_millis(30));
+        }
+        return;
+    }
     let _ = stream.write_all(&body[..cut]);
     let _ = stream.flush();
     match mode {
@@ -614,6 +629,33 @@ fn a_missing_result_redoes_its_step_and_the_ones_after() {
 }
 
 #[test]
+fn another_python_in_the_folder_is_not_the_pinned_one() {
+    let world = World::new("other-python");
+    world.run().unwrap();
+    let python_dir = world.layout.python_dir();
+    for entry in fs::read_dir(&python_dir).unwrap().flatten() {
+        fs::remove_dir_all(entry.path()).unwrap();
+    }
+    let stray = python_dir
+        .join("cpython-3.11.0-linux-x86_64-gnu")
+        .join("bin");
+    fs::create_dir_all(&stray).unwrap();
+    fs::write(stray.join("python3"), "").unwrap();
+    world.run().unwrap();
+    assert_eq!(
+        world.calls(),
+        [
+            "python install",
+            "venv",
+            "pip install",
+            "python install",
+            "venv",
+            "pip install"
+        ]
+    );
+}
+
+#[test]
 fn switching_the_package_set_removes_the_other_onnxruntime_first() {
     let world = World::new("switch");
     world.run().unwrap();
@@ -730,6 +772,13 @@ fn a_layout_overlapping_the_engine_folder_is_refused() {
     assert!(Layout::new(
         root.join("rt"),
         root.join("cache").join("other"),
+        engine.clone()
+    )
+    .is_err());
+    // The runtime folder holding the engine folder, with the cache elsewhere.
+    assert!(Layout::new(
+        root.clone(),
+        PathBuf::from("/y").join(CACHE_NAME),
         engine.clone()
     )
     .is_err());
@@ -866,15 +915,102 @@ fn a_tampered_archive_is_rejected_and_deleted() {
 fn an_oversized_body_is_rejected_and_deleted() {
     let world = World::new("oversize");
     let mut other = world.archive.clone();
-    other.extend_from_slice(b"more");
+    other.extend(std::iter::repeat_n(0u8, 300_000));
     world.server.then(Mode::Body(other));
+    let (result, progress) = world.run_with("cpu", &AtomicBool::new(false));
     assert_eq!(
-        world.run(),
+        result,
         Err(Failure::HashMismatch {
             step: "uv".to_owned()
         })
     );
     assert!(!world.part().exists());
+    // Stopped at the pinned size, not read to the end and checked after.
+    for event in progress {
+        if let Progress::Bytes { bytes, total, .. } = event {
+            assert!(bytes <= total, "{bytes} of {total}");
+        }
+    }
+}
+
+#[test]
+fn a_part_longer_than_the_file_starts_over() {
+    let world = World::new("long-part");
+    fs::create_dir_all(world.layout.archives()).unwrap();
+    let mut long = world.archive.clone();
+    // One byte too long: the smallest part that cannot be the file.
+    long.push(0);
+    fs::write(world.part(), long).unwrap();
+    world.run().unwrap();
+    assert_eq!(world.server.ranges(), [None], "no Range past the end");
+    assert!(world.layout.uv_exe().is_file());
+}
+
+#[test]
+fn a_complete_part_is_placed_without_downloading() {
+    // A kill after the last byte but before the rename leaves a whole part.
+    let world = World::new("whole-part");
+    fs::create_dir_all(world.layout.archives()).unwrap();
+    fs::write(world.part(), &world.archive).unwrap();
+    world.run().unwrap();
+    assert!(world.server.ranges().is_empty(), "nothing fetched");
+    assert!(world.layout.uv_exe().is_file());
+}
+
+#[test]
+fn a_body_shorter_than_the_file_keeps_the_part() {
+    // A server that ends the body cleanly, early (its own Content-Length).
+    let world = World::new("short");
+    let half = world.archive[..world.archive.len() / 2].to_vec();
+    let kept = half.len() as u64;
+    world.server.then(Mode::Body(half));
+    assert_eq!(
+        world.run(),
+        Err(Failure::Download {
+            step: "uv".to_owned(),
+            reason: "network"
+        })
+    );
+    assert_eq!(fs::metadata(world.part()).unwrap().len(), kept);
+    world.run().unwrap();
+    assert_eq!(
+        world.server.ranges(),
+        [None, Some(format!("bytes={kept}-"))]
+    );
+}
+
+#[test]
+fn a_damaged_archive_already_in_place_is_fetched_again() {
+    let world = World::new("damaged-archive");
+    fs::create_dir_all(world.layout.archives()).unwrap();
+    let damaged = vec![0u8; world.archive.len()];
+    fs::write(world.layout.archives().join("uv-test.tar.gz"), damaged).unwrap();
+    world.run().unwrap();
+    assert_eq!(world.server.ranges(), [None]);
+    assert!(world.layout.uv_exe().is_file());
+}
+
+#[test]
+fn a_stop_during_the_download_keeps_the_part() {
+    let world = World::new("stop-download");
+    world.server.then(Mode::Slow(16));
+    let stop = AtomicBool::new(false);
+    let result = thread::scope(|scope| {
+        let run = scope.spawn(|| world.run_with("cpu", &stop).0);
+        wait_until("some bytes", || {
+            fs::metadata(world.part()).is_ok_and(|meta| meta.len() > 0)
+        });
+        stop.store(true, Ordering::SeqCst);
+        run.join().unwrap()
+    });
+    assert_eq!(result, Err(Failure::Stopped));
+    let kept = fs::metadata(world.part()).unwrap().len();
+    assert!(kept > 0 && kept < world.archive.len() as u64, "{kept}");
+    world.run().unwrap();
+    assert_eq!(
+        world.server.ranges().last().unwrap(),
+        &Some(format!("bytes={kept}-"))
+    );
 }
 
 #[test]
