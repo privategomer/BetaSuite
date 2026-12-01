@@ -50,6 +50,98 @@ def default_folder():
     return os.path.join( bu_paths.kind_dir( 'data' ), FOLDER_NAME )
 
 
+# ---------------------------------------------------------------------------
+# What a render reads: the stickers tagged for a label
+# ---------------------------------------------------------------------------
+# A sticker style with neither 'dir' nor 'images' is "the stickers tagged
+# for this label". The render path reads the tags through a read-only
+# connection (no catalog lock, nothing written), so the CLI and the
+# engine's render workers can ask while the app holds the catalog. Cached
+# on the catalog file's state, so a tag change is seen at once and an
+# unchanged library costs one stat.
+
+LIBRARY_KEY = 'library'
+
+_tagged_cache = {}
+
+
+def is_library_style( style ):
+    return isinstance( style, dict ) and style.get( 'type' ) == 'sticker' \
+        and not style.get( 'dir' ) and not style.get( 'images' )
+
+
+def _catalog_stamp( path ):
+    stamp = []
+    for one in ( path, path + '-wal' ):
+        try:
+            info = os.stat( one )
+        except OSError:
+            stamp.append( None )
+            continue
+        stamp.append( ( info.st_mtime_ns, info.st_size ) )
+    return None if stamp[0] is None else tuple( stamp )
+
+
+def tagged_files( label, catalog_path=None, folder=None ):
+    """
+    The stored file names (<hash16>.<ext>) of the stickers tagged for label
+    whose file is there, in hash order. [] with no catalog, or one from
+    before the library.
+    """
+    import pathlib
+    import sqlite3
+    path = catalog_path or bu_store.default_path()
+    folder = folder or default_folder()
+    stamp = _catalog_stamp( path )
+    if stamp is None:
+        return []
+    key = ( path, folder, label )
+    cached = _tagged_cache.get( key )
+    if cached is not None and cached[0] == stamp:
+        return list( cached[1] )
+    try:
+        db = sqlite3.connect( pathlib.Path( os.path.abspath( path ) ).as_uri() + '?mode=ro', uri=True,
+                              timeout=bu_store.BUSY_TIMEOUT_SECONDS )
+        try:
+            rows = db.execute( 'SELECT s.file FROM stickers s JOIN sticker_tags t ON t.hash = s.hash'
+                               ' WHERE t.label = ? ORDER BY s.hash', ( label, ) ).fetchall()
+        finally:
+            db.close()
+    except sqlite3.Error:
+        rows = []
+    files = [ row[0] for row in rows if os.path.isfile( os.path.join( folder, row[0] ) ) ]
+    _tagged_cache[key] = ( stamp, tuple( files ) )
+    return files
+
+
+def with_library( style, label ):
+    """
+    The censor_style value with each library sticker style given the files
+    it draws from (LIBRARY_KEY). Other styles, and 'dir' or 'images'
+    stickers, are returned as they are, so their censor key is unchanged.
+    """
+    if isinstance( style, list ):
+        return [ with_library( one, label ) for one in style ]
+    if is_library_style( style ):
+        return dict( style, **{ LIBRARY_KEY: tagged_files( label ) } )
+    return style
+
+
+def without_library( style ):
+    """with_library undone: the censor_style value as configured."""
+    if isinstance( style, list ):
+        return [ without_library( one ) for one in style ]
+    if isinstance( style, dict ) and LIBRARY_KEY in style:
+        return { key: value for key, value in style.items() if key != LIBRARY_KEY }
+    return style
+
+
+def labels_with_stickers( catalog_path=None ):
+    """Labels at least one sticker is tagged for, sorted."""
+    import betautils_labels as bu_labels
+    return sorted( label for label in bu_labels.LABELS if tagged_files( label, catalog_path ) )
+
+
 def _labels():
     import betautils_labels as bu_labels
     return bu_labels.LABELS
@@ -94,6 +186,8 @@ class Library:
         self.store = store
         self.folder = folder or default_folder()
         self.clock = clock or store.clock
+        # Each migrated folder's sticker hashes, from the last migrate.
+        self.hashes_by_folder = {}
 
     # --- reading -----------------------------------------------------------
 
@@ -146,7 +240,7 @@ class Library:
         for name in sorted( os.listdir( self.folder ) ):
             path = os.path.join( self.folder, name )
             if os.path.isdir( path ) and any( _is_image_name( item ) for item in os.listdir( path ) ):
-                out.append( path )
+                out.append( os.path.normpath( path ) )
         return out
 
     # --- changing ----------------------------------------------------------
@@ -223,16 +317,119 @@ class Library:
         folders: [ { path, labels, files } ] }.
         """
         report = { 'imported': 0, 'already': 0, 'failed': [], 'folders': [] }
+        self.hashes_by_folder = {}
         for folder in ( self.old_folders() if folders is None else folders ):
             labels = folder_labels( os.path.basename( os.path.normpath( folder ) ) )
             names = sorted( name for name in os.listdir( folder ) if _is_image_name( name ) ) \
                 if os.path.isdir( folder ) else []
             report['folders'].append( { 'path': folder, 'labels': labels, 'files': len( names ) } )
+            hashes = self.hashes_by_folder.setdefault( os.path.normpath( folder ), [] )
             for name in names:
                 try:
                     added = self.import_file( os.path.join( folder, name ), labels=labels )
                 except bu_store.CatalogError as err:
                     report['failed'].append( { 'path': os.path.join( folder, name ), 'code': err.code } )
                     continue
+                hashes.append( added['hash'] )
                 report['imported' if added['new'] else 'already'] += 1
         return report
+
+
+# ---------------------------------------------------------------------------
+# The local config's folder styles, brought over to the library
+# ---------------------------------------------------------------------------
+# Where a censor style can name a sticker folder per label. A style there
+# with 'dir' becomes the tag form once its folder is in the library and
+# its stickers are tagged for that label, so it draws from the same set.
+# default_censor_style has no label to tag for, so it is left as it is.
+
+def _style_places():
+    """( dotted path, label, value ) of each per-label censor_style in the live config."""
+    import betaconfig
+    places = []
+    for label, entry in sorted( ( getattr( betaconfig, 'item_overrides', {} ) or {} ).items() ):
+        if isinstance( entry, dict ) and 'censor_style' in entry:
+            places.append( ( 'item_overrides.%s.censor_style'%( label, ), label, entry['censor_style'] ) )
+    block = getattr( betaconfig, 'reverse', {} ) or {}
+    overrides = ( block.get( 'censor', {} ) or {} ).get( 'overrides', {} ) if isinstance( block, dict ) else {}
+    for label, entry in sorted( ( overrides or {} ).items() ):
+        if isinstance( entry, dict ) and 'censor_style' in entry:
+            places.append( ( 'reverse.censor.overrides.%s.censor_style'%( label, ), label, entry['censor_style'] ) )
+    return places
+
+
+def _folder_styles( value ):
+    return [ one for one in ( value if isinstance( value, list ) else [ value ] )
+             if isinstance( one, dict ) and one.get( 'type' ) == 'sticker' and one.get( 'dir' ) ]
+
+
+def config_folders():
+    """The sticker folders the live config's per-label styles name, resolved, existing, sorted."""
+    folders = set()
+    for _path, _label, value in _style_places():
+        for one in _folder_styles( value ):
+            resolved = os.path.normpath( bu_paths.resolve( one['dir'] ) )
+            if os.path.isdir( resolved ):
+                folders.add( resolved )
+    return sorted( folders )
+
+
+def _backup_path( local ):
+    path = local + '.before-stickers.bak'
+    number = 1
+    while os.path.exists( path ):
+        number += 1
+        path = '%s.before-stickers.%d.bak'%( local, number )
+    return path
+
+
+def migrate_all( library, config_store, dry_run=False ):
+    """
+    Bring the old sticker folders in (those under the sticker folder and
+    those the config names), then rewrite each per-label folder style in
+    the local config to the tag form, its folder's stickers tagged for
+    that label. The local config is copied to a .bak first; the rewrite is
+    checked like any change and written whole or not at all.
+
+    Returns the migrate report plus 'config': [ { path, label, dirs } ]
+    (each style value changed) and 'backup' (the copy, or None).
+    dry_run: copy and tag nothing, write nothing; say what would change.
+    """
+    import shutil
+    folders = sorted( set( library.old_folders() ) | set( config_folders() ) )
+    if dry_run:
+        report = { 'imported': 0, 'already': 0, 'failed': [],
+                   'folders': [ { 'path': folder, 'labels': folder_labels( os.path.basename( folder ) ),
+                                  'files': len( [ n for n in os.listdir( folder ) if _is_image_name( n ) ] ) }
+                                for folder in folders ] }
+        library.hashes_by_folder = {}
+    else:
+        report = library.migrate( folders )
+    updates = {}
+    changes = []
+    for path, label, value in _style_places():
+        named = _folder_styles( value )
+        if not named:
+            continue
+        dirs = [ os.path.normpath( bu_paths.resolve( one['dir'] ) ) for one in named ]
+        if not all( folder in folders for folder in dirs ):
+            continue
+        if not dry_run:
+            for folder in dirs:
+                for digest in library.hashes_by_folder.get( folder, () ):
+                    library.tag( digest, label )
+        converted = [ { key: item for key, item in one.items() if key != 'dir' } if one in named else one
+                      for one in ( value if isinstance( value, list ) else [ value ] ) ]
+        updates[tuple( path.split( '.' ) )] = converted if isinstance( value, list ) else converted[0]
+        changes.append( { 'path': path, 'label': label, 'dirs': sorted( set( one['dir'] for one in named ) ) } )
+    report['config'] = changes
+    report['backup'] = None
+    if updates and not dry_run:
+        local = config_store.path
+        if local and os.path.exists( local ):
+            report['backup'] = _backup_path( local )
+            shutil.copy2( local, report['backup'] )
+        evaluation, _moved, _written = config_store.edit( updates )
+        if not evaluation.ok:
+            raise bu_store.CatalogError( 'sticker.config_refused', problems=len( evaluation.errors ) )
+    return report

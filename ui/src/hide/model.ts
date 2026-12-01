@@ -21,6 +21,12 @@ export interface Preset {
   readonly name_key?: string;
   readonly name?: string;
   readonly style: unknown;
+  // Offered only for these labels (stickers tagged for them); absent: every label.
+  readonly labels?: readonly string[];
+}
+
+export function presetsFor( presets: readonly Preset[], label: string ): Preset[] {
+  return presets.filter( ( preset ) => preset.labels === undefined || preset.labels.includes( label ) );
 }
 
 export const ITEMS_PATH = 'items_to_censor';

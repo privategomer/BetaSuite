@@ -888,6 +888,13 @@ _sticker_cache = {}
 _sticker_cache_lock = threading.Lock()
 
 
+def _sticker_source( style ):
+    """What a sticker style draws from, as a hashable key: its library files, folder or image list."""
+    if style.get( 'library' ) is not None:
+        return ( 'library', ) + tuple( style['library'] )
+    return style.get( 'dir' ) or tuple( style.get( 'images', [] ) )
+
+
 def _load_stickers( style ):
     """
     Load and cache every usable sticker PNG a style points at.
@@ -897,15 +904,16 @@ def _load_stickers( style ):
     decode work and the warning.
 
     Args:
-        style: The resolved style dict. Reads 'dir' (globbed for
-            '*.png') and/or 'images' (an explicit path list).
+        style: The resolved style dict. Reads 'library' (stored file
+            names in the sticker library, betautils_stickers), or 'dir'
+            (globbed for '*.png') and/or 'images' (an explicit path list).
 
     Returns:
         A list of HxWx4 BGRA arrays, one per image that loaded. Images
         with no alpha channel are given a fully opaque one. Empty when
         nothing loaded; sticker_image falls back to a bar in that case.
     """
-    cache_key = style.get( 'dir' ) or tuple( style.get( 'images', [] ) )
+    cache_key = _sticker_source( style )
     with _sticker_cache_lock:
         if cache_key in _sticker_cache:
             return _sticker_cache[cache_key]
@@ -913,7 +921,11 @@ def _load_stickers( style ):
         # Resolved here only: the configured strings are part of the
         # censor key, which must not change with where the data lives.
         candidate_paths = [ bu_paths.resolve( path ) for path in style.get( 'images', [] ) ]
-        if style.get( 'dir' ):
+        if style.get( 'library' ) is not None:
+            import betautils_stickers as bu_stickers
+            folder = bu_stickers.default_folder()
+            candidate_paths = [ os.path.join( folder, name ) for name in style['library'] ]
+        elif style.get( 'dir' ):
             candidate_paths += sorted( glob.glob( os.path.join( bu_paths.resolve( style['dir'] ), '*.png' ) ) )
 
         loaded_images = []
@@ -930,9 +942,9 @@ def _load_stickers( style ):
         _sticker_cache[cache_key] = loaded_images
         if not loaded_images:
             bu_config.warn_once(
-                "sticker style configured with no usable images (dir=%r, images=%r) - "
+                "sticker style configured with no usable images (dir=%r, images=%r, library=%r) - "
                 "falling back to a bar censor for these boxes."%(
-                    style.get( 'dir' ), style.get( 'images' ) ) )
+                    style.get( 'dir' ), style.get( 'images' ), style.get( 'library' ) ) )
         return loaded_images
 
 
@@ -1054,7 +1066,7 @@ def sticker_image( image, x, y, w, h, style, shape='box', feather=0, sticker_see
         return image
 
     crop = ( src_x0, src_y0, composite_w, composite_h )
-    key = ( style.get( 'dir' ) or tuple( style.get( 'images', [] ) ), sticker_index,
+    key = ( _sticker_source( style ), sticker_index,
             target_w, target_h, crop, feather )
     premultiplied, inverse_alpha = _processed_sticker( sticker, key, target_w, target_h, crop,
                                                        feather )

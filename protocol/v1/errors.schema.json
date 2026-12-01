@@ -338,7 +338,6 @@
                 "style.empty_list",
                 "style.missing_type",
                 "style.not_a_mapping",
-                "style.sticker_needs_images",
                 "style.unknown_keys",
                 "style.unknown_type",
                 "type_default_shapes.not_a_mapping",

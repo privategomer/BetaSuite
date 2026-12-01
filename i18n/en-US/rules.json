@@ -99,7 +99,6 @@
  "rule.style.empty_list": "A style list needs at least one style.",
  "rule.style.missing_type": "A style needs a type, such as blur or pixels.",
  "rule.style.not_a_mapping": "A style is not in the expected shape.",
- "rule.style.sticker_needs_images": "A sticker style needs a folder or a list of images to use.",
  "rule.style.unknown_keys": "A style has a setting its type does not use. Check for a typo.",
  "rule.style.unknown_type": "A style has a type that does not exist. Pick one from the list.",
  "rule.type_default_shapes.not_a_mapping": "The default shape per style type is not in the expected shape.",
