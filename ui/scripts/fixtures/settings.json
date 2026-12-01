@@ -3157,6 +3157,8 @@
     "may_move": [],
     "minimum": 1,
     "moves": [],
+    "none": "setting.person_batch_size.none",
+    "nullable": true,
     "path": "person_backend.<person_backend>.batch_size",
     "per_run": false,
     "requires": [

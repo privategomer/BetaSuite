@@ -1138,6 +1138,24 @@ class TestPassResume( Harness ):
         self.assertFalse( os.path.exists( bu_person.checkpoint_path_for( self.cache_path ) ),
                           "the checkpoint goes once the cache is written" )
 
+    def test_an_automatic_batch_follows_where_the_session_runs( self ):
+        import betautils_video as bu_video
+        betaconfig.person_backend = { 'selected': 'yolo11_seg', 'yolo11_seg': { 'batch_size': None } }
+        for providers, expected in ( ( [ 'CUDAExecutionProvider', 'CPUExecutionProvider' ], [ 4, 4, 2 ] ),
+                                     ( [ 'CPUExecutionProvider' ], [ 1 ] * 10 ) ):
+            if os.path.exists( self.cache_path ):
+                os.remove( self.cache_path )
+            sizes = []
+            session = mock.Mock( **{ 'get_providers.return_value': providers } )
+            with mock.patch.object( bu_video, 'iter_sampled_frames', side_effect=self.frames ), \
+                 mock.patch.object( bu_person, 'get_session', return_value=session ), \
+                 mock.patch.object( bu_person, 'persons_for_imgs',
+                                    side_effect=lambda imgs, ts, *a: sizes.append( len( imgs ) ) or [] ), \
+                 mock.patch( 'betautils_cache_paths.person_cache_path_for', return_value=self.cache_path ):
+                bu_person.persons_for_video( mock.Mock( vid_fps=10.0, num_frames=10 ), 'clip', 'abc', '', 0.0,
+                                             None, mock.Mock(), 10.0 )
+            self.assertEqual( sizes, expected, providers )
+
     def test_a_checkpoint_is_written_as_it_goes( self ):
         # Batches of 2 against checkpoints every 3: a checkpoint may only
         # land with nothing buffered, or it would claim samples whose

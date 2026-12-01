@@ -454,6 +454,7 @@
  "queue.resume": "Resume",
  "queue.stage": "{stage}, video {file} of {total}",
  "queue.stage.detect": "Finding",
+ "queue.stage.download": "Downloading the person model",
  "queue.stage.other": "Working",
  "queue.stage.persons": "Finding people",
  "queue.stage.render": "Censoring",

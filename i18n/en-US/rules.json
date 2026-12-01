@@ -48,7 +48,7 @@
  "rule.min_prob.default_below_floor": "The default confidence is at or below the global floor, so it rejects nothing. Raise it.",
  "rule.min_prob.label_below_floor": "This label's confidence is at or below the global floor, so it rejects nothing. Raise it.",
  "rule.nn_batch_size.removed_setting": "The old shared batch size is no longer read. Set it in the detector defaults or per detector.",
- "rule.person_backend.model_missing": "Person windows are on but the person model file is missing. Install it, or turn person windows off.",
+ "rule.person_backend.model_missing": "Person windows are on but the person model file is missing, and it is not one BetaSuite can download. Choose a model on the Models page, or turn person windows off.",
  "rule.person_backend.not_a_mapping": "The person model settings are not in the expected shape.",
  "rule.person_backend.picture_size_not_a_setting": "This person model's picture size is fixed by its file. Pick a model variant instead.",
  "rule.person_backend.size_not_multiple_of_32": "The person model's picture size must be a multiple of 32 above 0.",
