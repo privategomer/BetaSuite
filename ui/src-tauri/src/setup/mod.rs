@@ -569,8 +569,10 @@ pub struct Runner<'a> {
     pub progress: ProgressFn<'a>,
 }
 
-/// The step's fingerprints, each including the one before it, so a change
-/// to an earlier step redoes the later ones.
+/// The step's fingerprints. Python, venv and packages each include the one
+/// before it, so a change to the Python pin redoes the venv and the packages.
+/// uv's own version is not part of them: a newer uv installs the same Python
+/// and the same packages, so it redoes only its own step.
 pub struct Fingerprints {
     pub uv: String,
     pub python: String,
@@ -617,7 +619,7 @@ impl Runner<'_> {
     pub fn fingerprints(&self) -> Result<Fingerprints, Failure> {
         let file = self.pins.uv_file(self.platform)?;
         let uv = format!("uv {} {}", self.pins.uv.version, file.sha256);
-        let python = format!("{uv} | python {}", self.pins.python.request);
+        let python = format!("python {}", self.pins.python.request);
         let venv = format!("{python} | venv");
         let packages = format!("{venv} | {} {}", self.set, self.requirements_hash()?);
         Ok(Fingerprints {
@@ -719,7 +721,9 @@ impl Runner<'_> {
                 return Err(Failure::Stopped);
             }
             let previous_set = state.package_set.clone();
-            state.forget_from(step, &STEPS);
+            // uv is only the tool: redoing it leaves what it installed alone.
+            let redone: &[&str] = if step == "uv" { &["uv"] } else { &STEPS };
+            state.forget_from(step, redone);
             if step == "packages" {
                 state.package_set = Some(self.set.to_owned());
             }
