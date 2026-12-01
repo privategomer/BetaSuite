@@ -2,9 +2,15 @@
 betautils_serve_preview.py - preview.look over the engine protocol.
 
     data:   { previews: [ { art: { style, item } } | { image, boxes }, plus
-                          optional labels and seed per entry ],
+                          optional labels, seed and mode per entry ],
               overrides?: { dotted path: value } }
-    result: { previews: [ { path, key, cached, width, height, boxes } ] }
+    result: { previews: [ { path, key, cached, width, height, boxes, mode } ] }
+
+mode 'reverse' draws the entry as reverse mode renders a photo, with
+reverse.enabled on for that entry whatever the settings say (so a client
+can show reverse mode before it is switched on); person windows are not
+drawn. Its default labels are reverse mode's windows and censored labels.
+frame 'on' (reverse only) draws the frame style whatever triggers it.
 
 Each entry is drawn by the real censor code (betautils_preview). labels
 are the labels to censor (default: items_to_censor), so a tile can show a
@@ -77,13 +83,20 @@ def _entry( entry, index ):
     seed = entry.get( 'seed', 0 )
     if not _int( seed ) or seed < 0:
         raise _bad( where + '.seed', bu_proto.REASON_TYPE )
-    return art, image, boxes, labels, seed
+    import betautils_preview as bu_preview
+    mode = entry.get( 'mode', bu_preview.NORMAL )
+    if mode not in bu_preview.MODES:
+        raise _bad( where + '.mode', bu_proto.REASON_VALUE if isinstance( mode, str ) else bu_proto.REASON_TYPE )
+    frame = entry.get( 'frame', bu_preview.FRAME_AUTO )
+    if frame not in bu_preview.FRAMES or ( frame != bu_preview.FRAME_AUTO and mode != bu_preview.REVERSE ):
+        raise _bad( where + '.frame', bu_proto.REASON_VALUE if isinstance( frame, str ) else bu_proto.REASON_TYPE )
+    return art, image, boxes, labels, seed, mode, frame
 
 
 def _render_all( entries ):
     import betautils_preview as bu_preview
     out = []
-    for art, image_path, boxes, labels, seed in entries:
+    for art, image_path, boxes, labels, seed, mode, frame in entries:
         if art is not None:
             try:
                 item = bu_preview.art_item( art['style'], art['item'] )
@@ -98,12 +111,27 @@ def _render_all( entries ):
         height, width = image.shape[:2]
         raw = bu_preview.raw_detections( boxes, width, height )
         chosen = bu_preview.default_labels() if labels is None else labels
-        result = bu_preview.preview( image, raw, chosen, seed )
+        result = bu_preview.preview( image, raw, chosen, seed, mode=mode, frame=frame )
         # The boxes as given, before any padding: where each label is on
         # the image, for a client to point at.
         result['boxes'] = [ dict( box ) for box in boxes ]
+        result['mode'] = mode
         out.append( result )
     return out
+
+
+REVERSE_ON = { ( 'reverse', 'enabled' ): True }
+
+
+def _render_in( current, overrides, entries ):
+    """Draw entries under the live settings with overrides, refused as a run would refuse them."""
+    if not overrides:
+        return _render_all( entries )
+    # Checked first, so nothing is drawn from a config a run would refuse.
+    checked = current.evaluate( current.text(), overrides )
+    if not checked.ok:
+        raise bu_serve_config._invalid( checked.errors )
+    return current.evaluate( current.text(), overrides, extra=lambda _config: _render_all( entries ) ).extra
 
 
 def preview_look( server, data ):
@@ -118,16 +146,21 @@ def preview_look( server, data ):
     busy = jobs.busy_job() if jobs is not None else None
     if busy is not None:
         raise bu_proto.ProtocolError( 'config.busy', { 'job': busy } )
-    if not overrides:
-        return { 'previews': _render_all( entries ) }
-    # Checked first, so nothing is drawn from a config a run would refuse.
-    current = bu_serve_config.store()
-    checked = current.evaluate( current.text(), overrides )
-    if not checked.ok:
-        raise bu_serve_config._invalid( checked.errors )
-    evaluation = current.evaluate( current.text(), overrides,
-                                   extra=lambda _config: _render_all( entries ) )
-    return { 'previews': evaluation.extra }
+    import betautils_preview as bu_preview
+    current = bu_serve_config.store() if overrides or any( entry[5] == bu_preview.REVERSE for entry in entries ) \
+        else None
+    # Normal and reverse entries are drawn under their own settings, then
+    # put back in the order asked.
+    drawn = {}
+    for mode, extra in ( ( bu_preview.NORMAL, {} ), ( bu_preview.REVERSE, REVERSE_ON ) ):
+        chosen = [ ( index, entry ) for index, entry in enumerate( entries ) if entry[5] == mode ]
+        if not chosen:
+            continue
+        settings = dict( overrides )
+        settings.update( extra )
+        results = _render_in( current, settings, [ entry for _index, entry in chosen ] )
+        drawn.update( zip( ( index for index, _entry in chosen ), results ) )
+    return { 'previews': [ drawn[index] for index in range( len( entries ) ) ] }
 
 
 HANDLERS = {
