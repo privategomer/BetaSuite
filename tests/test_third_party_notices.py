@@ -108,6 +108,11 @@ class PolicyTest( unittest.TestCase ):
                  'npm': [], 'python': [], 'downloads': [], 'models': [] }
         self.assertEqual( notices.audit( data ), [ ( 'rust', 'x', 'SSPL-1.0' ) ] )
 
+    def test_keep_python_reuses_the_committed_rows( self ):
+        # CI regenerates with --keep-python, so its Python rows must be the committed ones
+        self.assertEqual( notices.kept_python(), _data()[ 'python' ] )
+        self.assertTrue( notices.kept_python() )
+
 
 if __name__ == '__main__':
     unittest.main()
