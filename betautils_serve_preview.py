@@ -3,7 +3,7 @@ betautils_serve_preview.py - preview.look over the engine protocol.
 
     data:   { previews: [ { art: { style, item } } | { image, boxes }, plus
                           optional labels, seed and mode per entry ],
-              overrides?: { dotted path: value } }
+              overrides?: { dotted path: value }, resets?: [ dotted path ] }
     result: { previews: [ { path, key, cached, width, height, boxes, mode } ] }
 
 mode 'reverse' draws the entry as reverse mode renders a photo, with
@@ -16,6 +16,9 @@ Each entry is drawn by the real censor code (betautils_preview). labels
 are the labels to censor (default: items_to_censor), so a tile can show a
 label's look while it is switched off. overrides are per-run values, the
 same as config.get's, applied for this command only and never written.
+resets draw as if the local config did not set those paths (as
+config.reset would leave it), so a client can show a change that removes
+settings, such as a reverse window taken away, before it is applied.
 While a job is queued, running or paused the live config belongs to it,
 so preview.look answers config.busy, as config.get does with overrides.
 """
@@ -123,15 +126,35 @@ def _render_all( entries ):
 REVERSE_ON = { ( 'reverse', 'enabled' ): True }
 
 
-def _render_in( current, overrides, entries ):
-    """Draw entries under the live settings with overrides, refused as a run would refuse them."""
-    if not overrides:
+def _resets( data ):
+    """The resets as path tuples, each a setting a client may reset."""
+    resets = data.get( 'resets', [] )
+    if not isinstance( resets, list ):
+        raise _bad( 'resets', bu_proto.REASON_TYPE )
+    paths = []
+    for dotted in resets:
+        path = bu_serve_config._path( dotted, 'resets' )
+        bu_serve_config._settable( path )
+        paths.append( path )
+    return paths
+
+
+def _render_in( current, overrides, removals, entries ):
+    """Draw entries under the live settings with overrides and removals, refused as a run would refuse them."""
+    if not overrides and not removals:
         return _render_all( entries )
+    import betautils_local as bu_local
+    text = current.text()
+    if removals and text:
+        try:
+            text = bu_local.edit_text( text, {}, removals )
+        except ValueError:
+            raise bu_proto.ProtocolError( 'config.local_unparsable', {} )
     # Checked first, so nothing is drawn from a config a run would refuse.
-    checked = current.evaluate( current.text(), overrides )
+    checked = current.evaluate( text, overrides )
     if not checked.ok:
         raise bu_serve_config._invalid( checked.errors )
-    return current.evaluate( current.text(), overrides, extra=lambda _config: _render_all( entries ) ).extra
+    return current.evaluate( text, overrides, extra=lambda _config: _render_all( entries ) ).extra
 
 
 def preview_look( server, data ):
@@ -142,12 +165,13 @@ def preview_look( server, data ):
         raise _bad( 'previews', bu_proto.REASON_VALUE )
     entries = [ _entry( entry, index ) for index, entry in enumerate( previews ) ]
     overrides = bu_serve_config._overrides( data )
+    removals = _resets( data )
     jobs = getattr( server, 'jobs', None )
     busy = jobs.busy_job() if jobs is not None else None
     if busy is not None:
         raise bu_proto.ProtocolError( 'config.busy', { 'job': busy } )
     import betautils_preview as bu_preview
-    current = bu_serve_config.store() if overrides or any( entry[5] == bu_preview.REVERSE for entry in entries ) \
+    current = bu_serve_config.store() if overrides or removals or any( entry[5] == bu_preview.REVERSE for entry in entries ) \
         else None
     # Normal and reverse entries are drawn under their own settings, then
     # put back in the order asked.
@@ -158,7 +182,7 @@ def preview_look( server, data ):
             continue
         settings = dict( overrides )
         settings.update( extra )
-        results = _render_in( current, settings, [ entry for _index, entry in chosen ] )
+        results = _render_in( current, settings, removals, [ entry for _index, entry in chosen ] )
         drawn.update( zip( ( index for index, _entry in chosen ), results ) )
     return { 'previews': [ drawn[index] for index in range( len( entries ) ) ] }
 

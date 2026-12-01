@@ -231,7 +231,74 @@ class TestNothingIsWrittenUnlessItPasses( _ConfigEngineTest ):
                           'config.local_off', {} )
 
 
+WINDOW = 'reverse.windows.face_femme.censor_style'
+CENSORED = 'reverse.censor.labels'
+
+
+class TestSetWithResets( _ConfigEngineTest ):
+    """A change that sets some settings and removes others is checked and written as one."""
+
+    def windowed( self ):
+        engine = self.engine()
+        result = engine.request( 'config.set', { 'values': { 'reverse.enabled': True, WINDOW: { 'type': 'show' },
+                                                             CENSORED: [ 'exposed_breast' ] } } )
+        self.assertTrue( result['ok'], result )
+        return engine
+
+    def test_a_window_moved_to_the_censored_labels_needs_both_at_once( self ):
+        engine = self.windowed()
+        alone = engine.request( 'config.set', { 'values': { CENSORED: [ 'exposed_breast', 'face_femme' ] } } )
+        self.assertError( alone, 'config.invalid' )
+        self.assertIn( 'reverse_censor.window_and_censored', json.dumps( alone['error']['params'] ) )
+        before = self.text()
+        dry = engine.request( 'config.set', { 'values': { CENSORED: [ 'exposed_breast', 'face_femme' ] },
+                                              'resets': [ WINDOW ], 'dry_run': True } )
+        self.assertTrue( dry['ok'], dry )
+        self.assertEqual( ( dry['data']['written'], dry['data']['dry_run'] ), ( False, True ) )
+        self.assertEqual( before, self.text() )
+        done = engine.request( 'config.set', { 'values': { CENSORED: [ 'exposed_breast', 'face_femme' ] }, 'resets': [ WINDOW ] } )
+        self.assertTrue( done['ok'], done )
+        self.assertEqual( done['data']['moves'], [ 'censor' ] )
+        # The emptied window entry is gone, not left behind as {} (still a window).
+        self.assertEqual( {}, read_setting( self.local, 'betaconfig.reverse["windows"]' ) )
+        self.assertEqual( [ 'exposed_breast', 'face_femme' ], read_setting( self.local, 'betaconfig.reverse["censor"]["labels"]' ) )
+
+    def test_resets_alone( self ):
+        engine = self.windowed()
+        result = engine.request( 'config.set', { 'values': {}, 'resets': [ WINDOW ] } )
+        self.assertTrue( result['ok'], result )
+        self.assertEqual( {}, read_setting( self.local, 'betaconfig.reverse["windows"]' ) )
+
+    def test_refused_shapes( self ):
+        engine = self.windowed()
+        before = self.text()
+        for data, field, reason in (
+                ( { 'values': {} }, 'values', 'value' ),
+                ( { 'values': {}, 'resets': [] }, 'values', 'value' ),
+                ( { 'values': { CENSORED: [] }, 'resets': [ CENSORED ] }, 'resets', 'value' ),
+                ( { 'values': { CENSORED: [] }, 'resets': 'reverse' }, 'resets', 'type' ) ):
+            with self.subTest( data=data ):
+                self.assertError( engine.request( 'config.set', data ), 'command.bad_params', { 'field': field, 'reason': reason } )
+        self.assertError( engine.request( 'config.set', { 'values': {}, 'resets': [ 'no_such_setting' ] } ), 'config.unknown_key' )
+        self.assertEqual( before, self.text() )
+
+    @schemas.needs_jsonschema
+    def test_the_schema_takes_resets( self ):
+        schemas.validate_command_data( 'config.set', { 'values': {}, 'resets': [ WINDOW ] } )
+        schemas.validate_command_data( 'preview.look', { 'previews': [ { 'art': { 'style': 'flat', 'item': 'x' } } ],
+                                                         'resets': [ WINDOW ] } )
+
+
 class TestSchemaAndGet( _ConfigEngineTest ):
+
+    def test_the_schema_names_frame_types_and_window_keys_as_the_checks_use_them( self ):
+        import betautils_config as bu_config
+        engine = self.engine()
+        styles = engine.request( 'config.schema', {} )['data']['styles']
+        self.assertEqual( sorted( bu_config.REVERSE_FRAME_STYLE_TYPES ), sorted( styles['frame_types'] ) )
+        self.assertEqual( sorted( bu_config.SHOW_STYLE_KEYS ), sorted( styles['window_keys'] ) )
+        self.assertTrue( set( styles['frame_types'] ) <= set( styles['types'] ) )
+        self.assertTrue( set( styles['window_keys'] ) <= set( styles['common'] ) )
 
     def test_the_schema_lists_every_entry_and_fits_one_line( self ):
         import betautils_settings as bu_settings
