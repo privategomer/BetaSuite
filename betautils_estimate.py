@@ -30,6 +30,7 @@ import json
 RECENT_RUNS = 10
 # A timing without a kind is a video's: every timing written before photos ran as jobs.
 VIDEO = 'video'
+PHOTO = 'photo'
 
 # What makes detection speed comparable between two runs, and render speed.
 DETECT_IDENTITY = ( 'backend', 'variant', 'sizes', 'gpu', 'nn_batch_size', 'reverse' )
@@ -141,10 +142,38 @@ def file_seconds( work, measured ):
     return detect + render + measured['overhead']
 
 
+def photo_rates( timings, wanted ):
+    """
+    rates() for photos. A rate no photo run gives yet comes from the
+    videos' (the same model at the same sizes, and pixels rendered), so a
+    first photo still gets an estimate.
+    """
+    own = rates( timings, wanted, kind=PHOTO )
+    videos = rates( timings, wanted )
+    out = dict( own )
+    for rate in ( 'detect', 'render' ):
+        if out[rate] is None:
+            out[rate] = videos[rate]
+    return out
+
+
+def photo_work( width, height, sizes, detect_cache ):
+    """file_seconds()'s work for one photo: one frame, detected at every size."""
+    return { 'seconds': 1.0, 'fps': 1.0, 'width': width, 'height': height, 'sample_fps': 1.0,
+             'sizes': sizes, 'detect_cache': detect_cache }
+
+
 def comparable_rows( store, limit=200 ):
-    """The timings of the latest processed runs, newest first, from the catalog's runs table."""
-    rows = store.read( "SELECT timing FROM runs WHERE outcome = 'processed' AND timing IS NOT NULL"
-                       " ORDER BY ended_at DESC, id DESC LIMIT ?", ( limit, ) )
+    """
+    The timings of the latest processed runs, newest first, from the
+    catalog's runs table: up to limit of each kind, so a batch of photos
+    never pushes the videos' runs out (or the other way round).
+    """
+    rows = []
+    for kind in ( VIDEO, PHOTO ):
+        rows += store.read( "SELECT r.timing FROM runs r JOIN items i ON i.hash = r.hash"
+                            " WHERE r.outcome = 'processed' AND r.timing IS NOT NULL AND i.kind = ?"
+                            " ORDER BY r.ended_at DESC, r.id DESC LIMIT ?", ( kind, limit ) )
     out = []
     for row in rows:
         try:

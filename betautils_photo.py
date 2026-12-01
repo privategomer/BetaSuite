@@ -36,6 +36,7 @@ import cv2
 import betaconfig
 import betaconst
 import betautils_cache_paths as bu_cache
+import betautils_catalog_index as bu_index
 import betautils_censor as bu_censor
 import betautils_detector as bu_detector
 import betautils_estimate as bu_estimate
@@ -49,13 +50,10 @@ import betautils_still as bu_still
 
 KIND = 'photo'
 
-# What the catalog, the job runner and the file pickers treat as a photo.
-# Lower case, with the dot. Every one is read by OpenCV's imread.
-IMAGE_EXTENSIONS = ( '.jpg', '.jpeg', '.jpe', '.jfif', '.png', '.webp', '.bmp', '.tif', '.tiff' )
-
-
-def is_photo_name( name ):
-    return os.path.splitext( name )[1].lower() in IMAGE_EXTENSIONS
+# What the catalog, the job runner and the file pickers treat as a photo
+# (the catalog owns the list). Every one is read by OpenCV's imread.
+IMAGE_EXTENSIONS = bu_index.IMAGE_EXTENSIONS
+is_photo_name = bu_index.is_photo_name
 
 
 def pixel_hash( image ):

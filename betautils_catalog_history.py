@@ -18,6 +18,7 @@ Recording a run also keeps the item in step:
   - the video type and the rule that chose it are kept as the item's
     last, which the library shows once nothing declares a type
   - the output it made, or found, is recorded as the item's output
+  - a photo's run gives its item the pixel hash and size it decoded
   - a source the engine moved after its run (move_completed_sources)
     is followed to where it went: the same item, same status and type
 """
@@ -77,6 +78,10 @@ class History:
                           bu_store.dumps_params( run.rule_params ), run.sample_fps, int( bool( run.preview ) ),
                           run.error_type, run.stage,
                           json.dumps( run.timing, sort_keys=True ) if getattr( run, 'timing', None ) else None ) )
+        if getattr( run, 'pixel_hash', None ):
+            timing = run.timing if isinstance( run.timing, dict ) else {}
+            touched |= self.index.set_photo_facts( digest, run.pixel_hash, timing.get( 'width' ),
+                                                   timing.get( 'height' ) )
         status = status_after( run )
         if status is not None:
             self.index.set_status( digest, status )

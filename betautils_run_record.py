@@ -68,6 +68,7 @@ class RunRecord:
         self.rule = None
         self.rule_params = {}
         self.sample_fps = None
+        self.pixel_hash = None
         self.preview = False
         self.error_type = None
         self.stage = None
@@ -85,6 +86,8 @@ class RunRecord:
         self.keys = { 'detection': paths.get( 'detection_key' ), 'censor': paths.get( 'censor_key' ),
                       'encode': paths.get( 'encode_key' ) }
         self.sample_fps = paths.get( 'sample_fps', self.sample_fps )
+        # A photo's: the hash of its decoded pixels, which its output name carries.
+        self.pixel_hash = paths.get( 'pixel_hash', self.pixel_hash )
 
     def set_profile( self, profile, reason ):
         self.profile = profile

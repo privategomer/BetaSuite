@@ -8,6 +8,12 @@ hash the engine puts in its cache keys and output names
 (betautils_hash.md5_for_file). A location is one path that content was
 found at. Copies of one file are one item with several locations.
 
+An item is a video or a photo, by its name's extension. A photo's
+output names and detection caches carry the hash of its decoded pixels
+instead (betautils_photo.pixel_hash), so a photo item also keeps that
+hash, with its size in pixels, once something has decoded it (the
+scanner, or a run). Its outputs are linked through it.
+
 RE-FINDING. Every pass looks at each file's size, mtime, device and
 inode, never its bytes, unless something changed:
 
@@ -47,6 +53,24 @@ VIDEO_EXTENSIONS = frozenset( (
     '.mts', '.mpg', '.mpeg', '.3gp', '.ogv',
 ) )
 
+# What the catalog indexes as a photo; betautils_photo reads every one.
+IMAGE_EXTENSIONS = frozenset( (
+    '.jpg', '.jpeg', '.jpe', '.jfif', '.png', '.webp', '.bmp', '.tif', '.tiff',
+) )
+
+VIDEO = 'video'
+PHOTO = 'photo'
+KINDS = ( VIDEO, PHOTO )
+
+# Artwork a media server keeps beside videos (Kodi, Jellyfin, Plex):
+# folder.jpg, poster.png, <video stem>.jpg, <video stem>-fanart.jpg. A
+# watched folder skips these in a folder that holds a video; a folder of
+# photos alone keeps them all, and a file chosen by name is always taken.
+ARTWORK_STEMS = frozenset( (
+    'folder', 'poster', 'cover', 'fanart', 'backdrop', 'background', 'banner', 'logo', 'clearart',
+    'clearlogo', 'thumb', 'landscape', 'disc', 'discart', 'keyart', 'art',
+) )
+
 # Stored statuses. queued and processing exist only while a job runs
 # (betautils_catalog_status), so a crash never leaves an item stuck.
 NEW = 'new'
@@ -54,13 +78,39 @@ DONE = 'done'
 FAILED = 'failed'
 
 
-def is_video_name( name ):
+def kind_of_name( name ):
+    """'video' or 'photo' for a name the catalog indexes, else None."""
     if name.startswith( '.' ):
-        return False
+        return None
     base, extension = os.path.splitext( name )
     if base.endswith( '.tmp' ) or '.part' in base[-9:]:
-        return False
-    return extension.lower() in VIDEO_EXTENSIONS
+        return None
+    extension = extension.lower()
+    if extension in VIDEO_EXTENSIONS:
+        return VIDEO
+    if extension in IMAGE_EXTENSIONS:
+        return PHOTO
+    return None
+
+
+def is_video_name( name ):
+    return kind_of_name( name ) == VIDEO
+
+
+def is_photo_name( name ):
+    return os.path.splitext( name )[1].lower() in IMAGE_EXTENSIONS
+
+
+def is_artwork( name, video_stems ):
+    """
+    Whether a photo's name is a media server's artwork for the videos in
+    its folder (video_stems: their stems, lower case).
+    """
+    stem = os.path.splitext( name )[0].lower()
+    if stem in ARTWORK_STEMS or stem in video_stems:
+        return True
+    owner, dash, word = stem.rpartition( '-' )
+    return bool( dash ) and word in ARTWORK_STEMS and owner in video_stems
 
 
 def norm( path ):
@@ -243,10 +293,11 @@ class Index:
                     return 'linked', { other['hash'] }
         return 'needs_hash', set()
 
-    def record_hash( self, path, file_stat, digest, folder_id=None, kind='video' ):
+    def record_hash( self, path, file_stat, digest, folder_id=None, kind=None ):
         """
         The hash of the file at path, taken while it had file_stat.
-        Adds the item if it is new, and the location to it. Returns
+        Adds the item if it is new, and the location to it; a new item's
+        kind is the name's unless given. Returns
         ( outcome, touched ), outcome one of:
 
           added      content the catalog did not know: a new item
@@ -255,6 +306,7 @@ class Index:
           unchanged  a known path whose mtime moved but bytes did not
         """
         path = norm( path )
+        kind = kind or kind_of_name( os.path.basename( path ) ) or VIDEO
         now = self.clock()
         touched = { digest }
         with self.store.write() as db:
@@ -372,6 +424,57 @@ class Index:
             db.execute( 'UPDATE items SET last_profile = ?, last_rule = ?, last_rule_params = ? WHERE hash = ?',
                         ( profile, rule, bu_store.dumps_params( params ), digest ) )
 
+    # --- photos -------------------------------------------------------------
+
+    def set_photo_facts( self, digest, pixel_hash, width, height ):
+        """
+        What decoding a photo item gave: its pixel hash and size (a size
+        of None keeps the one known). Returns items touched.
+        """
+        with self.store.write() as db:
+            changed = db.execute( 'UPDATE items SET pixel_hash = ?, width = COALESCE( ?, width ),'
+                                  ' height = COALESCE( ?, height ) WHERE hash = ? AND ( pixel_hash IS NOT ?'
+                                  ' OR width IS NOT COALESCE( ?, width ) OR height IS NOT COALESCE( ?, height ) )',
+                                  ( pixel_hash, width, height, digest, pixel_hash, width, height ) ).rowcount
+        return { digest } if changed else set()
+
+    def photos_to_decode( self, skip=(), limit=None ):
+        """
+        ( hash, path ) of photo items with no pixel hash yet, one present
+        location each, oldest first, leaving out the hashes in skip.
+        """
+        rows = self.store.read(
+            'SELECT i.hash, ( SELECT l.path FROM locations l WHERE l.hash = i.hash AND l.state = ?'
+            ' ORDER BY l.added_at, l.id LIMIT 1 ) AS path FROM items i'
+            ' WHERE i.kind = ? AND i.pixel_hash IS NULL ORDER BY i.added_at, i.hash', ( PRESENT, PHOTO ) )
+        found = []
+        for row in rows:
+            if row['path'] is None or row['hash'] in skip:
+                continue
+            found.append( ( row['hash'], row['path'] ) )
+            if limit is not None and len( found ) >= limit:
+                break
+        return found
+
+    def photo_facts_at( self, path ):
+        """( pixel hash, width, height ) of the decoded photo item at a known path, or None."""
+        rows = self.store.read( 'SELECT i.pixel_hash, i.width, i.height FROM locations l JOIN items i'
+                                ' ON i.hash = l.hash WHERE l.path = ? AND i.pixel_hash IS NOT NULL',
+                                ( norm( path ), ) )
+        return tuple( rows[0] ) if rows else None
+
+    def item_for_pixels( self, pixel_hash ):
+        """The photo item whose decoded pixels hash to pixel_hash (the first added), or None."""
+        rows = self.store.read( 'SELECT hash FROM items WHERE pixel_hash = ? ORDER BY added_at, hash LIMIT 1',
+                                ( pixel_hash, ) )
+        return rows[0][0] if rows else None
+
+    def owner_of_output( self, fields ):
+        """The item an output name belongs to: its source hash, or a photo's pixel hash."""
+        if fields.get( 'kind' ) == PHOTO:
+            return self.item_for_pixels( fields['hash'] )
+        return fields['hash'] if self.has_item( fields['hash'] ) else None
+
     # --- outputs ------------------------------------------------------------
 
     def record_outputs( self, found ):
@@ -387,16 +490,24 @@ class Index:
         with self.store.write() as db:
             known = { row['path']: dict( row ) for row in db.execute( 'SELECT * FROM outputs' ) }
             items = { row['hash'] for row in db.execute( 'SELECT hash FROM items' ) }
+            pixels = {}
+            for row in db.execute( 'SELECT hash, pixel_hash FROM items WHERE pixel_hash IS NOT NULL'
+                                   ' ORDER BY added_at DESC, hash DESC' ):
+                pixels[ row['pixel_hash'] ] = row['hash']   # the first added wins
             for path, fields in found.items():
-                if fields['hash'] not in items or fields['preview']:
+                if fields['preview']:
+                    continue
+                owner = pixels.get( fields['hash'] ) if fields.get( 'kind' ) == PHOTO else (
+                    fields['hash'] if fields['hash'] in items else None )
+                if owner is None:
                     continue
                 row = known.pop( path, None )
                 if row is None:
                     db.execute( 'INSERT INTO outputs ( hash, path, detection_key, censor_key, encode_key,'
                                 ' present, seen_at ) VALUES ( ?, ?, ?, ?, ?, 1, ? )',
-                                ( fields['hash'], path, fields['detection_key'], fields['censor_key'],
+                                ( owner, path, fields['detection_key'], fields['censor_key'],
                                   fields['encode_key'], now ) )
-                    touched.add( fields['hash'] )
+                    touched.add( owner )
                 else:
                     db.execute( 'UPDATE outputs SET present = 1, seen_at = ? WHERE id = ?', ( now, row['id'] ) )
                     if not row['present']:
@@ -438,12 +549,13 @@ def availability( states ):
     return MISSING
 
 
-def walk_videos( folder, exclude=() ):
+def walk_media( folder, exclude=() ):
     """
     ( files, unreadable ) under folder: files is { path: Stat } for every
-    video found, unreadable the subfolders that could not be listed
-    (their locations are left as they are). Hidden folders, links and
-    the excluded folders (outputs) are skipped.
+    video and photo found, unreadable the subfolders that could not be
+    listed (their locations are left as they are). Hidden folders, links,
+    the excluded folders (outputs) and media-server artwork beside videos
+    (is_artwork) are skipped.
     """
     files, unreadable = {}, []
     excluded = [ os.path.normcase( norm( path ) ) for path in exclude ]
@@ -451,6 +563,7 @@ def walk_videos( folder, exclude=() ):
     while stack:
         current = stack.pop()
         try:
+            here = {}
             with os.scandir( current ) as entries:
                 for entry in entries:
                     try:
@@ -458,15 +571,22 @@ def walk_videos( folder, exclude=() ):
                             if not entry.name.startswith( '.' ) and os.path.normcase(
                                     entry.path ) not in excluded:
                                 stack.append( entry.path )
-                        elif entry.is_file( follow_symlinks=False ) and is_video_name( entry.name ):
+                        elif entry.is_file( follow_symlinks=False ) and kind_of_name( entry.name ):
                             result = entry.stat( follow_symlinks=False )
                             if stat_module.S_ISREG( result.st_mode ) and result.st_size > 0:
                                 # scandir's inode on Windows can be 0; os.stat fills it.
                                 if result.st_ino == 0:
                                     result = os.stat( entry.path )
-                                files[ entry.path ] = Stat.of( result )
+                                here[ entry.path ] = Stat.of( result )
                     except OSError:
                         continue
+            video_stems = { os.path.splitext( os.path.basename( path ) )[0].lower()
+                            for path in here if is_video_name( os.path.basename( path ) ) }
+            for path, file_stat in here.items():
+                name = os.path.basename( path )
+                if video_stems and is_photo_name( name ) and is_artwork( name, video_stems ):
+                    continue
+                files[ path ] = file_stat
         except OSError:
             if current == norm( folder ):
                 raise
