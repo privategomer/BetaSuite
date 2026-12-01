@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://betasuite.invalid/protocol/v1/commands/preview.look.schema.json",
   "title": "preview.look",
-  "description": "Draw censor looks onto images with the engine's own censor code, as a photo with those detections would come out. Each entry is either a piece of the bundled figure art (art: a style and an item that assets/art/<style>/style.json lists, with its authored boxes standing in for detections, unless boxes replaces them) or any image file with boxes. labels picks the labels to censor (default: items_to_censor), so a label switched off can still be shown with its look. mode 'reverse' draws the entry as reverse mode renders a photo, with reverse.enabled on for that entry whatever the settings say: the frame style over the image, windows showing the original, censored labels in their own looks, the frame shown when a trigger label or a censored label is on the image (or always, with empty_frame obscure). Its default labels are reverse mode's windows and censored labels. Person windows are never drawn: they come from a person model run on real footage, which art does not have. seed fixes every random pick (a weighted list of styles, a sticker), so the same request draws the same image. overrides are per-run settings for this command only, as in config.get, and are never written. Each result names a PNG in the cache folder; a later request for the same pixels, looks and settings answers cached: true. Refused with preview.unknown_art, preview.bad_image, config.unknown_key, config.not_settable, config.invalid, and config.busy while a job is queued, running or paused.",
+  "description": "Draw censor looks onto images with the engine's own censor code, as a photo with those detections would come out. Each entry is either a piece of the bundled figure art (art: a style and an item that assets/art/<style>/style.json lists, with its authored boxes standing in for detections, unless boxes replaces them) or any image file with boxes. labels picks the labels to censor (default: items_to_censor), so a label switched off can still be shown with its look. mode 'reverse' draws the entry as reverse mode renders a photo, with reverse.enabled on for that entry whatever the settings say: the frame style over the image, windows showing the original, censored labels in their own looks, the frame shown when a trigger label or a censored label is on the image (or always, with empty_frame obscure). Its default labels are reverse mode's windows and censored labels. Person windows are never drawn: they come from a person model run on real footage, which art does not have. seed fixes every random pick (a weighted list of styles, a sticker), so the same request draws the same image. overrides are per-run settings for this command only, as in config.get, and are never written. resets draws as if the local config did not set those paths, so a change that removes settings (a reverse window taken away) can be shown before it is applied. Each result names a PNG in the cache folder; a later request for the same pixels, looks and settings answers cached: true. Refused with preview.unknown_art, preview.bad_image, config.unknown_key, config.not_settable, config.invalid, and config.busy while a job is queued, running or paused.",
   "$defs": {
     "box": {
       "type": "object",
@@ -106,6 +106,14 @@
         },
         "overrides": {
           "type": "object"
+        },
+        "resets": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "description": "Dotted paths drawn as if the local config did not set them, as config.reset would leave it; for this command only, never written."
         }
       }
     },

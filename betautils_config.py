@@ -596,7 +596,7 @@ REVERSE_KEYS = frozenset( bu_reverse.DEFAULTS )
 REVERSE_TRIGGER_KEYS = frozenset( bu_reverse.DEFAULTS['trigger'] )
 REVERSE_CENSOR_KEYS = frozenset( bu_reverse.DEFAULTS['censor'] )
 REVERSE_PERSON_WINDOW_KEYS = frozenset( bu_reverse.DEFAULTS['person_windows'] )
-REVERSE_FRAME_STYLE_TYPES = frozenset( { 'blur', 'pixel', 'bar' } )
+REVERSE_FRAME_STYLE_TYPES = frozenset( bu_settings.FRAME_STYLE_TYPES )
 # Measured with betabench reverse on a 12-thread laptop (3840x2160,
 # one core): gaussian 4,765 ms and hex 930 ms per frame, against 78 ms
 # for triple_box and 11 ms for mosaic. Whole-frame, those two would make
@@ -604,8 +604,7 @@ REVERSE_FRAME_STYLE_TYPES = frozenset( { 'blur', 'pixel', 'bar' } )
 # gaussian method also skips the downscale approximation, which is why
 # it is that slow.
 REVERSE_FRAME_STYLES_TOO_SLOW = frozenset( { ( 'blur', 'gaussian' ), ( 'pixel', 'hex' ) } )
-SHOW_STYLE_KEYS = frozenset( { 'type', 'feather', 'weight', 'shape',
-                               'width_area_safety', 'height_area_safety' } )
+SHOW_STYLE_KEYS = frozenset( bu_settings.WINDOW_STYLE_KEYS )
 
 
 def _check_window_style( style, where, errors ):

@@ -324,6 +324,9 @@ STYLE_TYPE_FIELDS = {
 }
 
 # Reverse mode's frame style: blur, pixel or bar, plus how much it darkens.
+FRAME_STYLE_TYPES = ( 'bar', 'blur', 'pixel' )
+# A reverse window's style is always {'type': 'show'}, with only these keys.
+WINDOW_STYLE_KEYS = ( 'feather', 'height_area_safety', 'shape', 'type', 'weight', 'width_area_safety' )
 FRAME_STYLE_EXTRA_FIELDS = {
     'dim': _field( 'number', 'reverse_frame_dim', minimum=0, maximum=1 ),
 }
@@ -1401,7 +1404,9 @@ def schema():
                'types': { style_type: { name: _field_schema( spec ) for name, spec in fields.items() }
                           for style_type, fields in STYLE_TYPE_FIELDS.items() },
                'frame_extra': { name: _field_schema( spec )
-                                for name, spec in FRAME_STYLE_EXTRA_FIELDS.items() } }
+                                for name, spec in FRAME_STYLE_EXTRA_FIELDS.items() },
+               'frame_types': list( FRAME_STYLE_TYPES ),
+               'window_keys': list( WINDOW_STYLE_KEYS ) }
     rules = { kind: { name: _field_schema( spec ) for name, spec in fields.items() }
               for kind, fields in RULE_FIELDS.items() }
     return {

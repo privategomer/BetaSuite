@@ -14,6 +14,7 @@ a normal preview's cache key is what it was before modes.
 
 import hashlib
 import json
+import os
 import unittest
 from unittest import mock
 
@@ -23,6 +24,7 @@ import numpy as np
 import betautils_cache_paths as bu_cache
 import betautils_config_store as bu_store
 import betautils_detector as bu_detector
+import betautils_local as bu_local
 import betautils_person as bu_person
 import betautils_preview as bu_preview
 
@@ -149,6 +151,51 @@ class ReverseOverProtocolTest( _EngineTest ):
         with bu_store.overrides_applied( { ( 'items_to_censor', ): list( LABELS ) } ):
             plain = photo_output( self, image, raw, 2 )
         self.assertTrue( np.array_equal( cv2.imread( normal['path'], cv2.IMREAD_COLOR ), plain ) )
+
+    def test_resets_draw_as_if_the_local_config_lacked_them( self ):
+        local = os.path.join( self.tmp, 'betaconfig_local.py' )
+        saved = os.environ.get( bu_local.ENV_VAR )
+        os.environ[bu_local.ENV_VAR] = local
+        self.addCleanup( lambda: os.environ.__setitem__( bu_local.ENV_VAR, saved ) if saved is not None
+                         else os.environ.pop( bu_local.ENV_VAR, None ) )
+        engine = self.start()
+        self.hello( engine )
+        art = { 'style': FIGURE[0], 'item': FIGURE[1] }
+        window = 'reverse.windows.face_femme.censor_style'
+        looks = lambda **extra: engine.request( 'preview.look', dict( { 'previews': [ { 'art': art, 'seed': 3, 'mode': 'reverse' } ],
+                                                                        'overrides': { 'items_to_censor': LABELS } }, **extra ) )
+        # Nothing in the local config: a reset is no change.
+        plain = looks()['data']['previews'][0]['key']
+        self.assertEqual( plain, looks( resets=[ window ] )['data']['previews'][0]['key'] )
+        written = engine.request( 'config.set', { 'values': { window: { 'type': 'show' } } } )
+        self.assertTrue( written['ok'], written )
+        with open( local, encoding='utf-8' ) as handle:
+            text = handle.read()
+        windowed = looks()['data']['previews'][0]['key']
+        self.assertNotEqual( plain, windowed )
+        reset = looks( resets=[ window ] )
+        self.assertTrue( reset['ok'], reset )
+        self.assertEqual( plain, reset['data']['previews'][0]['key'] )
+        with open( local, encoding='utf-8' ) as handle:
+            self.assertEqual( text, handle.read(), 'a preview never writes' )
+        # A reset that leaves a config a run would refuse is refused, as an override is.
+        refused = looks( resets=[ window ], overrides={ 'items_to_censor': LABELS, 'reverse.censor.labels': [ 'face_femme' ] } )
+        self.assertTrue( refused['ok'], refused )
+        clash = looks( overrides={ 'items_to_censor': LABELS, 'reverse.censor.labels': [ 'face_femme' ] } )
+        self.assertError( clash, 'config.invalid' )
+        for resets, reason in ( ( 'reverse', 'type' ), ( [ 'reverse..enabled' ], 'value' ) ):
+            with self.subTest( resets=resets ):
+                self.assertError( looks( resets=resets ), 'command.bad_params', { 'field': 'resets', 'reason': reason } )
+        self.assertError( looks( resets=[ 'no_such_setting' ] ), 'config.unknown_key' )
+        # A normal entry with resets and no overrides is drawn as after a real reset.
+        normal = lambda **extra: engine.request( 'preview.look', dict( { 'previews': [ { 'art': art, 'seed': 3 } ] }, **extra ) )
+        self.assertTrue( engine.request( 'config.set', { 'values': { 'items_to_censor': [ 'exposed_breast' ] } } )['ok'] )
+        chosen = normal()['data']['previews'][0]['key']
+        unset = normal( resets=[ 'items_to_censor' ] )
+        self.assertTrue( unset['ok'], unset )
+        self.assertNotEqual( chosen, unset['data']['previews'][0]['key'] )
+        self.assertTrue( engine.request( 'config.reset', { 'paths': [ 'items_to_censor' ] } )['ok'] )
+        self.assertEqual( normal()['data']['previews'][0]['key'], unset['data']['previews'][0]['key'] )
 
     def test_a_bad_mode_is_refused( self ):
         engine = self.start()
