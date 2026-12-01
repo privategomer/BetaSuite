@@ -103,6 +103,140 @@ export function boxPercent( box: { x: number; y: number; w: number; h: number },
   };
 }
 
+// --- reverse mode ------------------------------------------------------------
+// In reverse mode the whole frame is obscured while something it censors is
+// on screen. Each label then has one role: shown through a window
+// (reverse.windows), hidden inside with its own look (reverse.censor.labels,
+// None meaning items_to_censor), or ignored, left under the frame style.
+
+export type Role = 'show' | 'hide' | 'ignore';
+export const ROLES: readonly Role[] = [ 'show', 'hide', 'ignore' ];
+export const REVERSE_PATH = 'reverse.enabled';
+export const CENSORED_PATH = 'reverse.censor.labels';
+export const FRAME_STYLE_PATH = 'reverse.frame_style';
+export const PERSON_WINDOWS_PATH = 'reverse.person_windows.enabled';
+export const SHOW_STYLE = { type: 'show' } as const;
+
+// A new window is its show style. A window is every setting under
+// reverse.windows.<label> (its look and any tuning keys), so removing one
+// resets each of them; the engine prunes the emptied entry.
+export function showPath( label: string ): string {
+  return `reverse.windows.${label}.censor_style`;
+}
+
+export function windowLabel( path: string ): string | null {
+  const match = /^reverse\.windows\.([^.]+)\./.exec( path );
+  return match?.[ 1 ] ?? null;
+}
+
+export function nextRole( role: Role ): Role {
+  return ROLES[ ( ROLES.indexOf( role ) + 1 ) % ROLES.length ] ?? 'show';
+}
+
+// A held change: a value to set, or a setting to remove from the local config.
+export type Held = { readonly set: unknown } | { readonly reset: true };
+export type HeldChanges = Readonly<Record<string, Held>>;
+
+export function heldValues( held: HeldChanges ): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for ( const [ path, change ] of Object.entries( held ) ) {
+    if ( 'set' in change ) {
+      out[ path ] = change.set;
+    }
+  }
+  return out;
+}
+
+export function heldResets( held: HeldChanges ): string[] {
+  return Object.entries( held ).filter( ( [ , change ] ) => 'reset' in change ).map( ( [ path ] ) => path );
+}
+
+export interface ReverseState {
+  readonly windows: ReadonlySet<string>;
+  readonly censored: ReadonlySet<string>;
+}
+
+// Each saved window's label with the paths it is set by.
+export type SavedWindows = ReadonlyMap<string, readonly string[]>;
+
+export function savedWindows( paths: Iterable<string> ): Map<string, string[]> {
+  const out = new Map<string, string[]>();
+  for ( const path of paths ) {
+    const label = windowLabel( path );
+    if ( label !== null ) {
+      out.set( label, [ ...( out.get( label ) ?? [] ), path ] );
+    }
+  }
+  return out;
+}
+
+function labelSet( value: unknown, fallback: readonly string[] ): Set<string> {
+  return new Set( Array.isArray( value ) ? value.filter( ( item ): item is string => typeof item === 'string' ) : fallback );
+}
+
+// The roles as they would be with the held changes applied. censoredSaved
+// is reverse.censor.labels as saved (null: items_to_censor, given as items).
+export function reverseState( saved: SavedWindows, censoredSaved: unknown, items: readonly string[], held: HeldChanges ): ReverseState {
+  const windows = new Set( saved.keys() );
+  for ( const [ path, change ] of Object.entries( held ) ) {
+    const label = windowLabel( path );
+    if ( label !== null ) {
+      if ( 'set' in change ) {
+        windows.add( label );
+      } else {
+        windows.delete( label );
+      }
+    }
+  }
+  const heldCensored = held[ CENSORED_PATH ];
+  return { windows, censored: labelSet( heldCensored !== undefined && 'set' in heldCensored ? heldCensored.set : censoredSaved, items ) };
+}
+
+export function roleOf( label: string, state: ReverseState ): Role {
+  if ( state.windows.has( label ) ) {
+    return 'show';
+  }
+  return state.censored.has( label ) ? 'hide' : 'ignore';
+}
+
+function sameSet( a: ReadonlySet<string>, b: ReadonlySet<string> ): boolean {
+  return a.size === b.size && [ ...a ].every( ( item ) => b.has( item ) );
+}
+
+// The held changes without these paths.
+export function without( held: HeldChanges, ...paths: string[] ): Record<string, Held> {
+  return Object.fromEntries( Object.entries( held ).filter( ( [ path ] ) => !paths.includes( path ) ) );
+}
+
+// The held changes with one label given a role. A change that brings a
+// setting back to what is saved is dropped rather than held.
+export function withRole( held: HeldChanges, label: string, role: Role, saved: SavedWindows, censoredSaved: unknown,
+  items: readonly string[] ): HeldChanges {
+  const state = reverseState( saved, censoredSaved, items, held );
+  let next: Record<string, Held> = { ...held };
+  if ( ( role === 'show' ) !== state.windows.has( label ) ) {
+    // Whatever was held for this window goes; then what the role needs.
+    next = without( next, ...Object.keys( next ).filter( ( path ) => windowLabel( path ) === label ) );
+    const savedPaths = saved.get( label );
+    if ( role === 'show' && savedPaths === undefined ) {
+      next[ showPath( label ) ] = { set: SHOW_STYLE };
+    } else if ( role !== 'show' && savedPaths !== undefined ) {
+      for ( const path of savedPaths ) {
+        next[ path ] = { reset: true };
+      }
+    }
+  }
+  const censored = new Set( state.censored );
+  if ( role === 'hide' ) {
+    censored.add( label );
+  } else {
+    censored.delete( label );
+  }
+  // Sorted, so the same choice always writes the same list.
+  return sameSet( censored, labelSet( censoredSaved, items ) ) ? without( next, CENSORED_PATH )
+    : { ...next, [ CENSORED_PATH ]: { set: [ ...censored ].sort() } };
+}
+
 // The tile nearest in a direction, by where tiles sit on screen: the grid
 // wraps and is split by part headings, so rows are not a fixed width.
 export interface Rect { readonly left: number; readonly top: number; readonly width: number; readonly height: number }
