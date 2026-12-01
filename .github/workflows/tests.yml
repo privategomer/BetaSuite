@@ -174,6 +174,38 @@ jobs:
       - name: Engine supervisor tests
         working-directory: ui/src-tauri
         run: cargo test --locked
+      # Stale third-party notices (a Dependabot bump, say) fail the suite.
+      # This job has the UI packages and the crates, so it regenerates the
+      # pair and uploads it: the fix is to commit the two files from the
+      # third-party-notices artifact. Nothing here writes to the branch; on
+      # Dependabot's pull requests notices-dependabot.yml commits the pair.
+      - name: Check the third-party notices
+        id: notices
+        if: always()
+        working-directory: .
+        continue-on-error: true
+        run: python -m unittest tests.test_third_party_notices
+      - name: Regenerate the third-party notices
+        if: steps.notices.outcome == 'failure'
+        working-directory: .
+        run: |
+          # the notices list every platform's crates; clippy fetched Linux's only
+          (cd ui/src-tauri && cargo fetch --locked)
+          # The Python rows stay as committed: the GPU packages are not
+          # installed here and PyPI lacks some of their license fields.
+          # Dependabot bumps only npm and Cargo; a requirements change is
+          # regenerated locally with tools/release/third_party_notices.sh.
+          python tools/release/third_party_notices.py --keep-python
+          echo "::error::Third-party notices are stale: commit THIRD_PARTY_NOTICES.md and assets/notices/third_party.json from the third-party-notices artifact, or run tools/release/third_party_notices.sh"
+      - uses: actions/upload-artifact@v7
+        if: steps.notices.outcome == 'failure'
+        with:
+          name: third-party-notices
+          path: |
+            THIRD_PARTY_NOTICES.md
+            assets/notices/third_party.json
+          retention-days: 14
+          if-no-files-found: error
 
   ui-windows:
     name: ui (windows, build)
