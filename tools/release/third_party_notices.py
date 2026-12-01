@@ -352,6 +352,12 @@ def render(data):
     return '\n'.join(lines)
 
 
+def kept_python():
+    """The Python rows of the committed data file, for a run that cannot install every package."""
+    with open(DATA, encoding='utf-8') as f:
+        return json.load(f)['python']
+
+
 def dump(data):
     return json.dumps(data, indent=1, sort_keys=True) + '\n'
 
@@ -361,8 +367,11 @@ def main(argv=None):
     ap.add_argument('--python', default=os.environ.get('PYTHON_BIN') or sys.executable)
     ap.add_argument('--pypi', action='store_true', help='look up packages not installed here on PyPI')
     ap.add_argument('--check', action='store_true', help='write nothing; fail when out of date')
+    ap.add_argument('--keep-python', action='store_true',
+                    help='keep the committed Python rows (CI: the GPU packages are not installed there)')
     args = ap.parse_args(argv)
-    data = {'format': FORMAT, 'rust': rust(), 'npm': npm(), 'python': python(args.python, args.pypi),
+    py_rows = kept_python() if args.keep_python else python(args.python, args.pypi)
+    data = {'format': FORMAT, 'rust': rust(), 'npm': npm(), 'python': py_rows,
             'downloads': downloads(), 'models': models()}
     problems = audit(data)
     for section, name, license in problems:
