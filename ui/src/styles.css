@@ -1915,3 +1915,147 @@ button.danger {
   gap: 0.25rem;
   min-inline-size: 20rem;
 }
+
+/* First run (firstrun/FirstRun.tsx): one column of steps before the app. */
+
+.firstrun-main {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+  max-inline-size: 60rem;
+  margin-inline: auto;
+  padding-block: 1rem;
+  padding-inline: 1.25rem;
+}
+
+.firstrun-main section > h2 {
+  margin-block: 0 0.5rem;
+}
+
+.firstrun-main .hide-view {
+  max-inline-size: none;
+}
+
+.firstrun-options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  margin: 0;
+  padding: 0;
+  border: none;
+}
+
+.firstrun-option {
+  display: flex;
+  gap: 0.6rem;
+  flex: 1 1 18rem;
+  padding-block: 0.6rem;
+  padding-inline: 0.75rem;
+  border: 2px solid var(--color-border);
+  border-radius: 8px;
+  background: var(--color-surface);
+  cursor: pointer;
+}
+
+.firstrun-option.selected {
+  border-color: var(--color-accent);
+}
+
+.firstrun-option:has(input:disabled) {
+  cursor: default;
+  color: var(--color-text-muted);
+}
+
+.firstrun-option-text {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.2rem;
+}
+
+.firstrun-note {
+  color: var(--color-text-muted);
+}
+
+.firstrun-error {
+  color: var(--color-status-problem);
+}
+
+.firstrun-steps ol {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.firstrun-step {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.25rem 1rem;
+  padding-block: 0.4rem;
+  padding-inline: 0.75rem;
+  border-inline-start: 4px solid var(--color-border);
+  background: var(--color-surface);
+}
+
+.firstrun-step.running {
+  border-inline-start-color: var(--color-status-busy);
+}
+
+.firstrun-step.done {
+  border-inline-start-color: var(--color-status-ok);
+}
+
+.firstrun-step-name {
+  flex: 1 1 14rem;
+  font-weight: 600;
+}
+
+.firstrun-step-state {
+  color: var(--color-text-muted);
+}
+
+.firstrun-step-bytes {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  flex-basis: 100%;
+}
+
+.firstrun-step-bytes progress,
+.firstrun-model progress {
+  inline-size: 16rem;
+  max-inline-size: 50%;
+}
+
+.firstrun-details {
+  padding: 0.5rem;
+  overflow-x: auto;
+  border: 1px solid var(--color-border);
+  border-radius: 6px;
+  background: var(--color-surface);
+  white-space: pre-wrap;
+  user-select: text;
+}
+
+.firstrun-actions,
+.firstrun-model {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 1rem;
+}
+
+.firstrun-model {
+  padding-block: 0.4rem;
+  padding-inline: 0.75rem;
+  border-inline-start: 4px solid var(--color-accent);
+  background: var(--color-surface);
+}
+
+.firstrun-choice > button {
+  margin-block-start: 0.75rem;
+}

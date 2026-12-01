@@ -27,6 +27,8 @@ export interface StartupInfo {
   help_topic: string | null;
   // --measure-scrub: drag across the --open video once its strip is ready, and log it.
   measure_scrub: boolean;
+  // This start shows the first-run screens (firstrun/).
+  first_run: boolean;
   // The --open video, already allowed, or why it could not be opened.
   open: PlayableVideo | null;
   open_error: { code: string; params: Readonly<Record<string, unknown>> } | null;
