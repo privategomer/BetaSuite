@@ -1004,7 +1004,7 @@ class TestBetastareReverse( ConfigHarness ):
         os.makedirs( source_dir )
         os.makedirs( out_dir )
         cv2.imwrite( os.path.join( source_dir, 'still.png' ), self.source )
-        with mock.patch.object( betastare, '_raw_boxes_for_all_sizes', return_value=( [ raw ], False ) ), \
+        with mock.patch.object( betastare.bu_photo, 'raw_boxes_for_all_sizes', return_value=( [ raw ], False ) ), \
              mock.patch.object( betastare.bu_detector, 'get_picture_sizes', return_value=[ 320 ] ):
             betastare._process_one_file( source_dir, 'still.png', out_dir, 1, 1, None,
                                          betastare.bu_log.get_logger() )

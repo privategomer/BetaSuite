@@ -38,7 +38,7 @@ class RunRecord:
       started_at   wall-clock time.time() the file started
       ended_at     when the record was made
       outcome      processed, skipped, failed or out_of_space
-      reason       why, as a code: output.present, source.not_video,
+      reason       why, as a code: output.present, source.not_video, source.not_photo,
                    source.unreadable, file.failed, disk.full; None when
                    processed
       output       the final output's path

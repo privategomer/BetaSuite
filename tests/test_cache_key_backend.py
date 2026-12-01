@@ -62,7 +62,7 @@ class TestVideoCachePathIncludesBackend( unittest.TestCase ):
 
 class TestPictureCachePathIncludesBackend( unittest.TestCase ):
     """
-    betastare._raw_boxes_for_size builds its cache path inline rather
+    betautils_photo.raw_boxes_for_size builds its cache path inline rather
     than via a standalone helper (unlike betatv.py's
     _box_hash_path_for), so this exercises it through a cache HIT: pre-
     seed a fake cache file at the path we expect for one backend, then

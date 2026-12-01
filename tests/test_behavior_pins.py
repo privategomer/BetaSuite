@@ -221,7 +221,7 @@ def _stare_one_file( sizes ):
 
         with mock.patch.object( betastare.bu_detector, 'get_detector', return_value=detector ), \
              mock.patch.object( betastare.bu_detector, 'get_picture_sizes', return_value=sizes ), \
-             mock.patch.object( betastare.bu_cache, 'pic_hash_path_for', side_effect=cache_path ), \
+             mock.patch.object( betastare.bu_photo.bu_cache, 'pic_hash_path_for', side_effect=cache_path ), \
              mock.patch.object( betaconfig, 'items_to_censor', [ 'exposed_breast' ] ):
             bu_config.invalidate_config_caches()
             try:

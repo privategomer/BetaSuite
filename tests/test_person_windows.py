@@ -1013,7 +1013,7 @@ class TestBetastarePersonWindows( Harness ):
             'exposed_breast': { 'min_prob': 0.2, 'censor_shape': 'box',
                                 'censor_style': { 'type': 'bar', 'color': ( 255, 255, 255 ) } } } } )
         raw = [ _raw( 'face_masc', 10, 10, 20, 20 ), _raw( 'exposed_breast', 100, 60, 30, 30 ) ]
-        with mock.patch.object( betastare, '_raw_boxes_for_all_sizes', return_value=( [ raw ], False ) ), \
+        with mock.patch.object( betastare.bu_photo, 'raw_boxes_for_all_sizes', return_value=( [ raw ], False ) ), \
              mock.patch.object( betastare.bu_detector, 'get_picture_sizes', return_value=[ 320 ] ), \
              mock.patch.object( bu_person, 'persons_for_imgs',
                                 return_value=[ _person( 0, 0, 40, 100 ) ] ) as persons:

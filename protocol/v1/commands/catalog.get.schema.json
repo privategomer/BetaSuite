@@ -238,6 +238,7 @@
                   null,
                   "output.present",
                   "source.not_video",
+                  "source.not_photo",
                   "file.failed",
                   "disk.full"
                 ]
