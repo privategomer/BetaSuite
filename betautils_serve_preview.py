@@ -10,7 +10,9 @@ mode 'reverse' draws the entry as reverse mode renders a photo, with
 reverse.enabled on for that entry whatever the settings say (so a client
 can show reverse mode before it is switched on); person windows are not
 drawn. Its default labels are reverse mode's windows and censored labels.
-frame 'on' (reverse only) draws the frame style whatever triggers it.
+frame 'on' (reverse only) draws the frame style whatever triggers it. A
+normal entry is drawn with reverse mode off whatever the settings say, as
+a normal run renders it.
 
 Each entry is drawn by the real censor code (betautils_preview). labels
 are the labels to censor (default: items_to_censor), so a tile can show a
@@ -124,6 +126,15 @@ def _render_all( entries ):
 
 
 REVERSE_ON = { ( 'reverse', 'enabled' ): True }
+REVERSE_OFF = { ( 'reverse', 'enabled' ): False }
+
+
+def _reverse_on( overrides ):
+    """Whether the settings these overrides give have reverse mode on."""
+    import betautils_reverse as bu_reverse
+    if ( 'reverse', 'enabled' ) in overrides:
+        return overrides[( 'reverse', 'enabled' )] is True
+    return bu_reverse.enabled()
 
 
 def _resets( data ):
@@ -171,12 +182,15 @@ def preview_look( server, data ):
     if busy is not None:
         raise bu_proto.ProtocolError( 'config.busy', { 'job': busy } )
     import betautils_preview as bu_preview
-    current = bu_serve_config.store() if overrides or removals or any( entry[5] == bu_preview.REVERSE for entry in entries ) \
-        else None
-    # Normal and reverse entries are drawn under their own settings, then
-    # put back in the order asked.
+    # A normal entry is drawn as normal mode renders it, with reverse mode
+    # off whatever the settings say (its windows are not looks a normal
+    # render can draw); a reverse entry with it on. Each set is drawn under
+    # its own settings, then put back in the order asked.
+    normal_extra = REVERSE_OFF if _reverse_on( overrides ) else {}
+    current = bu_serve_config.store() if overrides or removals or normal_extra \
+        or any( entry[5] == bu_preview.REVERSE for entry in entries ) else None
     drawn = {}
-    for mode, extra in ( ( bu_preview.NORMAL, {} ), ( bu_preview.REVERSE, REVERSE_ON ) ):
+    for mode, extra in ( ( bu_preview.NORMAL, normal_extra ), ( bu_preview.REVERSE, REVERSE_ON ) ):
         chosen = [ ( index, entry ) for index, entry in enumerate( entries ) if entry[5] == mode ]
         if not chosen:
             continue

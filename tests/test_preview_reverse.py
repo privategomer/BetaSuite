@@ -152,6 +152,34 @@ class ReverseOverProtocolTest( _EngineTest ):
             plain = photo_output( self, image, raw, 2 )
         self.assertTrue( np.array_equal( cv2.imread( normal['path'], cv2.IMREAD_COLOR ), plain ) )
 
+    def test_a_normal_entry_is_drawn_with_reverse_mode_off( self ):
+        local = os.path.join( self.tmp, 'betaconfig_local.py' )
+        saved = os.environ.get( bu_local.ENV_VAR )
+        os.environ[bu_local.ENV_VAR] = local
+        self.addCleanup( lambda: os.environ.__setitem__( bu_local.ENV_VAR, saved ) if saved is not None
+                         else os.environ.pop( bu_local.ENV_VAR, None ) )
+        engine = self.start()
+        self.hello( engine )
+        art = { 'style': FIGURE[0], 'item': FIGURE[1] }
+        window = { 'reverse.windows.face_femme.censor_style': { 'type': 'show' } }
+        normal = lambda overrides: engine.request( 'preview.look', { 'previews': [ { 'art': art, 'seed': 4 } ], 'overrides': overrides } )
+        plain = normal( { 'items_to_censor': LABELS } )
+        self.assertTrue( plain['ok'], plain )
+        # A window's show style is no look a normal render can draw.
+        on = normal( dict( window, items_to_censor=LABELS, **{ 'reverse.enabled': True } ) )
+        self.assertTrue( on['ok'], on )
+        self.assertEqual( plain['data']['previews'][0]['key'], on['data']['previews'][0]['key'] )
+        # The same with reverse mode saved on and no overrides.
+        written = engine.request( 'config.set', { 'values': dict( window, items_to_censor=LABELS, **{ 'reverse.enabled': True } ) } )
+        self.assertTrue( written['ok'], written )
+        stored = engine.request( 'preview.look', { 'previews': [ { 'art': art, 'seed': 4 } ] } )
+        self.assertTrue( stored['ok'], stored )
+        self.assertEqual( plain['data']['previews'][0]['key'], stored['data']['previews'][0]['key'] )
+        _entry, image, raw = _art( *FIGURE )
+        with bu_store.overrides_applied( { ( 'items_to_censor', ): list( LABELS ) } ):
+            expected = photo_output( self, image, raw, 4 )
+        self.assertTrue( np.array_equal( cv2.imread( stored['data']['previews'][0]['path'], cv2.IMREAD_COLOR ), expected ) )
+
     def test_resets_draw_as_if_the_local_config_lacked_them( self ):
         local = os.path.join( self.tmp, 'betaconfig_local.py' )
         saved = os.environ.get( bu_local.ENV_VAR )
