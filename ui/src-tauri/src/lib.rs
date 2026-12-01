@@ -268,6 +268,11 @@ fn setup(
     let engine = create_engine(app.handle(), transcript, first_run.runtime_python());
     let status = first_run.status();
     startup.first_run = status.first_run;
+    if status.first_run {
+        // Also when the steps are done and only the model or the what-to-hide
+        // answer is left (a start after a kill): the run ends at setup_finished.
+        app.state::<Startup>().wait_for_setup();
+    }
     if status.first_run && !status.venv_ready {
         // The engine starts once setup has installed its Python.
         log::info!("first run: the engine waits for setup");
