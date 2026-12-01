@@ -15,6 +15,7 @@ Stdlib only at import time.
 
 import json
 import os
+import threading
 
 import betautils_paths as bu_paths
 
@@ -411,6 +412,20 @@ def _place( part, row ):
     _flush_memo()
 
 
+# One install of a model at a time in this process. The Models page (or
+# the reverse-mode switch that starts its download) and a run fetching the
+# same model on first use would otherwise both append to its .part file.
+# A second caller waits, still stoppable, then finds it installed.
+_install_locks = {}
+_install_locks_guard = threading.Lock()
+LOCK_POLL_SECONDS = 0.2
+
+
+def _install_lock( model_id ):
+    with _install_locks_guard:
+        return _install_locks.setdefault( model_id, threading.Lock() )
+
+
 def install( model_id, progress=None, should_stop=None, opener=None, catalog=None ):
     """
     Download a catalog model into place, verified against its pinned hash.
@@ -418,16 +433,29 @@ def install( model_id, progress=None, should_stop=None, opener=None, catalog=Non
     Resumes from a .part file left by an earlier stop, kill or lost
     connection, tries each URL in turn, and only renames a file into
     place once its SHA-256 matches. A wrong file is deleted, never kept.
+    While another install of the same model runs in this process, waits
+    for it (should_stop is still asked) and then answers 'already'.
 
     Returns 'installed' or 'already'. Raises ModelError or Stopped.
     """
+    row = entry( model_id, catalog )
+    if row is None:
+        raise ModelError( 'model.unknown', model=model_id )
+    lock = _install_lock( row['id'] )
+    while not lock.acquire( timeout=LOCK_POLL_SECONDS ):
+        if should_stop is not None and should_stop():
+            raise Stopped()
+    try:
+        return _install( row, progress, should_stop, opener, catalog )
+    finally:
+        lock.release()
+
+
+def _install( row, progress, should_stop, opener, catalog ):
     # Imported here, not at module level: importing the engine must not
     # open files (http.client loads ssl), see test_serve's stdio tests.
     import http.client
     import urllib.request
-    row = entry( model_id, catalog )
-    if row is None:
-        raise ModelError( 'model.unknown', model=model_id )
     if status( row )['state'] == 'installed':
         return 'already'
     folder = model_dir()
