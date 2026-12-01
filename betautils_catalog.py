@@ -349,6 +349,8 @@ def _matches( item, filters, item_folders, censor_sets=() ):
     if censored is not None and not bu_censors.matches( censor_sets, censored.get( 'labels', () ),
                                                         censored.get( 'looks', () ) ):
         return False
+    if filters.get( 'kind' ) and item['kind'] not in filters['kind']:
+        return False
     if filters.get( 'status' ) and item['status'] not in filters['status']:
         return False
     if filters.get( 'availability' ) and item['availability'] not in filters['availability']:

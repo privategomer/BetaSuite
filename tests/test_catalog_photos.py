@@ -446,7 +446,7 @@ class TestThumbnails( unittest.TestCase ):
         broken = write_bytes( os.path.join( self.root, 'broken.jpg' ) )
         with self.assertRaises( bu_thumbs.ThumbnailError ) as caught:
             bu_thumbs.grab_frame( broken )
-        self.assertEqual( caught.exception.reason, 'not_video' )
+        self.assertEqual( caught.exception.reason, 'not_photo' )
 
     def test_only_the_blurred_thumbnail_of_a_photo_is_written( self ):
         photo = write_image( os.path.join( self.root, 'p.png' ), width=300, height=200 )

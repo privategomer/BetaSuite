@@ -34,7 +34,7 @@ FFMPEG_TIMEOUT_SECONDS = 60
 
 
 class ThumbnailError( Exception ):
-    """reason: not_video (no frame could be decoded) or error."""
+    """reason: not_video (no frame could be decoded), not_photo (a photo that does not decode) or error."""
 
     def __init__( self, reason ):
         super().__init__( reason )
@@ -69,7 +69,7 @@ def photo_frame( path, width=REVEAL_SIZE ):
     except Exception as err:   # OpenCV raises on some unreadable files
         raise ThumbnailError( 'error' ) from err
     if image is None:
-        raise ThumbnailError( 'not_video' )
+        raise ThumbnailError( 'not_photo' )
     height, current = image.shape[:2]
     if current > width:
         image = cv2.resize( image, ( width, max( 1, round( height * width / float( current ) ) ) ),

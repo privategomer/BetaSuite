@@ -54,7 +54,8 @@ class _Results( _ServeTest ):
 class TestFeedback( _Results ):
     def test_a_mark_is_kept_with_every_field_and_read_back( self ):
         self.assertEqual( self.ok( 'feedback.list', { 'path': self.output } ),
-                          { 'result': { 'item': self.digest, 'keys': KEYS, 'preview': False, 'offset': 0.0 },
+                          { 'result': { 'item': self.digest, 'kind': 'video', 'keys': KEYS, 'preview': False,
+                                        'offset': 0.0 },
                             'records': [], 'labels': list( bu_labels.LABELS ) } )
         made = self.ok( 'feedback.add', { 'path': self.output, 'time': 12.25, 'verdict': 'missed',
                                           'label': 'exposed_breast' } )

@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://betasuite.invalid/protocol/v1/commands/feedback.add.schema.json",
   "title": "feedback.add",
-  "description": "Keep one mark made time seconds into the result at path: what the verdict says, about label. Stored with the source's content hash, the time in the source and the result's detection, censor and encode keys, which the engine looks up; nothing is sent anywhere. feedback.not_a_result when path is not a result (see feedback.list).",
+  "description": "Keep one mark made time seconds into the result at path (time null for a photo, which has no timeline, and only for one; command.bad_params time value otherwise): what the verdict says, about label. Stored with the source's content hash, the time in the source and the result's detection, censor and encode keys, which the engine looks up; nothing is sent anywhere. feedback.not_a_result when path is not a result (see feedback.list).",
   "$defs": {
     "data": {
       "type": "object",
@@ -19,7 +19,10 @@
           "description": "An absolute path to the result being played."
         },
         "time": {
-          "type": "number",
+          "type": [
+            "number",
+            "null"
+          ],
           "minimum": 0
         },
         "verdict": {
@@ -73,12 +76,18 @@
           "type": "integer"
         },
         "time": {
-          "type": "number",
-          "description": "Seconds into this result, as the player shows it."
+          "type": [
+            "number",
+            "null"
+          ],
+          "description": "Seconds into this result, as the player shows it; null for a photo."
         },
         "at_seconds": {
-          "type": "number",
-          "description": "Seconds into the source (a preview's offset added); what is stored."
+          "type": [
+            "number",
+            "null"
+          ],
+          "description": "Seconds into the source (a preview's offset added); what is stored. null for a photo."
         },
         "label": {
           "enum": [
@@ -127,7 +136,11 @@
               "type": "string"
             },
             "encode": {
-              "type": "string"
+              "type": [
+                "string",
+                "null"
+              ],
+              "description": "null for a photo, which has no encode settings."
             }
           }
         },

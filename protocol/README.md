@@ -106,11 +106,11 @@ The client must keep reading stdout while a job runs, as it does stderr: events 
 
 ## Catalog
 
-The library: every video the engine knows, identified by its content (the 16-character hash in its cache keys and output names), with where it is, what happened to it and what video type it gets. The engine keeps it in `catalog.sqlite` in the data folder, opened on the first catalog command. Files are never moved or copied; the catalog points at them where they are.
+The library: every video and photo the engine knows (`kind`, by the file name's extension), identified by its content (the 16-character hash in its cache keys and output names), with where it is, what happened to it and what video type it gets. The engine keeps it in `catalog.sqlite` in the data folder, opened on the first catalog command. Files are never moved or copied; the catalog points at them where they are.
 
 | command | does |
 |---|---|
-| `catalog.list` | a page of items (at most 500), filtered by status, availability, video type, output, duplicates, pinned, folder or censors applied (`censored`: labels hidden and kinds of look used, by one present output), sorted by name, added_at, size or status; with `total`, `pending` (files waiting to be hashed) and `reclaimable_bytes` (what removing every extra copy would free) |
+| `catalog.list` | a page of items (at most 500), filtered by kind (video, photo), status, availability, video type, output, duplicates, pinned, folder or censors applied (`censored`: labels hidden and kinds of look used, by one present output), sorted by name, added_at, size or status; with `total`, `pending` (files waiting to be hashed) and `reclaimable_bytes` (what removing every extra copy would free) |
 | `catalog.get` | one item with every path it was found at, its outputs and their keys, and its last 50 runs |
 | `catalog.folders` | the watched folders |
 | `catalog.add_folder` | watch a folder; with `type_from_folder` its subfolder names pick the video type, as a 1.x `uncensored_vids` tree did |
@@ -122,7 +122,9 @@ The library: every video the engine knows, identified by its content (the 16-cha
 | `catalog.forget` | remove an item, its history and its feedback; its files are not touched |
 | `catalog.strip` | a video's scrub strip for the player (by `path`): small frames at known times, in a JPEG in the cache folder; answered at once with what is on disk, while the missing pass is built in the background |
 
-**Watching.** A pass lists each watched folder and reads each file's size, modification time and inode, never its bytes. A rename or a move on one disk is followed by inode; anything else is hashed once it has held still for a few seconds, and found again as the same item when its content is known. Hashing waits while a run is on (a job of this engine, or any run holding the library's run lock, such as the command line). Passes run at start, every `catalog_scan_interval_seconds` (0: only when asked), never sooner than ten times the last pass's length, and on `catalog.rescan`. A new catalog watches the library's `source` and `uncensored_vids` folders and the 1.x video folders a migration recorded, each with its folder rule. A file named as a censored output is an output, wherever it sits.
+**Watching.** A pass lists each watched folder and reads each file's size, modification time and inode, never its bytes. A rename or a move on one disk is followed by inode; anything else is hashed once it has held still for a few seconds, and found again as the same item when its content is known. Hashing waits while a run is on (a job of this engine, or any run holding the library's run lock, such as the command line). Passes run at start, every `catalog_scan_interval_seconds` (0: only when asked), never sooner than ten times the last pass's length, and on `catalog.rescan`. A new catalog watches the library's `source`, `uncensored_vids` and `uncensored_pics` folders and the 1.x input folders a migration recorded, each with its folder rule; a catalog made before photos starts watching `uncensored_pics` once. A file named as a censored output is an output, wherever it sits. In a folder that holds a video, a media server's artwork (`folder.jpg`, `poster.png`, `<video name>.jpg`, `<video name>-fanart.jpg`) is not indexed; a file chosen with `catalog.add_files` always is.
+
+**Photos.** A photo is an item like a video, hashed the same way. Once hashed it is decoded once, never while a run is on, for the hash of its pixels and its size: its output names and detection caches carry that pixel hash, so its outputs are found through it. A photo has no video type (a run ignores it), no encode key (`encode_key` null on its outputs) and no timeline: feedback on it is made with `time` null.
 
 **Status and availability are separate.** `status` says what happened: `new`, `queued` and `processing` while a job holds it, `done` once a run finished (or found its output already there), `failed`. `availability` says whether its file is there: `present`, `missing` (its folder was read and the file was not in it) or `offline` (its folder could not be read: an unmounted share, an unplugged drive). A missing item stays in the library with its status, history and pin; nothing is removed because it went missing. `outputs` and `outputs_missing` count its censored outputs found and lost, so a done item whose output was deleted still says done, with its output missing.
 
@@ -142,8 +144,8 @@ Marks made in the player on a result: "missed something" (`missed`) or "censored
 
 | command | does |
 |---|---|
-| `feedback.list` | whether the file at `path` is a result, with its item, keys and preview offset, and the marks already made on it; `result` null for any other file; `labels`, every label a mark can be about |
-| `feedback.add` | keep one mark at `time` seconds into the result at `path` |
+| `feedback.list` | whether the file at `path` is a result, with its item, its kind, keys and preview offset, and the marks already made on it; `result` null for any other file; `labels`, every label a mark can be about |
+| `feedback.add` | keep one mark at `time` seconds into the result at `path` (`time` null for a photo, and only for one) |
 | `feedback.remove` | remove one mark by `id`, for one made by mistake |
 
 The client names the result by its path and never sends keys. The engine finds the result as a censored output the catalog lists, then as a run that wrote that file (previews are recorded only there), then by its name for an item the library knows. Anything else is `feedback.not_a_result`. A mark is stored with the source's content hash, the time in the source (`at_seconds`: a preview slice's offset, from its name, is added), the label, the verdict and the result's detection, censor and encode keys. `time` is on the result's own timeline, as the player shows it. No path is stored. Feedback is not tied to the item's row: a rebuild carries it, and an item that comes back (a share mounted again, a restored backup on a new machine) has its feedback with it. Forgetting the item removes it.

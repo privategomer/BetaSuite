@@ -36,7 +36,8 @@ def _record_wire( record ):
 
 
 def _result_wire( result ):
-    return { 'item': result['hash'], 'keys': result['keys'], 'preview': result['preview'], 'offset': result['offset'] }
+    return { 'item': result['hash'], 'kind': result['kind'], 'keys': result['keys'], 'preview': result['preview'],
+             'offset': result['offset'] }
 
 
 def feedback_list( server, data ):
@@ -56,15 +57,18 @@ def feedback_list( server, data ):
 
 
 def feedback_add( server, data ):
-    """data: { path, time, verdict, label }. result: the record kept."""
+    """data: { path, time, verdict, label } (time null for a photo). result: the record kept."""
     import betautils_catalog_feedback as bu_feedback
     import betautils_labels as bu_labels
     path = _path( data )
-    time_seconds = data.get( 'time' )
-    if isinstance( time_seconds, bool ) or not isinstance( time_seconds, ( int, float ) ):
-        raise _bad_params( 'time', bu_proto.REASON_MISSING if time_seconds is None else bu_proto.REASON_TYPE )
-    if not math.isfinite( time_seconds ) or time_seconds < 0:
-        raise _bad_params( 'time', bu_proto.REASON_VALUE )
+    if 'time' not in data:
+        raise _bad_params( 'time', bu_proto.REASON_MISSING )
+    time_seconds = data['time']
+    if time_seconds is not None:
+        if isinstance( time_seconds, bool ) or not isinstance( time_seconds, ( int, float ) ):
+            raise _bad_params( 'time', bu_proto.REASON_TYPE )
+        if not math.isfinite( time_seconds ) or time_seconds < 0:
+            raise _bad_params( 'time', bu_proto.REASON_VALUE )
     verdict = data.get( 'verdict' )
     if verdict not in bu_feedback.VERDICTS:
         raise _bad_params( 'verdict', bu_proto.REASON_MISSING if verdict is None else
@@ -74,7 +78,15 @@ def feedback_add( server, data ):
     label = data['label']
     if label is not None and label not in bu_labels.LABELS:
         raise _bad_params( 'label', bu_proto.REASON_VALUE if isinstance( label, str ) else bu_proto.REASON_TYPE )
-    return _record_wire( _call( _feedback( server ).add, path, time_seconds, verdict, label ) )
+    try:
+        record = _call( _feedback( server ).add, path, time_seconds, verdict, label )
+    except ValueError as err:
+        # A photo's mark takes no time and a video's needs one: the catalog
+        # knows which the result is.
+        if str( err ) != 'time':
+            raise
+        raise _bad_params( 'time', bu_proto.REASON_VALUE ) from err
+    return _record_wire( record )
 
 
 def feedback_remove( server, data ):
