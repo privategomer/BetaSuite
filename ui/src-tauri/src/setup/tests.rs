@@ -1236,6 +1236,63 @@ fn finishing_deletes_the_cache_and_records_the_first_run() {
 }
 
 #[test]
+fn a_finished_first_run_is_remembered_when_steps_are_redone() {
+    let mut world = World::new("remembered");
+    world.run().unwrap();
+    let stop = AtomicBool::new(false);
+    finish(&world.runner(&stop, &|_| {}), "nudenet-320n", "skipped").unwrap();
+    // An update with new pins: the steps are redone, and the first run's
+    // screens come back (finished is cleared) but know it finished before,
+    // so they reinstall without asking again or touching the settings.
+    world.pins.uv.version = "0.0.2".to_owned();
+    assert!(!venv_ready(&world.runner(&stop, &|_| {})));
+    world.run().unwrap();
+    let state = State::load(&world.layout.state_file());
+    assert!(state.finished.is_none());
+    assert!(state.completed_before);
+    finish(&world.runner(&stop, &|_| {}), "nudenet-320n", "kept").unwrap();
+    assert!(State::load(&world.layout.state_file()).completed_before);
+}
+
+#[test]
+fn a_new_uv_pin_means_the_venv_is_not_ready() {
+    let mut world = World::new("uv-pin-ready");
+    world.run().unwrap();
+    let stop = AtomicBool::new(false);
+    assert!(venv_ready(&world.runner(&stop, &|_| {})));
+    world.pins.uv.version = "0.0.2".to_owned();
+    assert!(!venv_ready(&world.runner(&stop, &|_| {})));
+}
+
+/// A uv-driven step that fails (a lost network ends uv with an error), then
+/// a rerun: the steps before it are not repeated and the download cache is
+/// kept for uv to reuse.
+fn fail_then_rerun(step: &str, expected_after: &[&str]) {
+    let world = World::new(&format!("fail-{step}"));
+    fs::write(world.control(&format!("fail-{step}")), "").unwrap();
+    let failure = world.run().unwrap_err();
+    assert!(
+        matches!(&failure, Failure::Tool { step: failed, exit_code: Some(3) } if failed == step),
+        "{failure:?}"
+    );
+    assert!(world.layout.archives().is_dir(), "downloads kept");
+    let before = world.calls().len();
+    fs::remove_file(world.control(&format!("fail-{step}"))).unwrap();
+    world.run().unwrap();
+    assert_eq!(&world.calls()[before..], expected_after);
+}
+
+#[test]
+fn a_failed_python_install_reruns_from_python() {
+    fail_then_rerun("python", &["python install", "venv", "pip install"]);
+}
+
+#[test]
+fn a_failed_package_install_reruns_only_the_packages() {
+    fail_then_rerun("packages", &["pip install"]);
+}
+
+#[test]
 fn finishing_before_the_packages_are_in_deletes_nothing() {
     let world = World::new("finish-early");
     fs::write(world.control("fail-packages"), "").unwrap();

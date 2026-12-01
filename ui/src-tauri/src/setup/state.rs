@@ -37,6 +37,11 @@ pub struct State {
     pub package_set: Option<String>,
     #[serde(default)]
     pub finished: Option<Finished>,
+    /// A first run finished on this install at least once. Kept when steps
+    /// are redone (an update's new pins), so a later setup reinstalls
+    /// without asking again or touching the user's settings.
+    #[serde(default)]
+    pub completed_before: bool,
 }
 
 impl State {

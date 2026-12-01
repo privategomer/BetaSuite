@@ -9,7 +9,7 @@ export const STEPS: readonly StepName[] = [ 'uv', 'python', 'venv', 'packages' ]
 
 export interface Finished {
   readonly model: string;
-  readonly hide: 'chosen' | 'skipped';
+  readonly hide: 'chosen' | 'skipped' | 'kept';
   readonly cache_freed_bytes: number;
 }
 
@@ -19,6 +19,9 @@ export interface SetupStatus {
   readonly running: boolean;
   readonly package_set: PackageSet | null;
   readonly finished: Finished | null;
+  // A first run finished here before: this one redoes steps after an update
+  // and keeps the user's settings.
+  readonly completed_before: boolean;
   readonly error: EngineError | null;
   readonly log_folder: string | null;
 }
@@ -66,7 +69,7 @@ export function setupCancel(): Promise<void> {
 
 // Records the first run's model and what-to-hide answer and deletes the
 // download cache. Resolves with the bytes freed.
-export function setupFinish( model: string, hide: 'chosen' | 'skipped' ): Promise<number> {
+export function setupFinish( model: string, hide: 'chosen' | 'skipped' | 'kept' ): Promise<number> {
   return invoke( 'setup_finish', { model, hide } );
 }
 

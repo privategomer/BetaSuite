@@ -31,7 +31,8 @@ const DRY_RUN_DELAY_MS = 300;
 // asks on its first run instead.
 export const FIRST_RUN_ITEMS: readonly string[] = [ 'exposed_vulva', 'exposed_breast' ];
 
-export type FirstRunAnswer = 'chosen' | 'skipped';
+// kept: the user already had a choice, so nothing was written.
+export type FirstRunAnswer = 'chosen' | 'skipped' | 'kept';
 
 const VIEWS: readonly View[] = [ 'front', 'back' ];
 const CUSTOM = '';
@@ -317,13 +318,17 @@ function Screen( { data, onHelp, reload, firstRun }: ScreenProps ) {
     if ( firstRun === undefined ) {
       return;
     }
-    const values: Readonly<Record<string, unknown>> = answer === 'skipped' ? { [ ITEMS_PATH ]: [ ...FIRST_RUN_ITEMS ] } : pending;
+    // Skip never replaces a choice already in the user's settings (a first
+    // run shown again, say after a damaged setup record): it keeps it.
+    const kept = answer === 'skipped' && savedItems.size > 0;
+    const values: Readonly<Record<string, unknown>> = kept ? {}
+      : answer === 'skipped' ? { [ ITEMS_PATH ]: [ ...FIRST_RUN_ITEMS ] } : pending;
     log.info( `first run, what to hide: ${answer} (${stringList( values[ ITEMS_PATH ] ?? items ).join( ', ' )})` );
     setApplying( true );
     setFirstRunError( null );
     const write = Object.keys( values ).length === 0 ? Promise.resolve( null ) : setValues( values, false );
     write.then(
-      () => { firstRun.onDone( answer ); },
+      () => { firstRun.onDone( kept ? 'kept' : answer ); },
       ( error: unknown ) => {
         log.warn( `first run, what to hide not saved: ${describeError( error )}` );
         const refused = refusal( error );
