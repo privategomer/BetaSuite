@@ -30,8 +30,7 @@ BetaSuiteHome/                      any name, any location
 │   │   ├── v3.4-320n.onnx          nudenet_v3 320n (default backend)
 │   │   ├── v3.4-640m.onnx          nudenet_v3 640m (optional)
 │   │   ├── detector_v2_default_checkpoint.onnx   retinanet_v2 (optional)
-│   │   ├── rf-detr-seg-nano.onnx   person masks, default (reverse mode; downloaded when
-│   │   │                           person windows first run)
+│   │   ├── rf-detr-seg-nano.onnx   person masks, default (reverse mode; installed by setup)
 │   │   ├── rf-detr-seg-*.onnx      person masks, RF-DETR-Seg small/medium (optional)
 │   │   └── yolo11*-seg.onnx        person masks, YOLO11-seg n/s/m (optional)
 │   ├── uncensored_vids/            videos to censor (betatv.py input)
@@ -59,17 +58,17 @@ solid bar.
 The `yolo11*-seg.onnx` and `rf-detr-seg-*.onnx` files are
 person-segmentation models. Only reverse mode uses them
 (`reverse['enabled']`, off by default), for its `person_windows`, so a
-normal run does not need them. With the shipped config only
-`rf-detr-seg-nano.onnx` is used, and the first run with person windows
-on downloads it (about 123 MB) before its first file, the way the
-Models page installs a model. The other RF-DETR-Seg sizes (`small`,
+normal run does not need them, but setup installs the shipped one,
+`rf-detr-seg-nano.onnx` (about 123 MB), so reverse mode works offline
+whenever you turn it on. The other RF-DETR-Seg sizes (`small`,
 `medium`) and the YOLO11-seg backend (`person_backend['selected'] =
 'yolo11_seg'`, sizes `n`, `s`, `m`) are alternatives you pick in
-`person_backend` or on the Models page; a hosted one is downloaded the
-same way when first used. Setup installs no person model unless you
-ask: it offers each backend, with every size of each one chosen
-(`rf_detr_seg` about 125 MB per size, `yolo11_seg` about 12, 41 and
-90 MB).
+`person_backend` or on the Models page. Setup also offers each backend,
+with every size of each one chosen (`rf_detr_seg` about 125 MB per
+size, `yolo11_seg` about 12, 41 and 90 MB). If the person model in use
+is missing when person windows run (one picked later, or removed), the
+run downloads it before its first file, the way the Models page
+installs a model.
 
 The subfolders under `uncensored_vids/` are optional. If you sort videos
 into them, `profile_by_source_dir` gives each folder its own tuned
@@ -150,10 +149,10 @@ To go back to development, `git switch main`.
    rights needed, and it doesn't touch your system Python)
 5. Installs `requirements-gpu.txt` or `requirements-cpu.txt` into `.venv`
 6. Creates the `resources/` and `output/` folders beside the repository
-7. Downloads the 320n model, asks which person backends to install
-   (none by default, since reverse mode downloads the one it uses when
-   person windows first run; `rf_detr_seg`, `yolo11_seg` or both) and
-   downloads every size of each, checking
+7. Downloads the 320n model and the default person model (RF-DETR-Seg
+   nano, for reverse mode's person windows), asks which more person
+   backends to install (none by default; `rf_detr_seg`, `yolo11_seg` or
+   both) and downloads every size of each, checking
    every file against its pinned hash and any models already present
    (see [Models](#6-models))
 8. Creates your local config, `betaconfig_local.py`, if it is missing
@@ -366,7 +365,7 @@ app's Models page installs, switches and removes the same files.
 | 320n (default, required) | `nudenet_v3` | always | `v3.4-320n.onnx` |
 | 640m | `nudenet_v3`, `--variant 640m` | with `--extra-models nudenet-640m` | `v3.4-640m.onnx` |
 | RetinaNet | `retinanet_v2` | with `--extra-models nudenet-retinanet` | `detector_v2_default_checkpoint.onnx` |
-| RF-DETR-Seg nano/small/medium (person windows; nano is the default) | `person_backend` `rf_detr_seg` | when chosen; the size in use is downloaded when person windows first run | `rf-detr-seg-nano.onnx`, `rf-detr-seg-small.onnx`, `rf-detr-seg-medium.onnx` |
+| RF-DETR-Seg nano/small/medium (person windows; nano is the default) | `person_backend` `rf_detr_seg` | nano always (unless `--no-person`); small and medium when chosen | `rf-detr-seg-nano.onnx`, `rf-detr-seg-small.onnx`, `rf-detr-seg-medium.onnx` |
 | YOLO11n/s/m-seg (person windows) | `person_backend` `yolo11_seg` | when chosen | `yolo11n-seg.onnx`, `yolo11s-seg.onnx`, `yolo11m-seg.onnx` |
 
 `python3 tools/setup/fetch_models.py` does the same as setup's model
@@ -393,8 +392,10 @@ stretched to that square, the way Roboflow trains and runs the model.
 
 Setup installs only the person backends you choose. At the question,
 type numbers or names (`1`, `2`, `1,2`, `rf_detr_seg`), `all` or
-`none`; Enter takes the default, no backend except one that already
-has some of its files (a half-finished install is finished).
+`none`; Enter takes the default, no more backends except one that
+already has some of its files (a half-finished install is finished).
+The default person model is installed whatever you answer; `--no-person`
+skips it too.
 With `--yes` (`-Yes`), or without a terminal, setup takes that default
 without asking. The question only appears when a person model is
 missing, so re-running setup after a complete install does not ask.

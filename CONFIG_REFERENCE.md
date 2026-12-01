@@ -3448,11 +3448,13 @@ Adapters live in `segmenters/`, beside the detectors in `detectors/`.
 | `rf_detr_seg` (default) | `nano` (default), `small`, `medium` | Roboflow RF-DETR-Seg, COCO class 'person'. Apache-2.0, every size |
 | `yolo11_seg` | `n`, `s` (default), `m` | Ultralytics YOLO11-seg, COCO class 'person'. AGPL-3.0 |
 
-Every size of both is hosted pre-exported (see SETUP.md, Models). The
-size a run needs is downloaded the first time person windows run, before
-the job's first file, the way the Models page installs a model; setup
-installs none unless asked. A `model_path` the project does not host must
-already exist, or the config check refuses to start.
+Every size of both is hosted pre-exported (see SETUP.md, Models). Setup
+installs the shipped one, RF-DETR-Seg nano, so person windows work
+offline once installed. If the model in use is missing when person
+windows run (a size picked later, or a file removed), the run downloads
+it before the job's first file, the way the Models page installs a
+model. A `model_path` the project does not host must already exist, or
+the config check refuses to start.
 
 | Setting (`person_backend['yolo11_seg']`) | Default | What it does |
 |---|---|---|

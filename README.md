@@ -407,7 +407,7 @@ as suppression signals and are not meant to be censored directly.
 | `reverse['censor']` | `items_to_censor`, no overrides | labels censored inside a triggered frame, keeping their normal-mode styles; `overrides` changes any key for reverse mode only |
 | `reverse['windows']` | `{}`: none | never censored. A window is `{ label: { 'censor_style': { 'type': 'show', 'feather': 0.3 }, ... } }`; the example local config has one. Tuning keys are inherited from every tier; look keys never are |
 | `reverse['person_windows']` | off | whole male bodies left uncensored: person outlines from `person_backend`, attributed male by the detections inside them |
-| `person_backend` | `rf_detr_seg`, size `nano` | the person model: `rf_detr_seg` (`nano`/`small`/`medium`, Apache-2.0) or `yolo11_seg` (`n`/`s`/`m`, AGPL-3.0). Downloaded the first time person windows run |
+| `person_backend` | `rf_detr_seg`, size `nano` | the person model: `rf_detr_seg` (`nano`/`small`/`medium`, Apache-2.0) or `yolo11_seg` (`n`/`s`/`m`, AGPL-3.0). Installed by setup; a size picked later is downloaded when person windows first run |
 
 Reference: [Reverse mode](CONFIG_REFERENCE.md#reverse-mode), [Person segmentation](CONFIG_REFERENCE.md#person-segmentation)
 
