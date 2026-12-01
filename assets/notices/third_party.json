@@ -2755,13 +2755,13 @@
    "home": "https://github.com/algesten/ureq",
    "license": "MIT OR Apache-2.0",
    "name": "ureq",
-   "version": "3.4.2"
+   "version": "3.5.2"
   },
   {
    "home": "https://github.com/algesten/ureq-proto",
    "license": "MIT OR Apache-2.0",
    "name": "ureq-proto",
-   "version": "0.6.5"
+   "version": "0.7.1"
   },
   {
    "home": "https://github.com/servo/rust-url",
