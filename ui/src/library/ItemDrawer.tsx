@@ -1,5 +1,6 @@
-// One video in detail: where it is, its type and why (with the pin), its
-// results with Play and Save as, and its runs. A result has a friendly
+// One video or photo in detail: where it is, a video's type and why (with
+// the pin; a photo has no video type), its results with Play (View for a
+// photo) and Save as, and its runs. A result has a friendly
 // name here and when saved; its keyed file name stays underneath as the
 // cache identity (spec section 4).
 import { useEffect, useState } from 'react';
@@ -73,6 +74,7 @@ export function ItemDrawer( { item, onPlay, onClose }: ItemDrawerProps ) {
   };
 
   const source = detail?.locations.find( ( location ) => location.availability === 'present' )?.path ?? null;
+  const photo = detail?.kind === 'photo';
 
   const save = ( output: string ) => {
     const { stem, ext } = stemAndExtension( source ?? detail?.name ?? output );
@@ -94,22 +96,28 @@ export function ItemDrawer( { item, onPlay, onClose }: ItemDrawerProps ) {
           <dl className="item-facts">
             <dt>{t( 'library.col.status' )}</dt>
             <dd>{statusName( detail.status )}</dd>
-            <dt>{t( 'library.col.type' )}</dt>
-            <dd>
-              <span>{typeName( detail.type.profile )}</span>
-              <span className="item-why">{typeWhy( detail.type )}</span>
-            </dd>
+            {!photo && (
+              <>
+                <dt>{t( 'library.col.type' )}</dt>
+                <dd>
+                  <span>{typeName( detail.type.profile )}</span>
+                  <span className="item-why">{typeWhy( detail.type )}</span>
+                </dd>
+              </>
+            )}
           </dl>
 
-          <label className="item-pin">
-            <span>{t( 'library.pin_label' )}</span>
-            <select value={detail.pin ?? ''} onChange={( event ) => { pin( event.target.value ); }}>
-              <option value="">{t( 'type.auto' )}</option>
-              {types.map( ( profile ) => (
-                <option key={profile} value={profile} title={typeHint( profile ) ?? undefined}>{typeName( profile )}</option>
-              ) )}
-            </select>
-          </label>
+          {!photo && (
+            <label className="item-pin">
+              <span>{t( 'library.pin_label' )}</span>
+              <select value={detail.pin ?? ''} onChange={( event ) => { pin( event.target.value ); }}>
+                <option value="">{t( 'type.auto' )}</option>
+                {types.map( ( profile ) => (
+                  <option key={profile} value={profile} title={typeHint( profile ) ?? undefined}>{typeName( profile )}</option>
+                ) )}
+              </select>
+            </label>
+          )}
 
           <h4>{t( 'library.results' )}</h4>
           {detail.output_files.length === 0 && <p>{t( 'library.no_results' )}</p>}
@@ -122,7 +130,9 @@ export function ItemDrawer( { item, onPlay, onClose }: ItemDrawerProps ) {
                 {output.present
                   ? (
                     <>
-                      <button type="button" className="primary" onClick={() => { onPlay( output.path ); }}>{t( 'library.play' )}</button>
+                      <button type="button" className="primary" onClick={() => { onPlay( output.path ); }}>
+                        {photo ? t( 'library.view' ) : t( 'library.play' )}
+                      </button>
                       <button type="button" onClick={() => { save( output.path ); }}>{t( 'library.save_as' )}</button>
                     </>
                   )
@@ -153,7 +163,9 @@ export function ItemDrawer( { item, onPlay, onClose }: ItemDrawerProps ) {
                 <span className="item-path">{location.path}</span>
                 <span className="item-why">{t( msgKey( 'availability.', location.availability ) )}</span>
                 {location.availability === 'present' && (
-                  <button type="button" onClick={() => { onPlay( location.path ); }}>{t( 'library.play_source' )}</button>
+                  <button type="button" onClick={() => { onPlay( location.path ); }}>
+                    {photo ? t( 'library.view_source' ) : t( 'library.play_source' )}
+                  </button>
                 )}
               </li>
             ) )}

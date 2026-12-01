@@ -1,10 +1,11 @@
-//! Local video for the page. The shell, not the page, opens the file
-//! dialog, so the page holds no file-system permission; each chosen file is
-//! then allowed on its own, never its folder.
+//! Local video and photos for the page. The shell, not the page, opens the
+//! file dialog, so the page holds no file-system permission; each chosen
+//! file is then allowed on its own, never its folder.
 //!
 //! Linux plays video from `file://` URLs (see linux.rs), so the page gets
-//! one. Elsewhere the file joins the asset protocol's scope and the page
-//! addresses it through that protocol.
+//! one, and shows a photo from it the same way. Elsewhere the file joins
+//! the asset protocol's scope and the page addresses it through that
+//! protocol (the page's CSP takes those two sources for media and images).
 
 use std::path::{Path, PathBuf};
 use std::sync::mpsc;

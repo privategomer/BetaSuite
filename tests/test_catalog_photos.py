@@ -303,11 +303,22 @@ class TestSeeding( _Catalog ):
         db.close()
         catalog = self.open_catalog( path=path, seed_folders=None )
         photo_folder = bu_index.norm( betaconst.picture_path_uncensored )
-        self.assertEqual( [ folder['path'] for folder in catalog.folders() ], [ photo_folder ] )
+        self.assertEqual( [ ( folder['path'], folder['type_from_folder'] ) for folder in catalog.folders() ],
+                          [ ( photo_folder, False ) ] )
         catalog.remove_folder( catalog.folders()[0]['folder'] )
         catalog.close()
         again = self.open_catalog( path=path, seed_folders=None )
         self.assertEqual( again.folders(), [], 'removed by the user: never seeded again' )
+
+    def test_a_new_catalog_watches_the_photo_folder_without_the_folder_rule( self ):
+        os.makedirs( betaconst.picture_path_uncensored, exist_ok=True )
+        videos = os.path.join( self.root, 'uncensored_vids' )
+        os.makedirs( videos )
+        catalog = self.open_catalog( path=os.path.join( self.root, 'seeded.sqlite' ),
+                                     seed_folders=[ videos, betaconst.picture_path_uncensored ] )
+        self.assertEqual( sorted( ( folder['path'], folder['type_from_folder'] ) for folder in catalog.folders() ),
+                          sorted( [ ( bu_index.norm( videos ), True ),
+                                    ( bu_index.norm( betaconst.picture_path_uncensored ), False ) ] ) )
 
     def test_a_new_catalog_given_its_folders_is_not_given_the_photo_folder( self ):
         os.makedirs( betaconst.picture_path_uncensored, exist_ok=True )
