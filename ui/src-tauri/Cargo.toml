@@ -37,10 +37,10 @@ tauri-plugin-notification = "2"
 png = "0.18"
 # First-run setup: checks the pinned uv archive's SHA-256. The version
 # already in the build through other crates.
-sha2 = "0.10"
+sha2 = "0.11"
 # First-run setup: the resumable uv download. Blocking, rustls with its
 # own root certificates, no gzip (a ranged download needs the raw bytes).
-ureq = { version = "=3.4.2", default-features = false, features = ["rustls"] }
+ureq = { version = "=3.5.2", default-features = false, features = ["rustls"] }
 
 # WebKitGTK's security manager, to let the app's page load local video.
 # Same major as the copy wry uses.
