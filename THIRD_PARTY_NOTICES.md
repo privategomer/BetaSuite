@@ -526,7 +526,7 @@ From ui/package-lock.json: the packages the window ships, not build tools.
 | @formatjs/fast-memoize | 3.1.8 | MIT | https://github.com/formatjs/formatjs#readme |
 | @formatjs/icu-messageformat-parser | 3.5.23 | MIT | https://github.com/formatjs/formatjs.git |
 | @formatjs/icu-skeleton-parser | 2.1.13 | MIT | https://github.com/formatjs/formatjs.git |
-| @tauri-apps/api | 2.12.5 | Apache-2.0 OR MIT | https://github.com/tauri-apps/tauri#readme |
+| @tauri-apps/api | 2.13.0 | Apache-2.0 OR MIT | https://github.com/tauri-apps/tauri#readme |
 | argparse | 3.0.4 | PSF-2.0 | nodeca/argparse |
 | entities | 8.1.0 | BSD-2-Clause | https://github.com/fb55/entities.git |
 | intl-messageformat | 12.2.1 | BSD-3-Clause | https://github.com/formatjs/formatjs |

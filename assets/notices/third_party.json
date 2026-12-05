@@ -106,7 +106,7 @@
    "home": "https://github.com/tauri-apps/tauri#readme",
    "license": "Apache-2.0 OR MIT",
    "name": "@tauri-apps/api",
-   "version": "2.12.5"
+   "version": "2.13.0"
   },
   {
    "home": "nodeca/argparse",
