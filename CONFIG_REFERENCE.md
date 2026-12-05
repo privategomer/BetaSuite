@@ -2890,7 +2890,7 @@ none; it ships `'bar': 'box'`, since a bar only makes sense as a
 rectangle), then the label's `censor_shape`, then
 `default_censor_shape`.
 
-### Sticker sources
+**Sticker sources**
 
 A style with `'type': 'sticker'` and no `dir` or `images` draws from
 PNG and WebP images tagged for the current label in the sticker library.
