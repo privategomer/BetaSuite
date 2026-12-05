@@ -247,6 +247,15 @@ A run measures only the settings it used; Optimize measures the others.
 
 **When it may run.** It is refused while a job holds the queue (`perf.busy`), while another one runs (`perf.optimize_running`), and when the machine is busy (`perf.machine_busy`, the same check as `tune_machine.sh`) unless `force: true`. While it measures, `job.submit` answers `perf.optimize_running`.
 
+## Stickers
+
+- `stickers.list` takes an optional `label` and returns sticker records and the label vocabulary
+- `stickers.import` takes an absolute image `path`, optional `labels` and optional `move`. By default it copies a PNG or WebP. The result identifies the stored asset by its full hash and reports whether it was new
+- `stickers.tag` and `stickers.untag` take the full `hash` and one `label`. `stickers.remove` takes the hash and removes the library copy
+- `stickers.migrate` previews legacy folder copies, duplicates, failures and eligible local style changes by default. Send `dry_run: false` to copy images and convert eligible styles. The response reports the settings backup path if one was written
+
+Sticker mutations and migration take the library run lock so active renders keep their input assets through completion.
+
 ## Storage
 
 | Command | Does |

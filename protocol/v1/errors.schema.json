@@ -60,6 +60,12 @@
     { "$ref": "#/$defs/catalog.no_such_file" },
     { "$ref": "#/$defs/feedback.not_a_result" },
     { "$ref": "#/$defs/feedback.no_such_record" },
+    { "$ref": "#/$defs/sticker.not_an_image" },
+    { "$ref": "#/$defs/sticker.unreadable" },
+    { "$ref": "#/$defs/sticker.unknown_label" },
+    { "$ref": "#/$defs/sticker.no_such_sticker" },
+    { "$ref": "#/$defs/sticker.config_refused" },
+    { "$ref": "#/$defs/sticker.io_failed" },
     { "$ref": "#/$defs/storage.unknown_category" },
     { "$ref": "#/$defs/storage.not_cleanable" },
     { "$ref": "#/$defs/storage.needs_confirm" },
@@ -72,6 +78,42 @@
     { "$ref": "#/$defs/storage.trash_failed" }
   ],
   "$defs": {
+    "sticker.not_an_image": {
+      "properties": {
+        "code": { "const": "sticker.not_an_image" },
+        "params": { "type": "object", "additionalProperties": false, "required": [ "name" ], "properties": { "name": { "type": "string" } } }
+      }
+    },
+    "sticker.unreadable": {
+      "properties": {
+        "code": { "const": "sticker.unreadable" },
+        "params": { "type": "object", "additionalProperties": false, "required": [ "name" ], "properties": { "name": { "type": "string" } } }
+      }
+    },
+    "sticker.unknown_label": {
+      "properties": {
+        "code": { "const": "sticker.unknown_label" },
+        "params": { "type": "object", "additionalProperties": false, "required": [ "label" ], "properties": { "label": { "type": "string" } } }
+      }
+    },
+    "sticker.no_such_sticker": {
+      "properties": {
+        "code": { "const": "sticker.no_such_sticker" },
+        "params": { "type": "object", "additionalProperties": false, "required": [ "hash" ], "properties": { "hash": { "type": "string" } } }
+      }
+    },
+    "sticker.config_refused": {
+      "properties": {
+        "code": { "const": "sticker.config_refused" },
+        "params": { "type": "object", "additionalProperties": false, "required": [ "problems" ], "properties": { "problems": { "type": "integer" } } }
+      }
+    },
+    "sticker.io_failed": {
+      "properties": {
+        "code": { "const": "sticker.io_failed" },
+        "params": { "type": "object", "additionalProperties": false, "required": [], "properties": {} }
+      }
+    },
     "reason": { "enum": [ "missing", "type", "value" ] },
     "protocol.bad_encoding": {
       "description": "A line was not UTF-8.",
