@@ -103,6 +103,12 @@ EXAMPLE_PARAMS = {
     'perf.machine_busy':            {},
     'perf.no_proposal':             {},
     'optimize.failed':              { 'exit_code': 1 },
+    'sticker.not_an_image':        { 'name': 'image.png' },
+    'sticker.unreadable':          { 'name': 'image.png' },
+    'sticker.unknown_label':       { 'label': 'elbow' },
+    'sticker.no_such_sticker':     { 'hash': 'a' * 64 },
+    'sticker.config_refused':      { 'problems': 1 },
+    'sticker.io_failed':           {},
     # storage.*
     'storage.unknown_category':     { 'category': 'everything' },
     'storage.not_cleanable':        { 'category': 'outputs', 'policy': 'kept' },

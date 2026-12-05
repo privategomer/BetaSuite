@@ -1,0 +1,28 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://betasuite.invalid/protocol/v1/commands/stickers.untag.schema.json",
+  "title": "stickers.untag",
+  "description": "Remove one label from a sticker.",
+  "$defs": {
+    "data": {
+      "type": "object",
+      "required": [
+        "hash",
+        "label"
+      ],
+      "properties": {
+        "hash": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "label": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "result": {
+      "$ref": "https://betasuite.invalid/protocol/v1/commands/stickers.list.schema.json#/$defs/sticker"
+    }
+  }
+}

@@ -1,0 +1,23 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://betasuite.invalid/protocol/v1/commands/stickers.remove.schema.json",
+  "title": "stickers.remove",
+  "description": "Remove a sticker from the library and delete the stored copy.",
+  "$defs": {
+    "data": {
+      "type": "object",
+      "required": [
+        "hash"
+      ],
+      "properties": {
+        "hash": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        }
+      }
+    },
+    "result": {
+      "$ref": "https://betasuite.invalid/protocol/v1/commands/stickers.list.schema.json#/$defs/sticker"
+    }
+  }
+}

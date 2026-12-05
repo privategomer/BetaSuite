@@ -129,6 +129,13 @@ ERRORS = {
     'perf.machine_busy':            (),
     'perf.no_proposal':             (),
     'optimize.failed':              ( 'exit_code', ),
+    # stickers.*
+    'sticker.not_an_image':          ('name',),
+    'sticker.unreadable':            ('name',),
+    'sticker.unknown_label':         ('label',),
+    'sticker.no_such_sticker':       ('hash',),
+    'sticker.config_refused':        ('problems',),
+    'sticker.io_failed':             (),
     # storage.*
     'storage.unknown_category':     ( 'category', ),
     'storage.not_cleanable':        ( 'category', 'policy' ),
