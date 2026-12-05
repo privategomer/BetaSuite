@@ -102,6 +102,7 @@ def categories( previous_cache=None, shared_download_cache=None ):
     import betautils_catalog_store as bu_catalog_store
     import betautils_catalog_thumbs as bu_thumbs
     import betautils_paths as bu_paths
+    import betautils_stickers as bu_stickers
     found = [
         Category( 'detections', 'cache', COSTLY, [ betaconst.vid_hash_dir, betaconst.pic_hash_dir ] ),
         Category( 'shot_cuts', 'cache', COSTLY, [ betaconst.shot_cut_dir ] ),
@@ -115,6 +116,7 @@ def categories( previous_cache=None, shared_download_cache=None ):
         Category( 'models', 'data', KEPT, [ _model_dir() ], match=lambda name: not _is_model_leftover( name ) ),
         Category( 'outputs', 'outputs', KEPT, [ betaconst.video_path_censored, betaconst.picture_path_censored ],
                   match=lambda name: not _is_partial_output( name ) ),
+        Category( 'stickers', 'data', KEPT, [ bu_stickers.default_folder() ] ),
         Category( 'catalog', 'data', KEPT, [ bu_catalog_store.default_path() ] ),
         Category( 'logs', 'state', KEPT, [ os.path.join( bu_paths.kind_dir( 'state' ), 'logs' ) ] ),
         Category( 'stats', 'state', KEPT, [ os.path.join( bu_paths.kind_dir( 'state' ), 'stats' ) ] ),

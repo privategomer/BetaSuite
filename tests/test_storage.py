@@ -123,10 +123,10 @@ class TestUsage( _Tree ):
         for expected in ( 'detections', 'shot_cuts', 'transcodes', 'look_previews', 'thumbnails',
                           'download_cache', 'unfinished_renders', 'model_leftovers', 'models', 'outputs',
                           'catalog', 'logs', 'stats', 'benchmarks', 'run_keys', 'previous_cache',
-                          'shared_download_cache' ):
+                          'shared_download_cache', 'stickers' ):
             self.assertIn( expected, ids )
         policies = { cat.id: cat.policy for cat in bu_storage.categories( shared_download_cache='/y' ) }
-        for kept in ( 'outputs', 'models', 'catalog', 'logs', 'stats', 'run_keys' ):
+        for kept in ( 'outputs', 'models', 'catalog', 'logs', 'stats', 'run_keys', 'stickers' ):
             self.assertEqual( policies[kept], bu_storage.KEPT, kept )
         self.assertEqual( policies['detections'], bu_storage.COSTLY )
         # Benchmark results are tuning evidence nothing rebuilds: never cleared without a confirm.
