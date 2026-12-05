@@ -27,7 +27,7 @@ import { setGuard } from '../unsaved';
 import type { PreviewRequest } from './api';
 import {
   ART_STYLE_PATH, boxPercent, byPart, CENSORED_PATH, DEFAULT_ART_STYLE, dressFor, figureItem, FRAME_STYLE_PATH, heldResets, heldValues,
-  ITEMS_PATH, matchingPreset, neighbour, nextRole, PERSON_WINDOWS_PATH, REVERSE_PATH, reverseState, roleOf, savedWindows, stylePath,
+  ITEMS_PATH, matchingPreset, neighbour, presetsFor, nextRole, PERSON_WINDOWS_PATH, REVERSE_PATH, reverseState, roleOf, savedWindows, stylePath,
   tileItem, tileSex, windowLabel, withLabel, without, withRole,
   type Dress, type HeldChanges, type LabelInfo, type Preset, type Role, type Sex, type View,
 } from './model';
@@ -552,7 +552,7 @@ function Screen( { data, onHelp, reload, firstRun }: ScreenProps ) {
                         on={hidden.has( label.id )}
                         role={roleFor( label.id )}
                         style={styleOf( label.id )}
-                        presets={presets}
+                        presets={presetsFor( presets, label.id )}
                         unavailable={labelView?.available === false ? labelView.unavailable ?? { code: 'other', params: {} } : undefined}
                         onToggle={() => { toggle( label.id ); }}
                         onPreset={( preset ) => { pickPreset( label.id, preset ); }}

@@ -2890,6 +2890,17 @@ none; it ships `'bar': 'box'`, since a bar only makes sense as a
 rectangle), then the label's `censor_shape`, then
 `default_censor_shape`.
 
+**Sticker sources**
+
+A style with `'type': 'sticker'` and no `dir` or `images` draws from
+PNG and WebP images tagged for the current label in the sticker library.
+An empty or unavailable set logs a warning and draws a solid black bar.
+The ordered content hashes of the usable images are part of the censor
+key. Changing which images can cover a rendered label invalidates its
+old renders. Renaming a sticker or tagging it for a label outside the
+render keeps the key. Existing `dir` and `images` styles retain their
+source selection and keys.
+
 ### `feather`
 
 ```

@@ -49,6 +49,7 @@ import betautils_local as bu_local
 import betautils_paths as bu_paths
 import betautils_reverse as bu_reverse
 import betautils_settings as bu_settings
+import betautils_stickers as bu_stickers
 
 
 # ---------------------------------------------------------------------------
@@ -136,7 +137,10 @@ def get_label_settings( label, backend_name=None ):
         # temporal padding
         'time_safety':        override.get( 'time_safety', betaconfig.default_time_safety ),
         # rendering
-        'censor_style':       override.get( 'censor_style', betaconfig.default_censor_style ),
+        # A library sticker style carries the files it draws from, so the
+        # censor key follows the tagged set and nothing else.
+        'censor_style':       bu_stickers.with_library( override.get( 'censor_style', betaconfig.default_censor_style ),
+                                                        label ),
         'censor_shape':       override.get( 'censor_shape',
                                             getattr( betaconfig, 'default_censor_shape', 'box' ) ),
         # tracking
@@ -315,6 +319,9 @@ def label_view( label, backend_name=None ):
         winners = [ layer for layer in chain if layer['source'] == source and 'inactive' not in layer ]
         if winners:
             winners[-1]['wins'] = True
+        if key == 'censor_style':
+            # As configured: the library files a render reads are not a setting.
+            value = bu_stickers.without_library( value )
         fields[key] = { 'value': value, 'source': source, 'chain': chain }
     for key, parent in bu_settings.LABEL_REQUIRES.items():
         if key in fields and not settings.get( parent ):
@@ -458,8 +465,10 @@ def get_parts_to_blur( backend_name=None ):
                 'max_aspect_ratio': None,
             }
 
-    with _parts_cache_lock:
-        _parts_cache[cache_key] = parts_to_blur
+    if not any( bu_stickers.has_resolved_library( settings['censor_style'] )
+                for settings in parts_to_blur.values() ):
+        with _parts_cache_lock:
+            _parts_cache[cache_key] = parts_to_blur
     return parts_to_blur
 
 
@@ -536,9 +545,9 @@ def _check_style_common_fields( style, style_type, where, errors ):
 
 def _check_type_fields( style, style_type, where, errors ):
     """The keys one style type adds, against bu_settings.STYLE_TYPE_FIELDS."""
+    # A sticker style with neither 'dir' nor 'images' draws from the stickers
+    # tagged for its label (betautils_stickers); an empty set is a warning.
     _check_fields( style, bu_settings.STYLE_TYPE_FIELDS.get( style_type, {} ), where, errors )
-    if style_type == 'sticker' and 'dir' not in style and 'images' not in style:
-        errors.append( bu_settings.rule( 'style.sticker_needs_images', "%s must set 'dir' and/or 'images' so there's something to composite"%(where) ) )
 
 
 def _check_one_style_dict( style, where, errors ):
@@ -1349,8 +1358,19 @@ def _collect_validation_warnings():
     _warn_promotion_evidence_also_suppresses( warnings )
     _warn_unsafe_suppression_rules( warnings )
     _warn_reverse( warnings )
+    _warn_empty_sticker_library( warnings )
     _warn_local_config( warnings )
     return warnings
+
+
+def _warn_empty_sticker_library( warnings ):
+    """A censored label whose look draws from library stickers, with none tagged for it."""
+    for label in sorted( get_parts_to_blur().keys() ):
+        style = get_label_settings( label )['censor_style']
+        styles = style if isinstance( style, list ) else [ style ]
+        if any( isinstance( one, dict ) and one.get( bu_stickers.LIBRARY_KEY ) == [] for one in styles ):
+            warnings.append( "%s's look uses the stickers tagged for it, and none are: it is drawn as a black bar "
+                             "until some are (on the Stickers page)"%( label, ) )
 
 
 def _check_item_override_values( override, where, errors ):

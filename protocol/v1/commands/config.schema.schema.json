@@ -116,7 +116,12 @@
               "version": { "type": "integer", "minimum": 1 },
               "name_key": { "type": "string" },
               "name": { "type": "string" },
-              "style": {}
+              "style": {},
+              "labels": {
+                "type": "array",
+                "items": { "type": "string" },
+                "description": "Offered only for these labels (a preset that needs stickers tagged for the label). Absent: every label."
+              }
             }
           }
         },
