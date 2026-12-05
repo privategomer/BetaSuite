@@ -445,12 +445,6 @@
    "home": "https://github.com/RustCrypto/utils",
    "license": "MIT OR Apache-2.0",
    "name": "block-buffer",
-   "version": "0.10.4"
-  },
-  {
-   "home": "https://github.com/RustCrypto/utils",
-   "license": "MIT OR Apache-2.0",
-   "name": "block-buffer",
    "version": "0.12.1"
   },
   {
@@ -637,12 +631,6 @@
    "home": "https://github.com/RustCrypto/utils",
    "license": "MIT OR Apache-2.0",
    "name": "cpufeatures",
-   "version": "0.2.17"
-  },
-  {
-   "home": "https://github.com/RustCrypto/utils",
-   "license": "MIT OR Apache-2.0",
-   "name": "cpufeatures",
    "version": "0.3.1"
   },
   {
@@ -662,12 +650,6 @@
    "license": "MIT OR Apache-2.0",
    "name": "crossbeam-utils",
    "version": "0.8.23"
-  },
-  {
-   "home": "https://github.com/RustCrypto/traits",
-   "license": "MIT OR Apache-2.0",
-   "name": "crypto-common",
-   "version": "0.1.7"
   },
   {
    "home": "https://github.com/RustCrypto/traits",
@@ -734,12 +716,6 @@
    "license": "MIT",
    "name": "derive_more-impl",
    "version": "2.1.1"
-  },
-  {
-   "home": "https://github.com/RustCrypto/traits",
-   "license": "MIT OR Apache-2.0",
-   "name": "digest",
-   "version": "0.10.7"
   },
   {
    "home": "https://github.com/RustCrypto/traits",
@@ -1040,12 +1016,6 @@
    "license": "MIT",
    "name": "gdkx11-sys",
    "version": "0.19.0"
-  },
-  {
-   "home": "https://github.com/fizyk20/generic-array.git",
-   "license": "MIT",
-   "name": "generic-array",
-   "version": "0.14.7"
   },
   {
    "home": "https://github.com/rust-random/getrandom",
@@ -2150,12 +2120,6 @@
    "license": "MIT OR Apache-2.0",
    "name": "servo_arc",
    "version": "0.5.0"
-  },
-  {
-   "home": "https://github.com/RustCrypto/hashes",
-   "license": "MIT OR Apache-2.0",
-   "name": "sha2",
-   "version": "0.10.9"
   },
   {
    "home": "https://github.com/RustCrypto/hashes",
