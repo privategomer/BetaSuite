@@ -16,6 +16,7 @@ import os
 import shutil
 import tempfile
 import unittest
+from unittest import mock
 
 import cv2
 import numpy as np
@@ -220,6 +221,107 @@ class TestMigrate( _LibraryTest ):
     def test_no_folder_yet( self ):
         self.assertEqual( self.library.old_folders(), [] )
         self.assertEqual( self.library.migrate()['folders'], [] )
+
+
+class TestRenderLibrary( _LibraryTest ):
+
+    def test_only_effective_hashes_change_the_key_and_preview( self ):
+        import betaconfig
+        import betautils_cache_paths as bu_cache
+        import betautils_config as bu_config
+        import betautils_looks as bu_looks
+        import betautils_preview as bu_preview
+
+        label = 'exposed_breast'
+        self.addCleanup( bu_config.invalidate_config_caches )
+        frame = np.full( ( 32, 32, 3 ), 123, dtype=np.uint8 )
+        raw = bu_preview.raw_detections( [ dict( label=label, x=8, y=8, w=16, h=16 ) ], 32, 32 )
+        style = { 'type': 'sticker' }
+        with mock.patch.object( bu_store, 'default_path', return_value=self.store.path ), \
+             mock.patch.object( bu_stickers, 'default_folder', return_value=self.folder ), \
+             mock.patch.object( betaconfig, 'items_to_censor', [ label ] ), \
+             mock.patch.object( betaconfig, 'default_censor_style', style ), \
+             mock.patch.object( betaconfig, 'item_overrides', {} ), \
+             mock.patch.object( betaconfig, 'reverse', {} ):
+            bu_config.invalidate_config_caches()
+            empty_key = bu_cache.censor_key()
+            empty_box = bu_preview.resolve( frame, raw, [ label ], 0 )
+            empty = bu_preview.render( frame, empty_box )
+            self.assertTrue( np.all( empty[16, 16] == 0 ) )
+            self.assertTrue( any( 'black bar' in warning for warning in bu_config._collect_validation_warnings() ) )
+            self.assertNotIn( 'stickers', { preset['id'] for preset in bu_looks.presets() } )
+            one_path = os.path.join( self.src, 'one.png' )
+            two_path = os.path.join( self.src, 'two.webp' )
+            first = _png( one_path, ( 10, 20, 30, 255 ) )
+            second = _png( two_path, ( 20, 30, 40, 255 ) )
+            one = self.library.import_file( one_path, labels=[ label ] )
+            tagged_key = bu_cache.censor_key()
+            self.assertNotEqual( tagged_key, empty_key )
+            self.assertEqual( bu_cache.censor_identity()['labels'][label]['censor_style']['library'], [ first ] )
+            self.assertEqual( bu_config.get_parts_to_blur()[label]['censor_style']['library'], [( first, one['file'] )] )
+            presets = { preset['id']: preset for preset in bu_looks.presets() }
+            self.assertEqual( presets['stickers']['labels'], [ label ] )
+            boxes = bu_preview.resolve( frame, raw, [ label ], 0 )
+            preview_key = bu_preview.preview_key( frame, boxes )
+            np.testing.assert_array_equal( bu_preview.render( frame, boxes )[16, 16], [ 10, 20, 30 ] )
+            self.library.import_file( two_path, labels=[ 'exposed_vulva' ] )
+            renamed = 'renamed.png'
+            os.rename( one['path'], os.path.join( self.folder, renamed ) )
+            with self.store.write() as db:
+                db.execute( 'UPDATE stickers SET file = ?, name = ? WHERE hash = ?', ( renamed, renamed, first ) )
+            self.assertEqual( bu_cache.censor_key(), tagged_key )
+            self.assertEqual( bu_preview.preview_key( frame, bu_preview.resolve( frame, raw, [ label ], 0 ) ), preview_key )
+            self.library.tag( second, label )
+            self.assertEqual( bu_cache.censor_identity()['labels'][label]['censor_style']['library'], sorted( [ first, second ] ) )
+            self.assertNotEqual( bu_cache.censor_key(), tagged_key )
+            self.library.untag( second, label )
+            os.remove( os.path.join( self.folder, renamed ) )
+            self.assertEqual( bu_cache.censor_key(), empty_key )
+
+
+class TestLocalMigration( _LibraryTest ):
+
+    def test_dry_run_partial_failure_backup_and_retry( self ):
+        import betautils_config_store as bu_config_store
+
+        good = os.path.join( self.src, 'good' )
+        partial = os.path.join( self.src, 'partial' )
+        good_hash = _png( os.path.join( good, 'a.png' ), ( 1, 2, 3, 255 ) )
+        _png( os.path.join( partial, 'b.png' ), ( 4, 5, 6, 255 ) )
+        bad = os.path.join( partial, 'bad.png' )
+        with open( bad, 'wb' ) as handle:
+            handle.write( b'invalid PNG' )
+        path = os.path.join( self.tmp, 'betaconfig_local.py' )
+        style = { 'type': 'sticker', 'dir': good, 'weight': 2, 'feather': 0.12 }
+        original = 'item_overrides = %r\n'%({
+            'exposed_breast': { 'censor_style': [ style, { 'type': 'bar' } ] },
+            'exposed_vulva': { 'censor_style': { 'type': 'sticker', 'dir': partial } },
+        }, )
+        with open( path, 'w', encoding='utf-8' ) as handle:
+            handle.write( original )
+        config_store = bu_config_store.ConfigStore( path=path )
+        with config_store._live():
+            preview = bu_stickers.migrate_all( self.library, config_store, dry_run=True )
+            self.assertEqual( len( preview['failed'] ), 1 )
+            self.assertEqual( len( preview['config'] ), 1 )
+            self.assertEqual( preview['imported'], 2 )
+            self.assertEqual( self.library.list(), [] )
+            self.assertEqual( config_store.text(), original )
+            report = bu_stickers.migrate_all( self.library, config_store )
+            self.assertEqual( report['config'], preview['config'] )
+            self.assertEqual( report['failed'], preview['failed'] )
+            with open( report['backup'], encoding='utf-8' ) as handle:
+                self.assertEqual( handle.read(), original )
+            saved = config_store.evaluate( config_store.text() ).values['item_overrides']
+            self.assertEqual( saved['exposed_breast']['censor_style'][0],
+                              { 'type': 'sticker', 'weight': 2, 'feather': 0.12 } )
+            self.assertEqual( saved['exposed_vulva']['censor_style']['dir'], partial )
+            self.assertEqual( self.library.sticker( good_hash )['labels'], [ 'exposed_breast' ] )
+            self.assertTrue( os.path.isfile( os.path.join( good, 'a.png' ) ) )
+            before = os.stat( path ).st_mtime_ns
+            again = bu_stickers.migrate_all( self.library, config_store )
+            self.assertEqual( ( again['imported'], again['config'], again['backup'] ), ( 0, [], None ) )
+            self.assertEqual( os.stat( path ).st_mtime_ns, before )
 
 
 if __name__ == '__main__':

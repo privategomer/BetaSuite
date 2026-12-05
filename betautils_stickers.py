@@ -26,8 +26,13 @@ lets the same print sit in several albums (labels), instead of keeping a
 copy in each album's shoebox.
 """
 
+import functools
 import hashlib
 import os
+import pathlib
+import shutil
+import sqlite3
+import tempfile
 
 import betautils_catalog_store as bu_store
 import betautils_paths as bu_paths
@@ -57,8 +62,8 @@ def default_folder():
 # for this label". The render path reads the tags through a read-only
 # connection (no catalog lock, nothing written), so the CLI and the
 # engine's render workers can ask while the app holds the catalog. Cached
-# on the catalog file's state, so a tag change is seen at once and an
-# unchanged library costs one stat.
+# on the catalog file's state, so a tag change is seen at once. Asset hashes are checked again when their
+# file metadata changes.
 
 LIBRARY_KEY = 'library'
 
@@ -67,7 +72,7 @@ _tagged_cache = {}
 
 def is_library_style( style ):
     return isinstance( style, dict ) and style.get( 'type' ) == 'sticker' \
-        and not style.get( 'dir' ) and not style.get( 'images' )
+        and 'dir' not in style and 'images' not in style
 
 
 def _catalog_stamp( path ):
@@ -82,36 +87,63 @@ def _catalog_stamp( path ):
     return None if stamp[0] is None else tuple( stamp )
 
 
+@functools.lru_cache( maxsize=512 )
+def _file_matches( path, digest, stamp ):
+    try:
+        with open( path, 'rb' ) as handle:
+            return hashlib.sha256( handle.read() ).hexdigest() == digest
+    except OSError:
+        return False
+
+
+def _stored_image_matches( path, digest ):
+    try:
+        info = os.stat( path )
+    except OSError:
+        return False
+    return _file_matches( path, digest, ( info.st_size, info.st_mtime_ns, info.st_ctime_ns, info.st_ino ) )
+
+
 def tagged_files( label, catalog_path=None, folder=None ):
-    """
-    The stored file names (<hash16>.<ext>) of the stickers tagged for label
-    whose file is there, in hash order. [] with no catalog, or one from
-    before the library.
-    """
-    import pathlib
-    import sqlite3
+    """Return usable (full hash, stored filename) pairs in hash order."""
     path = catalog_path or bu_store.default_path()
     folder = folder or default_folder()
     stamp = _catalog_stamp( path )
     if stamp is None:
         return []
-    key = ( path, folder, label )
+    key = ( path, label )
     cached = _tagged_cache.get( key )
-    if cached is not None and cached[0] == stamp:
-        return list( cached[1] )
-    try:
-        db = sqlite3.connect( pathlib.Path( os.path.abspath( path ) ).as_uri() + '?mode=ro', uri=True,
-                              timeout=bu_store.BUSY_TIMEOUT_SECONDS )
+    if cached is None or cached[0] != stamp:
         try:
-            rows = db.execute( 'SELECT s.file FROM stickers s JOIN sticker_tags t ON t.hash = s.hash'
-                               ' WHERE t.label = ? ORDER BY s.hash', ( label, ) ).fetchall()
-        finally:
-            db.close()
-    except sqlite3.Error:
-        rows = []
-    files = [ row[0] for row in rows if os.path.isfile( os.path.join( folder, row[0] ) ) ]
-    _tagged_cache[key] = ( stamp, tuple( files ) )
-    return files
+            db = sqlite3.connect( pathlib.Path( os.path.abspath( path ) ).as_uri() + '?mode=ro', uri=True,
+                                  timeout=bu_store.BUSY_TIMEOUT_SECONDS )
+            try:
+                rows = db.execute( 'SELECT s.hash, s.file FROM stickers s JOIN sticker_tags t ON t.hash = s.hash'
+                                   ' WHERE t.label = ? ORDER BY s.hash', ( label, ) ).fetchall()
+            finally:
+                db.close()
+        except sqlite3.Error:
+            return []
+        _tagged_cache[key] = ( stamp, rows )
+    else:
+        rows = cached[1]
+    return [ ( digest, name ) for digest, name in rows
+             if _stored_image_matches( os.path.join( folder, name ), digest ) ]
+
+
+def style_identity( style ):
+    """Key a library style by content while retaining its other parameters."""
+    if isinstance( style, list ):
+        return [ style_identity( one ) for one in style ]
+    if isinstance( style, dict ) and LIBRARY_KEY in style:
+        return dict( style, **{ LIBRARY_KEY: [ digest for digest, _ in style[LIBRARY_KEY] ] } )
+    return style
+
+
+def has_resolved_library( style ):
+    if isinstance( style, list ):
+        return any( has_resolved_library( one ) for one in style )
+    return isinstance( style, dict ) and LIBRARY_KEY in style
 
 
 def with_library( style, label ):
@@ -163,20 +195,43 @@ def _decode_size( data ):
     """( width, height ) of image bytes, or None when they are not an image cv2 reads."""
     import cv2
     import numpy as np
+    if not data:
+        return None
     image = cv2.imdecode( np.frombuffer( data, dtype=np.uint8 ), cv2.IMREAD_UNCHANGED )
     if image is None:
         return None
     return int( image.shape[1] ), int( image.shape[0] )
 
 
+def _read_image( path ):
+    name = os.path.basename( path )
+    ext = os.path.splitext( name )[1].lower()
+    if ext not in IMAGE_EXTENSIONS:
+        raise bu_store.CatalogError( 'sticker.not_an_image', name=name )
+    try:
+        with open( path, 'rb' ) as handle:
+            data = handle.read()
+    except OSError as err:
+        raise bu_store.CatalogError( 'sticker.unreadable', name=name ) from err
+    png = ext == '.png' and data.startswith( b'\x89PNG\r\n\x1a\n' )
+    webp = ext == '.webp' and data.startswith( b'RIFF' ) and data[8:12] == b'WEBP'
+    if not ( png or webp ):
+        raise bu_store.CatalogError( 'sticker.not_an_image', name=name )
+    return data, ext
+
+
 def _place( data, path ):
     """Write data at path through a temporary file, so it appears whole or not at all."""
-    part = path + PART_SUFFIX
-    with open( part, 'wb' ) as handle:
-        handle.write( data )
-        handle.flush()
-        os.fsync( handle.fileno() )
-    os.replace( part, path )
+    fd, part = tempfile.mkstemp( dir=os.path.dirname( path ), suffix=PART_SUFFIX )
+    try:
+        with os.fdopen( fd, 'wb' ) as handle:
+            handle.write( data )
+            handle.flush()
+            os.fsync( handle.fileno() )
+        os.replace( part, path )
+    finally:
+        if os.path.exists( part ):
+            os.remove( part )
 
 
 class Library:
@@ -250,38 +305,32 @@ class Library:
             raise bu_store.CatalogError( 'sticker.unknown_label', label=label )
 
     def import_file( self, path, move=False, labels=() ):
-        """
-        Bring one image in, tagged for labels. The same picture already in
-        the library is not copied again; its tags are added to. Returns the
-        sticker with 'new': whether it was added now.
-        """
+        """Store an image once by content and add its labels."""
         for label in labels:
             self._check_label( label )
-        ext = os.path.splitext( path )[1].lower()
-        if ext not in IMAGE_EXTENSIONS:
-            raise bu_store.CatalogError( 'sticker.not_an_image', name=os.path.basename( path ) )
-        try:
-            with open( path, 'rb' ) as handle:
-                data = handle.read()
-        except OSError as err:
-            raise bu_store.CatalogError( 'sticker.unreadable', name=os.path.basename( path ) ) from err
+        data, ext = _read_image( path )
         digest = hashlib.sha256( data ).hexdigest()
-        new = not self.store.read( 'SELECT 1 FROM stickers WHERE hash = ?', ( digest, ) )
-        if new:
-            size = _decode_size( data )
-            if size is None:
-                raise bu_store.CatalogError( 'sticker.not_an_image', name=os.path.basename( path ) )
-            name = digest[:FILE_HASH_CHARS] + ext
-            os.makedirs( self.folder, exist_ok=True )
-            _place( data, os.path.join( self.folder, name ) )
-            with self.store.write() as db:
+        with self.store.write() as db:
+            existing = db.execute( 'SELECT file FROM stickers WHERE hash = ?', ( digest, ) ).fetchone()
+            new = existing is None
+            name = digest[:FILE_HASH_CHARS] + ext if new else existing['file']
+            destination = os.path.join( self.folder, name )
+            if new:
+                size = _decode_size( data )
+                if size is None:
+                    raise bu_store.CatalogError( 'sticker.not_an_image', name=os.path.basename( path ) )
+                if db.execute( 'SELECT 1 FROM stickers WHERE file = ?', ( name, ) ).fetchone():
+                    name = digest + ext
+                    destination = os.path.join( self.folder, name )
                 db.execute( 'INSERT INTO stickers ( hash, file, name, width, height, added ) VALUES ( ?, ?, ?, ?, ?, ? )',
                             ( digest, name, os.path.basename( path ), size[0], size[1], self.clock() ) )
-        with self.store.write() as db:
+            if new or not _stored_image_matches( destination, digest ):
+                os.makedirs( self.folder, exist_ok=True )
+                _place( data, destination )
             for label in labels:
                 db.execute( 'INSERT OR IGNORE INTO sticker_tags ( hash, label ) VALUES ( ?, ? )', ( digest, label ) )
         row = self.sticker( digest )
-        if move and os.path.abspath( path ) != os.path.abspath( row['path'] ):
+        if move and os.path.realpath( path ) != os.path.realpath( destination ):
             os.remove( path )
         return dict( row, new=new )
 
@@ -293,6 +342,7 @@ class Library:
         return self.sticker( digest )
 
     def untag( self, digest, label ):
+        self._check_label( label )
         self.sticker( digest )
         with self.store.write() as db:
             db.execute( 'DELETE FROM sticker_tags WHERE hash = ? AND label = ?', ( digest, label ) )
@@ -309,29 +359,43 @@ class Library:
             pass
         return row
 
-    def migrate( self, folders=None ):
-        """
-        Copy every image in the old sticker folders (default: old_folders())
-        into the library, tagged by each folder's name. Never moves or
-        deletes anything. Returns { imported, already, failed,
-        folders: [ { path, labels, files } ] }.
-        """
+    def migrate( self, folders=None, dry_run=False ):
+        """Copy old folder images or report the same changes without writing."""
         report = { 'imported': 0, 'already': 0, 'failed': [], 'folders': [] }
         self.hashes_by_folder = {}
+        known = { row['hash'] for row in self.list() } if dry_run else set()
         for folder in ( self.old_folders() if folders is None else folders ):
-            labels = folder_labels( os.path.basename( os.path.normpath( folder ) ) )
-            names = sorted( name for name in os.listdir( folder ) if _is_image_name( name ) ) \
-                if os.path.isdir( folder ) else []
+            labels = folder_labels( os.path.basename( folder ) )
+            try:
+                names = sorted( name for name in os.listdir( folder ) if _is_image_name( name ) )
+            except OSError:
+                report['failed'].append( { 'path': folder, 'code': 'sticker.unreadable' } )
+                continue
             report['folders'].append( { 'path': folder, 'labels': labels, 'files': len( names ) } )
-            hashes = self.hashes_by_folder.setdefault( os.path.normpath( folder ), [] )
+            hashes = []
+            failed = False
             for name in names:
+                path = os.path.join( folder, name )
                 try:
-                    added = self.import_file( os.path.join( folder, name ), labels=labels )
-                except bu_store.CatalogError as err:
-                    report['failed'].append( { 'path': os.path.join( folder, name ), 'code': err.code } )
+                    if dry_run:
+                        data, _ = _read_image( path )
+                        digest = hashlib.sha256( data ).hexdigest()
+                        new = digest not in known
+                        if new and _decode_size( data ) is None:
+                            raise bu_store.CatalogError( 'sticker.not_an_image', name=name )
+                        known.add( digest )
+                    else:
+                        added = self.import_file( path, labels=labels )
+                        digest, new = added['hash'], added['new']
+                except ( bu_store.CatalogError, OSError ) as err:
+                    code = err.code if isinstance( err, bu_store.CatalogError ) else 'sticker.io_failed'
+                    report['failed'].append( { 'path': path, 'code': code } )
+                    failed = True
                     continue
-                hashes.append( added['hash'] )
-                report['imported' if added['new'] else 'already'] += 1
+                hashes.append( digest )
+                report['imported' if new else 'already'] += 1
+            if not failed and hashes:
+                self.hashes_by_folder[folder] = hashes
         return report
 
 
@@ -343,93 +407,70 @@ class Library:
 # its stickers are tagged for that label, so it draws from the same set.
 # default_censor_style has no label to tag for, so it is left as it is.
 
-def _style_places():
-    """( dotted path, label, value ) of each per-label censor_style in the live config."""
-    import betaconfig
-    places = []
-    for label, entry in sorted( ( getattr( betaconfig, 'item_overrides', {} ) or {} ).items() ):
-        if isinstance( entry, dict ) and 'censor_style' in entry:
-            places.append( ( 'item_overrides.%s.censor_style'%( label, ), label, entry['censor_style'] ) )
-    block = getattr( betaconfig, 'reverse', {} ) or {}
-    overrides = ( block.get( 'censor', {} ) or {} ).get( 'overrides', {} ) if isinstance( block, dict ) else {}
-    for label, entry in sorted( ( overrides or {} ).items() ):
-        if isinstance( entry, dict ) and 'censor_style' in entry:
-            places.append( ( 'reverse.censor.overrides.%s.censor_style'%( label, ), label, entry['censor_style'] ) )
-    return places
+def _style_places( evaluation ):
+    """Find per-label style values with a local assignment."""
+    for prefix in ( ( 'item_overrides', ), ( 'reverse', 'censor', 'overrides' ) ):
+        block = evaluation.local_values
+        for part in prefix:
+            block = block.get( part, {} ) if isinstance( block, dict ) else {}
+        for label, entry in ( block or {} ).items():
+            if label not in _labels() or not isinstance( entry, dict ) or 'censor_style' not in entry:
+                continue
+            path = prefix + ( label, 'censor_style' )
+            if any( path[:len( applied )] == applied for applied in evaluation.loaded.applied ):
+                yield path, label, entry['censor_style']
 
 
 def _folder_styles( value ):
     return [ one for one in ( value if isinstance( value, list ) else [ value ] )
-             if isinstance( one, dict ) and one.get( 'type' ) == 'sticker' and one.get( 'dir' ) ]
+             if isinstance( one, dict ) and one.get( 'type' ) == 'sticker'
+             and one.get( 'dir' ) and 'images' not in one ]
 
 
-def config_folders():
-    """The sticker folders the live config's per-label styles name, resolved, existing, sorted."""
-    folders = set()
-    for _path, _label, value in _style_places():
-        for one in _folder_styles( value ):
-            resolved = os.path.normpath( bu_paths.resolve( one['dir'] ) )
-            if os.path.isdir( resolved ):
-                folders.add( resolved )
-    return sorted( folders )
-
-
-def _backup_path( local ):
-    path = local + '.before-stickers.bak'
-    number = 1
-    while os.path.exists( path ):
-        number += 1
-        path = '%s.before-stickers.%d.bak'%( local, number )
-    return path
+def _resolved_dir( style ):
+    return os.path.abspath( bu_paths.resolve( style['dir'] ) )
 
 
 def migrate_all( library, config_store, dry_run=False ):
-    """
-    Bring the old sticker folders in (those under the sticker folder and
-    those the config names), then rewrite each per-label folder style in
-    the local config to the tag form, its folder's stickers tagged for
-    that label. The local config is copied to a .bak first; the rewrite is
-    checked like any change and written whole or not at all.
-
-    Returns the migrate report plus 'config': [ { path, label, dirs } ]
-    (each style value changed) and 'backup' (the copy, or None).
-    dry_run: copy and tag nothing, write nothing; say what would change.
-    """
-    import shutil
-    folders = sorted( set( library.old_folders() ) | set( config_folders() ) )
-    if dry_run:
-        report = { 'imported': 0, 'already': 0, 'failed': [],
-                   'folders': [ { 'path': folder, 'labels': folder_labels( os.path.basename( folder ) ),
-                                  'files': len( [ n for n in os.listdir( folder ) if _is_image_name( n ) ] ) }
-                                for folder in folders ] }
-        library.hashes_by_folder = {}
-    else:
-        report = library.migrate( folders )
+    """Copy legacy stickers and convert complete, local per-label styles."""
+    text = config_store.text()
+    evaluation = config_store.evaluate( text )
+    places = list( _style_places( evaluation ) )
+    folders = set( library.old_folders() )
+    folders.update( _resolved_dir( one ) for _, _, value in places for one in _folder_styles( value ) )
+    report = library.migrate( sorted( folders ), dry_run=dry_run )
+    report.update( config=[], backup=None )
     updates = {}
-    changes = []
-    for path, label, value in _style_places():
+    tags = set()
+    for path, label, value in places:
         named = _folder_styles( value )
         if not named:
             continue
-        dirs = [ os.path.normpath( bu_paths.resolve( one['dir'] ) ) for one in named ]
-        if not all( folder in folders for folder in dirs ):
+        dirs = { _resolved_dir( one ) for one in named }
+        if not dirs <= library.hashes_by_folder.keys():
             continue
-        if not dry_run:
-            for folder in dirs:
-                for digest in library.hashes_by_folder.get( folder, () ):
-                    library.tag( digest, label )
+        for folder in dirs:
+            tags.update( ( digest, label ) for digest in library.hashes_by_folder[folder] )
         converted = [ { key: item for key, item in one.items() if key != 'dir' } if one in named else one
                       for one in ( value if isinstance( value, list ) else [ value ] ) ]
-        updates[tuple( path.split( '.' ) )] = converted if isinstance( value, list ) else converted[0]
-        changes.append( { 'path': path, 'label': label, 'dirs': sorted( set( one['dir'] for one in named ) ) } )
-    report['config'] = changes
-    report['backup'] = None
+        updates[path] = converted if isinstance( value, list ) else converted[0]
+        report['config'].append( { 'path': '.'.join( path ), 'label': label, 'dirs': sorted( dirs ) } )
+
     if updates and not dry_run:
-        local = config_store.path
-        if local and os.path.exists( local ):
-            report['backup'] = _backup_path( local )
-            shutil.copy2( local, report['backup'] )
-        evaluation, _moved, _written = config_store.edit( updates )
+        if config_store.text() != text:
+            raise bu_store.CatalogError( 'sticker.config_refused', problems=1 )
+        evaluation, _, _ = config_store.edit( updates, dry_run=True )
         if not evaluation.ok:
+            raise bu_store.CatalogError( 'sticker.config_refused', problems=len( evaluation.errors ) )
+        with library.store.write() as db:
+            db.executemany( 'INSERT OR IGNORE INTO sticker_tags ( hash, label ) VALUES ( ?, ? )', sorted( tags ) )
+        with tempfile.NamedTemporaryFile(
+                                          dir=os.path.dirname( os.path.abspath( config_store.path ) ),
+                                          prefix=os.path.basename( config_store.path ) + '.before-stickers.',
+                                          suffix='.bak', delete=False ) as backup:
+            report['backup'] = backup.name
+        shutil.copy2( config_store.path, report['backup'] )
+        evaluation, _, written = config_store.edit( updates )
+        if not evaluation.ok or not written:
             raise bu_store.CatalogError( 'sticker.config_refused', problems=len( evaluation.errors ) )
     return report

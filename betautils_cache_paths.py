@@ -308,9 +308,13 @@ def censor_identity( backend_name=None, catalog_profile=None ):
     backend_name = backend_name or bu_detector.selected_backend_name()
     variant_name = bu_detector.selected_variant_name( backend_name )
 
+    import betautils_stickers as bu_stickers
+
     per_label = {}
     for label in sorted( bu_config.get_parts_to_blur( backend_name ).keys() ):
-        per_label[label] = bu_config.get_label_settings( label, backend_name )
+        settings = bu_config.get_label_settings( label, backend_name )
+        settings['censor_style'] = bu_stickers.style_identity( settings['censor_style'] )
+        per_label[label] = settings
 
     identity = {
         'labels':                   per_label,

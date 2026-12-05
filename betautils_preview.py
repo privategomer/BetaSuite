@@ -42,6 +42,7 @@ import betautils_config as bu_config
 import betautils_detector as bu_detector
 import betautils_reverse as bu_reverse
 import betautils_still as bu_still
+import betautils_stickers as bu_stickers
 
 KEY_VERSION = 1
 NORMAL = 'normal'
@@ -99,7 +100,9 @@ def _censor_source_hash():
 
 def _box_identity( box ):
     keys = ( 'label', 'x', 'y', 'w', 'h', 'censor_style', 'censor_shape', 'censor_sticker_seed' )
-    return { key: box.get( key ) for key in keys }
+    identity = { key: box.get( key ) for key in keys }
+    identity['censor_style'] = bu_stickers.style_identity( identity['censor_style'] )
+    return identity
 
 
 def preview_key( image, boxes, backend_name=None, mode=NORMAL, frame=FRAME_AUTO ):

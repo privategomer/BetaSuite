@@ -465,8 +465,10 @@ def get_parts_to_blur( backend_name=None ):
                 'max_aspect_ratio': None,
             }
 
-    with _parts_cache_lock:
-        _parts_cache[cache_key] = parts_to_blur
+    if not any( bu_stickers.has_resolved_library( settings['censor_style'] )
+                for settings in parts_to_blur.values() ):
+        with _parts_cache_lock:
+            _parts_cache[cache_key] = parts_to_blur
     return parts_to_blur
 
 

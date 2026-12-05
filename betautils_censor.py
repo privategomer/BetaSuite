@@ -891,7 +891,7 @@ _sticker_cache_lock = threading.Lock()
 def _sticker_source( style ):
     """What a sticker style draws from, as a hashable key: its library files, folder or image list."""
     if style.get( 'library' ) is not None:
-        return ( 'library', ) + tuple( style['library'] )
+        return ( 'library', ) + tuple( digest for digest, _ in style['library'] )
     return style.get( 'dir' ) or tuple( style.get( 'images', [] ) )
 
 
@@ -924,7 +924,7 @@ def _load_stickers( style ):
         if style.get( 'library' ) is not None:
             import betautils_stickers as bu_stickers
             folder = bu_stickers.default_folder()
-            candidate_paths = [ os.path.join( folder, name ) for name in style['library'] ]
+            candidate_paths = [ os.path.join( folder, name ) for _, name in style['library'] ]
         elif style.get( 'dir' ):
             candidate_paths += sorted( glob.glob( os.path.join( bu_paths.resolve( style['dir'] ), '*.png' ) ) )
 
@@ -934,6 +934,11 @@ def _load_stickers( style ):
             if img is None:
                 bu_config.warn_once( "sticker image not found or unreadable: %s"%(path) )
                 continue
+            if style.get( 'library' ) is not None:
+                if img.ndim == 2:
+                    img = cv2.cvtColor( img, cv2.COLOR_GRAY2BGRA )
+                if img.dtype == np.uint16:
+                    img = ( img >> 8 ).astype( np.uint8 )
             if img.shape[2] == 3:
                 opaque_alpha = np.full( img.shape[:2], 255, dtype=np.uint8 )
                 img = np.dstack( [ img, opaque_alpha ] )
