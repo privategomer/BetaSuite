@@ -95,6 +95,7 @@ def _startup():
     parser = bu_cli.build_arg_parser( "BetaTV: censor videos",
                                       include_preview=True, include_logging=True )
     args = parser.parse_args()
+    bu_cli.ensure_censor_selection( args )
     bu_cli.apply_cli_overrides( betaconfig, args )
 
     logger = bu_log.get_logger()

@@ -46,6 +46,7 @@ import betaconfig
 import betaconst
 import betautils_detector as bu_detector
 import betautils_local as bu_local
+from betautils_labels import FIRST_RUN_ITEMS
 import betautils_paths as bu_paths
 import betautils_reverse as bu_reverse
 import betautils_settings as bu_settings
@@ -368,8 +369,7 @@ def rendered_labels():
     return list( betaconfig.items_to_censor )
 
 
-CENSOR_SOMETHING_HINT = ( "python tools/setup/local_config.py set "
-                          "\"items_to_censor=['exposed_vulva', 'exposed_breast']\"" )
+CENSOR_SOMETHING_HINT = bu_local.set_command( [ ( ( 'items_to_censor', ), list( FIRST_RUN_ITEMS ) ) ] )
 
 
 def nothing_to_render_reason():
