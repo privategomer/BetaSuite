@@ -117,6 +117,21 @@ class TestFreshInstall( unittest.TestCase ):
         self.assertEqual( { label for label, values in backend['item_overrides'].items() if 'min_prob' in values },
                           bu_detector.supported_labels( 'nudenet_v3' ) )
 
+    def test_reviewed_variant_cutoffs_resolve_for_each_model( self ):
+        import betautils_detector as bu_detector
+        expected = {
+            '320n': { 'exposed_armpits': 0.266, 'exposed_chest': 0.35,
+                      'exposed_feet': 0.35, 'exposed_penis': 0.35 },
+            '640m': { 'exposed_armpits': 0.35, 'exposed_chest': 0.40,
+                      'exposed_feet': 0.186, 'exposed_penis': 0.292 },
+        }
+        with unittest.mock.patch.object( betaconfig, 'detector_backend', _shipped_values()['detector_backend'] ):
+            for variant, labels in expected.items():
+                for label, threshold in labels.items():
+                    with self.subTest( variant=variant, label=label ):
+                        override = bu_detector.get_item_overrides( label, 'nudenet_v3', variant )
+                        self.assertEqual( override['min_prob'], threshold )
+
     def test_no_line_says_a_tool_set_it( self ):
         # The tuners write provenance comments where they write values;
         # in the shipped file they describe one machine's run.

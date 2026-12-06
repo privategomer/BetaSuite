@@ -140,7 +140,7 @@ detector_backend = {
             '640m': {
                 'item_overrides': {
                     'exposed_armpits': { 'min_prob': 0.35 },
-                    'exposed_chest': { 'min_prob': 0.4 },
+                    'exposed_chest': { 'min_prob': 0.40 },
                     'exposed_feet': { 'min_prob': 0.186 },
                     'exposed_penis': { 'min_prob': 0.292 },
                 },
@@ -159,7 +159,7 @@ detector_backend = {
             'exposed_armpits': { 'min_prob': 0.266 },
             'exposed_belly': { 'min_prob': 0.30 },
             'exposed_buttocks': { 'min_prob': 0.266 },
-            'exposed_chest': { 'min_prob': 0.40 },
+            'exposed_chest': { 'min_prob': 0.35 },
             'exposed_feet': { 'min_prob': 0.35 },
             'exposed_penis': { 'min_prob': 0.35 },
             'face_femme': { 'min_prob': 0.30 },
