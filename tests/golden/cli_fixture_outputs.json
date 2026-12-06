@@ -15,13 +15,13 @@
    ],
    "failures": [],
    "sha256": {
-    "a-{a.mp4}-320-5-d62dd73-c6784e8-e5bbe.mp4": "76e506b867ba28cdb9b2ae985a7f9341e07a3cbc69ba2459aeaab5c4d9d9b672",
-    "b_silent-{b_silent.mp4}-320-5-d62dd73-c6784e8-e5bbe.mp4": "53ce3e70b1635568a0846652a43a5e38efa5f250df595975d3236b6f1027e9b7",
-    "sub/c-{c.mp4}-320-5-d62dd73-c6784e8-e5bbe.mp4": "7b9b6ed59f55285d5f10e79d30d2265749fda58afd8a7f60c390811fd0ae46db"
+    "a-{a.mp4}-320-5-d62dd73-c3a9680-e5bbe.mp4": "76e506b867ba28cdb9b2ae985a7f9341e07a3cbc69ba2459aeaab5c4d9d9b672",
+    "b_silent-{b_silent.mp4}-320-5-d62dd73-c3a9680-e5bbe.mp4": "53ce3e70b1635568a0846652a43a5e38efa5f250df595975d3236b6f1027e9b7",
+    "sub/c-{c.mp4}-320-5-d62dd73-c3a9680-e5bbe.mp4": "7b9b6ed59f55285d5f10e79d30d2265749fda58afd8a7f60c390811fd0ae46db"
    },
    "stats": [
     {
-     "censor_key": "6784e8",
+     "censor_key": "3a9680",
      "detection_key": "62dd73",
      "detector_backend": "nudenet_v3",
      "detector_variant": "320n",
@@ -33,7 +33,7 @@
       "exposed_breast": 15
      },
      "nn_batch_size": 4,
-     "output": "a-{a.mp4}-320-5-d62dd73-c6784e8-e5bbe.mp4",
+     "output": "a-{a.mp4}-320-5-d62dd73-c3a9680-e5bbe.mp4",
      "picture_sizes": [
       320
      ],
@@ -77,7 +77,7 @@
      "video_width": 128
     },
     {
-     "censor_key": "6784e8",
+     "censor_key": "3a9680",
      "detection_key": "62dd73",
      "detector_backend": "nudenet_v3",
      "detector_variant": "320n",
@@ -89,7 +89,7 @@
       "exposed_breast": 10
      },
      "nn_batch_size": 4,
-     "output": "b_silent-{b_silent.mp4}-320-5-d62dd73-c6784e8-e5bbe.mp4",
+     "output": "b_silent-{b_silent.mp4}-320-5-d62dd73-c3a9680-e5bbe.mp4",
      "picture_sizes": [
       320
      ],
@@ -133,7 +133,7 @@
      "video_width": 128
     },
     {
-     "censor_key": "6784e8",
+     "censor_key": "3a9680",
      "detection_key": "62dd73",
      "detector_backend": "nudenet_v3",
      "detector_variant": "320n",
@@ -145,7 +145,7 @@
       "exposed_breast": 15
      },
      "nn_batch_size": 4,
-     "output": "c-{c.mp4}-320-5-d62dd73-c6784e8-e5bbe.mp4",
+     "output": "c-{c.mp4}-320-5-d62dd73-c3a9680-e5bbe.mp4",
      "picture_sizes": [
       320
      ],
@@ -191,18 +191,18 @@
    ],
    "stats_rows_after_second_run": 3,
    "tree": [
-    "a-{a.mp4}-320-5-d62dd73-c6784e8-e5bbe.mp4",
-    "b_silent-{b_silent.mp4}-320-5-d62dd73-c6784e8-e5bbe.mp4",
+    "a-{a.mp4}-320-5-d62dd73-c3a9680-e5bbe.mp4",
+    "b_silent-{b_silent.mp4}-320-5-d62dd73-c3a9680-e5bbe.mp4",
     "empty",
     "sub",
-    "sub/c-{c.mp4}-320-5-d62dd73-c6784e8-e5bbe.mp4"
+    "sub/c-{c.mp4}-320-5-d62dd73-c3a9680-e5bbe.mp4"
    ],
    "tree_after_second_run": [
-    "a-{a.mp4}-320-5-d62dd73-c6784e8-e5bbe.mp4",
-    "b_silent-{b_silent.mp4}-320-5-d62dd73-c6784e8-e5bbe.mp4",
+    "a-{a.mp4}-320-5-d62dd73-c3a9680-e5bbe.mp4",
+    "b_silent-{b_silent.mp4}-320-5-d62dd73-c3a9680-e5bbe.mp4",
     "empty",
     "sub",
-    "sub/c-{c.mp4}-320-5-d62dd73-c6784e8-e5bbe.mp4"
+    "sub/c-{c.mp4}-320-5-d62dd73-c3a9680-e5bbe.mp4"
    ]
   },
   "preview": {
@@ -212,13 +212,13 @@
    ],
    "failures": [],
    "sha256": {
-    "a-{a.mp4}-320-5-d62dd73-c6784e8-e5bbe-preview@1.0s+1.0s.mp4": "78e520f140cc92d3aad930ff67e62a83242efb8c2b3f8b5fcccd479e2aef0418",
-    "b_silent-{b_silent.mp4}-320-5-d62dd73-c6784e8-e5bbe-preview@1.0s+all.mp4": "68abacca3fb57dc2753edd5a9a09a0d9ac4d1ba4f2f48f03acdc6bee1f6a09d4",
-    "sub/c-{c.mp4}-320-5-d62dd73-c6784e8-e5bbe-preview@1.0s+1.0s.mp4": "fcd3d6fc22861dfb4db067742192bf467526da32f9b8ef3f1a4da9d7e4faa1be"
+    "a-{a.mp4}-320-5-d62dd73-c3a9680-e5bbe-preview@1.0s+1.0s.mp4": "78e520f140cc92d3aad930ff67e62a83242efb8c2b3f8b5fcccd479e2aef0418",
+    "b_silent-{b_silent.mp4}-320-5-d62dd73-c3a9680-e5bbe-preview@1.0s+all.mp4": "68abacca3fb57dc2753edd5a9a09a0d9ac4d1ba4f2f48f03acdc6bee1f6a09d4",
+    "sub/c-{c.mp4}-320-5-d62dd73-c3a9680-e5bbe-preview@1.0s+1.0s.mp4": "fcd3d6fc22861dfb4db067742192bf467526da32f9b8ef3f1a4da9d7e4faa1be"
    },
    "stats": [
     {
-     "censor_key": "6784e8",
+     "censor_key": "3a9680",
      "detection_key": "62dd73",
      "detector_backend": "nudenet_v3",
      "detector_variant": "320n",
@@ -230,7 +230,7 @@
       "exposed_breast": 5
      },
      "nn_batch_size": 4,
-     "output": "a-{a.mp4}-320-5-d62dd73-c6784e8-e5bbe-preview@1.0s+1.0s.mp4",
+     "output": "a-{a.mp4}-320-5-d62dd73-c3a9680-e5bbe-preview@1.0s+1.0s.mp4",
      "picture_sizes": [
       320
      ],
@@ -274,7 +274,7 @@
      "video_width": 128
     },
     {
-     "censor_key": "6784e8",
+     "censor_key": "3a9680",
      "detection_key": "62dd73",
      "detector_backend": "nudenet_v3",
      "detector_variant": "320n",
@@ -286,7 +286,7 @@
       "exposed_breast": 5
      },
      "nn_batch_size": 4,
-     "output": "b_silent-{b_silent.mp4}-320-5-d62dd73-c6784e8-e5bbe-preview@1.0s+all.mp4",
+     "output": "b_silent-{b_silent.mp4}-320-5-d62dd73-c3a9680-e5bbe-preview@1.0s+all.mp4",
      "picture_sizes": [
       320
      ],
@@ -330,7 +330,7 @@
      "video_width": 128
     },
     {
-     "censor_key": "6784e8",
+     "censor_key": "3a9680",
      "detection_key": "62dd73",
      "detector_backend": "nudenet_v3",
      "detector_variant": "320n",
@@ -342,7 +342,7 @@
       "exposed_breast": 5
      },
      "nn_batch_size": 4,
-     "output": "c-{c.mp4}-320-5-d62dd73-c6784e8-e5bbe-preview@1.0s+1.0s.mp4",
+     "output": "c-{c.mp4}-320-5-d62dd73-c3a9680-e5bbe-preview@1.0s+1.0s.mp4",
      "picture_sizes": [
       320
      ],
@@ -388,18 +388,18 @@
    ],
    "stats_rows_after_second_run": 3,
    "tree": [
-    "a-{a.mp4}-320-5-d62dd73-c6784e8-e5bbe-preview@1.0s+1.0s.mp4",
-    "b_silent-{b_silent.mp4}-320-5-d62dd73-c6784e8-e5bbe-preview@1.0s+all.mp4",
+    "a-{a.mp4}-320-5-d62dd73-c3a9680-e5bbe-preview@1.0s+1.0s.mp4",
+    "b_silent-{b_silent.mp4}-320-5-d62dd73-c3a9680-e5bbe-preview@1.0s+all.mp4",
     "empty",
     "sub",
-    "sub/c-{c.mp4}-320-5-d62dd73-c6784e8-e5bbe-preview@1.0s+1.0s.mp4"
+    "sub/c-{c.mp4}-320-5-d62dd73-c3a9680-e5bbe-preview@1.0s+1.0s.mp4"
    ],
    "tree_after_second_run": [
-    "a-{a.mp4}-320-5-d62dd73-c6784e8-e5bbe-preview@1.0s+1.0s.mp4",
-    "b_silent-{b_silent.mp4}-320-5-d62dd73-c6784e8-e5bbe-preview@1.0s+all.mp4",
+    "a-{a.mp4}-320-5-d62dd73-c3a9680-e5bbe-preview@1.0s+1.0s.mp4",
+    "b_silent-{b_silent.mp4}-320-5-d62dd73-c3a9680-e5bbe-preview@1.0s+all.mp4",
     "empty",
     "sub",
-    "sub/c-{c.mp4}-320-5-d62dd73-c6784e8-e5bbe-preview@1.0s+1.0s.mp4"
+    "sub/c-{c.mp4}-320-5-d62dd73-c3a9680-e5bbe-preview@1.0s+1.0s.mp4"
    ]
   }
  }

@@ -1,181 +1,181 @@
 {
  "nudenet_v3/320n/none/reverse_off/preview_off": {
-  "censor": "a23448",
+  "censor": "2de43e",
   "detection": "abadee",
   "encode": "1638"
  },
  "nudenet_v3/320n/none/reverse_off/preview_on": {
-  "censor": "a23448",
+  "censor": "2de43e",
   "detection": "abadee",
   "encode": "5bbe"
  },
  "nudenet_v3/320n/none/reverse_on/preview_off": {
-  "censor": "9fb7cd",
+  "censor": "41a8ea",
   "detection": "abadee",
   "encode": "1638"
  },
  "nudenet_v3/320n/none/reverse_on/preview_on": {
-  "censor": "9fb7cd",
+  "censor": "41a8ea",
   "detection": "abadee",
   "encode": "5bbe"
  },
  "nudenet_v3/320n/none/reverse_on_person_windows/preview_off": {
-  "censor": "bdeabe",
+  "censor": "c030b0",
   "detection": "abadee",
   "encode": "1638"
  },
  "nudenet_v3/320n/none/reverse_on_person_windows/preview_on": {
-  "censor": "bdeabe",
+  "censor": "c030b0",
   "detection": "abadee",
   "encode": "5bbe"
  },
  "nudenet_v3/320n/suite/reverse_off/preview_off": {
-  "censor": "48b641",
+  "censor": "b43bf5",
   "detection": "abadee",
   "encode": "1638"
  },
  "nudenet_v3/320n/suite/reverse_off/preview_on": {
-  "censor": "48b641",
+  "censor": "b43bf5",
   "detection": "abadee",
   "encode": "5bbe"
  },
  "nudenet_v3/320n/suite/reverse_on/preview_off": {
-  "censor": "c43651",
+  "censor": "f86f7c",
   "detection": "abadee",
   "encode": "1638"
  },
  "nudenet_v3/320n/suite/reverse_on/preview_on": {
-  "censor": "c43651",
+  "censor": "f86f7c",
   "detection": "abadee",
   "encode": "5bbe"
  },
  "nudenet_v3/320n/suite/reverse_on_person_windows/preview_off": {
-  "censor": "5feb8f",
+  "censor": "c5fb82",
   "detection": "abadee",
   "encode": "1638"
  },
  "nudenet_v3/320n/suite/reverse_on_person_windows/preview_on": {
-  "censor": "5feb8f",
+  "censor": "c5fb82",
   "detection": "abadee",
   "encode": "5bbe"
  },
  "nudenet_v3/640m/none/reverse_off/preview_off": {
-  "censor": "1281af",
+  "censor": "b828f8",
   "detection": "7b573b",
   "encode": "1638"
  },
  "nudenet_v3/640m/none/reverse_off/preview_on": {
-  "censor": "1281af",
+  "censor": "b828f8",
   "detection": "7b573b",
   "encode": "5bbe"
  },
  "nudenet_v3/640m/none/reverse_on/preview_off": {
-  "censor": "4d2140",
+  "censor": "1a18ec",
   "detection": "7b573b",
   "encode": "1638"
  },
  "nudenet_v3/640m/none/reverse_on/preview_on": {
-  "censor": "4d2140",
+  "censor": "1a18ec",
   "detection": "7b573b",
   "encode": "5bbe"
  },
  "nudenet_v3/640m/none/reverse_on_person_windows/preview_off": {
-  "censor": "ef2442",
+  "censor": "ab0482",
   "detection": "7b573b",
   "encode": "1638"
  },
  "nudenet_v3/640m/none/reverse_on_person_windows/preview_on": {
-  "censor": "ef2442",
+  "censor": "ab0482",
   "detection": "7b573b",
   "encode": "5bbe"
  },
  "nudenet_v3/640m/suite/reverse_off/preview_off": {
-  "censor": "8a7736",
+  "censor": "0d55e5",
   "detection": "7b573b",
   "encode": "1638"
  },
  "nudenet_v3/640m/suite/reverse_off/preview_on": {
-  "censor": "8a7736",
+  "censor": "0d55e5",
   "detection": "7b573b",
   "encode": "5bbe"
  },
  "nudenet_v3/640m/suite/reverse_on/preview_off": {
-  "censor": "66b603",
+  "censor": "fd1e0d",
   "detection": "7b573b",
   "encode": "1638"
  },
  "nudenet_v3/640m/suite/reverse_on/preview_on": {
-  "censor": "66b603",
+  "censor": "fd1e0d",
   "detection": "7b573b",
   "encode": "5bbe"
  },
  "nudenet_v3/640m/suite/reverse_on_person_windows/preview_off": {
-  "censor": "6fe893",
+  "censor": "761f5f",
   "detection": "7b573b",
   "encode": "1638"
  },
  "nudenet_v3/640m/suite/reverse_on_person_windows/preview_on": {
-  "censor": "6fe893",
+  "censor": "761f5f",
   "detection": "7b573b",
   "encode": "5bbe"
  },
  "retinanet_v2/None/none/reverse_off/preview_off": {
-  "censor": "7264fa",
+  "censor": "1096a8",
   "detection": "924d3b",
   "encode": "1638"
  },
  "retinanet_v2/None/none/reverse_off/preview_on": {
-  "censor": "7264fa",
+  "censor": "1096a8",
   "detection": "924d3b",
   "encode": "5bbe"
  },
  "retinanet_v2/None/none/reverse_on/preview_off": {
-  "censor": "521b87",
+  "censor": "4fcfae",
   "detection": "924d3b",
   "encode": "1638"
  },
  "retinanet_v2/None/none/reverse_on/preview_on": {
-  "censor": "521b87",
+  "censor": "4fcfae",
   "detection": "924d3b",
   "encode": "5bbe"
  },
  "retinanet_v2/None/none/reverse_on_person_windows/preview_off": {
-  "censor": "1826c1",
+  "censor": "6c4da5",
   "detection": "924d3b",
   "encode": "1638"
  },
  "retinanet_v2/None/none/reverse_on_person_windows/preview_on": {
-  "censor": "1826c1",
+  "censor": "6c4da5",
   "detection": "924d3b",
   "encode": "5bbe"
  },
  "retinanet_v2/None/suite/reverse_off/preview_off": {
-  "censor": "cb44d0",
+  "censor": "fd0f43",
   "detection": "924d3b",
   "encode": "1638"
  },
  "retinanet_v2/None/suite/reverse_off/preview_on": {
-  "censor": "cb44d0",
+  "censor": "fd0f43",
   "detection": "924d3b",
   "encode": "5bbe"
  },
  "retinanet_v2/None/suite/reverse_on/preview_off": {
-  "censor": "cf58bd",
+  "censor": "a32857",
   "detection": "924d3b",
   "encode": "1638"
  },
  "retinanet_v2/None/suite/reverse_on/preview_on": {
-  "censor": "cf58bd",
+  "censor": "a32857",
   "detection": "924d3b",
   "encode": "5bbe"
  },
  "retinanet_v2/None/suite/reverse_on_person_windows/preview_off": {
-  "censor": "2a2ec9",
+  "censor": "af5f4f",
   "detection": "924d3b",
   "encode": "1638"
  },
  "retinanet_v2/None/suite/reverse_on_person_windows/preview_on": {
-  "censor": "2a2ec9",
+  "censor": "af5f4f",
   "detection": "924d3b",
   "encode": "5bbe"
  }

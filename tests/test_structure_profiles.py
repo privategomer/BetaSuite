@@ -41,6 +41,8 @@ import betautils_config as bu_config
 import betautils_detector as bu_detector
 import betautils_track as bu_track
 
+from tests import config_harness as harness
+
 
 PROFILES = {
     'default': 'scene',
@@ -82,6 +84,29 @@ class ProfileHarness( unittest.TestCase ):
 
     def profiles( self ):
         return betaconfig.detector_backend[self.backend]['profiles']
+
+
+class TestShippedJavProfile( unittest.TestCase ):
+
+    def test_folder_selection_timing_and_override_precedence( self ):
+        with harness.shipped():
+            source = os.path.join( betaconst.video_path_uncensored, 'jav', 'sample.mkv' )
+            for backend in bu_detector.registered_backend_names():
+                with self.subTest( backend=backend ):
+                    betaconfig.force_structure_profile = None
+                    declaration = bu_detector.declared_profile_selection( source, backend )
+                    self.assertIsNotNone( declaration )
+                    name, reason = declaration
+                    self.assertEqual( ( name, reason.code ), ( 'jav', 'source_folder' ) )
+                    self.assertIs( bu_detector.get_profiles( backend )['variants'][name]['manual_only'], True )
+                    timing = bu_detector.get_profile_item_overrides( name, 'exposed_breast', backend )
+                    self.assertEqual( timing, { 'track_max_gap': 6, 'interpolation_max_gap': 1.0,
+                                               'style_min_dwell_seconds': 3.0 } )
+                    self.assertEqual( bu_detector.get_profile_item_overrides( name, 'exposed_vulva', backend ), {} )
+                    self.assertNotEqual( bu_detector.measured_profile_selection( 0, backend, 0 )[0], 'jav' )
+                    self.assertNotEqual( bu_detector.measured_profile_selection( 120, backend, 1 )[0], 'jav' )
+                    betaconfig.force_structure_profile = 'scene'
+                    self.assertEqual( bu_detector.declared_profile_selection( source, backend )[0], 'scene' )
 
 
 class TestProfileSelection( ProfileHarness ):

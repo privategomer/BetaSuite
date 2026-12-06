@@ -343,6 +343,7 @@ RULE_FIELDS = {
         'from':          _field( 'choice', 'rule_promote_from', choices=label_names ),
         'min_prob':      _field( 'number', 'rule_min_prob', minimum=0, maximum=1 ),
         'duplicate_iou': _field( 'number', 'rule_duplicate_iou', minimum=0, maximum=1 ),
+        'require_rendered_target': _field( 'bool', 'rule_require_rendered_target' ),
         'requires_mode': _field( 'choice', 'rule_requires_mode', choices=( 'all', 'any' ) ),
         'requires':      _field( 'promotion_requirements', 'rule_requires' ),
     },

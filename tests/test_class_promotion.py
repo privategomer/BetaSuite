@@ -268,6 +268,19 @@ class TestPipelineOrder( unittest.TestCase ):
         self.assertTrue( all( box['label'] == 'exposed_vulva' for box in boxes ) )
         self.assertEqual( stats['promoted'], 6 )
 
+    def test_a_guarded_rule_preserves_the_source_until_the_target_is_enabled( self ):
+        block = betaconfig.detector_backend[self.backend]
+        block['class_promotion']['exposed_vulva'][0]['require_rendered_target'] = True
+        block['item_overrides'].setdefault( 'covered_vulva', {} )['min_track_hits'] = 1
+        raw = self._raw( 0.8 )
+        for label, promoted in ( ( 'covered_vulva', 0 ), ( 'exposed_vulva', 6 ) ):
+            with self.subTest( label=label ):
+                betaconfig.items_to_censor = [ label ]
+                bu_config.invalidate_config_caches()
+                boxes, stats = bu_track.prepare_boxes_for_render( raw, 1920, 1080, backend_name=self.backend )
+                self.assertEqual( { box['label'] for box in boxes }, { label } )
+                self.assertEqual( stats['promoted'], promoted )
+
     def test_the_targets_min_prob_still_applies( self ):
         # A promoted box keeps the source's score, so a rule min_prob set
         # below the target's own min_prob promotes boxes that are then
