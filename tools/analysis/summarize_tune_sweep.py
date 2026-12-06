@@ -24,6 +24,8 @@ import json
 import sys
 from collections import defaultdict
 
+from betautils_retention import retained_lines
+
 def load_betaconfig_stats_path():
     try:
         import betautils_log
@@ -42,8 +44,7 @@ def main():
     stats_path = args.stats_path or load_betaconfig_stats_path()
 
     try:
-        with open( stats_path, 'r' ) as f:
-            lines = f.readlines()
+        lines = list( retained_lines( stats_path ) )
     except FileNotFoundError:
         print( "no stats file found at %r - run tune_sweep.sh (or betatv.py with stats_enabled=True) first"%(stats_path) )
         sys.exit(1)

@@ -15,6 +15,7 @@ mod logging;
 mod look;
 mod models;
 mod paths;
+mod retention;
 mod setup;
 mod startup;
 mod tray;
@@ -342,9 +343,6 @@ pub fn run() -> i32 {
         }
         (None, Some(error)) => log::warn!("no log file: {error}"),
         (None, None) => {}
-    }
-    if log_file.rotated {
-        log::info!("the previous log was over its size limit and was moved to .1");
     }
     log::debug!(
         "log level {}, console level {}",

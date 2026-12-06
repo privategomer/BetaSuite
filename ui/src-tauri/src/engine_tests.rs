@@ -4,6 +4,7 @@
 //! else PATH; serve needs only the standard library.
 
 use super::*;
+use std::fs;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 const WAIT: Duration = Duration::from_secs(30);
@@ -517,4 +518,64 @@ fn the_transcript_file_gets_the_redacted_thumbnail() {
     let written = fs::read_to_string(scratch.0.join("transcript.jsonl")).expect("transcript");
     assert!(!written.contains("iVBORw0KGgo"), "{written}");
     assert!(written.contains("<15 bytes not recorded>"), "{written}");
+}
+
+#[test]
+fn the_transcript_repairs_legacy_rows_and_rotates_as_the_engine_records() {
+    use crate::retention::tests::assert_caps;
+
+    let scratch = Scratch::new("transcript-retention");
+    let path = scratch.0.join("transcript.jsonl");
+    let legacy = format!(
+        "{{\"discard\":\"{}\"}}\n{{\"legacy\":true}}\n{{\"torn",
+        "x".repeat(10 * 1024 * 1024)
+    );
+    for name in [
+        "transcript.jsonl",
+        "transcript.jsonl.1",
+        "transcript.jsonl.2",
+    ] {
+        fs::write(scratch.0.join(name), &legacy).unwrap();
+    }
+    let engine = engine(config(&scratch));
+    assert_caps(&path);
+    assert_eq!(fs::read_to_string(&path).unwrap(), "{\"legacy\":true}\n");
+
+    let started = Instant::now();
+    let padding = "x".repeat(6 * 1024 * 1024);
+    for id in 0..4 {
+        let message = json!({ "id": id, "padding": padding });
+        engine.inner.record(started, "recv", &message);
+        assert_caps(&path);
+    }
+    engine.inner.record(
+        started,
+        "recv",
+        &json!({ "padding": "x".repeat(10 * 1024 * 1024) }),
+    );
+    assert_caps(&path);
+
+    for (id, name) in [
+        "transcript.jsonl.2",
+        "transcript.jsonl.1",
+        "transcript.jsonl",
+    ]
+    .iter()
+    .enumerate()
+    {
+        let text = fs::read_to_string(scratch.0.join(name)).unwrap();
+        assert!(text.ends_with('\n'));
+        let records: Vec<Value> = text
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect();
+        assert_eq!(records[0]["message"]["id"], id + 1);
+        if id == 2 {
+            assert_eq!(records.len(), 2);
+            assert_eq!(records[1]["event"], "oversized_record_dropped");
+            assert!(text.lines().last().unwrap().len() < 100);
+        } else {
+            assert_eq!(records.len(), 1);
+        }
+    }
 }

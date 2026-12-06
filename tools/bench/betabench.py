@@ -118,6 +118,7 @@ import betautils_detections as bu_detections
 import betautils_detector as bu_detector
 import betautils_hash as bu_hash
 import betautils_log as bu_log
+from betautils_retention import retained_lines
 import betautils_render as bu_render
 import betautils_track as bu_track
 import betautils_tuning as bu_tuning
@@ -3036,18 +3037,17 @@ def real_render_fps( width, height ):
     path = bu_paths.resolve( getattr( betaconfig, 'stats_path', None ) or _default_stats_path() )
     rates = []
     try:
-        with open( path, encoding='UTF-8' ) as handle:
-            for line in handle:
-                try:
-                    record = json.loads( line )
-                except ValueError:
-                    continue
-                if ( record.get( 'video_width' ) == width and record.get( 'video_height' ) == height
-                     and not record.get( 'preview_mode' )
-                     and ( record.get( 'encode_seconds' ) or 0 ) > 0
-                     and ( record.get( 'render_frames_written' ) or 0 ) > 0
-                     and not record.get( 'render_chunks_reused' ) ):
-                    rates.append( record['render_frames_written'] / record['encode_seconds'] )
+        for line in retained_lines( path ):
+            try:
+                record = json.loads( line )
+            except ValueError:
+                continue
+            if ( record.get( 'video_width' ) == width and record.get( 'video_height' ) == height
+                 and not record.get( 'preview_mode' )
+                 and ( record.get( 'encode_seconds' ) or 0 ) > 0
+                 and ( record.get( 'render_frames_written' ) or 0 ) > 0
+                 and not record.get( 'render_chunks_reused' ) ):
+                rates.append( record['render_frames_written'] / record['encode_seconds'] )
     except OSError:
         return None, 0
     return ( statistics.median( rates ) if rates else None ), len( rates )
