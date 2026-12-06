@@ -103,15 +103,18 @@ impl Stream {
                     fs::rename(source, segment(&self.path, index + 1))?;
                 }
             }
-            active_size = 0;
         }
+        // An append-only Windows handle lacks the access needed by set_len.
+        // The stream lock covers the seek, write, and any rollback.
         let mut file = OpenOptions::new()
             .create(true)
-            .append(true)
+            .write(true)
+            .truncate(false)
             .open(&self.path)?;
+        let start = file.seek(SeekFrom::End(0))?;
         if let Err(error) = append(&mut file).and_then(|()| file.flush()) {
             // If rollback itself fails, JSONL tail repair runs before the next append.
-            let _ = file.set_len(active_size);
+            let _ = file.set_len(start);
             return Err(error);
         }
         Ok(())
@@ -275,17 +278,20 @@ pub(crate) mod tests {
         row.extend(b"\"}\n");
         assert!(stream.append(&row).is_none());
         let next = b"{\"next\":true}\n";
-        let error = stream
-            .write_with(next.len(), false, |file| {
-                file.write_all(&next[..3])?;
-                Err(io::Error::from(io::ErrorKind::StorageFull))
-            })
-            .unwrap_err();
+        let partial = |file: &mut File| {
+            file.write_all(&next[..3])?;
+            Err(io::Error::from(io::ErrorKind::StorageFull))
+        };
+        let error = stream.write_with(next.len(), false, partial).unwrap_err();
         assert_eq!(error.kind(), io::ErrorKind::StorageFull);
         assert_eq!(fs::metadata(&path).unwrap().len(), 0);
         assert_eq!(fs::read(segment(&path, 1)).unwrap(), row);
         assert!(stream.append(next).is_none());
+        let error = stream.write_with(next.len(), false, partial).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::StorageFull);
         assert_eq!(fs::read(&path).unwrap(), next);
+        assert!(stream.append(next).is_none());
+        assert_eq!(fs::read(&path).unwrap(), next.repeat(2));
     }
 
     #[test]
