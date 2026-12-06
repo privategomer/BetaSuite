@@ -111,6 +111,12 @@ class TestFreshInstall( unittest.TestCase ):
         self.assertEqual( shipped['reverse']['windows'], {} )
         self.assertIs( shipped['reverse']['person_windows']['enabled'], False )
 
+    def test_nudenet_sets_every_label_cutoff_at_the_backend_tier( self ):
+        import betautils_detector as bu_detector
+        backend = _shipped_values()['detector_backend']['nudenet_v3']
+        self.assertEqual( { label for label, values in backend['item_overrides'].items() if 'min_prob' in values },
+                          bu_detector.supported_labels( 'nudenet_v3' ) )
+
     def test_no_line_says_a_tool_set_it( self ):
         # The tuners write provenance comments where they write values;
         # in the shipped file they describe one machine's run.
@@ -336,6 +342,12 @@ class TestNothingToRender( unittest.TestCase ):
                         betaconfig.items_to_censor = [ label ]
                         bu_config.invalidate_config_caches()
                         self.assertEqual( bu_config._collect_validation_errors(), [] )
+                        raw = [ { 'class_id': label, 'score': 0.95, 'x': 450, 'y': 350,
+                                  'w': 140, 'h': 140, 't': sample / 10, 'size': 320 }
+                                for sample in range( 3 ) ]
+                        boxes, _ = bu_track.prepare_boxes_for_render( raw, 1920, 1080, sample_fps=10,
+                                                                      style_seed=label )
+                        self.assertEqual( { box['label'] for box in boxes }, { label } )
 
 
 if __name__ == '__main__':

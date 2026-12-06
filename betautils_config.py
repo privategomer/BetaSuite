@@ -1622,7 +1622,9 @@ def _validate_variant_item_overrides( errors, valid_classes, backend_name, share
         return
 
     declared = set( bu_detector.variant_names( backend_name ) )
-    for variant_name, variant_block in variants_block.items():
+    variants_to_check = dict.fromkeys( (*variants_block, *sorted( declared )) )
+    for variant_name in variants_to_check:
+        variant_block = variants_block.get( variant_name, {} )
         where_variant = "detector_backend[%r]['variants'][%r]"%(backend_name, variant_name)
         if declared and variant_name not in declared:
             errors.append( bu_settings.rule( 'variant_item_overrides.unknown_variant', "%s is not a variant %s declares (valid: %s) - a block under an "
@@ -1653,8 +1655,11 @@ def _validate_variant_item_overrides( errors, valid_classes, backend_name, share
                                "here: %s"%( where, sorted( unknown_keys ),
                                             sorted( bu_detector.ITEM_OVERRIDE_BACKEND_TUNABLE_KEYS ) ) ) )
 
-        for label in shared_labels | set( variant_item_overrides.keys() ):
+        for label in sorted( shared_labels | set( variant_item_overrides.keys() ), key=str ):
             resolved = bu_detector.get_item_overrides( label, backend_name, variant_name )
+            # The active backend pass already reports problems shared by identical variants.
+            if label in shared_labels and resolved == bu_detector.get_item_overrides( label, backend_name ):
+                continue
             where = "%s's resolved item_overrides['%s']"%(where_variant, label)
             _check_resolved_item_override( label, resolved, where, errors )
 

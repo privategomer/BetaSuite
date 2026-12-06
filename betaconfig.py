@@ -136,8 +136,34 @@ detector_backend = {
         # Your own pairs never to propose as new rules; the built-in ones are always refused.
         'class_suppression_refused': [],
 
+        'variants': {
+            '640m': {
+                'item_overrides': {
+                    'exposed_armpits': { 'min_prob': 0.35 },
+                    'exposed_chest': { 'min_prob': 0.4 },
+                    'exposed_feet': { 'min_prob': 0.186 },
+                    'exposed_penis': { 'min_prob': 0.292 },
+                },
+            },
+        },
+
         # Detection- and tracking-sensitive per-label settings
         'item_overrides': {
+            'covered_anus': { 'min_prob': 0.35 },
+            'covered_armpits': { 'min_prob': 0.35 },
+            'covered_belly': { 'min_prob': 0.222 },
+            'covered_breast': { 'min_prob': 0.35 },
+            'covered_buttocks': { 'min_prob': 0.256 },
+            'covered_feet': { 'min_prob': 0.197 },
+            'exposed_anus': { 'min_prob': 0.35 },
+            'exposed_armpits': { 'min_prob': 0.266 },
+            'exposed_belly': { 'min_prob': 0.30 },
+            'exposed_buttocks': { 'min_prob': 0.266 },
+            'exposed_chest': { 'min_prob': 0.40 },
+            'exposed_feet': { 'min_prob': 0.35 },
+            'exposed_penis': { 'min_prob': 0.35 },
+            'face_femme': { 'min_prob': 0.30 },
+            'face_masc': { 'min_prob': 0.35 },
             'exposed_vulva': {
                 'min_prob': 0.17,
                 'time_safety': 0.16,
@@ -166,7 +192,7 @@ detector_backend = {
                 'match_distance_multiplier': 2.0,
             },
             'covered_vulva': {
-                'min_prob': 0.49,
+                'min_prob': 0.36,
                 'time_safety': 0.16,
                 'height_area_safety': 0.00,
                 'width_area_safety': 0.00,
