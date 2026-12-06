@@ -296,7 +296,7 @@ def _filters( data ):
     filters = {}
     statuses = ( 'new', 'queued', 'processing', 'done', 'failed' )
     for field, choices in ( ( 'status', statuses ), ( 'availability', bu_index.AVAILABILITY ), ( 'type', None ),
-                            ( 'output', ( 'present', 'missing', 'none' ) ) ):
+                            ( 'output', ( 'present', 'missing', 'none' ) ), ( 'kind', bu_index.KINDS ) ):
         value = _string_list( raw, field, required=False, choices=choices, label='filter.' + field ) if field in raw else None
         if value is not None:
             filters[field] = value

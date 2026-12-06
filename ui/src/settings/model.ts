@@ -56,6 +56,9 @@ export interface Schema {
     readonly common: Readonly<Record<string, FieldSchema>>;
     readonly types: Readonly<Record<string, Readonly<Record<string, FieldSchema>>>>;
     readonly frame_extra: Readonly<Record<string, FieldSchema>>;
+    // Optional: an engine from before them has none.
+    readonly frame_types?: readonly string[];
+    readonly window_keys?: readonly string[];
   };
   readonly rules: Readonly<Record<string, Readonly<Record<string, FieldSchema>>>>;
   readonly placeholders: Readonly<Record<string, readonly string[]>>;
@@ -69,7 +72,7 @@ export interface Schema {
   // has none.
   readonly labels?: readonly { readonly id: string; readonly part: string; readonly state: string; readonly sex: string; readonly view: string }[];
   readonly backends?: Readonly<Record<string, { readonly labels: readonly string[] }>>;
-  readonly presets?: readonly { readonly id: string; readonly version: number; readonly name_key?: string; readonly name?: string; readonly style: unknown }[];
+  readonly presets?: readonly { readonly id: string; readonly version: number; readonly name_key?: string; readonly name?: string; readonly style: unknown; readonly labels?: readonly string[] }[];
 }
 
 export interface Layer {

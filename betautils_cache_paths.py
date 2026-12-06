@@ -308,9 +308,13 @@ def censor_identity( backend_name=None, catalog_profile=None ):
     backend_name = backend_name or bu_detector.selected_backend_name()
     variant_name = bu_detector.selected_variant_name( backend_name )
 
+    import betautils_stickers as bu_stickers
+
     per_label = {}
     for label in sorted( bu_config.get_parts_to_blur( backend_name ).keys() ):
-        per_label[label] = bu_config.get_label_settings( label, backend_name )
+        settings = bu_config.get_label_settings( label, backend_name )
+        settings['censor_style'] = bu_stickers.style_identity( settings['censor_style'] )
+        per_label[label] = settings
 
     identity = {
         'labels':                   per_label,
@@ -833,6 +837,30 @@ def picture_output_path( censored_folder, stem, suffix, image_hash, sizes,
     sizes_text = "+".join( str( size ) for size in sizes )
     return os.path.join( censored_folder, '%s-%s-%s-d%s-c%s%s%s'%(
         stem, image_hash, sizes_text, det_key, cen_key, mode_marker, suffix ) )
+
+
+_PICTURE_OUTPUT_NAME = re.compile(
+    r'^(?P<stem>.*)-(?P<hash>[0-9a-f]{16})-(?P<sizes>[0-9]+(?:\+[0-9]+)*)'
+    r'-d(?P<detection_key>[0-9a-f]+)-c(?P<censor_key>[0-9a-f]+)(?P<tail>.*)$' )
+
+
+def parse_picture_output_basename( base ):
+    """
+    The fields picture_output_path put into a name, or None.
+
+    `base` is the output's file name without its extension. Returns a
+    dict with stem, hash (the decoded pixels' hash, not the file's),
+    sizes (list of ints), the detection and censor keys, encode_key None,
+    preview False and tail (the mode marker, as written).
+    """
+    match = _PICTURE_OUTPUT_NAME.match( base )
+    if match is None:
+        return None
+    fields = match.groupdict()
+    fields['sizes'] = [ int( size ) for size in fields['sizes'].split( '+' ) ]
+    fields['encode_key'] = None
+    fields['preview'] = False
+    return fields
 
 
 def chunk_path_for( intermediate_path, chunk_index ):

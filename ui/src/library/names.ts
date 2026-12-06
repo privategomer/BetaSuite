@@ -42,6 +42,20 @@ export const VIDEO_EXTENSIONS: readonly string[] = [
   'mp4', 'mkv', 'webm', 'avi', 'mov', 'm4v', 'wmv', 'flv', 'ts', 'm2ts', 'mts', 'mpg', 'mpeg', '3gp', 'ogv',
 ];
 
+// The files the catalog takes as photos (betautils_catalog_index.IMAGE_EXTENSIONS).
+export const PHOTO_EXTENSIONS: readonly string[] = [
+  'jpg', 'jpeg', 'jpe', 'jfif', 'png', 'webp', 'bmp', 'tif', 'tiff',
+];
+
+export const MEDIA_EXTENSIONS: readonly string[] = [ ...VIDEO_EXTENSIONS, ...PHOTO_EXTENSIONS ];
+
+// Whether a path names a photo, by its extension, as the catalog decides.
+export function isPhotoPath( path: string ): boolean {
+  const name = path.split( /[\\/]/ ).pop() ?? path;
+  const dot = name.lastIndexOf( '.' );
+  return dot > 0 && PHOTO_EXTENSIONS.includes( name.slice( dot + 1 ).toLowerCase() );
+}
+
 export function formatBytes( bytes: number ): string {
   const units = [ 'byte', 'kilobyte', 'megabyte', 'gigabyte', 'terabyte' ] as const;
   let value = bytes;

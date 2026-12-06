@@ -69,7 +69,17 @@
               "type": "object",
               "additionalProperties": { "type": "object", "additionalProperties": { "$ref": "#/$defs/field" } }
             },
-            "frame_extra": { "type": "object", "additionalProperties": { "$ref": "#/$defs/field" } }
+            "frame_extra": { "type": "object", "additionalProperties": { "$ref": "#/$defs/field" } },
+            "frame_types": {
+              "type": "array",
+              "items": { "type": "string" },
+              "description": "The style types reverse mode's frame style may be."
+            },
+            "window_keys": {
+              "type": "array",
+              "items": { "type": "string" },
+              "description": "The keys a reverse window's style ({'type': 'show'}) may carry."
+            }
           }
         },
         "rules": {
@@ -106,7 +116,12 @@
               "version": { "type": "integer", "minimum": 1 },
               "name_key": { "type": "string" },
               "name": { "type": "string" },
-              "style": {}
+              "style": {},
+              "labels": {
+                "type": "array",
+                "items": { "type": "string" },
+                "description": "Offered only for these labels (a preset that needs stickers tagged for the label). Absent: every label."
+              }
             }
           }
         },

@@ -293,6 +293,45 @@ class TestDownload( _ModelDirTest ):
         self.assertEqual( self.install(), 'installed' )
         self.assertTrue( self.server.ranges[-1].startswith( 'bytes=' ) )
 
+    def test_two_installs_at_once_download_once( self ):
+        # The Models page and a run fetching on first use, together.
+        self.server.delay = 0.005
+        answers = []
+        # Daemon threads joined with a limit: a lock never let go fails the
+        # test instead of hanging the run.
+        threads = [ threading.Thread( target=lambda: answers.append( self.install() ), daemon=True ) for _ in range( 2 ) ]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join( 30 )
+        self.assertFalse( any( thread.is_alive() for thread in threads ), 'an install never finished' )
+        self.assertEqual( sorted( answers ), [ 'already', 'installed' ] )
+        self.assertEqual( self.server.ranges, [ None ], 'one download, never two writers on one part file' )
+        with open( self.installed(), 'rb' ) as fin:
+            self.assertEqual( fin.read(), PAYLOAD )
+
+    def test_a_waiting_install_can_be_stopped( self ):
+        lock = bu_models._install_lock( 'm-test' )
+        lock.acquire()
+        raised = []
+
+        def waiting():
+            try:
+                self.install( should_stop=lambda: True )
+            except bu_models.Stopped:
+                raised.append( 'stopped' )
+
+        thread = threading.Thread( target=waiting, daemon=True )
+        try:
+            thread.start()
+            thread.join( 10 )
+            self.assertFalse( thread.is_alive(), 'a waiting install did not stop' )
+            self.assertEqual( raised, [ 'stopped' ] )
+        finally:
+            lock.release()
+        self.assertEqual( self.server.ranges, [] )
+        self.assertEqual( self.install(), 'installed' )
+
     def test_full_disk_is_refused_before_downloading( self ):
         usage = shutil.disk_usage( self.tmp )._replace( free=10 )
         with mock.patch( 'shutil.disk_usage', return_value=usage ):

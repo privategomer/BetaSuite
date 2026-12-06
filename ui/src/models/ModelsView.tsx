@@ -26,7 +26,7 @@ export function modelName( id: string ): string {
   return t( msgKey( 'models.name.', modelKeyPart( id ) ) );
 }
 
-function megabytes( bytes: number ): string {
+export function megabytes( bytes: number ): string {
   return t( 'models.size', { mb: Math.max( 1, Math.round( bytes / 1e6 ) ) } );
 }
 

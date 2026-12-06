@@ -140,6 +140,16 @@ button.primary:disabled {
   background: var(--color-video-bg);
 }
 
+/* A photo fills the stage's frame and fits in it whole, as a video does. */
+.player-stage img.photo {
+  position: absolute;
+  inset: 0;
+  inline-size: 100%;
+  block-size: 100%;
+  object-fit: contain;
+  background: var(--color-video-bg);
+}
+
 /* The scrub strip's frame, drawn over the video while the track is dragged. */
 .player-strip {
   position: absolute;
@@ -1030,6 +1040,75 @@ button.link {
   border-color: var(--color-accent);
 }
 
+/* Reverse mode: a part shown clear, hidden inside with its look, or left under the frame. */
+.hide-tile.role-show {
+  border-color: var(--color-status-ok);
+}
+
+.hide-tile.role-hide {
+  border-color: var(--color-accent);
+}
+
+.hide-tile.role-ignore {
+  border-style: dashed;
+}
+
+.hide-tile-role {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.35rem;
+  font-weight: 600;
+}
+
+.hide-mode {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.75rem;
+  margin-block-end: 0.75rem;
+}
+
+.hide-mode .hide-hint {
+  margin: 0;
+}
+
+.hide-reverse {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  margin-block: 1rem;
+}
+
+.hide-reverse h3 {
+  margin-block: 0.5rem 0;
+  font-size: 1rem;
+}
+
+.hide-frame h4 {
+  margin-block: 0.25rem;
+  font-size: 0.9rem;
+}
+
+.person-windows {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.35rem;
+}
+
+.person-windows-switch {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  font-weight: 600;
+}
+
+.person-windows-status {
+  margin: 0;
+}
+
 .hide-tile:focus-within {
   outline: 2px solid var(--color-focus);
   outline-offset: 2px;
@@ -1916,6 +1995,16 @@ button.danger {
   min-inline-size: 20rem;
 }
 
+/* A watched folder's facts, side by side. */
+.folders .item-why > span {
+  margin-inline-start: 0.5rem;
+}
+
+/* The photo badge, apart from the name before it. */
+.library-table .link + .chip {
+  margin-inline-start: 0.5rem;
+}
+
 /* First run (firstrun/FirstRun.tsx): one column of steps before the app. */
 
 .firstrun-main {
@@ -2058,4 +2147,93 @@ button.danger {
 
 .firstrun-choice > button {
   margin-block-start: 0.75rem;
+}
+
+/* Stickers */
+
+.stickers-view {
+  overflow-y: auto;
+  display: grid;
+  align-content: start;
+  gap: 1rem;
+}
+
+.stickers-title {
+  margin: 0;
+  font-size: 1.2rem;
+}
+
+.stickers-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.75rem 1.25rem;
+}
+
+.stickers-toolbar label {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.sticker-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 13rem), 1fr));
+  align-items: start;
+  gap: 0.75rem;
+  padding: 0;
+  margin: 0;
+  list-style: none;
+}
+
+.sticker-card,
+.stickers-action {
+  padding: 0.75rem;
+  border: 1px solid var(--color-border);
+  border-radius: 6px;
+  background: var(--color-surface);
+  overflow-wrap: anywhere;
+}
+
+.sticker-card {
+  display: grid;
+  justify-items: start;
+  gap: 0.5rem;
+}
+
+.sticker-thumbnail {
+  display: grid;
+  place-items: center;
+  width: 100%;
+  height: 7rem;
+  border: 1px solid var(--color-border);
+  border-radius: 4px;
+}
+
+.sticker-thumbnail img {
+  width: 100%;
+  height: 7rem;
+  object-fit: contain;
+}
+
+.sticker-card fieldset {
+  display: grid;
+  gap: 0.25rem;
+  min-width: 0;
+  margin: 0.5rem 0 0;
+}
+
+.sticker-card label {
+  display: flex;
+  gap: 0.4rem;
+  align-items: center;
+}
+
+.stickers-action h3 {
+  margin: 0 0 0.5rem;
+  font-size: 1rem;
+}
+
+.stickers-action > button + button {
+  margin-inline-start: 0.5rem;
 }

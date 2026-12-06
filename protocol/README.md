@@ -40,7 +40,7 @@ Four commands read and change the settings. They use the same local config file 
 |---|---|
 | `config.schema` | the settings registry: every setting's path, kind, limits, scope, level, screen, the settings it requires, the cache keys it moves, its message and help keys, and `app_only: true` for a setting that changes only the app itself (its art, icon or tray) and shows at once |
 | `config.get` | current values, with their defaults, where each came from (`default`, `local`, or `run` for an override sent with the request) and every layer that sets it; with `labels: true`, also every label as a run resolves it: each per-label value, the tier it comes from, every other tier that sets it and why it is not in effect, and a profile's value on top. A label the selected backend cannot report has `available: false` and `unavailable: {code: "label.not_in_model", params: {backend}}` |
-| `config.set` | checks a change as a run would and writes it to the local config only if it passes; `dry_run` checks without writing |
+| `config.set` | checks a change as a run would and writes it to the local config only if it passes; `dry_run` checks without writing; `resets` removes settings in the same change, so a change that needs both is checked whole |
 | `config.reset` | removes settings from the local config, so the shipped values apply again |
 
 A path is the setting's name, then the keys inside it, joined by dots: `encode_crf`, `detector_backend.nudenet_v3.nms_iou`. A value set whole, such as a censor style or a list of rules, is set at its own path, never inside.
@@ -100,17 +100,17 @@ The client must keep reading stdout while a job runs, as it does stderr: events 
 
 ## Look previews
 
-`preview.look` draws censor looks with the engine's own censor code and answers with PNG files in the cache folder. Each entry in `previews` is either a piece of the bundled figure art, `art: {style, item}` (items as `assets/art/<style>/style.json` names them: `figure.<sex>.<view>.<dress>`, `tile.<label>.<sex>`; their authored boxes stand in for detections), or any image file with `boxes`. A preview is exactly what a photo with those detections comes out as: the same steps (`betautils_still.py`) and the same censor. `labels` chooses which labels to censor (default `items_to_censor`), so a label switched off can still show its look; `seed` fixes every random pick; `overrides` are per-run settings, as in `config.get`, never written. Each result is `{path, key, cached, width, height, boxes}`, boxes being where each label is on the image (as given, before padding); `key` covers the pixels, the resolved looks, every render setting and the censor code, so an unchanged request answers `cached: true`. While a job holds the queue it answers `config.busy`. Errors: `preview.unknown_art {style, item}`, `preview.bad_image`.
+`preview.look` draws censor looks with the engine's own censor code and answers with PNG files in the cache folder. Each entry in `previews` is either a piece of the bundled figure art, `art: {style, item}` (items as `assets/art/<style>/style.json` names them: `figure.<sex>.<view>.<dress>`, `tile.<label>.<sex>`; their authored boxes stand in for detections), or any image file with `boxes`. A preview is exactly what a photo with those detections comes out as: the same steps (`betautils_still.py`) and the same censor. `labels` chooses which labels to censor (default `items_to_censor`), so a label switched off can still show its look; `mode: "reverse"` draws the entry as reverse mode renders a photo, with reverse mode on for that entry whatever the settings say (its default labels are reverse mode's windows and censored labels; person windows are never drawn, since art has no one for the person model to find; `frame: "on"` draws the frame style whatever triggers it, to show one label inside an obscured frame; a normal entry is drawn with reverse mode off whatever the settings say); `seed` fixes every random pick; `overrides` are per-run settings, as in `config.get`, never written; `resets` draws as if the local config did not set those paths, as `config.reset` would leave it. Each result is `{path, key, cached, width, height, boxes}`, boxes being where each label is on the image (as given, before padding); `key` covers the pixels, the resolved looks, every render setting and the censor code, so an unchanged request answers `cached: true`. While a job holds the queue it answers `config.busy`. Errors: `preview.unknown_art {style, item}`, `preview.bad_image`.
 
 `config.schema` also lists the look presets (`presets`: `{id, version, name_key, style}`), each a `censor_style` value with a name.
 
 ## Catalog
 
-The library: every video the engine knows, identified by its content (the 16-character hash in its cache keys and output names), with where it is, what happened to it and what video type it gets. The engine keeps it in `catalog.sqlite` in the data folder, opened on the first catalog command. Files are never moved or copied; the catalog points at them where they are.
+The library: every video and photo the engine knows (`kind`, by the file name's extension), identified by its content (the 16-character hash in its cache keys and output names), with where it is, what happened to it and what video type it gets. The engine keeps it in `catalog.sqlite` in the data folder, opened on the first catalog command. Files are never moved or copied; the catalog points at them where they are.
 
 | command | does |
 |---|---|
-| `catalog.list` | a page of items (at most 500), filtered by status, availability, video type, output, duplicates, pinned, folder or censors applied (`censored`: labels hidden and kinds of look used, by one present output), sorted by name, added_at, size or status; with `total`, `pending` (files waiting to be hashed) and `reclaimable_bytes` (what removing every extra copy would free) |
+| `catalog.list` | a page of items (at most 500), filtered by kind (video, photo), status, availability, video type, output, duplicates, pinned, folder or censors applied (`censored`: labels hidden and kinds of look used, by one present output), sorted by name, added_at, size or status; with `total`, `pending` (files waiting to be hashed) and `reclaimable_bytes` (what removing every extra copy would free) |
 | `catalog.get` | one item with every path it was found at, its outputs and their keys, and its last 50 runs |
 | `catalog.folders` | the watched folders |
 | `catalog.add_folder` | watch a folder; with `type_from_folder` its subfolder names pick the video type, as a 1.x `uncensored_vids` tree did |
@@ -122,7 +122,9 @@ The library: every video the engine knows, identified by its content (the 16-cha
 | `catalog.forget` | remove an item, its history and its feedback; its files are not touched |
 | `catalog.strip` | a video's scrub strip for the player (by `path`): small frames at known times, in a JPEG in the cache folder; answered at once with what is on disk, while the missing pass is built in the background |
 
-**Watching.** A pass lists each watched folder and reads each file's size, modification time and inode, never its bytes. A rename or a move on one disk is followed by inode; anything else is hashed once it has held still for a few seconds, and found again as the same item when its content is known. Hashing waits while a run is on (a job of this engine, or any run holding the library's run lock, such as the command line). Passes run at start, every `catalog_scan_interval_seconds` (0: only when asked), never sooner than ten times the last pass's length, and on `catalog.rescan`. A new catalog watches the library's `source` and `uncensored_vids` folders and the 1.x video folders a migration recorded, each with its folder rule. A file named as a censored output is an output, wherever it sits.
+**Watching.** A pass lists each watched folder and reads each file's size, modification time and inode, never its bytes. A rename or a move on one disk is followed by inode; anything else is hashed once it has held still for a few seconds, and found again as the same item when its content is known. Hashing waits while a run is on (a job of this engine, or any run holding the library's run lock, such as the command line). Passes run at start, every `catalog_scan_interval_seconds` (0: only when asked), never sooner than ten times the last pass's length, and on `catalog.rescan`. A new catalog watches the library's `source`, `uncensored_vids` and `uncensored_pics` folders and the 1.x input folders a migration recorded, each with its folder rule; a catalog made before photos starts watching `uncensored_pics` once. A file named as a censored output is an output, wherever it sits. In a folder that holds a video, a media server's artwork (`folder.jpg`, `poster.png`, `<video name>.jpg`, `<video name>-fanart.jpg`) is not indexed; a file chosen with `catalog.add_files` always is.
+
+**Photos.** A photo is an item like a video, hashed the same way. Once hashed it is decoded once, never while a run is on, for the hash of its pixels and its size: its output names and detection caches carry that pixel hash, so its outputs are found through it. A photo has no video type (a run ignores it), no encode key (`encode_key` null on its outputs) and no timeline: feedback on it is made with `time` null.
 
 **Status and availability are separate.** `status` says what happened: `new`, `queued` and `processing` while a job holds it, `done` once a run finished (or found its output already there), `failed`. `availability` says whether its file is there: `present`, `missing` (its folder was read and the file was not in it) or `offline` (its folder could not be read: an unmounted share, an unplugged drive). A missing item stays in the library with its status, history and pin; nothing is removed because it went missing. `outputs` and `outputs_missing` count its censored outputs found and lost, so a done item whose output was deleted still says done, with its output missing.
 
@@ -142,8 +144,8 @@ Marks made in the player on a result: "missed something" (`missed`) or "censored
 
 | command | does |
 |---|---|
-| `feedback.list` | whether the file at `path` is a result, with its item, keys and preview offset, and the marks already made on it; `result` null for any other file; `labels`, every label a mark can be about |
-| `feedback.add` | keep one mark at `time` seconds into the result at `path` |
+| `feedback.list` | whether the file at `path` is a result, with its item, its kind, keys and preview offset, and the marks already made on it; `result` null for any other file; `labels`, every label a mark can be about |
+| `feedback.add` | keep one mark at `time` seconds into the result at `path` (`time` null for a photo, and only for one) |
 | `feedback.remove` | remove one mark by `id`, for one made by mistake |
 
 The client names the result by its path and never sends keys. The engine finds the result as a censored output the catalog lists, then as a run that wrote that file (previews are recorded only there), then by its name for an item the library knows. Anything else is `feedback.not_a_result`. A mark is stored with the source's content hash, the time in the source (`at_seconds`: a preview slice's offset, from its name, is added), the label, the verdict and the result's detection, censor and encode keys. `time` is on the result's own timeline, as the player shows it. No path is stored. Feedback is not tied to the item's row: a rebuild carries it, and an item that comes back (a share mounted again, a restored backup on a new machine) has its feedback with it. Forgetting the item removes it.
@@ -244,6 +246,15 @@ A run measures only the settings it used; Optimize measures the others.
 `full: true` measures every stage a run uses, and `stages` limits it to some stages (a nudge's action). Each proposal still needs tune_machine's own checks: a gain above the measurement noise, and identical detections for a batch size.
 
 **When it may run.** It is refused while a job holds the queue (`perf.busy`), while another one runs (`perf.optimize_running`), and when the machine is busy (`perf.machine_busy`, the same check as `tune_machine.sh`) unless `force: true`. While it measures, `job.submit` answers `perf.optimize_running`.
+
+## Stickers
+
+- `stickers.list` takes an optional `label` and returns sticker records and the label vocabulary
+- `stickers.import` takes an absolute image `path`, optional `labels` and optional `move`. By default it copies a PNG or WebP. The result identifies the stored asset by its full hash and reports whether it was new
+- `stickers.tag` and `stickers.untag` take the full `hash` and one `label`. `stickers.remove` takes the hash and removes the library copy
+- `stickers.migrate` previews legacy folder copies, duplicates, failures and eligible local style changes by default. Send `dry_run: false` to copy images and convert eligible styles. The response reports the settings backup path if one was written
+
+Sticker mutations and migration take the library run lock so active renders keep their input assets through completion.
 
 ## Storage
 

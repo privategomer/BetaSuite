@@ -37,11 +37,13 @@ CHANGED_ITEMS_MAX = 1000
 
 SORT_KEYS = ( 'name', 'added_at', 'size', 'status' )
 VIDEO_INPUT_FOLDER_NAMES = ( 'uncensored_vids', 'source' )
+PHOTO_INPUT_FOLDER_NAMES = ( 'uncensored_pics', )
 MIGRATION_RECORD = 'migrated_from.json'
+PHOTOS_STEP = 5
 
 
 def default_seed_folders():
-    """The video input folders a new catalog watches, folder rule on."""
+    """The input folders a new catalog watches: the videos', then the photos'."""
     import betaconst
     import betautils_paths as bu_paths
     seeds = [ betaconst.video_path_source_backup, betaconst.video_path_uncensored ]
@@ -52,8 +54,10 @@ def default_seed_folders():
     except ( OSError, ValueError, AttributeError ):
         folders = []
     for folder in folders:
-        if isinstance( folder, str ) and os.path.basename( os.path.normpath( folder ) ) in VIDEO_INPUT_FOLDER_NAMES:
+        if isinstance( folder, str ) and os.path.basename( os.path.normpath( folder ) ) in (
+                VIDEO_INPUT_FOLDER_NAMES + PHOTO_INPUT_FOLDER_NAMES ):
             seeds.append( folder )
+    seeds.extend( photo_seed_folders() )
     unique, seen = [], set()
     for folder in seeds:
         key = os.path.normcase( bu_index.norm( folder ) )
@@ -63,12 +67,22 @@ def default_seed_folders():
     return unique
 
 
+def photo_seed_folders():
+    """The photo input folder, watched from the schema step that added photos (5)."""
+    import betaconst
+    return [ bu_index.norm( betaconst.picture_path_uncensored ) ]
+
+
 def seed( index, folders, logger=None ):
-    """Watch the folders a new catalog starts with, those that exist, folder rule on."""
+    """
+    Watch the folders a new catalog starts with, those that exist: folder
+    rule on, except for the photo input folder (a photo has no video type).
+    """
+    photos = { os.path.normcase( folder ) for folder in photo_seed_folders() }
     for folder in folders:
         if os.path.isdir( folder ):
             try:
-                index.add_folder( folder, type_from_folder=True )
+                index.add_folder( folder, type_from_folder=os.path.normcase( bu_index.norm( folder ) ) not in photos )
             except bu_store.CatalogError as err:
                 if logger is not None:
                     logger.info( "catalog: not watching %s (%s)"%( folder, err.params.get( 'reason' ) ) )
@@ -84,7 +98,8 @@ class Catalog:
     """
 
     def __init__( self, path=None, clock=None, logger=None, on_change=None, busy=None,
-                  hasher=None, interval=None, settle=None, seed_folders=None, thumbnails=True ):
+                  hasher=None, interval=None, settle=None, seed_folders=None, thumbnails=True,
+                  photo_reader=None ):
         import time
         self.logger = logger
         self.store = bu_store.Store( path, clock=clock or time.time, logger=logger )
@@ -99,11 +114,14 @@ class Catalog:
                 self.index, hasher=hasher, busy=busy, on_change=self._changed, logger=logger,
                 interval=bu_scan.DEFAULT_INTERVAL_SECONDS if interval is None else interval,
                 settle=bu_scan.DEFAULT_SETTLE_SECONDS if settle is None else settle,
-                on_indexed=self._indexed if thumbnails else None )
+                on_indexed=self._indexed if thumbnails else None, photo_reader=photo_reader )
             self._busy = busy or ( lambda: False )
             self._thumb_backlog = set()
             if self.store.created:
                 seed( self.index, default_seed_folders() if seed_folders is None else seed_folders, logger )
+            elif PHOTOS_STEP in self.store.applied and seed_folders is None:
+                # A catalog made before photos: it starts watching the photo folder once.
+                seed( self.index, photo_seed_folders(), logger )
             self._data_version = self.store.data_version()
         except BaseException:
             self.store.close()
@@ -334,6 +352,8 @@ def _matches( item, filters, item_folders, censor_sets=() ):
     censored = filters.get( 'censored' )
     if censored is not None and not bu_censors.matches( censor_sets, censored.get( 'labels', () ),
                                                         censored.get( 'looks', () ) ):
+        return False
+    if filters.get( 'kind' ) and item['kind'] not in filters['kind']:
         return False
     if filters.get( 'status' ) and item['status'] not in filters['status']:
         return False

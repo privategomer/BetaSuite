@@ -6,7 +6,7 @@ version = "0.0.0"
 description = "BetaSuite desktop app"
 license = "AGPL-3.0-or-later"
 edition = "2021"
-rust-version = "1.90"
+rust-version = "1.94"
 publish = false
 
 [lib]
@@ -25,9 +25,9 @@ chrono = { version = "0.4", default-features = false, features = ["clock"] }
 log = { version = "0.4", features = ["std"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-tauri = { version = "2", features = ["protocol-asset", "tray-icon"] }
+tauri = { version = "~2.13.0", features = ["protocol-asset", "tray-icon"] }
 # Native file dialogs, used from Rust only; the page gets no dialog permission.
-tauri-plugin-dialog = "2"
+tauri-plugin-dialog = "2.9"
 # A second start focuses the running app and exits before any webview or engine.
 tauri-plugin-single-instance = "2"
 # The queue-finished notice while the window is hidden; used from Rust only.
@@ -37,15 +37,15 @@ tauri-plugin-notification = "2"
 png = "0.18"
 # First-run setup: checks the pinned uv archive's SHA-256. The version
 # already in the build through other crates.
-sha2 = "0.10"
+sha2 = "0.11"
 # First-run setup: the resumable uv download. Blocking, rustls with its
 # own root certificates, no gzip (a ranged download needs the raw bytes).
-ureq = { version = "=3.4.2", default-features = false, features = ["rustls"] }
+ureq = { version = "=3.5.2", default-features = false, features = ["rustls"] }
 
 # WebKitGTK's security manager, to let the app's page load local video.
 # Same major as the copy wry uses.
 [target.'cfg(target_os = "linux")'.dependencies]
-webkit2gtk = "2.0"
+webkit2gtk = "3"
 
 # Free disk space before first-run setup downloads (statvfs). Already in
 # the build through other crates.

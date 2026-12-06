@@ -335,10 +335,12 @@ class TestSettings( unittest.TestCase ):
             self.assertTrue( errors and all( word in e for e in errors ), ( settings, errors ) )
 
     def test_the_variant_picks_the_model_and_the_override_wins( self ):
-        self.assertTrue( rf_detr_seg.resolve_config( {} )['model_path'].endswith( 'rf-detr-seg-small.onnx' ) )
-        os.environ[ bu_person.VARIANT_OVERRIDE_ENV_VAR ] = 'nano'
-        self.assertTrue( rf_detr_seg.resolve_config( { 'model_variant': 'medium' } )['model_path']
-                         .endswith( 'rf-detr-seg-nano.onnx' ) )
+        self.assertTrue( rf_detr_seg.resolve_config( {} )['model_path'].endswith( 'rf-detr-seg-nano.onnx' ) )
+        self.assertTrue( rf_detr_seg.resolve_config( { 'model_variant': 'small' } )['model_path']
+                         .endswith( 'rf-detr-seg-small.onnx' ) )
+        os.environ[ bu_person.VARIANT_OVERRIDE_ENV_VAR ] = 'medium'
+        self.assertTrue( rf_detr_seg.resolve_config( { 'model_variant': 'small' } )['model_path']
+                         .endswith( 'rf-detr-seg-medium.onnx' ) )
 
     def test_identity_changes_with_every_setting_that_changes_the_masks( self ):
         base = rf_detr_seg.identity( {} )

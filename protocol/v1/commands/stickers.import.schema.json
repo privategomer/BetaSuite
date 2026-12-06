@@ -1,0 +1,48 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://betasuite.invalid/protocol/v1/commands/stickers.import.schema.json",
+  "title": "stickers.import",
+  "description": "Import a PNG or WebP from an absolute path, deduplicated by hash. The original is removed only when move is true.",
+  "$defs": {
+    "data": {
+      "type": "object",
+      "required": [
+        "path"
+      ],
+      "properties": {
+        "path": {
+          "type": "string",
+          "minLength": 1
+        },
+        "move": {
+          "type": "boolean"
+        },
+        "labels": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      }
+    },
+    "result": {
+      "allOf": [
+        {
+          "$ref": "https://betasuite.invalid/protocol/v1/commands/stickers.list.schema.json#/$defs/sticker"
+        },
+        {
+          "type": "object",
+          "required": [
+            "new"
+          ],
+          "properties": {
+            "new": {
+              "type": "boolean"
+            }
+          }
+        }
+      ]
+    }
+  }
+}

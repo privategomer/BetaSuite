@@ -106,7 +106,7 @@
    "home": "https://github.com/tauri-apps/tauri#readme",
    "license": "Apache-2.0 OR MIT",
    "name": "@tauri-apps/api",
-   "version": "2.12.5"
+   "version": "2.13.0"
   },
   {
    "home": "nodeca/argparse",
@@ -391,13 +391,13 @@
    "home": "https://github.com/gtk-rs/gtk3-rs",
    "license": "MIT",
    "name": "atk",
-   "version": "0.18.2"
+   "version": "0.19.0"
   },
   {
    "home": "https://github.com/gtk-rs/gtk3-rs",
    "license": "MIT",
    "name": "atk-sys",
-   "version": "0.18.2"
+   "version": "0.19.0"
   },
   {
    "home": "https://github.com/smol-rs/atomic-waker",
@@ -430,40 +430,16 @@
    "version": "0.11.1"
   },
   {
-   "home": "https://github.com/contain-rs/bit-set",
-   "license": "Apache-2.0 OR MIT",
-   "name": "bit-set",
-   "version": "0.8.0"
-  },
-  {
    "home": "https://github.com/contain-rs/bit-vec",
    "license": "Apache-2.0 OR MIT",
    "name": "bit-vec",
    "version": "0.10.2"
   },
   {
-   "home": "https://github.com/contain-rs/bit-vec",
-   "license": "Apache-2.0 OR MIT",
-   "name": "bit-vec",
-   "version": "0.8.0"
-  },
-  {
-   "home": "https://github.com/bitflags/bitflags",
-   "license": "MIT/Apache-2.0",
-   "name": "bitflags",
-   "version": "1.3.2"
-  },
-  {
    "home": "https://github.com/bitflags/bitflags",
    "license": "MIT OR Apache-2.0",
    "name": "bitflags",
    "version": "2.13.2"
-  },
-  {
-   "home": "https://github.com/RustCrypto/utils",
-   "license": "MIT OR Apache-2.0",
-   "name": "block-buffer",
-   "version": "0.10.4"
   },
   {
    "home": "https://github.com/RustCrypto/utils",
@@ -529,13 +505,13 @@
    "home": "https://github.com/gtk-rs/gtk-rs-core",
    "license": "MIT",
    "name": "cairo-rs",
-   "version": "0.18.5"
+   "version": "0.22.11"
   },
   {
    "home": "https://github.com/gtk-rs/gtk-rs-core",
    "license": "MIT",
    "name": "cairo-sys-rs",
-   "version": "0.18.2"
+   "version": "0.22.9"
   },
   {
    "home": "https://github.com/camino-rs/camino",
@@ -547,13 +523,13 @@
    "home": "https://github.com/rust-lang/cargo",
    "license": "MIT OR Apache-2.0",
    "name": "cargo-platform",
-   "version": "0.1.9"
+   "version": "0.3.3"
   },
   {
    "home": "https://github.com/oli-obk/cargo_metadata",
    "license": "MIT",
    "name": "cargo_metadata",
-   "version": "0.19.2"
+   "version": "0.23.1"
   },
   {
    "home": "https://gitlab.com/lib.rs/cargo_toml",
@@ -583,7 +559,7 @@
    "home": "https://github.com/EmbarkStudios/cfg-expr",
    "license": "MIT OR Apache-2.0",
    "name": "cfg-expr",
-   "version": "0.15.8"
+   "version": "0.20.11"
   },
   {
    "home": "https://github.com/rust-lang/cfg-if",
@@ -655,12 +631,6 @@
    "home": "https://github.com/RustCrypto/utils",
    "license": "MIT OR Apache-2.0",
    "name": "cpufeatures",
-   "version": "0.2.17"
-  },
-  {
-   "home": "https://github.com/RustCrypto/utils",
-   "license": "MIT OR Apache-2.0",
-   "name": "cpufeatures",
    "version": "0.3.1"
   },
   {
@@ -685,19 +655,7 @@
    "home": "https://github.com/RustCrypto/traits",
    "license": "MIT OR Apache-2.0",
    "name": "crypto-common",
-   "version": "0.1.7"
-  },
-  {
-   "home": "https://github.com/RustCrypto/traits",
-   "license": "MIT OR Apache-2.0",
-   "name": "crypto-common",
    "version": "0.2.2"
-  },
-  {
-   "home": "https://github.com/servo/rust-cssparser",
-   "license": "MPL-2.0",
-   "name": "cssparser",
-   "version": "0.37.0"
   },
   {
    "home": "https://github.com/servo/rust-cssparser",
@@ -763,12 +721,6 @@
    "home": "https://github.com/RustCrypto/traits",
    "license": "MIT OR Apache-2.0",
    "name": "digest",
-   "version": "0.10.7"
-  },
-  {
-   "home": "https://github.com/RustCrypto/traits",
-   "license": "MIT OR Apache-2.0",
-   "name": "digest",
    "version": "0.11.3"
   },
   {
@@ -811,13 +763,7 @@
    "home": "https://github.com/niklak/dom_query",
    "license": "MIT",
    "name": "dom_query",
-   "version": "0.28.0"
-  },
-  {
-   "home": "https://github.com/niklak/dom_query",
-   "license": "MIT",
-   "name": "dom_query",
-   "version": "0.29.0"
+   "version": "0.30.0"
   },
   {
    "home": "https://github.com/rust-windowing/winit",
@@ -1033,49 +979,43 @@
    "home": "https://github.com/gtk-rs/gtk3-rs",
    "license": "MIT",
    "name": "gdk",
-   "version": "0.18.2"
+   "version": "0.19.0"
   },
   {
    "home": "https://github.com/gtk-rs/gtk-rs-core",
    "license": "MIT",
    "name": "gdk-pixbuf",
-   "version": "0.18.5"
+   "version": "0.22.11"
   },
   {
    "home": "https://github.com/gtk-rs/gtk-rs-core",
    "license": "MIT",
    "name": "gdk-pixbuf-sys",
-   "version": "0.18.0"
+   "version": "0.22.9"
   },
   {
    "home": "https://github.com/gtk-rs/gtk3-rs",
    "license": "MIT",
    "name": "gdk-sys",
-   "version": "0.18.2"
+   "version": "0.19.0"
   },
   {
    "home": "https://github.com/gtk-rs/gtk3-rs",
    "license": "MIT",
    "name": "gdkwayland-sys",
-   "version": "0.18.2"
+   "version": "0.19.0"
   },
   {
    "home": "https://github.com/gtk-rs/gtk3-rs",
    "license": "MIT",
    "name": "gdkx11",
-   "version": "0.18.2"
+   "version": "0.19.0"
   },
   {
    "home": "https://github.com/gtk-rs/gtk3-rs",
    "license": "MIT",
    "name": "gdkx11-sys",
-   "version": "0.18.2"
-  },
-  {
-   "home": "https://github.com/fizyk20/generic-array.git",
-   "license": "MIT",
-   "name": "generic-array",
-   "version": "0.14.7"
+   "version": "0.19.0"
   },
   {
    "home": "https://github.com/rust-random/getrandom",
@@ -1099,31 +1039,31 @@
    "home": "https://github.com/gtk-rs/gtk-rs-core",
    "license": "MIT",
    "name": "gio",
-   "version": "0.18.4"
+   "version": "0.22.11"
   },
   {
    "home": "https://github.com/gtk-rs/gtk-rs-core",
    "license": "MIT",
    "name": "gio-sys",
-   "version": "0.18.1"
+   "version": "0.22.11"
   },
   {
    "home": "https://github.com/gtk-rs/gtk-rs-core",
    "license": "MIT",
    "name": "glib",
-   "version": "0.18.5"
+   "version": "0.22.11"
   },
   {
    "home": "https://github.com/gtk-rs/gtk-rs-core",
    "license": "MIT",
    "name": "glib-macros",
-   "version": "0.18.5"
+   "version": "0.22.11"
   },
   {
    "home": "https://github.com/gtk-rs/gtk-rs-core",
    "license": "MIT",
    "name": "glib-sys",
-   "version": "0.18.1"
+   "version": "0.22.11"
   },
   {
    "home": "https://github.com/rust-lang/glob",
@@ -1135,25 +1075,25 @@
    "home": "https://github.com/gtk-rs/gtk-rs-core",
    "license": "MIT",
    "name": "gobject-sys",
-   "version": "0.18.0"
+   "version": "0.22.9"
   },
   {
    "home": "https://github.com/gtk-rs/gtk3-rs",
    "license": "MIT",
    "name": "gtk",
-   "version": "0.18.2"
+   "version": "0.19.0"
   },
   {
    "home": "https://github.com/gtk-rs/gtk3-rs",
    "license": "MIT",
    "name": "gtk-sys",
-   "version": "0.18.2"
+   "version": "0.19.0"
   },
   {
    "home": "https://github.com/gtk-rs/gtk3-rs",
    "license": "MIT",
    "name": "gtk3-macros",
-   "version": "0.18.2"
+   "version": "0.19.0"
   },
   {
    "home": "https://github.com/rust-lang/hashbrown",
@@ -1166,12 +1106,6 @@
    "license": "MIT OR Apache-2.0",
    "name": "hashbrown",
    "version": "0.17.2"
-  },
-  {
-   "home": "https://github.com/withoutboats/heck",
-   "license": "MIT OR Apache-2.0",
-   "name": "heck",
-   "version": "0.4.1"
   },
   {
    "home": "https://github.com/withoutboats/heck",
@@ -1190,12 +1124,6 @@
    "license": "MIT OR Apache-2.0",
    "name": "hex",
    "version": "0.4.3"
-  },
-  {
-   "home": "https://github.com/servo/html5ever",
-   "license": "MIT OR Apache-2.0",
-   "name": "html5ever",
-   "version": "0.39.0"
   },
   {
    "home": "https://github.com/servo/html5ever",
@@ -1363,13 +1291,13 @@
    "home": "https://github.com/tauri-apps/javascriptcore-rs",
    "license": "MIT",
    "name": "javascriptcore-rs",
-   "version": "1.1.2"
+   "version": "2.1.0"
   },
   {
    "home": "https://github.com/tauri-apps/javascriptcore-rs",
    "license": "MIT",
    "name": "javascriptcore-rs-sys",
-   "version": "1.1.1"
+   "version": "2.1.0"
   },
   {
    "home": "https://github.com/BurntSushi/jiff",
@@ -1465,13 +1393,13 @@
    "home": "https://github.com/idubrov/json-patch",
    "license": "MIT/Apache-2.0",
    "name": "json-patch",
-   "version": "4.2.0"
+   "version": "5.0.0"
   },
   {
    "home": "https://github.com/chanced/jsonptr",
    "license": "MIT OR Apache-2.0",
    "name": "jsonptr",
-   "version": "0.7.1"
+   "version": "0.8.2"
   },
   {
    "home": "https://github.com/rust-windowing/keyboard-types",
@@ -1483,13 +1411,13 @@
    "home": "",
    "license": "Apache-2.0 OR MIT",
    "name": "libappindicator",
-   "version": "0.9.0"
+   "version": "0.10.0"
   },
   {
    "home": "",
    "license": "Apache-2.0 OR MIT",
    "name": "libappindicator-sys",
-   "version": "0.9.0"
+   "version": "0.10.0"
   },
   {
    "home": "https://github.com/rust-lang/libc",
@@ -1507,7 +1435,7 @@
    "home": "https://github.com/nagisa/rust_libloading/",
    "license": "ISC",
    "name": "libloading",
-   "version": "0.7.4"
+   "version": "0.9.1"
   },
   {
    "home": "https://gitlab.redox-os.org/redox-os/libredox.git",
@@ -1555,12 +1483,6 @@
    "home": "https://github.com/servo/html5ever",
    "license": "MIT OR Apache-2.0",
    "name": "markup5ever",
-   "version": "0.39.0"
-  },
-  {
-   "home": "https://github.com/servo/html5ever",
-   "license": "MIT OR Apache-2.0",
-   "name": "markup5ever",
    "version": "0.40.0"
   },
   {
@@ -1603,7 +1525,7 @@
    "home": "https://github.com/tauri-apps/muda",
    "license": "Apache-2.0 OR MIT",
    "name": "muda",
-   "version": "0.20.0"
+   "version": "0.22.2"
   },
   {
    "home": "https://github.com/rust-mobile/ndk",
@@ -1752,6 +1674,12 @@
   {
    "home": "https://github.com/madsmtm/objc2",
    "license": "Zlib OR Apache-2.0 OR MIT",
+   "name": "objc2-uniform-type-identifiers",
+   "version": "0.3.2"
+  },
+  {
+   "home": "https://github.com/madsmtm/objc2",
+   "license": "Zlib OR Apache-2.0 OR MIT",
    "name": "objc2-user-notifications",
    "version": "0.3.2"
   },
@@ -1783,13 +1711,13 @@
    "home": "https://github.com/gtk-rs/gtk-rs-core",
    "license": "MIT",
    "name": "pango",
-   "version": "0.18.3"
+   "version": "0.22.9"
   },
   {
    "home": "https://github.com/gtk-rs/gtk-rs-core",
    "license": "MIT",
    "name": "pango-sys",
-   "version": "0.18.0"
+   "version": "0.22.11"
   },
   {
    "home": "https://github.com/smol-rs/parking",
@@ -1819,19 +1747,7 @@
    "home": "https://github.com/rust-phf/rust-phf",
    "license": "MIT",
    "name": "phf",
-   "version": "0.13.1"
-  },
-  {
-   "home": "https://github.com/rust-phf/rust-phf",
-   "license": "MIT",
-   "name": "phf",
    "version": "0.14.0"
-  },
-  {
-   "home": "https://github.com/rust-phf/rust-phf",
-   "license": "MIT",
-   "name": "phf_codegen",
-   "version": "0.13.1"
   },
   {
    "home": "https://github.com/rust-phf/rust-phf",
@@ -1843,31 +1759,13 @@
    "home": "https://github.com/rust-phf/rust-phf",
    "license": "MIT",
    "name": "phf_generator",
-   "version": "0.13.1"
-  },
-  {
-   "home": "https://github.com/rust-phf/rust-phf",
-   "license": "MIT",
-   "name": "phf_generator",
    "version": "0.14.0"
   },
   {
    "home": "https://github.com/rust-phf/rust-phf",
    "license": "MIT",
    "name": "phf_macros",
-   "version": "0.13.1"
-  },
-  {
-   "home": "https://github.com/rust-phf/rust-phf",
-   "license": "MIT",
-   "name": "phf_macros",
    "version": "0.14.0"
-  },
-  {
-   "home": "https://github.com/rust-phf/rust-phf",
-   "license": "MIT",
-   "name": "phf_shared",
-   "version": "0.13.1"
   },
   {
    "home": "https://github.com/rust-phf/rust-phf",
@@ -1945,31 +1843,7 @@
    "home": "https://github.com/bkchr/proc-macro-crate",
    "license": "MIT OR Apache-2.0",
    "name": "proc-macro-crate",
-   "version": "1.3.1"
-  },
-  {
-   "home": "https://github.com/bkchr/proc-macro-crate",
-   "license": "MIT OR Apache-2.0",
-   "name": "proc-macro-crate",
-   "version": "2.0.2"
-  },
-  {
-   "home": "https://github.com/bkchr/proc-macro-crate",
-   "license": "MIT OR Apache-2.0",
-   "name": "proc-macro-crate",
    "version": "3.5.0"
-  },
-  {
-   "home": "https://gitlab.com/CreepySkeleton/proc-macro-error",
-   "license": "MIT OR Apache-2.0",
-   "name": "proc-macro-error",
-   "version": "1.0.4"
-  },
-  {
-   "home": "https://gitlab.com/CreepySkeleton/proc-macro-error",
-   "license": "MIT OR Apache-2.0",
-   "name": "proc-macro-error-attr",
-   "version": "1.0.4"
   },
   {
    "home": "https://github.com/dtolnay/proc-macro2",
@@ -2071,7 +1945,7 @@
    "home": "https://github.com/PolyMeilex/rfd",
    "license": "MIT",
    "name": "rfd",
-   "version": "0.17.2"
+   "version": "0.18.0"
   },
   {
    "home": "https://github.com/briansmith/ring",
@@ -2161,12 +2035,6 @@
    "home": "https://github.com/servo/stylo",
    "license": "MPL-2.0",
    "name": "selectors",
-   "version": "0.38.0"
-  },
-  {
-   "home": "https://github.com/servo/stylo",
-   "license": "MPL-2.0",
-   "name": "selectors",
    "version": "0.41.0"
   },
   {
@@ -2221,12 +2089,6 @@
    "home": "https://github.com/toml-rs/toml",
    "license": "MIT OR Apache-2.0",
    "name": "serde_spanned",
-   "version": "0.6.9"
-  },
-  {
-   "home": "https://github.com/toml-rs/toml",
-   "license": "MIT OR Apache-2.0",
-   "name": "serde_spanned",
    "version": "1.1.3"
   },
   {
@@ -2257,19 +2119,7 @@
    "home": "https://github.com/servo/stylo",
    "license": "MIT OR Apache-2.0",
    "name": "servo_arc",
-   "version": "0.4.3"
-  },
-  {
-   "home": "https://github.com/servo/stylo",
-   "license": "MIT OR Apache-2.0",
-   "name": "servo_arc",
    "version": "0.5.0"
-  },
-  {
-   "home": "https://github.com/RustCrypto/hashes",
-   "license": "MIT OR Apache-2.0",
-   "name": "sha2",
-   "version": "0.10.9"
   },
   {
    "home": "https://github.com/RustCrypto/hashes",
@@ -2329,13 +2179,13 @@
    "home": "https://gitlab.gnome.org/World/Rust/soup3-rs",
    "license": "MIT",
    "name": "soup3",
-   "version": "0.5.0"
+   "version": "0.9.0"
   },
   {
    "home": "https://gitlab.gnome.org/World/Rust/soup3-rs",
    "license": "MIT",
    "name": "soup3-sys",
-   "version": "0.5.0"
+   "version": "0.9.0"
   },
   {
    "home": "https://github.com/storyyeller/stable_deref_trait",
@@ -2358,20 +2208,8 @@
   {
    "home": "https://github.com/servo/string-cache",
    "license": "MIT OR Apache-2.0",
-   "name": "string_cache",
-   "version": "0.9.0"
-  },
-  {
-   "home": "https://github.com/servo/string-cache",
-   "license": "MIT OR Apache-2.0",
    "name": "string_cache_codegen",
    "version": "0.11.2"
-  },
-  {
-   "home": "https://github.com/servo/string-cache",
-   "license": "MIT OR Apache-2.0",
-   "name": "string_cache_codegen",
-   "version": "0.6.1"
   },
   {
    "home": "https://github.com/rapidfuzz/strsim-rs",
@@ -2390,12 +2228,6 @@
    "license": "MIT OR Apache-2.0",
    "name": "swift-rs",
    "version": "1.0.9"
-  },
-  {
-   "home": "https://github.com/dtolnay/syn",
-   "license": "MIT OR Apache-2.0",
-   "name": "syn",
-   "version": "1.0.109"
   },
   {
    "home": "https://github.com/dtolnay/syn",
@@ -2425,13 +2257,19 @@
    "home": "https://github.com/gdesmott/system-deps",
    "license": "MIT OR Apache-2.0",
    "name": "system-deps",
-   "version": "6.2.2"
+   "version": "7.0.8"
+  },
+  {
+   "home": "https://github.com/gdesmott/system-deps",
+   "license": "MIT OR Apache-2.0",
+   "name": "system-deps",
+   "version": "9.0.1"
   },
   {
    "home": "https://github.com/tauri-apps/tao",
    "license": "Apache-2.0",
    "name": "tao",
-   "version": "0.37.3"
+   "version": "0.38.0"
   },
   {
    "home": "https://github.com/tauri-apps/tao",
@@ -2443,49 +2281,49 @@
    "home": "https://github.com/bytecodealliance/target-lexicon",
    "license": "Apache-2.0 WITH LLVM-exception",
    "name": "target-lexicon",
-   "version": "0.12.16"
+   "version": "0.13.5"
   },
   {
    "home": "https://github.com/tauri-apps/tauri",
    "license": "Apache-2.0 OR MIT",
    "name": "tauri",
-   "version": "2.12.7"
+   "version": "2.13.0"
   },
   {
    "home": "https://github.com/tauri-apps/tauri",
    "license": "Apache-2.0 OR MIT",
    "name": "tauri-build",
-   "version": "2.7.6"
+   "version": "2.8.0"
   },
   {
    "home": "https://github.com/tauri-apps/tauri",
    "license": "Apache-2.0 OR MIT",
    "name": "tauri-codegen",
-   "version": "2.7.6"
+   "version": "2.8.0"
   },
   {
    "home": "https://github.com/tauri-apps/tauri",
    "license": "Apache-2.0 OR MIT",
    "name": "tauri-macros",
-   "version": "2.7.6"
+   "version": "2.8.0"
   },
   {
    "home": "https://github.com/tauri-apps/tauri",
    "license": "Apache-2.0 OR MIT",
    "name": "tauri-plugin",
-   "version": "2.7.4"
+   "version": "2.8.0"
   },
   {
    "home": "https://github.com/tauri-apps/plugins-workspace",
    "license": "Apache-2.0 OR MIT",
    "name": "tauri-plugin-dialog",
-   "version": "2.8.4"
+   "version": "2.9.0"
   },
   {
    "home": "https://github.com/tauri-apps/plugins-workspace",
    "license": "Apache-2.0 OR MIT",
    "name": "tauri-plugin-fs",
-   "version": "2.7.1"
+   "version": "2.8.0"
   },
   {
    "home": "https://github.com/tauri-apps/plugins-workspace",
@@ -2503,19 +2341,19 @@
    "home": "https://github.com/tauri-apps/tauri",
    "license": "Apache-2.0 OR MIT",
    "name": "tauri-runtime",
-   "version": "2.12.4"
+   "version": "2.13.0"
   },
   {
    "home": "https://github.com/tauri-apps/tauri",
    "license": "Apache-2.0 OR MIT",
    "name": "tauri-runtime-wry",
-   "version": "2.12.5"
+   "version": "2.13.0"
   },
   {
    "home": "https://github.com/tauri-apps/tauri",
    "license": "Apache-2.0 OR MIT",
    "name": "tauri-utils",
-   "version": "2.10.4"
+   "version": "2.11.0"
   },
   {
    "home": "https://github.com/tauri-apps/winres",
@@ -2611,37 +2449,13 @@
    "home": "https://github.com/toml-rs/toml",
    "license": "MIT OR Apache-2.0",
    "name": "toml",
-   "version": "0.8.2"
-  },
-  {
-   "home": "https://github.com/toml-rs/toml",
-   "license": "MIT OR Apache-2.0",
-   "name": "toml",
    "version": "1.2.2+spec-1.1.0"
   },
   {
    "home": "https://github.com/toml-rs/toml",
    "license": "MIT OR Apache-2.0",
    "name": "toml_datetime",
-   "version": "0.6.3"
-  },
-  {
-   "home": "https://github.com/toml-rs/toml",
-   "license": "MIT OR Apache-2.0",
-   "name": "toml_datetime",
    "version": "1.1.3+spec-1.1.0"
-  },
-  {
-   "home": "https://github.com/toml-rs/toml",
-   "license": "MIT OR Apache-2.0",
-   "name": "toml_edit",
-   "version": "0.19.15"
-  },
-  {
-   "home": "https://github.com/toml-rs/toml",
-   "license": "MIT OR Apache-2.0",
-   "name": "toml_edit",
-   "version": "0.20.2"
   },
   {
    "home": "https://github.com/toml-rs/toml",
@@ -2707,7 +2521,7 @@
    "home": "https://github.com/tauri-apps/tray-icon",
    "license": "MIT OR Apache-2.0",
    "name": "tray-icon",
-   "version": "0.25.1"
+   "version": "0.27.0"
   },
   {
    "home": "https://github.com/seanmonstar/try-lock",
@@ -2755,13 +2569,13 @@
    "home": "https://github.com/algesten/ureq",
    "license": "MIT OR Apache-2.0",
    "name": "ureq",
-   "version": "3.4.2"
+   "version": "3.5.2"
   },
   {
    "home": "https://github.com/algesten/ureq-proto",
    "license": "MIT OR Apache-2.0",
    "name": "ureq-proto",
-   "version": "0.6.5"
+   "version": "0.7.1"
   },
   {
    "home": "https://github.com/servo/rust-url",
@@ -2899,25 +2713,19 @@
    "home": "https://github.com/servo/html5ever",
    "license": "MIT OR Apache-2.0",
    "name": "web_atoms",
-   "version": "0.2.6"
-  },
-  {
-   "home": "https://github.com/servo/html5ever",
-   "license": "MIT OR Apache-2.0",
-   "name": "web_atoms",
    "version": "0.3.0"
   },
   {
    "home": "https://github.com/tauri-apps/webkit2gtk-rs",
    "license": "MIT",
    "name": "webkit2gtk",
-   "version": "2.0.2"
+   "version": "3.1.0"
   },
   {
    "home": "https://github.com/tauri-apps/webkit2gtk-rs",
    "license": "MIT",
    "name": "webkit2gtk-sys",
-   "version": "2.0.2"
+   "version": "3.1.0"
   },
   {
    "home": "https://github.com/rustls/webpki-roots",
@@ -3169,12 +2977,6 @@
    "home": "https://github.com/winnow-rs/winnow",
    "license": "MIT",
    "name": "winnow",
-   "version": "0.5.40"
-  },
-  {
-   "home": "https://github.com/winnow-rs/winnow",
-   "license": "MIT",
-   "name": "winnow",
    "version": "1.0.5"
   },
   {
@@ -3199,7 +3001,7 @@
    "home": "https://github.com/tauri-apps/wry",
    "license": "Apache-2.0 OR MIT",
    "name": "wry",
-   "version": "0.57.3"
+   "version": "0.58.2"
   },
   {
    "home": "https://github.com/AltF02/x11-rs.git",

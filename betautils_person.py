@@ -3,7 +3,7 @@ betautils_person.py - person segmentation, and reverse mode's whole-body windows
 
 The nudity detectors report body PARTS. Reverse mode's "leave men
 uncensored" needs whole PEOPLE, so a second model (person_backend,
-YOLO11-seg by default) masks every person in each sampled frame. A
+RF-DETR-Seg by default) masks every person in each sampled frame. A
 person counts as male when male-specific detections (a masculine face,
 a penis, a male chest) land inside their mask and outweigh female ones.
 Their mask becomes a window: the original pixels, inside a frame the
@@ -57,7 +57,14 @@ _BACKENDS = {
     'rf_detr_seg': 'segmenters.rf_detr_seg',
 }
 _RESERVED_KEYS = { 'selected' }
-DEFAULT_BACKEND = 'yolo11_seg'
+DEFAULT_BACKEND = 'rf_detr_seg'
+# batch_size None: what each kind of device runs fastest, measured with
+# betabench persons (RF-DETR-Seg nano on an RTX 3070 Laptop GPU: 12.0 ms a
+# frame at 4, 14.0 at 1; on a Ryzen 9 5900HS: 192 at 1, 239 at 4).
+AUTO_BATCH_GPU = 4
+AUTO_BATCH_CPU = 1
+_GPU_PROVIDERS = ( 'CUDAExecutionProvider', 'TensorrtExecutionProvider', 'DmlExecutionProvider',
+                   'ROCMExecutionProvider', 'CoreMLExecutionProvider' )
 
 # The person windows are composed on a grid this many cells along the
 # frame's longer side, then scaled up per frame. 384 is 10 px per cell
@@ -134,8 +141,62 @@ def identity( backend_name=None ):
     return dict( get_segmenter( name ).identity( get_backend_config( name ) ), backend=name )
 
 
-def batch_size( backend_name=None ):
-    return max( 1, int( resolve_config( backend_name ).get( 'batch_size', 1 ) ) )
+def batch_size( backend_name=None, session=None ):
+    """
+    Frames per model call. batch_size None picks by where the session
+    runs: AUTO_BATCH_GPU on a GPU provider, AUTO_BATCH_CPU otherwise.
+    It changes speed only, never the masks.
+    """
+    configured = resolve_config( backend_name ).get( 'batch_size' )
+    if configured is None:
+        return auto_batch_size( session )
+    return max( 1, int( configured ) )
+
+
+def auto_batch_size( session ):
+    try:
+        providers = session.get_providers() if session is not None else []
+    except Exception:
+        providers = []
+    return AUTO_BATCH_GPU if any( p in _GPU_PROVIDERS for p in providers ) else AUTO_BATCH_CPU
+
+
+# ---------------------------------------------------------------------------
+# Fetched on first use
+# ---------------------------------------------------------------------------
+
+def model_to_fetch( backend_name=None ):
+    """
+    The models catalog row of the selected person model when person
+    windows are on, its file is absent and the project hosts it; else
+    None. A missing model the catalog does not know (a custom path) is a
+    config error instead (betautils_config).
+    """
+    import betautils_models as bu_models
+    import betautils_paths as bu_paths
+    if not bu_reverse.person_windows_enabled():
+        return None
+    try:
+        path = resolve_config( backend_name ).get( 'model_path' )
+    except ValueError:
+        return None
+    if not path or os.path.exists( bu_paths.resolve( path ) ):
+        return None
+    return bu_models.entry_for_path( path )
+
+
+def fetch_model( row, logger, progress=None, should_stop=None ):
+    """
+    Download the person model a run needs, the same way the Models page
+    installs it (betautils_models.install: verified, resumable). Raises
+    betautils_models.ModelError or Stopped.
+    """
+    import betautils_models as bu_models
+    logger.info( "person windows: fetching the person model %s (%.0f MB) on first use"%(
+        row['id'], row['size'] / 1e6 ) )
+    result = bu_models.install( row['id'], progress=progress, should_stop=should_stop )
+    logger.info( "person windows: %s %s"%( row['id'], 'installed' if result == 'installed' else 'already there' ) )
+    return result
 
 
 _sessions = {}
@@ -307,7 +368,7 @@ def persons_for_video( source, fname, file_hash, preview_suffix, preview_offset_
             sample_times, people, start_index = [], [], 0
 
     session = get_session( backend_name, logger )
-    batch = batch_size( backend_name )
+    batch = batch_size( backend_name, session )
     interval = getattr( betaconfig, 'detection_checkpoint_frames', 500 )
     frames, times = [], []
     next_index = last_checkpoint = start_index

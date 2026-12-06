@@ -2,7 +2,8 @@
 // "More options". The host screen decides where this sits and how it
 // looks around it; the fold only lists rows, each nested under the
 // setting it requires. A screen with no simple settings (Other) lists
-// everything with no fold.
+// everything with no fold. A host that shows some of the screen's settings
+// its own way leaves them out (omit), and can put the rest behind the fold.
 import { useId, useState } from 'react';
 import { t } from '../i18n/format';
 import { nestByParent, type Row, type Screen } from './model';
@@ -14,6 +15,10 @@ interface SettingsFoldProps {
   readonly data: Loaded;
   readonly onHelp: ( anchor: string ) => void;
   readonly onChanged: () => void;
+  // Paths the host screen shows itself.
+  readonly omit?: readonly string[];
+  // Every remaining setting behind "More options", simple or not.
+  readonly folded?: boolean;
 }
 
 export function SettingRows( { rows, data, onHelp, onChanged }: { rows: readonly Row[] } & Omit<SettingsFoldProps, 'screen'> ) {
@@ -28,13 +33,13 @@ export function SettingRows( { rows, data, onHelp, onChanged }: { rows: readonly
   );
 }
 
-export function SettingsFold( { screen, data, onHelp, onChanged }: SettingsFoldProps ) {
+export function SettingsFold( { screen, data, onHelp, onChanged, omit = [], folded = false }: SettingsFoldProps ) {
   const [ open, setOpen ] = useState( false );
   const panelId = useId();
-  const rows = data.rows.filter( ( row ) => row.entry.screen === screen );
-  const simple = rows.filter( ( row ) => row.entry.level === 'simple' );
-  const advanced = rows.filter( ( row ) => row.entry.level === 'advanced' );
-  if ( simple.length === 0 ) {
+  const rows = data.rows.filter( ( row ) => row.entry.screen === screen && !omit.includes( row.entry.path ) );
+  const simple = folded ? [] : rows.filter( ( row ) => row.entry.level === 'simple' );
+  const advanced = folded ? rows : rows.filter( ( row ) => row.entry.level === 'advanced' );
+  if ( simple.length === 0 && !folded ) {
     return <SettingRows rows={rows} data={data} onHelp={onHelp} onChanged={onChanged} />;
   }
   return (

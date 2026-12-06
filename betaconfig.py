@@ -432,8 +432,9 @@ reverse = {
 # --- Person segmentation (reverse mode's person_windows) ---------------
 
 person_backend = {
-    # 'yolo11_seg' | 'rf_detr_seg'
-    'selected': 'yolo11_seg',
+    # 'rf_detr_seg' | 'yolo11_seg'. The model is fetched the first time
+    # person windows run
+    'selected': 'rf_detr_seg',
     'yolo11_seg': {
         # 'n' | 's' | 'm'
         'model_variant': 's',
@@ -444,11 +445,11 @@ person_backend = {
     },
     'rf_detr_seg': {
         # 'nano' | 'small' | 'medium'. Each has its own fixed picture
-        # size (312, 384, 432), set when it is exported. On CPU,
-        # batch_size 1 is faster than 4 for this backend
-        'model_variant': 'small',
+        # size (312, 384, 432), set when it is exported
+        'model_variant': 'nano',
         'min_prob': 0.35,
-        'batch_size': 4,
+        # None = 4 with a GPU, 1 on the processor
+        'batch_size': None,
     },
 }
 

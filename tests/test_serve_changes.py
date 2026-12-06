@@ -101,6 +101,20 @@ class TestAfterTheJobs( _ChangesTest ):
         self.wire.wait_for( lambda m: m.get( 'name' ) == 'config.applied', 'config.applied' )
         self.assertNotIn( 'shot_cut_threshold', self.local_text() )
 
+    def test_a_set_with_resets_waits_as_one_change( self ):
+        self.ok( 'config.set', { 'values': { 'shot_cut_threshold': 0.45 } } )
+        job = self.hold_running( 'a.mp4' )
+        answer = self.ok( 'config.set', { 'values': { 'shot_cut_burst_window': 0.4 }, 'resets': [ 'shot_cut_threshold' ],
+                                          'when': 'after_jobs' } )
+        [ waiting ] = self.ok( 'config.pending' )['pending']
+        self.assertEqual( waiting['id'], answer['id'] )
+        self.assertIn( 'shot_cut_threshold', self.local_text() )
+        self.let_run()
+        self.wait_state( job, 'completed' )
+        self.wire.wait_for( lambda m: m.get( 'name' ) == 'config.applied', 'config.applied' )
+        self.assertNotIn( 'shot_cut_threshold', self.local_text() )
+        self.assertIn( 'shot_cut_burst_window = 0.4', self.local_text() )
+
     def test_discard( self ):
         self.hold_running( 'a.mp4' )
         first = self.ok( 'config.set', { 'values': { 'shot_cut_threshold': 0.5 }, 'when': 'after_jobs' } )['id']
