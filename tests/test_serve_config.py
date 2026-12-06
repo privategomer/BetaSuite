@@ -116,6 +116,66 @@ class TestWhatIsSetIsWhatTheCliReads( _ConfigEngineTest ):
         self.assertEqual( 'default', rows['encode_preset']['source'] )
 
 
+class TestFirstUseSelection( _ConfigEngineTest ):
+
+    def cli( self, answers=None ):
+        script = """
+import sys
+from unittest.mock import patch
+
+import betautils_cli as cli
+
+args = cli.build_arg_parser('test').parse_args([])
+if len(sys.argv) > 1:
+    with patch('sys.stdin.isatty', return_value=True), patch('builtins.input', side_effect=sys.argv[1:]):
+        cli.ensure_censor_selection(args)
+else:
+    cli.ensure_censor_selection(args)
+"""
+        return subprocess.run( [ sys.executable, '-c', script, *( answers or [] ) ],
+                               cwd=REPO, capture_output=True, text=True, timeout=60 )
+
+    def test_unattended_first_use_prints_the_command_without_writing( self ):
+        result = self.cli()
+        self.assertEqual( result.returncode, 0, result.stderr )
+        self.assertIn( 'tools/setup/local_config.py set', result.stderr )
+        self.assertIsNone( self.text() )
+
+    def test_cli_choices_read_by_the_desktop_and_survive_a_repeat_run( self ):
+        for answers, expected in (
+            ( [ 'Skip' ], [ 'exposed_vulva', 'exposed_breast' ] ),
+            ( [ 'Default' ], [ 'exposed_vulva', 'exposed_breast' ] ),
+            ( [ 'unknown', 'face_masc, exposed_anus' ], [ 'face_masc', 'exposed_anus' ] ),
+            ( [ 'None' ], [] ),
+        ):
+            with self.subTest( answers=answers ):
+                if self.text() is not None:
+                    os.remove( self.local )
+                result = self.cli( answers )
+                self.assertEqual( result.returncode, 0, result.stderr )
+                saved = self.text()
+                self.assertIsNotNone( saved )
+                engine = self.engine()
+                reply = engine.request( 'config.get', { 'paths': [ 'items_to_censor' ] } )
+                row, = reply['data']['settings']
+                self.assertEqual( ( row['source'], row['value'] ), ( 'local', expected ) )
+                result = self.cli()
+                self.assertEqual( result.returncode, 0, result.stderr )
+                self.assertEqual( result.stderr, '' )
+                self.assertEqual( self.text(), saved )
+
+    def test_an_explicit_empty_desktop_choice_skips_the_cli_prompt( self ):
+        engine = self.engine()
+        reply = engine.request( 'config.set', { 'values': { 'items_to_censor': [] } } )
+        self.assertTrue( reply['ok'], reply )
+        self.assertEqual( read_setting( self.local, 'betaconfig.items_to_censor' ), [] )
+        saved = self.text()
+        result = self.cli( [ 'face_masc' ] )
+        self.assertEqual( result.returncode, 0, result.stderr )
+        self.assertEqual( result.stdout, '' )
+        self.assertEqual( self.text(), saved )
+
+
 class TestNothingIsWrittenUnlessItPasses( _ConfigEngineTest ):
 
     def test_a_dry_run_writes_nothing_and_says_what_it_would_cost( self ):

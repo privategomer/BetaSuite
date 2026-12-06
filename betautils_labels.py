@@ -13,6 +13,8 @@ name in the message catalog and its boxes in the figure art.
 No imports: betaconst reads this at import time.
 """
 
+FIRST_RUN_ITEMS = ( 'exposed_vulva', 'exposed_breast' )
+
 PARTS = ( 'face', 'breast', 'chest', 'armpits', 'belly', 'genitals', 'buttocks', 'anus', 'feet' )
 STATES = ( 'exposed', 'covered', 'none' )
 SEXES = ( 'female', 'male', 'any' )

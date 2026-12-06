@@ -50,6 +50,7 @@ def _parse_cli_args_and_validate_config():
     parser = bu_cli.build_arg_parser( "BetaStare: censor photos",
                                       include_preview=False, include_logging=False )
     args = parser.parse_args()
+    bu_cli.ensure_censor_selection( args )
     bu_cli.apply_cli_overrides( betaconfig, args )
 
     bu_log.log_data_layout( bu_log.get_logger() )

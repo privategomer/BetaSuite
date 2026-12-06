@@ -37,11 +37,6 @@ import { usePreviews, type Drawn } from './usePreviews';
 
 const DRY_RUN_DELAY_MS = 300;
 
-// What the first run starts from and what its Skip writes: the two labels
-// the shipped tuning covers. The shipped config censors nothing; the app
-// asks on its first run instead.
-export const FIRST_RUN_ITEMS: readonly string[] = [ 'exposed_vulva', 'exposed_breast' ];
-
 // kept: the user already had a choice, so nothing was written.
 export type FirstRunAnswer = 'chosen' | 'skipped' | 'kept';
 const VIEWS: readonly View[] = [ 'front', 'back' ];
@@ -276,8 +271,8 @@ function Screen( { data, onHelp, reload, firstRun }: ScreenProps ) {
   const [ sex, setSex ] = useState<Sex>( 'female' );
   const [ dress, setDress ] = useState<Dress>( 'unclothed' );
   const [ pending, setPending ] = useState<HeldChanges>( (): HeldChanges => (
-    firstRun !== undefined && stringList( data.values.get( ITEMS_PATH )?.value ).length === 0
-      ? { [ ITEMS_PATH ]: { set: [ ...FIRST_RUN_ITEMS ] } } : {} ) );
+    firstRun !== undefined
+      ? { [ ITEMS_PATH ]: { set: [ ...( data.schema.first_run_items ?? [] ) ] } } : {} ) );
   const [ firstRunError, setFirstRunError ] = useState<readonly string[] | null>( null );
   const [ active, setActive ] = useState( 0 );
   const [ focused, setFocused ] = useState<string | null>( null );
@@ -407,18 +402,16 @@ function Screen( { data, onHelp, reload, firstRun }: ScreenProps ) {
     if ( firstRun === undefined ) {
       return;
     }
-    // Skip never replaces a choice already in the user's settings (a first
-    // run shown again, say after a damaged setup record): it keeps it.
-    const kept = reply === 'skipped' && savedItems.size > 0;
-    const written: Readonly<Record<string, unknown>> = kept ? {}
-      : reply === 'skipped' ? { [ ITEMS_PATH ]: [ ...FIRST_RUN_ITEMS ] } : values;
+    const written: Readonly<Record<string, unknown>> = reply === 'skipped'
+      ? { [ ITEMS_PATH ]: [ ...( data.schema.first_run_items ?? [] ) ] }
+      : { ...values, [ ITEMS_PATH ]: items };
     const removed = reply === 'chosen' ? resets : [];
     log.info( `first run, what to hide: ${reply} (${stringList( written[ ITEMS_PATH ] ?? items ).join( ', ' )})` );
     setApplying( true );
     setFirstRunError( null );
     const write = Object.keys( written ).length === 0 && removed.length === 0 ? Promise.resolve( null ) : setValues( written, false, removed );
     write.then(
-      () => { firstRun.onDone( kept ? 'kept' : reply ); },
+      () => { firstRun.onDone( reply ); },
       ( error: unknown ) => {
         log.warn( `first run, what to hide not saved: ${describeError( error )}` );
         const refused = refusal( error );
@@ -590,7 +583,7 @@ function Screen( { data, onHelp, reload, firstRun }: ScreenProps ) {
         <div className="hide-pending firstrun-hide-actions" role="region" aria-label={t( 'firstrun.hide.region' )}>
           <span>{hidden.size === 0 ? t( 'firstrun.hide.none' ) : t( 'firstrun.hide.count', { count: hidden.size } )}</span>
           {firstRunError !== null && <span className="firstrun-error" role="alert">{firstRunError.join( ' ' )}</span>}
-          <button type="button" className="primary" disabled={applying || hidden.size === 0} onClick={() => { answerFirstRun( 'chosen' ); }}>
+          <button type="button" className="primary" disabled={applying} onClick={() => { answerFirstRun( 'chosen' ); }}>
             {t( 'firstrun.hide.done' )}
           </button>
           <button type="button" disabled={applying} onClick={() => { answerFirstRun( 'skipped' ); }}>{t( 'firstrun.hide.skip' )}</button>
@@ -637,8 +630,17 @@ export function WhatToHide( { onHelp }: { onHelp: ( anchor: string ) => void } )
 // The first run's what-to-hide step: the same screen, answered once.
 export function FirstRunHide( { onDone }: { onDone: ( answer: FirstRunAnswer ) => void } ) {
   const { settings, reload } = useSettings();
-  const data = settings.state === 'ready' ? settings.data : settings.state === 'loading' ? settings.last : null;
+  const data = settings.state === 'ready' ? settings.data : null;
+  const hasSelection = data?.values.get( ITEMS_PATH )?.source === 'local';
   const firstRun = useMemo( () => ( { onDone } ), [ onDone ] );
+  useEffect( () => {
+    if ( hasSelection ) {
+      onDone( 'kept' );
+    }
+  }, [ hasSelection, onDone ] );
+  if ( hasSelection ) {
+    return null;
+  }
   return (
     <section className="hide-view" aria-labelledby="firstrun-hide-title">
       <h2 id="firstrun-hide-title" className="hide-title">{t( 'firstrun.hide.title' )}</h2>

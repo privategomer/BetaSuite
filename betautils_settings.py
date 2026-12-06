@@ -33,6 +33,8 @@ import fnmatch
 import functools
 import re
 
+import betautils_labels as bu_labels
+
 
 # ---------------------------------------------------------------------------
 # Vocabulary
@@ -205,7 +207,6 @@ def look_presets():
 
 def label_table():
     """Each label's part, state (exposed, covered, none), sex (female, male, any) and figure view, in display order."""
-    import betautils_labels as bu_labels
     return bu_labels.describe()
 
 
@@ -1420,6 +1421,7 @@ def schema():
         },
         'labels': label_table(),
         'presets': look_presets(),
+        'first_run_items': list( bu_labels.FIRST_RUN_ITEMS ),
         'backends': { name: { 'labels': sorted( backend_labels( name ) ) } for name in backend_names() },
         'conditions': sorted( CONDITIONS ),
         'screens': list( SCREENS ),

@@ -5,6 +5,8 @@ This fork's releases. Versions follow [semantic versioning](https://semver.org/)
 ## Unreleased
 ### Added
 
+- BetaTV and BetaStare ask which labels to censor on first use. Default and Skip save `exposed_vulva` and `exposed_breast` in the same local config as the desktop. Unattended first use prints the command to set the defaults and exits. A saved empty selection is respected. Choosing labels can change the censor key
+
 - Sticker looks can draw on PNG and WebP images tagged for the label in the shared library. An empty set draws a solid black bar and logs a warning. Library looks key the render by full sticker hashes. Existing folder and image-list looks keep their keys
 
 - The desktop Stickers page imports PNG and WebP images into a flat library, copies by default, and asks before moving originals. Stickers can carry multiple labels, and Storage reports their size. A migration preview lists legacy folders and local looks before copying, deduplicating, and backing up settings. No sticker artwork ships
