@@ -105,6 +105,11 @@
             }
           }
         },
+        "first_run_items": {
+          "description": "The default label selection offered during first use.",
+          "type": "array",
+          "items": { "type": "string" }
+        },
         "presets": {
           "description": "Named look presets: each a censor_style value. Data, so a new preset needs no protocol change.",
           "type": "array",

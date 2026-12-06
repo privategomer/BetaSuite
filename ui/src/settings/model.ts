@@ -72,6 +72,7 @@ export interface Schema {
   // has none.
   readonly labels?: readonly { readonly id: string; readonly part: string; readonly state: string; readonly sex: string; readonly view: string }[];
   readonly backends?: Readonly<Record<string, { readonly labels: readonly string[] }>>;
+  readonly first_run_items?: readonly string[];
   readonly presets?: readonly { readonly id: string; readonly version: number; readonly name_key?: string; readonly name?: string; readonly style: unknown; readonly labels?: readonly string[] }[];
 }
 

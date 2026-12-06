@@ -33,6 +33,8 @@ import fnmatch
 import functools
 import re
 
+import betautils_labels as bu_labels
+
 
 # ---------------------------------------------------------------------------
 # Vocabulary
@@ -205,7 +207,6 @@ def look_presets():
 
 def label_table():
     """Each label's part, state (exposed, covered, none), sex (female, male, any) and figure view, in display order."""
-    import betautils_labels as bu_labels
     return bu_labels.describe()
 
 
@@ -342,6 +343,7 @@ RULE_FIELDS = {
         'from':          _field( 'choice', 'rule_promote_from', choices=label_names ),
         'min_prob':      _field( 'number', 'rule_min_prob', minimum=0, maximum=1 ),
         'duplicate_iou': _field( 'number', 'rule_duplicate_iou', minimum=0, maximum=1 ),
+        'require_rendered_target': _field( 'bool', 'rule_require_rendered_target' ),
         'requires_mode': _field( 'choice', 'rule_requires_mode', choices=( 'all', 'any' ) ),
         'requires':      _field( 'promotion_requirements', 'rule_requires' ),
     },
@@ -1420,6 +1422,7 @@ def schema():
         },
         'labels': label_table(),
         'presets': look_presets(),
+        'first_run_items': list( bu_labels.FIRST_RUN_ITEMS ),
         'backends': { name: { 'labels': sorted( backend_labels( name ) ) } for name in backend_names() },
         'conditions': sorted( CONDITIONS ),
         'screens': list( SCREENS ),

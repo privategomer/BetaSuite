@@ -21,9 +21,63 @@ left unset keeps whatever betaconfig.py already says.
 """
 
 import argparse
+import sys
 
 import betautils_detector as bu_detector
 import betautils_version as bu_version
+
+
+def ensure_censor_selection( args ):
+    """Ask once and save through the same config store the desktop uses."""
+    import betaconfig
+    import betautils_config as bu_config
+    import betautils_config_store as bu_store
+    import betautils_local as bu_local
+    import betautils_log as bu_log
+    import betautils_reverse as bu_reverse
+    from betautils_labels import FIRST_RUN_ITEMS
+
+    path = ( 'items_to_censor', )
+    if ( betaconfig.items_to_censor or path in bu_local.LOADED.applied
+            or ( bu_reverse.enabled() and bu_config.nothing_to_render_reason() is None ) ):
+        return
+    store = bu_store.ConfigStore()
+    if not sys.stdin.isatty() or not store.path:
+        print( "items_to_censor is empty and no selection is saved. Nothing was processed. "
+               "To save the default, run: "
+               + bu_config.CENSOR_SOMETHING_HINT, file=sys.stderr )
+        raise SystemExit( 0 )
+
+    backend = args.backend or bu_detector.selected_backend_name()
+    supported = bu_detector.supported_labels( backend )
+    choices = ', '.join( sorted( supported ) )
+    print( "Available labels: " + choices )
+    while True:
+        try:
+            answer = input( "What should be censored? Enter labels, Default, Skip, or None [Default]: " ).strip().lower()
+        except ( EOFError, KeyboardInterrupt ):
+            print( "\nSelection cancelled.", file=sys.stderr )
+            raise SystemExit( 1 ) from None
+        if answer in ( '', 'default', 'skip' ):
+            items = list( FIRST_RUN_ITEMS )
+        elif answer == 'none':
+            items = []
+        else:
+            items = list( dict.fromkeys( answer.replace( ',', ' ' ).split() ) )
+            if not items or any( item not in supported for item in items ):
+                print( f"Invalid items_to_censor selection {answer!r}. Choose from: {choices}.", file=sys.stderr )
+                continue
+        try:
+            evaluation, _moves, _written = store.edit( { path: items } )
+        except ( OSError, ValueError ) as error:
+            print( f"Could not save items_to_censor to {store.path}: {error}", file=sys.stderr )
+            raise SystemExit( 1 ) from None
+        if not evaluation.ok:
+            print( "\n".join( evaluation.errors ), file=sys.stderr )
+            raise SystemExit( 1 )
+        bu_log.get_logger().info( "first run: saved items_to_censor=%r (%s)",
+                                  items, answer or 'default' )
+        return
 
 # Declarative table describing every optional CLI override: which
 # argparse destination it reads from (the attribute name argparse

@@ -46,6 +46,7 @@ import betautils_censor as bu_censor
 import betautils_config as bu_config
 import betautils_detector as bu_detector
 import betautils_log as bu_log
+import betautils_settings as bu_settings
 import betautils_reverse as bu_reverse
 
 
@@ -498,7 +499,7 @@ def apply_class_suppression( raw_boxes, suppression_rules=None, parts_to_blur=No
 # 4b. Class promotion
 # ---------------------------------------------------------------------------
 
-PROMOTION_RULE_KEYS = { 'from', 'min_prob', 'requires', 'requires_mode', 'duplicate_iou' }
+PROMOTION_RULE_KEYS = set( bu_settings.RULE_FIELDS['promotion'] )
 PROMOTION_EVIDENCE_KEYS = { 'label', 'min_prob', 'min_iou', 'min_source_overlap', 'overlap' }
 
 
@@ -578,7 +579,8 @@ def apply_class_promotion( raw_boxes, promotion_rules=None ):
     at least min_prob AND, at the same instant, the 'requires' evidence
     is present (any one of it by default, or all of it). The box keeps
     its geometry and score; only the label changes, so it is then
-    filtered, suppressed, tracked and styled as T.
+    filtered, suppressed, tracked and styled as T. A rule with
+    require_rendered_target is skipped when T would be discarded.
 
     Why relabel rather than add a copy: the source label may itself be
     censored (covered_vulva is), and a copy would draw two censors over
@@ -611,9 +613,12 @@ def apply_class_promotion( raw_boxes, promotion_rules=None ):
     if not promotion_rules:
         return raw_boxes, {}
 
+    rendered = set( bu_config.rendered_labels() )
     rules_by_source = {}
     for target, rules in promotion_rules.items():
         for rule in ( [ rules ] if isinstance( rules, dict ) else rules ):
+            if rule.get( 'require_rendered_target' ) and target not in rendered:
+                continue
             rules_by_source.setdefault( rule['from'], [] ).append( ( target, rule ) )
 
     promoted = {}

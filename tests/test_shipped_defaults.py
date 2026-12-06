@@ -111,6 +111,27 @@ class TestFreshInstall( unittest.TestCase ):
         self.assertEqual( shipped['reverse']['windows'], {} )
         self.assertIs( shipped['reverse']['person_windows']['enabled'], False )
 
+    def test_nudenet_sets_every_label_cutoff_at_the_backend_tier( self ):
+        import betautils_detector as bu_detector
+        backend = _shipped_values()['detector_backend']['nudenet_v3']
+        self.assertEqual( { label for label, values in backend['item_overrides'].items() if 'min_prob' in values },
+                          bu_detector.supported_labels( 'nudenet_v3' ) )
+
+    def test_reviewed_variant_cutoffs_resolve_for_each_model( self ):
+        import betautils_detector as bu_detector
+        expected = {
+            '320n': { 'exposed_armpits': 0.266, 'exposed_chest': 0.35,
+                      'exposed_feet': 0.35, 'exposed_penis': 0.35 },
+            '640m': { 'exposed_armpits': 0.35, 'exposed_chest': 0.40,
+                      'exposed_feet': 0.186, 'exposed_penis': 0.292 },
+        }
+        with unittest.mock.patch.object( betaconfig, 'detector_backend', _shipped_values()['detector_backend'] ):
+            for variant, labels in expected.items():
+                for label, threshold in labels.items():
+                    with self.subTest( variant=variant, label=label ):
+                        override = bu_detector.get_item_overrides( label, 'nudenet_v3', variant )
+                        self.assertEqual( override['min_prob'], threshold )
+
     def test_no_line_says_a_tool_set_it( self ):
         # The tuners write provenance comments where they write values;
         # in the shipped file they describe one machine's run.
@@ -327,16 +348,21 @@ class TestNothingToRender( unittest.TestCase ):
             bu_config.invalidate_config_caches()
             self.assertIsNone( bu_config.nothing_to_render_reason() )
 
-    def test_promotion_into_an_unrendered_label_is_an_error_only_when_it_loses_a_censor( self ):
-        betaconfig.items_to_censor = []
-        bu_config.invalidate_config_caches()
-        self.assertEqual( [ e for e in bu_config._collect_validation_errors() if 'class_promotion' in e ], [] )
-        # covered_vulva rendered, exposed_vulva not: its promoted boxes lose their censor.
-        betaconfig.items_to_censor = [ 'covered_vulva' ]
-        bu_config.invalidate_config_caches()
-        errors = [ e for e in bu_config._collect_validation_errors() if 'class_promotion' in e ]
-        self.assertEqual( len( errors ), 1, errors )
-        self.assertIn( "'covered_vulva' boxes promoted to it would lose their censor", errors[0] )
+    def test_all_nudenet_labels_are_valid_when_enabled_on_their_own( self ):
+        import betautils_detector as bu_detector
+        for variant in bu_detector.variant_names( 'nudenet_v3' ):
+            with unittest.mock.patch.dict( betaconfig.detector_backend['nudenet_v3'], model_variant=variant ):
+                for label in bu_detector.supported_labels( 'nudenet_v3' ):
+                    with self.subTest( variant=variant, label=label ):
+                        betaconfig.items_to_censor = [ label ]
+                        bu_config.invalidate_config_caches()
+                        self.assertEqual( bu_config._collect_validation_errors(), [] )
+                        raw = [ { 'class_id': label, 'score': 0.95, 'x': 450, 'y': 350,
+                                  'w': 140, 'h': 140, 't': sample / 10, 'size': 320 }
+                                for sample in range( 3 ) ]
+                        boxes, _ = bu_track.prepare_boxes_for_render( raw, 1920, 1080, sample_fps=10,
+                                                                      style_seed=label )
+                        self.assertEqual( { box['label'] for box in boxes }, { label } )
 
 
 if __name__ == '__main__':
