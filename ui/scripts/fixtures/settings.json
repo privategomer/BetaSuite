@@ -231,6 +231,10 @@
   "detector_backend.nudenet_v3.profiles.variants.compilation.item_overrides.exposed_vulva.style_min_dwell_seconds",
   "detector_backend.nudenet_v3.profiles.variants.compilation.item_overrides.exposed_vulva.track_max_gap",
   "detector_backend.nudenet_v3.profiles.variants.compilation.manual_only",
+  "detector_backend.nudenet_v3.profiles.variants.jav.item_overrides.exposed_breast.interpolation_max_gap",
+  "detector_backend.nudenet_v3.profiles.variants.jav.item_overrides.exposed_breast.style_min_dwell_seconds",
+  "detector_backend.nudenet_v3.profiles.variants.jav.item_overrides.exposed_breast.track_max_gap",
+  "detector_backend.nudenet_v3.profiles.variants.jav.manual_only",
   "detector_backend.nudenet_v3.profiles.variants.quick_cut.item_overrides.covered_vulva.interpolation_max_gap",
   "detector_backend.nudenet_v3.profiles.variants.quick_cut.item_overrides.covered_vulva.min_track_hits",
   "detector_backend.nudenet_v3.profiles.variants.quick_cut.item_overrides.covered_vulva.style_min_dwell_seconds",
@@ -298,6 +302,10 @@
   "detector_backend.retinanet_v2.profiles.default",
   "detector_backend.retinanet_v2.profiles.match_on",
   "detector_backend.retinanet_v2.profiles.variants.compilation.manual_only",
+  "detector_backend.retinanet_v2.profiles.variants.jav.item_overrides.exposed_breast.interpolation_max_gap",
+  "detector_backend.retinanet_v2.profiles.variants.jav.item_overrides.exposed_breast.style_min_dwell_seconds",
+  "detector_backend.retinanet_v2.profiles.variants.jav.item_overrides.exposed_breast.track_max_gap",
+  "detector_backend.retinanet_v2.profiles.variants.jav.manual_only",
   "detector_backend.retinanet_v2.profiles.variants.quick_cut.min_short_shot_fraction",
   "detector_backend.retinanet_v2.profiles.variants.quick_cut.video_censor_fps",
   "detector_backend.retinanet_v2.profiles.variants.split_screen.manual_only",
@@ -345,6 +353,7 @@
   "preview_start_seconds",
   "profile_by_path_pattern",
   "profile_by_source_dir.compilation",
+  "profile_by_source_dir.jav",
   "profile_by_source_dir.quick-cut",
   "profile_by_source_dir.scene",
   "profile_by_source_dir.split-screen",
@@ -729,6 +738,11 @@
      "maximum": 1,
      "minimum": 0,
      "tip": "setting.rule_min_prob.tip"
+    },
+    "require_rendered_target": {
+     "kind": "bool",
+     "label": "setting.rule_require_rendered_target.label",
+     "tip": "setting.rule_require_rendered_target.tip"
     },
     "requires": {
      "kind": "promotion_requirements",

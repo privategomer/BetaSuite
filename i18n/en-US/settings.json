@@ -271,6 +271,8 @@
  "setting.rule_requires.tip": "What must also be detected for the rule to apply.",
  "setting.rule_requires_label.label": "Evidence label",
  "setting.rule_requires_label.tip": "The label that counts as evidence.",
+ "setting.rule_require_rendered_target.label": "Require selected target",
+ "setting.rule_require_rendered_target.tip": "Promote only when the target label is rendered.",
  "setting.rule_requires_mode.label": "Evidence needed",
  "setting.rule_requires_mode.tip": "Any piece of evidence, or all of it.",
  "setting.rule_suppressed_by.label": "Suppressed by",

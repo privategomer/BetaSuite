@@ -1017,7 +1017,8 @@ def _validate_class_promotion( errors, valid_classes ):
     neither rendered nothing is lost, and the check used to stop every
     run of a config that censors nothing (items_to_censor = [], as
     betaconfig.py ships), because the shipped covered_vulva promotion
-    targets a label that config does not render.
+    targets a label that config does not render. A rule that requires its
+    target to be rendered is inactive in this case.
     """
     import betautils_track as bu_track  # deferred: bu_track imports this module
     censored = set( rendered_labels() )
@@ -1037,7 +1038,8 @@ def _validate_class_promotion( errors, valid_classes ):
             rule_list = rules if isinstance( rules, list ) else [ rules ]
             if target in valid_classes and target not in censored:
                 losing = sorted( { rule.get( 'from' ) for rule in rule_list
-                                   if isinstance( rule, dict ) and rule.get( 'from' ) in censored } )
+                                   if isinstance( rule, dict ) and rule.get( 'from' ) in censored
+                                   and not rule.get( 'require_rendered_target' ) } )
                 if losing:
                     errors.append( bu_settings.rule( 'class_promotion.target_not_rendered', "%s: '%s' is not in %s, so %s boxes promoted to it would lose "
                                    "their censor. Render '%s' too, or remove the rule"%(

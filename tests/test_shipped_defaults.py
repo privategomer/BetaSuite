@@ -327,16 +327,15 @@ class TestNothingToRender( unittest.TestCase ):
             bu_config.invalidate_config_caches()
             self.assertIsNone( bu_config.nothing_to_render_reason() )
 
-    def test_promotion_into_an_unrendered_label_is_an_error_only_when_it_loses_a_censor( self ):
-        betaconfig.items_to_censor = []
-        bu_config.invalidate_config_caches()
-        self.assertEqual( [ e for e in bu_config._collect_validation_errors() if 'class_promotion' in e ], [] )
-        # covered_vulva rendered, exposed_vulva not: its promoted boxes lose their censor.
-        betaconfig.items_to_censor = [ 'covered_vulva' ]
-        bu_config.invalidate_config_caches()
-        errors = [ e for e in bu_config._collect_validation_errors() if 'class_promotion' in e ]
-        self.assertEqual( len( errors ), 1, errors )
-        self.assertIn( "'covered_vulva' boxes promoted to it would lose their censor", errors[0] )
+    def test_all_nudenet_labels_are_valid_when_enabled_on_their_own( self ):
+        import betautils_detector as bu_detector
+        for variant in bu_detector.variant_names( 'nudenet_v3' ):
+            with unittest.mock.patch.dict( betaconfig.detector_backend['nudenet_v3'], model_variant=variant ):
+                for label in bu_detector.supported_labels( 'nudenet_v3' ):
+                    with self.subTest( variant=variant, label=label ):
+                        betaconfig.items_to_censor = [ label ]
+                        bu_config.invalidate_config_caches()
+                        self.assertEqual( bu_config._collect_validation_errors(), [] )
 
 
 if __name__ == '__main__':

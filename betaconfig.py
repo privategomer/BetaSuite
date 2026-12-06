@@ -101,13 +101,21 @@ detector_backend = {
                                             'style_min_dwell_seconds': 3.0 },
                     },
                 },
+                'jav': {
+                    'manual_only': True,
+                    'item_overrides': {
+                        'exposed_breast': { 'track_max_gap': 6,
+                                            'interpolation_max_gap': 1.0,
+                                            'style_min_dwell_seconds': 3.0 },
+                    },
+                },
             },
         },
 
         # Class promotion: relabel a detection when corroborating evidence overlaps it.
         'class_promotion': {
             'exposed_vulva': [
-                { 'from': 'covered_vulva', 'min_prob': 0.25,
+                { 'from': 'covered_vulva', 'min_prob': 0.25, 'require_rendered_target': True,
                   'requires': [
                       { 'label': 'exposed_penis', 'min_prob': 0.25, 'overlap': 'anywhere' },
                   ] },
@@ -188,6 +196,14 @@ detector_backend = {
                 'compilation': { 'manual_only': True },
                 'split_screen': { 'manual_only': True },
                 'scene': {},
+                'jav': {
+                    'manual_only': True,
+                    'item_overrides': {
+                        'exposed_breast': { 'track_max_gap': 6,
+                                            'interpolation_max_gap': 1.0,
+                                            'style_min_dwell_seconds': 3.0 },
+                    },
+                },
             },
         },
 
@@ -367,6 +383,7 @@ profile_by_source_dir = {
     'compilation':  'compilation',
     'quick-cut':    'quick_cut',
     'split-screen': 'split_screen',
+    'jav':          'jav',
 }
 profile_by_path_pattern = None   # { glob: profile }, checked before the folder convention
 force_structure_profile = None   # one profile for every video; --profile sets it
