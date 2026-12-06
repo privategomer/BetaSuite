@@ -13,6 +13,7 @@ import { LibraryView } from './library/LibraryView';
 import { RunCloseDialog } from './library/RunCloseDialog';
 import { ModelsView } from './models/ModelsView';
 import { PerformanceView } from './resources/PerformanceView';
+import { StickersView } from './stickers/StickersView';
 import { StorageView } from './resources/StorageView';
 import { AllSettings } from './settings/AllSettings';
 import { SettingsView } from './settings/SettingsView';
@@ -30,8 +31,10 @@ const AboutView = lazy( () => import( './about/AboutView' ).then( ( module ) => 
 const HelpPanel = lazy( () => import( './help/HelpPanel' ).then( ( module ) => ( { default: module.HelpPanel } ) ) );
 
 registerStyleEditor( 'censor_style', StyleEditor );
+registerStyleEditor( 'frame_style', StyleEditor );
+registerStyleEditor( 'window_style', StyleEditor );
 
-type View = 'library' | 'player' | 'what_to_hide' | 'models' | 'performance' | 'storage' | 'settings' | 'all_settings' | 'about';
+type View = 'library' | 'player' | 'what_to_hide' | 'models' | 'stickers' | 'performance' | 'storage' | 'settings' | 'all_settings' | 'about';
 
 function startView( view: StartupInfo[ 'view' ] | undefined, opening: boolean ): View {
   switch ( view ) {
@@ -121,6 +124,7 @@ export function App( { startup }: AppProps ) {
           {tab( 'player', t( 'nav.player' ) )}
           {tab( 'what_to_hide', t( 'nav.what_to_hide' ) )}
           {tab( 'models', t( 'nav.models' ) )}
+          {tab( 'stickers', t( 'nav.stickers' ) )}
           {tab( 'performance', t( 'nav.performance' ) )}
           {tab( 'storage', t( 'nav.storage' ) )}
           {tab( 'settings', t( 'nav.settings' ) )}
@@ -137,6 +141,7 @@ export function App( { startup }: AppProps ) {
         {view === 'library' && <LibraryView onPlay={play} onHelp={onHelp} />}
         {view === 'what_to_hide' && <WhatToHide onHelp={onHelp} />}
         {view === 'models' && <ModelsView />}
+        {view === 'stickers' && <StickersView />}
         {view === 'performance' && <PerformanceView />}
         {view === 'storage' && <StorageView />}
         {view === 'settings' && <SettingsView onHelp={onHelp} />}

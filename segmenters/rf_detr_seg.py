@@ -75,9 +75,9 @@ VARIANTS = {
 # small, with about the same outline quality, at 1.9x small's time on a GPU,
 # and every size here is another ~260 MB to host and download.
 
-DEFAULT_VARIANT = 'small'
+DEFAULT_VARIANT = 'nano'
 DEFAULT_MIN_PROB = 0.35
-DEFAULT_BATCH_SIZE = 4
+DEFAULT_BATCH_SIZE = None    # automatic: see betautils_person.batch_size
 
 # Column of 'person' in the labels output: the export keeps COCO's sparse
 # category ids, where 0 is unused and 1 is person.

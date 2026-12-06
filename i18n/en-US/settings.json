@@ -144,6 +144,7 @@
  "setting.paired_style_tiebreak_margin.tip": "How much closer one candidate must be to win the pairing.",
  "setting.person_backend.label": "Person model",
  "setting.person_backend.tip": "The model that outlines whole people for reverse mode.",
+ "setting.person_batch_size.none": "Automatic: 4 with a GPU, 1 on the processor",
  "setting.person_batch_size.label": "Person batch size",
  "setting.person_batch_size.tip": "Frames sent to the person model at once.",
  "setting.person_min_prob.label": "Person confidence",

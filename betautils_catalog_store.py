@@ -147,6 +147,74 @@ CREATE TABLE feedback (
 );
 CREATE INDEX feedback_hash ON feedback( hash, at_seconds );
 """ ),
+    # Photos: an item's kind by its name's extension (before this step every
+    # item was recorded as a video), the hash of its decoded pixels (what a
+    # photo's output names carry) and its size in pixels. A photo's output
+    # and feedback have no encode key, and its feedback no time, so those
+    # columns take NULL: SQLite changes that only by copying the table.
+    ( 5, 'photos', """
+ALTER TABLE items ADD COLUMN pixel_hash TEXT;
+ALTER TABLE items ADD COLUMN width INTEGER;
+ALTER TABLE items ADD COLUMN height INTEGER;
+UPDATE items SET kind = 'photo' WHERE lower( name ) LIKE '%.jpg' OR lower( name ) LIKE '%.jpeg'
+    OR lower( name ) LIKE '%.jpe' OR lower( name ) LIKE '%.jfif' OR lower( name ) LIKE '%.png'
+    OR lower( name ) LIKE '%.webp' OR lower( name ) LIKE '%.bmp' OR lower( name ) LIKE '%.tif'
+    OR lower( name ) LIKE '%.tiff';
+CREATE INDEX items_kind ON items( kind );
+CREATE INDEX items_pixel_hash ON items( pixel_hash );
+CREATE TABLE outputs_v5 (
+    id            INTEGER PRIMARY KEY,
+    hash          TEXT    NOT NULL REFERENCES items( hash ) ON DELETE CASCADE,
+    path          TEXT    NOT NULL UNIQUE,
+    detection_key TEXT    NOT NULL,
+    censor_key    TEXT    NOT NULL,
+    encode_key    TEXT,
+    present       INTEGER NOT NULL DEFAULT 1,
+    seen_at       REAL    NOT NULL
+);
+INSERT INTO outputs_v5 SELECT id, hash, path, detection_key, censor_key, encode_key, present, seen_at FROM outputs;
+DROP TABLE outputs;
+ALTER TABLE outputs_v5 RENAME TO outputs;
+CREATE INDEX outputs_hash ON outputs( hash );
+CREATE TABLE feedback_v5 (
+    id            INTEGER PRIMARY KEY,
+    hash          TEXT    NOT NULL,
+    at_seconds    REAL,
+    label         TEXT,
+    verdict       TEXT    NOT NULL CHECK ( verdict IN ( 'missed', 'too_much' ) ),
+    detection_key TEXT    NOT NULL,
+    censor_key    TEXT    NOT NULL,
+    encode_key    TEXT,
+    preview       INTEGER NOT NULL DEFAULT 0,
+    created_at    REAL    NOT NULL,
+    app_version   TEXT
+);
+INSERT INTO feedback_v5 SELECT id, hash, at_seconds, label, verdict, detection_key, censor_key, encode_key,
+    preview, created_at, app_version FROM feedback;
+DROP TABLE feedback;
+ALTER TABLE feedback_v5 RENAME TO feedback;
+CREATE INDEX feedback_hash ON feedback( hash, at_seconds );
+""" ),
+    # The sticker library: each sticker once by the SHA-256 of its file,
+    # stored flat in the data folder (file), with the name it came with,
+    # its size in pixels, and the labels it is tagged for. Exists nowhere
+    # else, so it is durable data (betautils_stickers).
+    ( 6, 'stickers', """
+CREATE TABLE stickers (
+    hash   TEXT    PRIMARY KEY,
+    file   TEXT    NOT NULL UNIQUE,
+    name   TEXT    NOT NULL,
+    width  INTEGER NOT NULL,
+    height INTEGER NOT NULL,
+    added  REAL    NOT NULL
+);
+CREATE TABLE sticker_tags (
+    hash  TEXT NOT NULL REFERENCES stickers( hash ) ON DELETE CASCADE,
+    label TEXT NOT NULL,
+    PRIMARY KEY ( hash, label )
+);
+CREATE INDEX sticker_tags_label ON sticker_tags( label );
+""" ),
 )
 
 LATEST_VERSION = MIGRATIONS[-1][0]
@@ -391,6 +459,8 @@ class Store:
                 applied = migrate( self._db, self.path, clock=clock, logger=logger )
                 # True for a file this open made: the caller seeds it.
                 self.created = bool( applied ) and applied[0] == 1
+                # The steps this open applied, for a caller that seeds what a step adds.
+                self.applied = applied
             except BaseException:
                 self._db.close()
                 raise

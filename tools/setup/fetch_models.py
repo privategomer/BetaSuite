@@ -10,9 +10,12 @@ installs, switches and removes the same files.
   320n         the default detector: always installed
   person       the person models for reverse mode, by person backend
                (yolo11_seg: n, s, m; rf_detr_seg: nano, small, medium).
-               Unset, it asks at a terminal, defaulting to yolo11_seg plus
-               any backend already partly installed; with --yes or no
-               terminal it takes that default
+               The shipped default (RF-DETR-Seg nano) is always
+               installed; the question adds whole backends. Unset, it
+               asks at a terminal, defaulting to none plus any backend
+               already partly installed; with --yes or no terminal it
+               takes that default. If the model in use is missing anyway,
+               a run downloads it before its first file
   extras       640m and RetinaNet, with --extra-models
 
 A file at a model's place that is not the pinned one is moved aside to
@@ -43,10 +46,14 @@ MODEL_DIR = bu_models.model_dir()
 REQUIRED = [ 'nudenet-320n' ]
 EXTRAS = [ 'nudenet-640m', 'nudenet-retinanet' ]
 PERSON_ROWS = bu_models.entries( kind='person' )
-# Person backends in the order the prompt lists them, and the default
-# choice: the shipped person_backend['selected'].
+# Person backends in the order the prompt lists them.
 PERSON_BACKENDS = list( dict.fromkeys( row['backend'] for row in PERSON_ROWS ) )
-DEFAULT_PERSON_BACKENDS = [ 'yolo11_seg' ]
+# The shipped person model (person_backend's selected backend at its
+# default size) is always installed, so reverse mode's person windows
+# work offline whenever they are turned on. The question adds whole
+# backends, every size, beyond it; none by default.
+DEFAULT_PERSON_MODEL = 'rf-detr-seg-nano'
+DEFAULT_PERSON_BACKENDS = []
 
 
 def relaunch_in_venv():
@@ -97,7 +104,10 @@ def default_person_backends( present_files ):
     file present, so a backend chosen before (and then half installed) is
     finished rather than left broken.
     """
-    present = { row['backend'] for row in PERSON_ROWS if row['file'] in present_files }
+    # The shipped model alone is setup's own install, not a backend chosen
+    # and left half installed.
+    present = { row['backend'] for row in PERSON_ROWS
+                if row['file'] in present_files and row['id'] != DEFAULT_PERSON_MODEL }
     return [ backend for backend in PERSON_BACKENDS
              if backend in DEFAULT_PERSON_BACKENDS or backend in present ]
 
@@ -143,7 +153,8 @@ def ask_person_backends( present_files, log, ask=None, interactive=None ):
     if not interactive:
         log.info( "auto-answer '%s': person backends to install"%( ','.join( default ) or 'none', ) )
         return default
-    log.info( 'Person models (reverse mode person windows only). Choose one or more to install:' )
+    log.info( 'Person models (reverse mode person windows only). %s is installed as the default; '
+              'choose any more backends to install, every size:'%( DEFAULT_PERSON_MODEL, ) )
     for line in person_backend_menu( present_files ):
         log.info( line )
     prompt = 'Person backends: numbers or names, all, none [%s] '%( ','.join( default ) or 'none', )
@@ -248,13 +259,14 @@ def main():
 
     wanted = list( REQUIRED ) + extras
     if not args.no_person:
+        wanted.append( DEFAULT_PERSON_MODEL )
         present_files = { row['file'] for row in PERSON_ROWS if states[row['id']] == 'installed' }
         if args.person_backends is not None:
             log.info( 'person backends: %s (from --person-backends)'%( ', '.join( chosen_backends ) or 'none', ) )
         elif args.yes:
             chosen_backends = default_person_backends( present_files )
             log.info( "auto-answer '%s': person backends to install (--yes)"%( ','.join( chosen_backends ) or 'none', ) )
-        elif all( states[row['id']] == 'installed' for row in PERSON_ROWS ):
+        elif all( states[row['id']] == 'installed' for row in PERSON_ROWS if row['id'] != DEFAULT_PERSON_MODEL ):
             chosen_backends = []   # nothing missing: no question
         else:
             chosen_backends = ask_person_backends( present_files, log )

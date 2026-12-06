@@ -66,6 +66,9 @@ def parse_change( data ):
     for dotted in resets:
         path = bu_serve_config._path( dotted, 'resets' )
         bu_serve_config._settable( path )
+        if path in updates:
+            # Set and removed at once has no one meaning.
+            raise _bad_params( 'resets', bu_proto.REASON_VALUE )
         removals.append( path )
     return updates, removals
 

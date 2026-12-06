@@ -19,6 +19,9 @@
 //
 // FEEDBACK. Under the controls, on a result only: "missed something" and
 // "censored too much" at the time they are pressed (../feedback).
+//
+// PHOTOS. A photo (by its extension, as the catalog decides) is shown by
+// PhotoViewer instead: no timeline, no strip, a before and after switch.
 import { convertFileSrc } from '@tauri-apps/api/core';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { isEngineError, type EngineError } from '../engine/client';
@@ -27,9 +30,10 @@ import { errorText } from '../i18n/errors';
 import { t } from '../i18n/format';
 import { describeError, log } from '../log';
 import { openVideo } from '../library/api';
-import { VIDEO_EXTENSIONS } from '../library/names';
+import { isPhotoPath, MEDIA_EXTENSIONS } from '../library/names';
 import { pickVideo, uiMark, type PlayableVideo } from '../shell';
 import { clock } from './clock';
+import { PhotoViewer } from './PhotoViewer';
 import { frameAt, tileRect, useStrip, type LoadedStrip } from './strip';
 
 function source( video: PlayableVideo ): string {
@@ -133,7 +137,7 @@ export function Player( { openAtStart, openError, request, measureScrub = false 
   }, [ video ] );
 
   const open = () => {
-    pickVideo( t( 'player.dialog_title' ), t( 'player.dialog_filter' ), VIDEO_EXTENSIONS ).then(
+    pickVideo( t( 'player.dialog_title' ), t( 'player.dialog_filter' ), MEDIA_EXTENSIONS ).then(
       ( picked ) => {
         if ( picked !== null ) {
           setError( null );
@@ -161,7 +165,9 @@ export function Player( { openAtStart, openError, request, measureScrub = false 
   const pending = useRef<number | null>( null );
   // Called with the release-to-exact-frame time once the release seek lands.
   const onReleased = useRef<( ( ms: number ) => void ) | null>( null );
-  const strip = useStrip( video?.path ?? null );
+  const photo = video !== null && isPhotoPath( video.path );
+  // A photo has no scrub strip.
+  const strip = useStrip( photo ? null : video?.path ?? null );
 
   const seek = useCallback( ( seconds: number ) => {
     const node = element.current;
@@ -357,7 +363,8 @@ export function Player( { openAtStart, openError, request, measureScrub = false 
         <button type="button" className="primary" onClick={open}>{t( 'player.open' )}</button>
         {video !== null && <span className="player-file">{video.name}</span>}
       </div>
-      <div className="player-stage">
+      {error === null && video !== null && photo && <PhotoViewer key={video.path} photo={video} />}
+      {!( error === null && photo ) && <div className="player-stage">
         {error !== null && <p className="player-error" role="alert">{error}</p>}
         {error === null && video === null && <p className="player-empty">{t( 'player.empty' )}</p>}
         {error === null && video !== null && (
@@ -386,8 +393,8 @@ export function Player( { openAtStart, openError, request, measureScrub = false 
             />
           </div>
         )}
-      </div>
-      {error === null && video !== null && (
+      </div>}
+      {error === null && video !== null && !photo && (
         <div className="player-controls" role="group" aria-label={t( 'player.controls' )}>
           <button type="button" className="primary" onClick={togglePlay}>{playing ? t( 'player.pause' ) : t( 'player.play' )}</button>
           <input
@@ -409,7 +416,7 @@ export function Player( { openAtStart, openError, request, measureScrub = false 
           <button type="button" onClick={fullScreen}>{t( 'player.full_screen' )}</button>
         </div>
       )}
-      {error === null && video !== null && (
+      {error === null && video !== null && !photo && (
         <FeedbackPanel
           key={video.path}
           path={video.path}

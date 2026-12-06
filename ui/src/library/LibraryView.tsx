@@ -1,8 +1,9 @@
-// The library (spec section 3): every video the catalog points at, with its
-// blurred thumbnail, status, video type and why, censors applied, results,
-// size and when it was added. Sorted and filtered by the engine, a page at
-// a time, kept live by catalog.changed. Videos come in by the add buttons,
-// a watched folder, or a drop on the window.
+// The library (spec section 3): every video and photo the catalog points
+// at, with its blurred thumbnail, status, video type and why (a photo has
+// none), censors applied, results, size and when it was added. Sorted and
+// filtered by the engine, a page at a time, kept live by catalog.changed.
+// Files come in by the add buttons, a watched folder, or a drop on the
+// window.
 import { getCurrentWebview } from '@tauri-apps/api/webview';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { isEngineError, type EngineError } from '../engine/client';
@@ -14,11 +15,11 @@ import { labelName } from '../i18n/labels';
 import { describeError, log } from '../log';
 import {
   addFiles, addFolder, listFolders, listItems, pickFiles, pickFolder, removeFolder, rescan, videoTypes,
-  type Filters, type Folder, type Item, type OutputState, type Sort, type Status,
+  type Filters, type Folder, type Item, type Kind, type OutputState, type Sort, type Status,
 } from './api';
 import { ItemDrawer } from './ItemDrawer';
 import { LibraryOptions } from './LibraryOptions';
-import { formatBytes, lookName, statusName, typeName, typeWhy, VIDEO_EXTENSIONS } from './names';
+import { formatBytes, lookName, MEDIA_EXTENSIONS, statusName, typeName, typeWhy } from './names';
 import { QueuePanel } from './QueuePanel';
 import { RunBar } from './RunBar';
 import { Thumb } from './Thumb';
@@ -27,6 +28,7 @@ const PAGE = 100;
 const STATUSES: readonly Status[] = [ 'new', 'queued', 'processing', 'done', 'failed' ];
 const OUTPUTS: readonly OutputState[] = [ 'present', 'missing', 'none' ];
 const SORTS: readonly Sort[] = [ 'name', 'added_at', 'size', 'status' ];
+const KINDS: readonly Kind[] = [ 'video', 'photo' ];
 
 interface LibraryViewProps {
   readonly onPlay: ( path: string ) => void;
@@ -100,6 +102,7 @@ export function LibraryView( { onPlay, onHelp }: LibraryViewProps ) {
   const [ shown, setShown ] = useState( PAGE );
   const [ sort, setSort ] = useState<Sort>( 'added_at' );
   const [ descending, setDescending ] = useState( true );
+  const [ kind, setKind ] = useState<Kind | ''>( '' );
   const [ status, setStatus ] = useState<Status | ''>( '' );
   const [ type, setType ] = useState( '' );
   const [ output, setOutput ] = useState<OutputState | ''>( '' );
@@ -117,6 +120,7 @@ export function LibraryView( { onPlay, onHelp }: LibraryViewProps ) {
 
   const filter = useMemo( (): Filters => {
     const out: Filters = {};
+    if ( kind !== '' ) { out.kind = [ kind ]; }
     if ( status !== '' ) { out.status = [ status ]; }
     if ( type !== '' ) { out.type = [ type ]; }
     if ( output !== '' ) { out.output = [ output ]; }
@@ -126,7 +130,7 @@ export function LibraryView( { onPlay, onHelp }: LibraryViewProps ) {
       if ( look !== '' ) { out.censored.looks = [ look ]; }
     }
     return out;
-  }, [ status, type, output, label, look ] );
+  }, [ kind, status, type, output, label, look ] );
 
   // The catalog changed: list again soon, a few times a second at most.
   useEffect( () => {
@@ -211,7 +215,7 @@ export function LibraryView( { onPlay, onHelp }: LibraryViewProps ) {
   }, [ add ] );
 
   const chooseFiles = () => {
-    pickFiles( t( 'library.files_dialog' ), t( 'library.files_filter' ), VIDEO_EXTENSIONS ).then( add, ( error: unknown ) => {
+    pickFiles( t( 'library.files_dialog' ), t( 'library.files_filter' ), MEDIA_EXTENSIONS ).then( add, ( error: unknown ) => {
       log.warn( `pick_files failed: ${describeError( error )}` );
     } );
   };
@@ -249,6 +253,13 @@ export function LibraryView( { onPlay, onHelp }: LibraryViewProps ) {
       {folders && <FoldersPanel onProblem={setProblem} />}
 
       <div className="library-filters" role="group" aria-label={t( 'library.filters' )}>
+        <label>
+          <span>{t( 'library.kind' )}</span>
+          <select value={kind} onChange={( event ) => { setKind( event.target.value as Kind | '' ); }}>
+            <option value="">{t( 'library.any' )}</option>
+            {KINDS.map( ( value ) => <option key={value} value={value}>{t( msgKey( 'library.kinds.', value ) )}</option> )}
+          </select>
+        </label>
         <label>
           <span>{t( 'library.col.status' )}</span>
           <select value={status} onChange={( event ) => { setStatus( event.target.value as Status | '' ); }}>
@@ -336,14 +347,19 @@ export function LibraryView( { onPlay, onHelp }: LibraryViewProps ) {
                   <td><Thumb item={item.item} name={item.name} version={versions[ item.item ] ?? 0} /></td>
                   <td>
                     <button type="button" className="link" onClick={() => { setOpen( item.item ); }}>{item.name}</button>
+                    {item.kind === 'photo' && <span className="chip">{t( 'library.photo_badge' )}</span>}
                     {item.availability !== 'present' && (
                       <span className="item-why">{t( msgKey( 'availability.', item.availability ) )}</span>
                     )}
                   </td>
                   <td>{statusName( item.status )}</td>
                   <td>
-                    <span>{typeName( item.type.profile )}</span>
-                    <span className="item-why">{typeWhy( item.type )}</span>
+                    {item.kind === 'video' && (
+                      <>
+                        <span>{typeName( item.type.profile )}</span>
+                        <span className="item-why">{typeWhy( item.type )}</span>
+                      </>
+                    )}
                   </td>
                   <td>
                     {item.censors.map( ( censor ) => (

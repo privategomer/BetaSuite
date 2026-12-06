@@ -5,8 +5,9 @@ which downloads the project's hosted model files.
 What each test prevents:
   - setup finishing without the default detector, or reporting success
     when a model failed to install
-  - a person backend nobody chose being installed anyway; the default
-    leaving out yolo11_seg, or a half-installed backend left unfinished
+  - a person backend nobody chose being installed anyway, setup leaving
+    out the shipped person model (reverse mode must work offline after
+    install), or a half-installed backend left unfinished
   - a typo in --person-backends, --extra-models or at the prompt
     silently installing nothing, and the prompt blocking setup when
     there is no terminal
@@ -86,13 +87,26 @@ class _Case( unittest.TestCase ):
 
 class TestInstall( _Case ):
 
-    def test_320n_and_the_default_backend_unattended( self ):
+    def test_320n_and_the_shipped_person_model_unattended( self ):
         code, installed = self.run_main( '--yes' )
         self.assertEqual( code, 0 )
-        self.assertEqual( installed, sorted( [ 'nudenet-320n' ] + self.ids_of( 'yolo11_seg' ) ) )
+        self.assertEqual( installed, [ 'nudenet-320n', 'rf-detr-seg-nano' ] )
+
+    def test_a_chosen_person_backend_is_installed_whole( self ):
+        code, installed = self.run_main( '--yes', '--person-backends', 'rf_detr_seg' )
+        self.assertEqual( code, 0 )
+        self.assertEqual( installed, sorted( [ 'nudenet-320n' ] + self.ids_of( 'rf_detr_seg' ) ) )
+
+    def test_the_shipped_person_model_is_the_one_the_app_runs( self ):
+        import betautils_person
+        from tests import config_harness as harness
+        with harness.shipped():
+            row = bu_models.entry_for( betautils_person.selected_backend_name(),
+                                       betautils_person.resolve_config()['model_variant'] )
+        self.assertEqual( row['id'], self.fm.DEFAULT_PERSON_MODEL )
 
     def test_present_models_are_not_downloaded_again( self ):
-        self.present( 'nudenet-320n', *self.ids_of( 'yolo11_seg' ) )
+        self.present( 'nudenet-320n', 'rf-detr-seg-nano', *self.ids_of( 'yolo11_seg' ) )
         self.assertEqual( self.run_main( '--yes' ), ( 0, [] ) )
 
     def test_a_failure_is_the_exit_status( self ):
@@ -104,7 +118,7 @@ class TestInstall( _Case ):
     def test_no_download_only_checks( self ):
         self.assertEqual( self.run_main( '--no-download', '--yes' )[0], 1 )
         self.assertEqual( self.installed, [] )
-        self.present( 'nudenet-320n', *self.ids_of( 'yolo11_seg' ) )
+        self.present( 'nudenet-320n', 'rf-detr-seg-nano', *self.ids_of( 'yolo11_seg' ) )
         self.assertEqual( self.run_main( '--no-download', '--yes' ), ( 0, [] ) )
 
     def test_no_person_and_the_old_spelling_skip_the_person_models( self ):
@@ -148,8 +162,8 @@ class TestPersonBackendChoice( _Case ):
     def test_every_person_backend_is_one_the_app_has( self ):
         import betautils_person
         self.assertEqual( set( self.fm.PERSON_BACKENDS ), set( betautils_person.registered_backend_names() ) )
-        self.assertEqual( self.fm.DEFAULT_PERSON_BACKENDS, [ betautils_person.DEFAULT_BACKEND ],
-                          "setup's default is the backend the app runs by default" )
+        self.assertEqual( self.fm.DEFAULT_PERSON_BACKENDS, [],
+                          "the question adds whole backends; the shipped model is installed anyway" )
         self.assertEqual( self.fm.PERSON_BACKENDS, [ 'yolo11_seg', 'rf_detr_seg' ] )
 
     def test_parse_names_all_and_none( self ):
@@ -164,13 +178,16 @@ class TestPersonBackendChoice( _Case ):
                 self.fm.parse_person_backends( text )
             self.assertIn( 'yolo11_seg, rf_detr_seg', str( caught.exception ) )
 
-    def test_default_is_yolo_plus_a_backend_already_partly_present( self ):
-        self.assertEqual( self.fm.default_person_backends( set() ), [ 'yolo11_seg' ] )
-        self.assertEqual( self.fm.default_person_backends( { 'rf-detr-seg-small.onnx' } ),
+    def test_default_is_none_plus_a_backend_already_partly_present( self ):
+        self.assertEqual( self.fm.default_person_backends( set() ), [] )
+        self.assertEqual( self.fm.default_person_backends( { 'rf-detr-seg-nano.onnx' } ), [],
+                          "the shipped model alone is not a half-installed backend" )
+        self.assertEqual( self.fm.default_person_backends( { 'rf-detr-seg-small.onnx' } ), [ 'rf_detr_seg' ] )
+        self.assertEqual( self.fm.default_person_backends( { 'yolo11n-seg.onnx', 'rf-detr-seg-small.onnx' } ),
                           [ 'yolo11_seg', 'rf_detr_seg' ] )
 
     def test_a_typed_answer_takes_numbers_names_or_blank( self ):
-        self.assertEqual( self.fm.choose_person_backends( '', set() ), [ 'yolo11_seg' ] )
+        self.assertEqual( self.fm.choose_person_backends( '', set() ), [] )
         self.assertEqual( self.fm.choose_person_backends( '2', set() ), [ 'rf_detr_seg' ] )
         self.assertEqual( self.fm.choose_person_backends( '1 2', set() ), [ 'yolo11_seg', 'rf_detr_seg' ] )
         self.assertEqual( self.fm.choose_person_backends( 'none', set() ), [] )
@@ -180,7 +197,8 @@ class TestPersonBackendChoice( _Case ):
 
     def test_without_a_terminal_it_takes_the_default_and_never_asks( self ):
         ask = mock.Mock( side_effect=AssertionError( 'asked' ) )
-        self.assertEqual( self.fm.ask_person_backends( set(), self.log, ask=ask, interactive=False ), [ 'yolo11_seg' ] )
+        self.assertEqual( self.fm.ask_person_backends( { 'yolo11s-seg.onnx' }, self.log, ask=ask, interactive=False ),
+                          [ 'yolo11_seg' ] )
         ask.assert_not_called()
 
     def test_a_bad_answer_is_asked_again_and_end_of_input_takes_the_default( self ):
@@ -188,7 +206,8 @@ class TestPersonBackendChoice( _Case ):
         self.assertEqual( self.fm.ask_person_backends( set(), self.log, ask=ask, interactive=True ), [ 'rf_detr_seg' ] )
         self.assertEqual( ask.call_count, 2 )
         ask = mock.Mock( side_effect=EOFError )
-        self.assertEqual( self.fm.ask_person_backends( set(), self.log, ask=ask, interactive=True ), [ 'yolo11_seg' ] )
+        self.assertEqual( self.fm.ask_person_backends( { 'yolo11s-seg.onnx' }, self.log, ask=ask, interactive=True ),
+                          [ 'yolo11_seg' ] )
 
     def test_the_menu_shows_each_backend_its_size_and_what_is_present( self ):
         lines = self.fm.person_backend_menu( { 'rf-detr-seg-nano.onnx' } )
@@ -198,19 +217,20 @@ class TestPersonBackendChoice( _Case ):
         self.assertNotIn( 'present', lines[0] )
         self.assertIn( 'about 377 MB, 1 of 3 present', lines[1] )
 
-    def test_the_flag_picks_the_backends_and_none_installs_nothing( self ):
+    def test_the_flag_picks_the_backends_and_none_adds_no_backend( self ):
         self.assertEqual( self.run_main( '--person-backends', 'rf_detr_seg' ), ( 0, sorted( self.ids_of( 'rf_detr_seg' ) ) ) )
         self.states = { 'nudenet-320n': 'installed' }
-        self.assertEqual( self.run_main( '--person-backends', 'none' ), ( 0, [] ) )
+        self.assertEqual( self.run_main( '--person-backends', 'none' ), ( 0, [ 'rf-detr-seg-nano' ] ),
+                          "none adds no backend; the shipped model is installed anyway (--no-person skips it)" )
 
     def test_at_a_terminal_the_answer_picks_the_backends( self ):
         self.assertEqual( self.run_main( interactive=True, answers=[ '2' ] ), ( 0, sorted( self.ids_of( 'rf_detr_seg' ) ) ) )
 
     def test_unattended_and_yes_never_ask( self ):
-        self.assertEqual( self.run_main(), ( 0, sorted( self.ids_of( 'yolo11_seg' ) ) ) )
+        self.assertEqual( self.run_main(), ( 0, [ 'rf-detr-seg-nano' ] ) )
         self.states = { 'nudenet-320n': 'installed' }
         self.assertEqual( self.run_main( '--yes', interactive=True, answers=[ 'rf_detr_seg' ] ),
-                          ( 0, sorted( self.ids_of( 'yolo11_seg' ) ) ) )
+                          ( 0, [ 'rf-detr-seg-nano' ] ), "--yes takes the default and never asks" )
 
     def test_a_partial_backend_is_finished_and_nothing_missing_asks_nothing( self ):
         self.present( *self.ids_of( 'yolo11_seg' ), 'rf-detr-seg-small' )

@@ -1,7 +1,9 @@
 // Run and Preview for the chosen videos (spec section 4): the full run is
 // the main action, a 20-second preview sits beside it and is suggested the
 // first time a look is used. Both show their time estimate first. Each
-// video is its own job, so the queue can reorder them one by one.
+// file is its own job, so the queue can reorder them one by one. A photo
+// has nothing to preview (it is one frame), so with only photos chosen the
+// preview is not offered.
 import { useEffect, useState } from 'react';
 import { isEngineError, type EngineError } from '../engine/client';
 import { onEvent } from '../engine/events';
@@ -17,13 +19,15 @@ interface RunBarProps {
   readonly onSubmitted: () => void;
 }
 
-// The chosen items' files where they are now (the first present location).
-async function presentPaths( items: readonly string[] ): Promise<string[]> {
+// The chosen items' files where they are now (the first present location),
+// and whether any of them is a video.
+async function presentPaths( items: readonly string[] ): Promise<{ paths: string[]; videos: boolean }> {
   const details = await Promise.all( items.map( ( item ) => getItem( item ) ) );
-  return details.flatMap( ( detail ) => {
+  const present = details.flatMap( ( detail ) => {
     const found = detail.locations.find( ( location ) => location.availability === 'present' );
-    return found === undefined ? [] : [ found.path ];
+    return found === undefined ? [] : [ { path: found.path, kind: detail.kind } ];
   } );
+  return { paths: present.map( ( entry ) => entry.path ), videos: present.some( ( entry ) => entry.kind === 'video' ) };
 }
 
 function estimateText( result: Estimate | null, failed: boolean ): string {
@@ -44,6 +48,7 @@ function estimateText( result: Estimate | null, failed: boolean ): string {
 interface Measured {
   readonly key: string;
   readonly paths: string[];
+  readonly videos: boolean;
   readonly full: Estimate | null;
   readonly preview: Estimate | null;
   readonly failed: boolean;
@@ -63,12 +68,12 @@ export function RunBar( { items, onSubmitted }: RunBarProps ) {
     const state = { live: true };
     const chosen = key.split( '#' )[ 0 ] ?? '';
     const load = async (): Promise<Measured> => {
-      const found = await presentPaths( chosen === '' ? [] : chosen.split( ',' ) );
+      const { paths: found, videos } = await presentPaths( chosen === '' ? [] : chosen.split( ',' ) );
       if ( found.length === 0 ) {
-        return { key, paths: found, full: null, preview: null, failed: false };
+        return { key, paths: found, videos, full: null, preview: null, failed: false };
       }
-      const [ wholeRun, slice ] = await Promise.all( [ estimate( found, false ), estimate( found, true ) ] );
-      return { key, paths: found, full: wholeRun, preview: slice, failed: false };
+      const [ wholeRun, slice ] = await Promise.all( [ estimate( found, false ), videos ? estimate( found, true ) : null ] );
+      return { key, paths: found, videos, full: wholeRun, preview: slice, failed: false };
     };
     load().then( ( result ) => {
       if ( state.live ) {
@@ -77,7 +82,7 @@ export function RunBar( { items, onSubmitted }: RunBarProps ) {
     }, ( error: unknown ) => {
       log.warn( `estimate failed: ${describeError( error )}` );
       if ( state.live ) {
-        setMeasured( { key, paths: [], full: null, preview: null, failed: true } );
+        setMeasured( { key, paths: [], videos: true, full: null, preview: null, failed: true } );
       }
     } );
     return () => { state.live = false; };
@@ -89,6 +94,8 @@ export function RunBar( { items, onSubmitted }: RunBarProps ) {
   const full = current?.full ?? null;
   const preview = current?.preview ?? null;
   const failed = current?.failed ?? false;
+  // Until it is known, the preview is offered as before.
+  const videos = current?.videos ?? true;
 
   const run = ( asPreview: boolean ) => {
     if ( paths === null || paths.length === 0 ) {
@@ -113,7 +120,7 @@ export function RunBar( { items, onSubmitted }: RunBarProps ) {
     } );
   };
 
-  const nudge = full !== null && !full.look_seen;
+  const nudge = videos && full !== null && !full.look_seen;
   const none = paths !== null && paths.length === 0;
   return (
     <div className="run-bar" role="region" aria-label={t( 'run.region' )}>
@@ -124,12 +131,14 @@ export function RunBar( { items, onSubmitted }: RunBarProps ) {
         </button>
         <span className="run-estimate">{estimateText( full, failed )}</span>
       </div>
-      <div className="run-action">
-        <button type="button" className={nudge ? 'nudged' : undefined} disabled={submitting || none} onClick={() => { run( true ); }}>
-          {t( 'run.preview', { seconds: PREVIEW_SECONDS } )}
-        </button>
-        <span className="run-estimate">{estimateText( preview, failed )}</span>
-      </div>
+      {videos && (
+        <div className="run-action">
+          <button type="button" className={nudge ? 'nudged' : undefined} disabled={submitting || none} onClick={() => { run( true ); }}>
+            {t( 'run.preview', { seconds: PREVIEW_SECONDS } )}
+          </button>
+          <span className="run-estimate">{estimateText( preview, failed )}</span>
+        </div>
+      )}
       {nudge && <p className="run-nudge">{t( 'run.nudge', { seconds: PREVIEW_SECONDS } )}</p>}
       {none && <p className="run-problem">{t( 'run.none_present' )}</p>}
       {problem !== null && <p className="run-problem" role="alert">{errorText( problem )}</p>}

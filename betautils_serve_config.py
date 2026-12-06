@@ -203,8 +203,12 @@ def _edit( data, updates, removals ):
 
 def config_set( _server, data ):
     """
-    data: { values: { dotted path: value }, dry_run?: bool }
+    data: { values: { dotted path: value }, resets?: [ dotted path ], dry_run?: bool }
     result: { moves: [ cache key ], may_move: [ cache key ], written: bool, dry_run: bool }
+
+    resets are removed in the same edit, as config.reset removes them, so
+    a change that needs both is checked whole: a label moved from a
+    reverse window to the censored labels would fail as two steps.
 
     moves names the cache keys the change moves, worked out from the
     keys themselves: what the change costs (re-detect, re-render,
@@ -212,17 +216,12 @@ def config_set( _server, data ):
     some files only, by changing their structure profile or preview
     slice (betautils_settings.MAY_MOVE).
     """
+    import betautils_serve_changes as bu_changes
     values = data.get( 'values' )
     if not isinstance( values, dict ):
         raise _bad_params( 'values', bu_proto.REASON_MISSING if values is None else bu_proto.REASON_TYPE )
-    if not values:
-        raise _bad_params( 'values', bu_proto.REASON_VALUE )
-    updates = {}
-    for dotted, value in values.items():
-        path = _path( dotted, 'values' )
-        _settable( path )
-        updates[path] = value
-    return _edit( data, updates, [] )
+    updates, removals = bu_changes.parse_change( { 'values': values, 'resets': data.get( 'resets', [] ) } )
+    return _edit( data, updates, removals )
 
 
 def config_reset( _server, data ):

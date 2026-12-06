@@ -507,7 +507,7 @@ class TestSeeding( _CatalogTest ):
         again = self.open_catalog( seed_folders=[ exists ], path=path )
         self.assertEqual( again.folders(), [] )
 
-    def test_the_default_seeds_are_the_video_inputs_and_the_1x_video_folders( self ):
+    def test_the_default_seeds_are_the_inputs_and_the_1x_input_folders( self ):
         import betautils_paths as bu_paths
         record = os.path.join( bu_paths.kind_dir( 'data' ), bu_catalog.MIGRATION_RECORD )
         self.assertFalse( os.path.exists( record ) )
@@ -518,7 +518,9 @@ class TestSeeding( _CatalogTest ):
         self.addCleanup( os.remove, record )
         self.assertEqual( bu_catalog.default_seed_folders(), [
             bu_index.norm( betaconst.video_path_source_backup ), bu_index.norm( betaconst.video_path_uncensored ),
-            bu_index.norm( os.path.join( old, 'source' ) ), bu_index.norm( os.path.join( old, 'uncensored_vids' ) ) ] )
+            bu_index.norm( os.path.join( old, 'source' ) ), bu_index.norm( os.path.join( old, 'uncensored_pics' ) ),
+            bu_index.norm( os.path.join( old, 'uncensored_vids' ) ),
+            bu_index.norm( betaconst.picture_path_uncensored ) ] )
 
 
 class TestStatOnWindows( unittest.TestCase ):

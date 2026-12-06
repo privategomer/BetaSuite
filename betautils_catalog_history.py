@@ -14,10 +14,11 @@ Recording a run also keeps the item in step:
     the hash the run computed (a command-line run on a new file)
   - its stored status follows the outcome: processed, or skipped
     because the output is there, is done; failed, a full disk, or a
-    file that is not a video is failed. A preview changes no status
+    file that is not the video or photo its name says is failed. A preview changes no status
   - the video type and the rule that chose it are kept as the item's
     last, which the library shows once nothing declares a type
   - the output it made, or found, is recorded as the item's output
+  - a photo's run gives its item the pixel hash and size it decoded
   - a source the engine moved after its run (move_completed_sources)
     is followed to where it went: the same item, same status and type
 """
@@ -34,6 +35,7 @@ _STATUS_FOR = {
     ( 'processed', None ): bu_index.DONE,
     ( 'skipped', 'output.present' ): bu_index.DONE,
     ( 'skipped', 'source.not_video' ): bu_index.FAILED,
+    ( 'skipped', 'source.not_photo' ): bu_index.FAILED,
     ( 'failed', 'file.failed' ): bu_index.FAILED,
     ( 'out_of_space', 'disk.full' ): bu_index.FAILED,
     ( 'failed', 'disk.full' ): bu_index.FAILED,     # as the runs table keeps it
@@ -76,6 +78,10 @@ class History:
                           bu_store.dumps_params( run.rule_params ), run.sample_fps, int( bool( run.preview ) ),
                           run.error_type, run.stage,
                           json.dumps( run.timing, sort_keys=True ) if getattr( run, 'timing', None ) else None ) )
+        if getattr( run, 'pixel_hash', None ):
+            timing = run.timing if isinstance( run.timing, dict ) else {}
+            touched |= self.index.set_photo_facts( digest, run.pixel_hash, timing.get( 'width' ),
+                                                   timing.get( 'height' ) )
         status = status_after( run )
         if status is not None:
             self.index.set_status( digest, status )

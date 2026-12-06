@@ -53,8 +53,14 @@ export async function getValues( options: { paths?: readonly string[]; overrides
   return await engineRequest( 'config.get', { ...options } ) as Values;
 }
 
-export async function setValues( values: Readonly<Record<string, unknown>>, dryRun: boolean ): Promise<Change> {
-  return await engineRequest( 'config.set', { values, dry_run: dryRun } ) as Change;
+// resets are removed in the same change, so one that needs both (a label
+// moved from a reverse window to the censored labels) is checked whole.
+export async function setValues( values: Readonly<Record<string, unknown>>, dryRun: boolean, resets: readonly string[] = [] ): Promise<Change> {
+  const data: Record<string, unknown> = { values, dry_run: dryRun };
+  if ( resets.length > 0 ) {
+    data[ 'resets' ] = resets;
+  }
+  return await engineRequest( 'config.set', data ) as Change;
 }
 
 export async function resetValues( paths: readonly string[], dryRun: boolean ): Promise<Change> {

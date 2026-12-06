@@ -434,7 +434,6 @@ class TestTheCommandLineTakesIt( unittest.TestCase ):
              mock.patch.object( betastare.bu_log, 'get_logger', return_value=self.logger ), \
              mock.patch.object( betastare.bu_signals, 'install_handler' ), \
              mock.patch.object( betastare.bu_detector, 'get_detector' ), \
-             mock.patch.object( betastare, '_count_total_files', return_value=1 ), \
              mock.patch.object( betastare.os, 'walk', side_effect=RuntimeError( 'disk gone' ) ):
             with self.assertRaises( RuntimeError ):
                 betastare.main()

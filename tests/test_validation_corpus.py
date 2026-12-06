@@ -43,7 +43,9 @@ def bad_values( value ):
     if isinstance( value, str ):
         return [ 123, NOT_A_CHOICE ]
     if value is None:
-        return [ 'x', -1 ]
+        # A None default may stand for a number (a batch size left to the
+        # engine), so the number candidates are tried too.
+        return [ 'x', -1, 10**9 ]
     return [ 'x', 123 ]
 
 

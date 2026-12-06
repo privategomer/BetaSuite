@@ -38,7 +38,7 @@ class RunRecord:
       started_at   wall-clock time.time() the file started
       ended_at     when the record was made
       outcome      processed, skipped, failed or out_of_space
-      reason       why, as a code: output.present, source.not_video,
+      reason       why, as a code: output.present, source.not_video, source.not_photo,
                    source.unreadable, file.failed, disk.full; None when
                    processed
       output       the final output's path
@@ -68,6 +68,7 @@ class RunRecord:
         self.rule = None
         self.rule_params = {}
         self.sample_fps = None
+        self.pixel_hash = None
         self.preview = False
         self.error_type = None
         self.stage = None
@@ -85,6 +86,8 @@ class RunRecord:
         self.keys = { 'detection': paths.get( 'detection_key' ), 'censor': paths.get( 'censor_key' ),
                       'encode': paths.get( 'encode_key' ) }
         self.sample_fps = paths.get( 'sample_fps', self.sample_fps )
+        # A photo's: the hash of its decoded pixels, which its output name carries.
+        self.pixel_hash = paths.get( 'pixel_hash', self.pixel_hash )
 
     def set_profile( self, profile, reason ):
         self.profile = profile

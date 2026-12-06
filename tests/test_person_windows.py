@@ -842,6 +842,162 @@ class TestPersonBench( Harness ):
         self.assertEqual( len( os.listdir( os.path.join( tmp, 'person_previews', 'rf_detr_seg-small' ) ) ), 4 )
 
 
+def _box_mask( x, y, w, h, frame=( 200, 200 ) ):
+    mask = np.zeros( frame, dtype=bool )
+    mask[ y:y + h, x:x + w ] = True
+    return mask
+
+
+class TestPersonModelComparison( Harness ):
+    """
+    betabench persons' comparison: outlines matched one to one, best pair
+    first; masks placed where the model put them; attribution and the
+    shown windows compared with the reference model on the same frames.
+    """
+
+    def setUp( self ):
+        super().setUp()
+        from tests.test_structure_bench import betabench, _quiet_logger
+        self.bench, self.quiet = betabench, _quiet_logger
+
+    def test_people_are_matched_one_to_one_best_pair_first( self ):
+        reference = [ _box_mask( 0, 0, 100, 100 ), _box_mask( 60, 0, 100, 100 ) ]
+        candidate = [ _box_mask( 50, 0, 100, 100 ), _box_mask( 0, 0, 90, 100 ), _box_mask( 0, 150, 40, 40 ) ]
+        matched, ref_only, own_only = self.bench._match_people( reference, candidate, 0.5 )
+        self.assertEqual( [ ( r, c ) for r, c, _iou in matched ], [ ( 0, 1 ), ( 1, 0 ) ] )
+        self.assertAlmostEqual( matched[0][2], 0.9 )
+        self.assertEqual( ( ref_only, own_only ), ( [], [ 2 ] ) )
+
+    def test_one_reference_person_takes_one_outline_only( self ):
+        matched, ref_only, own_only = self.bench._match_people(
+            [ _box_mask( 0, 0, 100, 100 ) ], [ _box_mask( 0, 0, 90, 100 ), _box_mask( 0, 0, 70, 100 ) ], 0.5 )
+        self.assertEqual( ( [ ( r, c ) for r, c, _iou in matched ], ref_only, own_only ), ( [ ( 0, 0 ) ], [], [ 1 ] ) )
+
+    def test_an_overlap_at_the_threshold_is_the_same_person( self ):
+        matched, _ref_only, _own_only = self.bench._match_people(
+            [ _box_mask( 0, 0, 100, 100 ) ], [ _box_mask( 0, 0, 60, 100 ) ], 0.6 )
+        self.assertEqual( len( matched ), 1 )
+
+    def test_a_weak_overlap_is_not_the_same_person( self ):
+        matched, ref_only, own_only = self.bench._match_people(
+            [ _box_mask( 0, 0, 100, 100 ) ], [ _box_mask( 60, 0, 100, 100 ) ], 0.5 )
+        self.assertEqual( ( matched, ref_only, own_only ), ( [], [ 0 ], [ 0 ] ) )
+
+    def test_a_mask_lands_where_the_model_put_it_and_is_clipped_to_the_frame( self ):
+        mask = np.zeros( ( 4, 4 ), np.uint8 )
+        mask[ :, :2 ] = 255
+        person = _person( 180, 10, 40, 20, mask=mask )
+        placed = self.bench._person_frame_mask( person, 100, 200 )
+        self.assertEqual( placed.shape, ( 100, 200 ) )
+        self.assertTrue( placed[ 10:30, 180:200 ].all(), "the left half of the mask, inside the frame" )
+        self.assertEqual( int( placed.sum() ), 20 * 20 )
+        mask = np.zeros( ( 4, 4 ), np.uint8 )
+        mask[ :, 2: ] = 255
+        placed = self.bench._person_frame_mask( _person( -20, -10, 40, 20, mask=mask ), 100, 200 )
+        self.assertEqual( int( placed.sum() ), 20 * 10, "the right half, past the left and top edges" )
+        self.assertTrue( placed[ 0:10, 0:20 ].all() )
+
+    def test_empty_masks_have_no_iou( self ):
+        empty = np.zeros( ( 10, 10 ), bool )
+        self.assertIsNone( self.bench._mask_iou( empty, empty ) )
+        self.assertEqual( self.bench._mask_iou( empty, ~empty ), 0.0 )
+
+    def _scene( self ):
+        """A man (masculine face inside) on the left, a woman (feminine face inside) on the right."""
+        self.set_reverse( person_windows={ 'male_labels': [ 'face_masc' ], 'female_labels': [ 'face_femme' ] } )
+        man, woman = _person( 10, 10, 60, 150 ), _person( 120, 10, 60, 150 )
+        raw = [ _raw( 'face_masc', 30, 20, 20, 20 ), _raw( 'face_femme', 140, 20, 20, 20 ) ]
+        return man, woman, raw
+
+    def test_a_model_that_misses_the_man_loses_his_window( self ):
+        man, woman, raw = self._scene()
+        frames = [ np.zeros( ( 200, 200, 3 ), np.uint8 ) ]
+        rows = { row['model']: row for row in self.bench.compare_person_models(
+            frames, [ raw ], { 'ref:a': [ [ man, woman ] ], 'new:b': [ [ woman ] ] }, 'ref:a' ) }
+        ref, new = rows['ref:a'], rows['new:b']
+        self.assertEqual( ( ref['people'], ref['matched'], ref['outlines_male'], ref['outlines_female'],
+                            ref['outlines_shown'], ref['frames_man_shown'], ref['frames_window_lost'] ),
+                          ( 2, 2, 1, 1, 1, 1, 0 ) )
+        self.assertEqual( ref['median_window_iou'], 1.0 )
+        self.assertEqual( ( new['people'], new['matched'], new['reference_only'], new['model_only'],
+                            new['reference_only_with_parts'] ), ( 1, 1, 1, 0, 1 ) )
+        self.assertEqual( ( new['outlines_male'], new['frames_man_shown'], new['frames_window_lost'],
+                            new['frames_window_gained'], new['median_window_iou'] ), ( 0, 0, 1, 0, 0.0 ) )
+
+    def test_a_model_that_finds_a_man_the_reference_missed_gains_a_window( self ):
+        man, woman, raw = self._scene()
+        frames = [ np.zeros( ( 200, 200, 3 ), np.uint8 ) ]
+        rows = { row['model']: row for row in self.bench.compare_person_models(
+            frames, [ raw ], { 'ref:a': [ [ woman ] ], 'new:b': [ [ man, woman ] ] }, 'ref:a' ) }
+        new = rows['new:b']
+        self.assertEqual( ( new['people'], new['matched'], new['reference_only'], new['model_only'],
+                            new['frames_window_gained'], new['frames_window_lost'] ), ( 2, 1, 0, 1, 1, 0 ) )
+        self.assertEqual( new['model_only_with_parts'], 1, "the man holds a masculine face" )
+
+    def test_an_outline_with_no_body_part_inside_is_not_counted_as_holding_one( self ):
+        man, woman, raw = self._scene()
+        ghost = _person( 80, 170, 20, 20 )
+        frames = [ np.zeros( ( 200, 200, 3 ), np.uint8 ) ]
+        rows = { row['model']: row for row in self.bench.compare_person_models(
+            frames, [ raw ], { 'ref:a': [ [ woman, ghost ] ], 'new:b': [ [ woman ] ] }, 'ref:a' ) }
+        self.assertEqual( ( rows['new:b']['reference_only'], rows['new:b']['reference_only_with_parts'] ), ( 1, 0 ) )
+
+    def test_both_votes_in_one_outline_count_as_mixed_and_show_nothing( self ):
+        self.set_reverse( person_windows={ 'male_labels': [ 'face_masc' ], 'female_labels': [ 'face_femme' ] } )
+        both = _person( 10, 10, 180, 150 )
+        raw = [ _raw( 'face_masc', 30, 20, 20, 20 ), _raw( 'face_femme', 140, 20, 20, 20 ) ]
+        tally = self.bench._still_attribution( [ both ], [ dict( r ) for r in raw ] )
+        self.assertEqual( ( tally['outlines'], tally['outlines_mixed'], tally['outlines_shown'] ), ( 1, 1, 0 ) )
+
+    def test_the_bench_compares_every_model_with_the_one_in_use( self ):
+        man, woman, raw = self._scene()
+        tmp = tempfile.mkdtemp( prefix='betasuite-bench-' )
+        self.addCleanup( shutil.rmtree, tmp, True )
+        here = os.path.join( tmp, 'here.onnx' )
+        open( here, 'w' ).close()
+        betaconfig.person_backend = { 'selected': 'yolo11_seg',
+                                      'yolo11_seg': { 'model_path': here, 'model_variant': 's' },
+                                      'rf_detr_seg': { 'model_path': here } }
+        args = self.bench.build_parser().parse_args(
+            [ 'persons', '--video', 'clip.mp4', '--person-variants', 's', 'small', '--batch-sizes', '1',
+              '--trials', '1', '--max-frames', '2' ] )
+        args.run_dir = tmp
+        from segmenters import rf_detr_seg
+        found = { 'yolo11_seg': [ man, woman ], 'rf_detr_seg': [ woman ] }
+        fakes = {}
+        for name, module in ( ( 'yolo11_seg', yolo11_seg ), ( 'rf_detr_seg', rf_detr_seg ) ):
+            fake = mock.Mock( wraps=module, VARIANTS=module.VARIANTS )
+            fake.get_session.return_value = mock.Mock( **{ 'get_providers.return_value': [ 'CPUExecutionProvider' ] } )
+            fake.persons_for_imgs.side_effect = lambda imgs, session, ts, config, name=name: [
+                dict( p, t=t ) for t in ts for p in found[name] ]
+            fakes[name] = fake
+        detector = mock.Mock()
+        detector.raw_boxes_for_img.side_effect = lambda img, size, session, t: [ dict( r ) for r in raw ]
+        frames = [ np.zeros( ( 200, 200, 3 ), np.uint8 ) ] * 2
+        with mock.patch.object( self.bench, '_sample_frames', return_value=frames ), \
+             mock.patch.object( bu_person, 'get_segmenter', side_effect=lambda name=None: fakes[ name or 'yolo11_seg' ] ), \
+             mock.patch.object( self.bench.bu_detector, 'get_detector', return_value=detector ), \
+             mock.patch.object( self.bench.bu_detector, 'get_picture_sizes', return_value=[ 320 ] ):
+            result = self.bench.bench_persons( args, self.quiet() )['persons']
+        self.assertEqual( result['reference'], 'yolo11_seg:s' )
+        rows = { row['model']: row for row in result['comparison'] }
+        self.assertEqual( sorted( rows ), [ 'rf_detr_seg:small', 'yolo11_seg:s' ] )
+        self.assertEqual( ( rows['yolo11_seg:s']['frames_man_shown'], rows['rf_detr_seg:small']['frames_window_lost'] ),
+                          ( 2, 2 ) )
+
+    def test_an_unmeasured_reference_gives_no_comparison( self ):
+        tmp = tempfile.mkdtemp( prefix='betasuite-bench-' )
+        self.addCleanup( shutil.rmtree, tmp, True )
+        betaconfig.person_backend = { 'selected': 'yolo11_seg', 'yolo11_seg': { 'model_path': '/nowhere.onnx' } }
+        args = self.bench.build_parser().parse_args(
+            [ 'persons', '--video', 'clip.mp4', '--person-backends', 'yolo11_seg', '--person-variants', 'n',
+              '--person-reference', 'rf_detr_seg:small' ] )
+        args.run_dir = tmp
+        with mock.patch.object( self.bench, '_sample_frames', return_value=[ np.zeros( ( 9, 16, 3 ), np.uint8 ) ] ):
+            result = self.bench.bench_persons( args, self.quiet() )['persons']
+        self.assertEqual( ( result['reference'], result['comparison'] ), ( None, [] ) )
+
+
 class TestBetastarePersonWindows( Harness ):
 
     def test_a_still_shows_a_mans_body_inside_the_obscured_frame( self ):
@@ -857,7 +1013,7 @@ class TestBetastarePersonWindows( Harness ):
             'exposed_breast': { 'min_prob': 0.2, 'censor_shape': 'box',
                                 'censor_style': { 'type': 'bar', 'color': ( 255, 255, 255 ) } } } } )
         raw = [ _raw( 'face_masc', 10, 10, 20, 20 ), _raw( 'exposed_breast', 100, 60, 30, 30 ) ]
-        with mock.patch.object( betastare, '_raw_boxes_for_all_sizes', return_value=( [ raw ], False ) ), \
+        with mock.patch.object( betastare.bu_photo, 'raw_boxes_for_all_sizes', return_value=( [ raw ], False ) ), \
              mock.patch.object( betastare.bu_detector, 'get_picture_sizes', return_value=[ 320 ] ), \
              mock.patch.object( bu_person, 'persons_for_imgs',
                                 return_value=[ _person( 0, 0, 40, 100 ) ] ) as persons:
@@ -981,6 +1137,24 @@ class TestPassResume( Harness ):
         self.assertEqual( resumed, clean )
         self.assertFalse( os.path.exists( bu_person.checkpoint_path_for( self.cache_path ) ),
                           "the checkpoint goes once the cache is written" )
+
+    def test_an_automatic_batch_follows_where_the_session_runs( self ):
+        import betautils_video as bu_video
+        betaconfig.person_backend = { 'selected': 'yolo11_seg', 'yolo11_seg': { 'batch_size': None } }
+        for providers, expected in ( ( [ 'CUDAExecutionProvider', 'CPUExecutionProvider' ], [ 4, 4, 2 ] ),
+                                     ( [ 'CPUExecutionProvider' ], [ 1 ] * 10 ) ):
+            if os.path.exists( self.cache_path ):
+                os.remove( self.cache_path )
+            sizes = []
+            session = mock.Mock( **{ 'get_providers.return_value': providers } )
+            with mock.patch.object( bu_video, 'iter_sampled_frames', side_effect=self.frames ), \
+                 mock.patch.object( bu_person, 'get_session', return_value=session ), \
+                 mock.patch.object( bu_person, 'persons_for_imgs',
+                                    side_effect=lambda imgs, ts, *a: sizes.append( len( imgs ) ) or [] ), \
+                 mock.patch( 'betautils_cache_paths.person_cache_path_for', return_value=self.cache_path ):
+                bu_person.persons_for_video( mock.Mock( vid_fps=10.0, num_frames=10 ), 'clip', 'abc', '', 0.0,
+                                             None, mock.Mock(), 10.0 )
+            self.assertEqual( sizes, expected, providers )
 
     def test_a_checkpoint_is_written_as_it_goes( self ):
         # Batches of 2 against checkpoints every 3: a checkpoint may only

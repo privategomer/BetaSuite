@@ -28,6 +28,10 @@ that went missing are hashed first: they are the likeliest re-finds.
 The scanner is a small task queue on one thread, below jobs: a later
 kind of background work (a shot-cut pre-scan, a scheduled scan) is one
 more task kind here.
+
+PHOTOS. A photo is hashed like a video. It is then decoded once, on the
+same terms (never while a run is on), for the hash of its pixels, which
+links its outputs, and its size in pixels, which the estimate uses.
 """
 
 import os
@@ -41,6 +45,7 @@ DEFAULT_INTERVAL_SECONDS = 300
 DEFAULT_SETTLE_SECONDS = 5.0
 BUSY_RECHECK_SECONDS = 2.0
 EXTERNAL_CHECK_SECONDS = 2.0
+PHOTOS_PER_TURN = 20
 
 
 def default_hasher( path, should_stop=None ):
@@ -49,14 +54,41 @@ def default_hasher( path, should_stop=None ):
 
 
 def output_fields( name ):
-    """The parsed name of a finished censored output, or None for any other file."""
-    if name.startswith( '.' ) or not name.endswith( '.mp4' ):
+    """
+    The parsed name of a finished censored output, or None for any other
+    file. fields['kind'] says whose name it is: a video's carries the
+    source's hash, a photo's the hash of its decoded pixels.
+    """
+    if name.startswith( '.' ):
         return None
     import betautils_cache_paths as bu_cache
-    fields = bu_cache.parse_video_output_basename( name[:-len( '.mp4' )] )
-    if fields is None or '.tmp' in fields['tail']:
+    if name.endswith( '.mp4' ):
+        fields = bu_cache.parse_video_output_basename( name[:-len( '.mp4' )] )
+        kind = bu_index.VIDEO
+    elif bu_index.is_photo_name( name ):
+        fields = bu_cache.parse_picture_output_basename( os.path.splitext( name )[0] )
+        kind = bu_index.PHOTO
+    else:
         return None
+    if fields is None or '.tmp' in fields['tail'] or '.partial' in fields['tail']:
+        return None
+    fields['kind'] = kind
     return fields
+
+
+def default_photo_reader( path ):
+    """
+    ( pixel hash, width, height ) of a photo, decoded as betautils_photo
+    decodes it (so the hash is the one its outputs carry), or None when it
+    does not decode.
+    """
+    import cv2
+    import betautils_photo as bu_photo
+    image = cv2.imread( path )
+    if image is None:
+        return None
+    height, width = image.shape[:2]
+    return bu_photo.pixel_hash( image ), int( width ), int( height )
 
 
 def flush_hashes():
@@ -73,7 +105,7 @@ class Scanner:
 
     def __init__( self, index, hasher=None, clock=None, busy=None, on_change=None, logger=None,
                   interval=DEFAULT_INTERVAL_SECONDS, settle=DEFAULT_SETTLE_SECONDS, flush=None,
-                  on_indexed=None ):
+                  on_indexed=None, photo_reader=None ):
         self.index = index
         # The default hasher lets go between chunks once a run starts (a
         # 20 GB file is half a minute of reading); an injected one is used
@@ -88,6 +120,9 @@ class Scanner:
         # task kind (blurred thumbnails) runs from it, on this thread.
         self.on_indexed = on_indexed or ( lambda items: None )
         self.logger = logger
+        # photo_reader( path ) -> ( pixel hash, width, height ) or None.
+        self.photo_reader = photo_reader or default_photo_reader
+        self._undecodable = set()   # photo items that did not decode this session
         self.interval = interval
         self.settle = settle
         # path -> ( Stat, first seen at, folder_id, chosen ). Files waiting
@@ -136,7 +171,7 @@ class Scanner:
         nested = [ other['path'] for other in folders
                    if other['id'] != folder['id'] and bu_index.is_within( other['path'], folder['path'] ) ]
         try:
-            found, unreadable = bu_index.walk_videos( folder['path'], exclude=bu_index.output_roots() + nested )
+            found, unreadable = bu_index.walk_media( folder['path'], exclude=bu_index.output_roots() + nested )
         except OSError:
             # The folder itself cannot be read: offline, never missing.
             paths = [ row['path'] for row in self.index.locations_in( folder['id'] ) ]
@@ -290,10 +325,44 @@ class Scanner:
                     self._pending.pop( path, None )
         if hashed:
             self.flush()
+        decoded = self.decode_photos()
+        touched |= decoded
+        if hashed or decoded:
             touched |= self._pass_outputs()
         self._changed( touched, 'scan' )
         if added:
             self.on_indexed( added )
+        return touched
+
+    def decode_photos( self, limit=PHOTOS_PER_TURN ):
+        """
+        Decode photo items that have no pixel hash yet, unless a job runs.
+        Returns items touched. One that does not decode is not tried again
+        until the engine restarts.
+        """
+        touched = set()
+        for digest, path in self.index.photos_to_decode( skip=self._undecodable, limit=limit ):
+            if self.busy() or self._stop.is_set():
+                break
+            try:
+                facts = self.photo_reader( path )
+            except Exception as err:   # a bad file never stops the scanner
+                if self.logger is not None:
+                    self.logger.warning( "catalog: could not decode %s (%s)"%( path, type( err ).__name__ ) )
+                facts = None
+            if not facts or not facts[0]:
+                self._undecodable.add( digest )
+                continue
+            touched |= self.index.set_photo_facts( digest, *facts )
+        return touched
+
+    def decode_all( self ):
+        """decode_photos until none is left that might decode. Returns items touched."""
+        touched = set()
+        while self.index.photos_to_decode( skip=self._undecodable, limit=1 ):
+            if self.busy() or self._stop.is_set():
+                break
+            touched |= self.decode_photos()
         return touched
 
     def _changed( self, touched, reason ):
@@ -336,7 +405,8 @@ class Scanner:
                     requested, self._pass_requested = self._pass_requested, False
                 if requested or ( due is not None and now >= due ):
                     self.pass_now()
-                if self.pending_count() and not self.busy():
+                if not self.busy() and ( self.pending_count() or self.index.photos_to_decode(
+                        skip=self._undecodable, limit=1 ) ):
                     self.hash_ready()
                 if not self.busy():
                     self.on_indexed( set() )   # whatever background work a run held back

@@ -11,7 +11,8 @@ test_cache_path_duplicates_stay_in_sync.py). That's exactly the same
 says already caused a real bug once on the video side (see
 betautils_cache_paths.py's module docstring) - so the photo side got
 folded in too: betautils_cache_paths.pic_hash_path_for is now the one
-implementation, and betastare._raw_boxes_for_size calls it directly.
+implementation, and betautils_photo.raw_boxes_for_size (betastare's
+per-photo pipeline) calls it directly.
 
 This test proves the unification actually happened (betastare really
 calls the shared function, not a second copy of the formula) rather
@@ -28,13 +29,13 @@ from unittest import mock
 import betaconfig
 import betaconst
 
-import betastare
+import betautils_photo as bu_photo
 import betautils_cache_paths as bu_cache
 
 
 class TestBetastareCallsSharedPicHashPathFor( unittest.TestCase ):
     """
-    Confirms betastare._raw_boxes_for_size resolves its cache path via
+    Confirms betautils_photo.raw_boxes_for_size resolves its cache path via
     betautils_cache_paths.pic_hash_path_for (the shared implementation)
     rather than building the path itself inline - patches
     pic_hash_path_for and checks it was actually called with the
@@ -76,15 +77,15 @@ class TestBetastareCallsSharedPicHashPathFor( unittest.TestCase ):
         expected_path = bu_cache.pic_hash_path_for( 'fakehash', 640, 0.2, 'nudenet_v3' )
 
         with mock.patch.object( bu_cache, 'pic_hash_path_for', wraps=bu_cache.pic_hash_path_for ) as spy:
-            # patched onto the bu_cache module object betastare imported,
-            # so betastare.bu_cache.pic_hash_path_for(...) hits the spy
-            betastare.bu_cache.pic_hash_path_for = spy
+            # patched onto the bu_cache module object betautils_photo imported,
+            # so bu_photo.bu_cache.pic_hash_path_for(...) hits the spy
+            bu_photo.bu_cache.pic_hash_path_for = spy
             try:
-                with mock.patch.object( betastare.bu_detector, 'get_detector' ) as mock_get_detector:
+                with mock.patch.object( bu_photo.bu_detector, 'get_detector' ) as mock_get_detector:
                     mock_get_detector.return_value.raw_boxes_for_img.return_value = []
-                    betastare._raw_boxes_for_size( fake_image, 640, session=None, image_hash='fakehash' )
+                    bu_photo.raw_boxes_for_size( fake_image, 640, session=None, image_hash='fakehash' )
             finally:
-                betastare.bu_cache.pic_hash_path_for = bu_cache.pic_hash_path_for
+                bu_photo.bu_cache.pic_hash_path_for = bu_cache.pic_hash_path_for
 
         spy.assert_called_once_with( 'fakehash', 640, 0.2, 'nudenet_v3' )
         self.assertIn( 'fakehash-nudenet_v3-%s-640-0.200-d'%(betaconst.picture_saved_box_version),
