@@ -158,7 +158,7 @@ detector_backend = {
             'exposed_anus': { 'min_prob': 0.35 },
             'exposed_armpits': { 'min_prob': 0.266 },
             'exposed_belly': { 'min_prob': 0.30 },
-            'exposed_buttocks': { 'min_prob': 0.266 },
+            'exposed_buttocks': { 'min_prob': 0.316 },
             'exposed_chest': { 'min_prob': 0.35 },
             'exposed_feet': { 'min_prob': 0.35 },
             'exposed_penis': { 'min_prob': 0.35 },

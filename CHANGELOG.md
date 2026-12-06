@@ -9,7 +9,7 @@ This fork's releases. Versions follow [semantic versioning](https://semver.org/)
 
 - The `jav` folder selects a manual-only profile with a 6 s breast track gap, 1 s breast interpolation gap, and 3 s breast style dwell for both detector backends. The profile uses the user's label selection
 
-- NudeNet now sets a confidence cutoff for all 18 labels. At 640m, the cutoffs change for covered belly (0.222), covered buttocks (0.256), covered feet (0.197), covered vulva (0.36), exposed belly (0.30), exposed buttocks (0.266), exposed chest (0.40), exposed feet (0.186), exposed penis (0.292), and female face (0.30). At 320n, exposed armpits use 0.266 and exposed chest, feet and penis each use 0.35. The cutoffs affect the censor key. Local overrides at the NudeNet backend or model-variant tier can still set a cutoff
+- NudeNet now sets a confidence cutoff for all 18 labels. At 640m, the cutoffs change for covered belly (0.222), covered buttocks (0.256), covered feet (0.197), covered vulva (0.36), exposed belly (0.30), exposed buttocks (0.316), exposed chest (0.40), exposed feet (0.186), exposed penis (0.292), and female face (0.30). At 320n, exposed armpits use 0.266 and exposed chest, feet and penis each use 0.35. The cutoffs affect the censor key. Local overrides at the NudeNet backend or model-variant tier can still set a cutoff
 
 - NudeNet's shipped promotion from `covered_vulva` to `exposed_vulva` runs only when the target label is selected, so `covered_vulva` can be censored on its own. The profile and promotion changes move the censor key. Upgrade cost is one re-render using matching detection caches
 
