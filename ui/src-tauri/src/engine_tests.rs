@@ -72,6 +72,8 @@ for line in sys.stdin:
         sys.exit(27)
     if message.get("name") != "hello":
         continue
+    if "--fake-hello-exit" in args:
+        sys.exit(27)
     time.sleep(delay)
     reply = {"v": 1, "kind": "result", "id": message["id"], "name": "hello"}
     if "--fake-hello-error" in args:
@@ -527,6 +529,35 @@ fn requests_wait_for_the_handshake() {
     assert_eq!(error.code, "ui.engine.not_ready");
     wait_ready(&engine);
     engine.shutdown();
+}
+
+#[test]
+fn a_late_handshake_failure_preserves_the_observed_exit_and_report() {
+    let scratch = Scratch::new("exit-during-hello");
+    let mut config = fake_config(&scratch);
+    config.args.push("--fake-hello-exit".into());
+    config.crash_reports =
+        Some(crate::crash::Store::beside(&scratch.0.join("engine.log")).unwrap());
+    let folder = scratch.0.join("crash-reports");
+    let engine = engine(config);
+    engine.start();
+    let observed = Status::Exited {
+        code: Some(27),
+        signal: None,
+        crash_report_folder: Some(folder.display().to_string()),
+    };
+    assert_eq!(engine.wait_for(WAIT, settled), observed);
+
+    // Deliver a delayed failure from the same startup after the reader has
+    // already processed the child exit. No thread scheduling controls this order.
+    let generation = engine.inner.lock().generation;
+    for cause in ["ui.engine.not_ready", "ui.engine.write_failed"] {
+        engine.inner.fail_start(
+            generation,
+            ErrorCode::new("ui.engine.hello_failed", json!({ "code": cause })),
+        );
+        assert_eq!(engine.status(), observed);
+    }
 }
 
 #[test]

@@ -373,21 +373,23 @@ impl Inner {
     }
 
     fn fail_start(&self, generation: u64, error: ErrorCode) {
+        let mut shared = self.lock();
+        // A late hello error must leave the observed exit and report location visible.
+        if shared.generation != generation || matches!(shared.status, Status::Exited { .. }) {
+            return;
+        }
         log::error!(
             "the engine could not start: {} {:?}",
             error.code,
             error.params
         );
-        let mut shared = self.lock();
-        if shared.generation == generation {
-            self.set_status(
-                &mut shared,
-                Status::Failed {
-                    error,
-                    crash_report_folder: None,
-                },
-            );
-        }
+        self.set_status(
+            &mut shared,
+            Status::Failed {
+                error,
+                crash_report_folder: None,
+            },
+        );
     }
 
     fn spawn(&self) -> Result<(Child, PathBuf), ErrorCode> {
