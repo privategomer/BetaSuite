@@ -1447,6 +1447,17 @@ button.link {
   overflow: auto;
 }
 
+/* The full-catalog probe needs the table's scrollport bounded by the
+   window when it renders every page at once. */
+.library-measuring .library-body {
+  min-block-size: 0;
+  grid-template-rows: minmax(0, 1fr);
+}
+
+.library-measuring .library-table-wrap {
+  max-block-size: 100%;
+}
+
 .library-table {
   inline-size: 100%;
   border-collapse: collapse;

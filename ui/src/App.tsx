@@ -7,6 +7,7 @@ import { describeError, log } from './log';
 import { StyleEditor } from './hide/StyleEditor';
 import { WhatToHide } from './hide/WhatToHide';
 import { useAppIcon } from './appIcon';
+import { JobBenchmark } from './benchmark';
 import { useBackground } from './library/background';
 import { queueNow } from './library/jobs';
 import { LibraryView } from './library/LibraryView';
@@ -117,6 +118,7 @@ export function App( { startup }: AppProps ) {
 
   return (
     <div className="app">
+      {startup?.measure_job != null && <JobBenchmark request={startup.measure_job} />}
       <header className="app-header">
         <h1>{t( 'app.name' )}</h1>
         <nav className="app-nav" aria-label={t( 'nav.label' )}>
@@ -136,9 +138,9 @@ export function App( { startup }: AppProps ) {
       <main className="app-main">
         {/* The player stays mounted, so a video keeps its place across views. */}
         <div className="view" hidden={view !== 'player'}>
-          <Player openAtStart={startup?.open ?? null} openError={startup?.open_error ?? null} request={playing} measureScrub={startup?.measure_scrub ?? false} />
+          <Player openAtStart={startup?.open ?? null} openError={startup?.open_error ?? null} request={playing} measureScrub={startup?.measure_scrub ?? false} measureScrubOnce={startup?.measure_scrub_once ?? false} />
         </div>
-        {view === 'library' && <LibraryView onPlay={play} onHelp={onHelp} />}
+        {view === 'library' && <LibraryView onPlay={play} onHelp={onHelp} refreshMs={startup?.measure_library_scroll ?? null} />}
         {view === 'what_to_hide' && <WhatToHide onHelp={onHelp} />}
         {view === 'models' && <ModelsView />}
         {view === 'stickers' && <StickersView />}

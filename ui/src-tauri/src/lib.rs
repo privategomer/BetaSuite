@@ -67,6 +67,9 @@ struct StartupInfo {
     help_topic: Option<String>,
     /// The `--measure-scrub` option.
     measure_scrub: bool,
+    measure_scrub_once: bool,
+    measure_library_scroll: Option<f64>,
+    measure_job: Option<Value>,
     /// This start shows the first-run screens (`setup_status` has the detail).
     first_run: bool,
     shell_crash_folder: Option<String>,
@@ -366,6 +369,17 @@ pub fn run() -> i32 {
         log::warn!("ignoring unknown argument {arg:?}");
     }
 
+    let measure_job = options.measure_job.as_ref().map(|path| {
+        std::fs::read(path)
+            .map_err(|error| error.to_string())
+            .and_then(|body| {
+                serde_json::from_slice::<Value>(&body).map_err(|error| error.to_string())
+            })
+            .unwrap_or_else(|error| {
+                log::error!("cannot read --measure-job {}: {error}", path.display());
+                std::process::exit(1);
+            })
+    });
     let startup = StartupInfo {
         version: VERSION,
         locale: options.locale.clone(),
@@ -374,6 +388,9 @@ pub fn run() -> i32 {
         search: options.search.clone(),
         help_topic: options.help_topic.clone(),
         measure_scrub: options.measure_scrub,
+        measure_scrub_once: options.measure_scrub_once,
+        measure_library_scroll: options.measure_library_scroll,
+        measure_job,
         first_run: false,
         shell_crash_folder: None,
         open: None,
