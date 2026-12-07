@@ -150,6 +150,7 @@ pub fn init(options: &Options) -> LogFile {
     }
     let default_hook = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
+        crate::crash::observe_panic();
         log::error!(target: "panic", "{info}");
         log::logger().flush();
         default_hook(info);

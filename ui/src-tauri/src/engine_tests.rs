@@ -68,8 +68,12 @@ limit = int(option("--fake-limit", 1048576))
 delay = float(option("--fake-hello-delay", 0))
 for line in sys.stdin:
     message = json.loads(line)
+    if message.get("name") == "exit-test":
+        sys.exit(27)
     if message.get("name") != "hello":
         continue
+    if "--fake-hello-exit" in args:
+        sys.exit(27)
     time.sleep(delay)
     reply = {"v": 1, "kind": "result", "id": message["id"], "name": "hello"}
     if "--fake-hello-error" in args:
@@ -275,7 +279,11 @@ fn a_flood_on_stderr_never_stalls_requests() {
 #[test]
 fn a_killed_engine_is_reported_with_its_signal() {
     let scratch = Scratch::new("killed");
-    let engine = engine(config(&scratch));
+    let mut config = config(&scratch);
+    config.crash_reports =
+        Some(crate::crash::Store::beside(&scratch.0.join("engine.log")).unwrap());
+    let folder = scratch.0.join("crash-reports");
+    let engine = engine(config);
     engine.start();
     let pid = wait_ready(&engine);
     kill9(pid);
@@ -283,12 +291,66 @@ fn a_killed_engine_is_reported_with_its_signal() {
         engine.wait_for(WAIT, |s| matches!(s, Status::Exited { .. })),
         Status::Exited {
             code: None,
-            signal: Some(9)
+            signal: Some(9),
+            crash_report_folder: Some(folder.display().to_string()),
         }
     );
     assert_eq!(
         engine.request("ping", json!({})).expect_err("gone").code,
         "ui.engine.not_ready"
+    );
+    engine.restart();
+    wait_ready(&engine);
+    engine.shutdown();
+    let reports: Vec<_> = fs::read_dir(folder)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .filter(|path| path.extension().is_some_and(|ext| ext == "json"))
+        .collect();
+    assert_eq!(reports.len(), 1);
+    assert_eq!(
+        serde_json::from_slice::<Value>(&fs::read(&reports[0]).unwrap()).unwrap(),
+        json!({
+            "component": "engine", "app_version": crate::VERSION,
+            "reason": "unexpected_exit", "signal": 9,
+        })
+    );
+}
+
+#[test]
+fn a_nonzero_engine_exit_produces_one_report_with_its_code() {
+    let scratch = Scratch::new("exit-code");
+    let mut config = fake_config(&scratch);
+    config.crash_reports =
+        Some(crate::crash::Store::beside(&scratch.0.join("engine.log")).unwrap());
+    let folder = scratch.0.join("crash-reports");
+    let engine = engine(config);
+    engine.start();
+    wait_ready(&engine);
+    assert_eq!(
+        engine.request("exit-test", json!({})).unwrap_err().code,
+        "ui.engine.exited"
+    );
+    assert_eq!(
+        engine.wait_for(WAIT, settled),
+        Status::Exited {
+            code: Some(27),
+            signal: None,
+            crash_report_folder: Some(folder.display().to_string()),
+        }
+    );
+    let reports: Vec<_> = fs::read_dir(folder)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .filter(|path| path.extension().is_some_and(|ext| ext == "json"))
+        .collect();
+    assert_eq!(reports.len(), 1);
+    assert_eq!(
+        serde_json::from_slice::<Value>(&fs::read(&reports[0]).unwrap()).unwrap(),
+        json!({
+            "component": "engine", "app_version": crate::VERSION,
+            "reason": "unexpected_exit", "exit_code": 27,
+        })
     );
 }
 
@@ -397,7 +459,8 @@ fn a_missing_engine_or_python_fails_with_its_code() {
     assert_eq!(
         engine1.wait_for(WAIT, settled),
         Status::Failed {
-            error: ErrorCode::new("ui.engine.not_found", json!({}))
+            error: ErrorCode::new("ui.engine.not_found", json!({})),
+            crash_report_folder: None,
         }
     );
 
@@ -408,7 +471,8 @@ fn a_missing_engine_or_python_fails_with_its_code() {
     assert_eq!(
         engine2.wait_for(WAIT, settled),
         Status::Failed {
-            error: ErrorCode::new("ui.engine.python_not_found", json!({}))
+            error: ErrorCode::new("ui.engine.python_not_found", json!({})),
+            crash_report_folder: None,
         }
     );
 }
@@ -468,6 +532,35 @@ fn requests_wait_for_the_handshake() {
 }
 
 #[test]
+fn a_late_handshake_failure_preserves_the_observed_exit_and_report() {
+    let scratch = Scratch::new("exit-during-hello");
+    let mut config = fake_config(&scratch);
+    config.args.push("--fake-hello-exit".into());
+    config.crash_reports =
+        Some(crate::crash::Store::beside(&scratch.0.join("engine.log")).unwrap());
+    let folder = scratch.0.join("crash-reports");
+    let engine = engine(config);
+    engine.start();
+    let observed = Status::Exited {
+        code: Some(27),
+        signal: None,
+        crash_report_folder: Some(folder.display().to_string()),
+    };
+    assert_eq!(engine.wait_for(WAIT, settled), observed);
+
+    // Deliver a delayed failure from the same startup after the reader has
+    // already processed the child exit. No thread scheduling controls this order.
+    let generation = engine.inner.lock().generation;
+    for cause in ["ui.engine.not_ready", "ui.engine.write_failed"] {
+        engine.inner.fail_start(
+            generation,
+            ErrorCode::new("ui.engine.hello_failed", json!({ "code": cause })),
+        );
+        assert_eq!(engine.status(), observed);
+    }
+}
+
+#[test]
 fn a_refused_handshake_fails_and_stays_failed() {
     let scratch = Scratch::new("refused");
     let mut config = fake_config(&scratch);
@@ -479,6 +572,7 @@ fn a_refused_handshake_fails_and_stays_failed() {
             "ui.engine.hello_failed",
             json!({ "code": "protocol.unsupported_version" }),
         ),
+        crash_report_folder: None,
     };
     assert_eq!(engine.wait_for(WAIT, settled), expected);
     // The process is killed after the failure; its exit must not replace it.
