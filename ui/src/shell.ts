@@ -29,6 +29,7 @@ export interface StartupInfo {
   measure_scrub: boolean;
   // This start shows the first-run screens (firstrun/).
   first_run: boolean;
+  shell_crash_folder: string | null;
   // The --open video, already allowed, or why it could not be opened.
   open: PlayableVideo | null;
   open_error: { code: string; params: Readonly<Record<string, unknown>> } | null;

@@ -89,9 +89,13 @@ pub enum Status {
     Exited {
         code: Option<i32>,
         signal: Option<i32>,
+        crash_report_folder: Option<String>,
     },
     /// Could not be started, or failed its handshake.
-    Failed { error: ErrorCode },
+    Failed {
+        error: ErrorCode,
+        crash_report_folder: Option<String>,
+    },
 }
 
 impl Status {
@@ -122,6 +126,7 @@ pub struct Config {
     /// Every message in and out, one JSON object per line. An existing file
     /// is kept as `<name>.1` when the Engine is created.
     pub transcript: Option<PathBuf>,
+    pub(crate) crash_reports: Option<crate::crash::Store>,
 }
 
 impl Config {
@@ -136,6 +141,7 @@ impl Config {
             request_timeout: Duration::from_secs(30),
             shutdown_timeout: Duration::from_secs(5),
             transcript: None,
+            crash_reports: None,
         }
     }
 }
@@ -374,7 +380,13 @@ impl Inner {
         );
         let mut shared = self.lock();
         if shared.generation == generation {
-            self.set_status(&mut shared, Status::Failed { error });
+            self.set_status(
+                &mut shared,
+                Status::Failed {
+                    error,
+                    crash_report_folder: None,
+                },
+            );
         }
     }
 
@@ -708,45 +720,59 @@ impl Inner {
         for (_, reply) in session.pending {
             let _ = reply.send(Err(ErrorCode::new("ui.engine.exited", json!({}))));
         }
-        let status = match (&shared.status, session.exit_expected) {
-            (Status::Failed { .. }, _) => shared.status.clone(),
-            (_, true) => Status::Stopped { code, signal },
-            (_, false) => Status::Exited { code, signal },
-        };
-        if session.exit_expected {
+        let crash_report_folder = if session.exit_expected {
             log::info!(
                 "engine process {} exited (code {code:?}, signal {signal:?})",
                 session.pid
             );
+            None
         } else {
             log::error!(
                 "engine process {} ended unexpectedly (code {code:?}, signal {signal:?})",
                 session.pid
             );
-        }
+            // Taking the session above makes this the only report for this child.
+            self.config
+                .crash_reports
+                .as_ref()
+                .and_then(|store| store.engine_exit(code, signal))
+        };
+        let status = match (&shared.status, session.exit_expected) {
+            (Status::Failed { error, .. }, _) => Status::Failed {
+                error: error.clone(),
+                crash_report_folder,
+            },
+            (_, true) => Status::Stopped { code, signal },
+            (_, false) => Status::Exited {
+                code,
+                signal,
+                crash_report_folder,
+            },
+        };
         self.set_status(&mut shared, status);
     }
 
     fn kill(&self, generation: u64) {
-        let child = {
-            let mut shared = self.lock();
-            match shared
-                .session
-                .as_mut()
-                .filter(|s| s.generation == generation)
-            {
-                Some(session) => {
-                    session.exit_expected = true;
-                    Arc::clone(&session.child)
-                }
-                None => return,
-            }
+        let mut shared = self.lock();
+        let Some(session) = shared
+            .session
+            .as_mut()
+            .filter(|s| s.generation == generation)
+        else {
+            return;
         };
-        let mut child = child
+        let mut child = session
+            .child
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        if let Err(error) = child.kill() {
-            log::warn!("cannot kill the engine: {error}");
+        // A failed hello write can race with the child exiting on its own.
+        // Preserve that exit as unexpected if the child has already stopped.
+        if matches!(child.try_wait(), Ok(Some(_))) {
+            return;
+        }
+        match child.kill() {
+            Ok(()) => session.exit_expected = true,
+            Err(error) => log::warn!("cannot kill the engine: {error}"),
         }
     }
 

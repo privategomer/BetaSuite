@@ -18,6 +18,23 @@ body,
   margin: 0;
 }
 
+#root {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.crash-notices:not(:empty) {
+  padding: 0.5rem 1rem;
+  border-block-end: 1px solid var(--color-border);
+  background: var(--color-surface);
+  overflow-wrap: anywhere;
+}
+
+.crash-notices p {
+  margin: 0;
+}
+
 *,
 *::before,
 *::after {
