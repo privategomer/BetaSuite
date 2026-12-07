@@ -83,6 +83,7 @@ import betautils_detector as bu_detector
 import betaconfig
 import betautils_hash as bu_hash
 import betautils_log as bu_log
+from betautils_retention import retained_lines
 import betautils_video as bu_video
 import betautils_cache_paths as bu_cache
 
@@ -125,15 +126,14 @@ def load_stats_rows( stats_path ):
     import json
     rows = []
     try:
-        with open( stats_path, 'r' ) as f:
-            for line in f:
-                line = line.strip()
-                if not line:
-                    continue
-                try:
-                    rows.append( json.loads( line ) )
-                except json.JSONDecodeError:
-                    continue
+        for line in retained_lines( stats_path ):
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                rows.append( json.loads( line ) )
+            except json.JSONDecodeError:
+                continue
     except FileNotFoundError:
         pass
     return( rows )

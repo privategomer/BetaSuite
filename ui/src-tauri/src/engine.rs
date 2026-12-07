@@ -13,7 +13,6 @@
 
 use std::collections::HashMap;
 use std::env;
-use std::fs::{self, File};
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStderr, ChildStdin, ChildStdout, Command, ExitStatus, Stdio};
@@ -24,6 +23,8 @@ use std::time::{Duration, Instant};
 
 use serde::Serialize;
 use serde_json::{json, Map, Value};
+
+use crate::retention::Stream;
 
 pub const PROTOCOL_VERSION: u64 = 1;
 
@@ -174,7 +175,7 @@ struct Inner {
     on_event: EventFn,
     shared: Mutex<Shared>,
     changed: Condvar,
-    transcript: Mutex<Option<File>>,
+    transcript: Mutex<Option<Stream>>,
 }
 
 #[derive(Clone)]
@@ -245,26 +246,15 @@ fn exit_parts(status: ExitStatus) -> (Option<i32>, Option<i32>) {
 
 impl Engine {
     pub fn new(config: Config, on_status: StatusFn, on_event: EventFn) -> Self {
-        let transcript = config.transcript.as_ref().and_then(|path| {
-            let open = || -> std::io::Result<File> {
-                if let Some(parent) = path.parent() {
-                    fs::create_dir_all(parent)?;
-                }
-                if path.exists() {
-                    let mut old = path.clone().into_os_string();
-                    old.push(".1");
-                    fs::rename(path, old)?;
-                }
-                File::create(path)
-            };
-            open()
-                .map_err(|error| {
-                    log::warn!(
-                        "cannot write the engine transcript {}: {error}",
-                        path.display()
-                    )
-                })
-                .ok()
+        let transcript = config.transcript.as_ref().map(|path| {
+            let mut stream = Stream::new(path.clone(), true);
+            if let Err(error) = stream.prepare() {
+                log::warn!(
+                    "cannot write the engine transcript {}: {error}",
+                    path.display()
+                );
+            }
+            stream
         });
         Engine {
             inner: Arc::new(Inner {
@@ -369,7 +359,9 @@ impl Inner {
             if let Some(file) = transcript.as_mut() {
                 let ms = (started.elapsed().as_secs_f64() * 10_000.0).round() / 10.0;
                 let line = json!({ "ms": ms, "dir": direction, "message": message });
-                let _ = writeln!(file, "{line}").and_then(|()| file.flush());
+                if let Some(error) = file.append(format!("{line}\n").as_bytes()) {
+                    log::warn!("cannot append the engine transcript: {error}");
+                }
             }
         }
     }

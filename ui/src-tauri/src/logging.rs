@@ -11,7 +11,6 @@
 //! warn and above unless the file level is trace, so their chatter never
 //! drowns the app's own debug output.
 
-use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write};
 use std::path::PathBuf;
 use std::sync::Mutex;
@@ -20,9 +19,7 @@ use log::{Level, LevelFilter, Log, Metadata, Record};
 
 use crate::cli::Options;
 use crate::paths;
-
-/// A log file this big is moved to `<name>.1` when the app starts.
-const ROTATE_BYTES: u64 = 10 * 1024 * 1024;
+use crate::retention::Stream;
 
 const CRATE: &str = "betasuite_lib";
 
@@ -31,7 +28,7 @@ const CRATE: &str = "betasuite_lib";
 const OWN_TARGETS: &[&str] = &["page", "engine", "panic"];
 
 struct Logger {
-    file: Mutex<Option<File>>,
+    file: Mutex<Option<Stream>>,
     file_level: LevelFilter,
     console_level: LevelFilter,
 }
@@ -93,9 +90,10 @@ impl Log for Logger {
         if record.level() <= cap(target, self.file_level) {
             if let Ok(mut file) = self.file.lock() {
                 if let Some(file) = file.as_mut() {
-                    // Written and flushed per line, so the file is complete
-                    // even when the process aborts right after.
-                    let _ = file.write_all(line.as_bytes()).and_then(|()| file.flush());
+                    if let Some(error) = file.append(line.as_bytes()) {
+                        // The file logger cannot report a failure through itself.
+                        let _ = writeln!(io::stderr().lock(), "cannot append the UI log: {error}");
+                    }
                 }
             }
         }
@@ -105,11 +103,6 @@ impl Log for Logger {
     }
 
     fn flush(&self) {
-        if let Ok(mut file) = self.file.lock() {
-            if let Some(file) = file.as_mut() {
-                let _ = file.flush();
-            }
-        }
         let _ = io::stdout().flush();
     }
 }
@@ -117,11 +110,10 @@ impl Log for Logger {
 /// What `init` did about the log file, for the first lines of the log.
 pub struct LogFile {
     pub path: Option<PathBuf>,
-    pub rotated: bool,
     pub error: Option<String>,
 }
 
-fn open(options: &Options) -> (Option<File>, LogFile) {
+fn open(options: &Options) -> (Option<Stream>, LogFile) {
     let path = match options
         .log_file
         .clone()
@@ -130,50 +122,18 @@ fn open(options: &Options) -> (Option<File>, LogFile) {
         Some(path) => path,
         None => {
             let error = Some("no state folder (HOME or LOCALAPPDATA is not set)".to_owned());
-            return (
-                None,
-                LogFile {
-                    path: None,
-                    rotated: false,
-                    error,
-                },
-            );
+            return (None, LogFile { path: None, error });
         }
     };
-    let mut rotated = false;
-    let result = (|| -> io::Result<File> {
-        if let Some(parent) = path.parent() {
-            fs::create_dir_all(parent)?;
-        }
-        if fs::metadata(&path)
-            .map(|m| m.len() > ROTATE_BYTES)
-            .unwrap_or(false)
-        {
-            let mut old = path.clone().into_os_string();
-            old.push(".1");
-            fs::rename(&path, old)?;
-            rotated = true;
-        }
-        OpenOptions::new().create(true).append(true).open(&path)
-    })();
-    match result {
-        Ok(file) => (
-            Some(file),
-            LogFile {
-                path: Some(path),
-                rotated,
-                error: None,
-            },
-        ),
-        Err(error) => (
-            None,
-            LogFile {
-                path: Some(path),
-                rotated,
-                error: Some(error.to_string()),
-            },
-        ),
-    }
+    let mut file = Stream::new(path.clone(), false);
+    let error = file.prepare().err().map(|error| error.to_string());
+    (
+        Some(file),
+        LogFile {
+            path: Some(path),
+            error,
+        },
+    )
 }
 
 /// Installs the logger and a panic hook that logs the panic before the
@@ -195,4 +155,51 @@ pub fn init(options: &Options) -> LogFile {
         default_hook(info);
     }));
     outcome
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::retention::tests::{assert_caps, Scratch};
+    use std::fs;
+
+    #[test]
+    fn actual_log_sink_repairs_legacy_files_and_rotates_while_open() {
+        let root = Scratch::new();
+        let path = root.0.join("ui.log");
+        let legacy = format!("{}\nlegacy\n", "x".repeat(10 * 1024 * 1024));
+        for name in ["ui.log", "ui.log.1", "ui.log.2"] {
+            fs::write(root.0.join(name), &legacy).unwrap();
+        }
+        let options = Options {
+            log_file: Some(path.clone()),
+            console_level: LevelFilter::Off,
+            ..Options::default()
+        };
+        let (file, outcome) = open(&options);
+        assert!(outcome.error.is_none());
+        assert_caps(&path);
+        assert_eq!(fs::read_to_string(&path).unwrap(), "legacy\n");
+        let logger = Logger {
+            file: Mutex::new(file),
+            file_level: options.log_level,
+            console_level: options.console_level,
+        };
+        let padding = "é".repeat(3 * 1024 * 1024);
+        for id in 0..4 {
+            logger.log(
+                &Record::builder()
+                    .level(Level::Info)
+                    .target(CRATE)
+                    .args(format_args!("ui-record-{id} {padding}"))
+                    .build(),
+            );
+            assert_caps(&path);
+        }
+        for (id, name) in ["ui.log.2", "ui.log.1", "ui.log"].iter().enumerate() {
+            let text = fs::read_to_string(root.0.join(name)).unwrap();
+            assert!(text.contains(&format!("ui-record-{} ", id + 1)));
+            assert!(text.ends_with('\n'));
+        }
+    }
 }

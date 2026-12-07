@@ -558,7 +558,8 @@ def run( log_path=None, log_level=None, console_level=None, commands=None ):
             'betasuite', log_path=log_path,
             file_level=log_level or getattr( betaconfig, 'log_level', 'info' ),
             console_level=console_level or getattr( betaconfig, 'console_level', 'info' ),
-            console_stream=sys.stderr )
+            console_stream=sys.stderr, bounded=True )
+        bu_log.prepare_stats( logger )
     except Exception:
         traceback.print_exc( file=sys.stderr )
         return EXIT_STARTUP_FAILED
