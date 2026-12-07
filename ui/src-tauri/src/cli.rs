@@ -11,6 +11,7 @@ usage: betasuite [--log-level LEVEL] [--console-level LEVEL] [--log-file PATH]
                  [--locale TAG] [--theme light|dark] [--open VIDEO]
                  [--measure-startup FILE] [--view library|player|what-to-hide|models|performance|storage|settings|all-settings|about]
                  [--search TEXT] [--help-topic ANCHOR] [--measure-scrub]
+                 [--measure-scrub-once] [--measure-library-scroll MS] [--measure-job FILE]
 
   --log-level LEVEL      log file level (default info)
   --console-level LEVEL  terminal level (default info)
@@ -28,9 +29,14 @@ usage: betasuite [--log-level LEVEL] [--console-level LEVEL] [--log-file PATH]
   --measure-scrub        with --open: once the scrub strip is ready, drag across the
                          video the way the spike did and log what it shows
 
+  --measure-scrub-once  log one full-strip sweep with --open, then close
+  --measure-library-scroll MS
+                         scroll a 1,000-item library, using this refresh interval
+  --measure-job FILE     submit a serve job from a local JSON request, then close
+
 LEVEL is trace, debug, info, warn or error.";
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Options {
     pub log_level: LevelFilter,
     pub console_level: LevelFilter,
@@ -49,6 +55,9 @@ pub struct Options {
     pub help_topic: Option<String>,
     /// Measure the player's scrub on the --open video (evidence runs).
     pub measure_scrub: bool,
+    pub measure_scrub_once: bool,
+    pub measure_library_scroll: Option<f64>,
+    pub measure_job: Option<PathBuf>,
     pub help: bool,
     /// Arguments this version does not know. Logged and ignored, so a
     /// launcher that adds its own arguments cannot stop the app starting.
@@ -69,6 +78,9 @@ impl Default for Options {
             search: None,
             help_topic: None,
             measure_scrub: false,
+            measure_scrub_once: false,
+            measure_library_scroll: None,
+            measure_job: None,
             help: false,
             unknown: Vec::new(),
         }
@@ -135,6 +147,15 @@ where
             "--search" => options.search = Some(value("--search")?),
             "--help-topic" => options.help_topic = Some(value("--help-topic")?),
             "--measure-scrub" => options.measure_scrub = true,
+            "--measure-scrub-once" => options.measure_scrub_once = true,
+            "--measure-library-scroll" => {
+                let received = value("--measure-library-scroll")?;
+                options.measure_library_scroll = Some(
+                    received.parse::<f64>().ok().filter(|ms| (1.0..=100.0).contains(ms))
+                        .ok_or_else(|| format!("--measure-library-scroll received {received:?}, expected 1 to 100 ms"))?,
+                );
+            }
+            "--measure-job" => options.measure_job = Some(PathBuf::from(value("--measure-job")?)),
             "-h" | "--help" => options.help = true,
             _ => options.unknown.push(arg),
         }
