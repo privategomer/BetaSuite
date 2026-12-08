@@ -134,6 +134,11 @@ Function un.RemoveBetaSuiteData
     ${Loop}
     FindClose $1
   ${EndIf}
+  ${If} $BetaSuitePython == ""
+    ${Do}
+      !insertmacro BETASUITE_TRY_UNINSTALL_PYTHON "$LOCALAPPDATA\BetaSuite-uninstall\cleanup-python\python.exe"
+    ${LoopWhile} 0 = 1
+  ${EndIf}
 
   ${If} $BetaSuitePython == ""
     ; A new install has no profile folders until it is opened. Environment

@@ -12,6 +12,7 @@ import shutil
 import sqlite3
 import stat
 import sys
+import tempfile
 import time
 
 import betautils_catalog_store as catalog
@@ -26,6 +27,7 @@ from betautils_version import read_version_file
 SYSTEM_ENGINE = Path('/usr/lib/betasuite/engine')
 BUNDLE = 'org.betasuite.desktop'
 CHOICE_SECONDS = 15 * 60
+RETRY_PYTHON = 'cleanup-python'
 PROFILE_VARS = (
     'XDG_CONFIG_HOME', 'XDG_DATA_HOME', 'XDG_CACHE_HOME', 'XDG_STATE_HOME',
     *paths.OVERRIDES.values(), paths.LOCAL_CONFIG_ENV_VAR, paths.ENV_VAR,
@@ -402,6 +404,18 @@ def remove(environ, engine, owns, logger):
         runtime = default['data'] / 'runtime'
         for path in chosen:
             validate_tree(path, owns, mounts, runtime)
+        retry_python = admission.directory(environ) / RETRY_PYTHON
+        if os.name == 'nt':
+            # A failure can arrive after the managed Python and recovery bundle
+            # are gone. Keep a retry interpreter until this transaction finishes.
+            info = validate(retry_python, owns, missing=True)
+            if info is None:
+                with tempfile.TemporaryDirectory(dir=retry_python.parent, prefix='python-') as scratch:
+                    staged = Path(scratch) / RETRY_PYTHON
+                    copy_python(staged)
+                    staged.rename(retry_python)
+            else:
+                validate_tree(retry_python, owns, mounts, runtime)
         logger.info('Removing %d app data entries for this profile by explicit request', len(chosen))
         removed = 0
         for path in chosen:
@@ -431,6 +445,8 @@ def remove(environ, engine, owns, logger):
                 if error.errno not in (errno.ENOTEMPTY, errno.EEXIST):
                     raise
                 logger.info('Retaining %s because it contains other items', folder)
+        if os.name == 'nt':
+            shutil.rmtree(retry_python)
         logger.info('App data removal complete (%d entries removed)', removed)
 
 

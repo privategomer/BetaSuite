@@ -85,10 +85,21 @@ if ($LASTEXITCODE -ne 0) { throw 'Restored profile did not match the original' }
 # An offline recovery interpreter can also clean an otherwise broken profile.
 Remove-Item -LiteralPath $managed -Recurse -Force
 $uninstall = Join-Path $installation 'uninstall.exe'
+$settings = Join-Path $env:LOCALAPPDATA 'BetaSuite/config/betaconfig_local.py'
+$retry = Join-Path $env:LOCALAPPDATA 'BetaSuite-uninstall/cleanup-python/python.exe'
+$held = [IO.File]::Open($settings, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::Read)
+try {
+    $process = Start-Process -FilePath $uninstall -ArgumentList "/S /REMOVEAPPDATA _?=$installation" -Wait -PassThru
+    if ($process.ExitCode -eq 0 -or -not (Test-Path $key) -or -not (Test-Path $retry) -or (Test-Path $offline)) {
+        throw 'A locked settings file did not retain a retry interpreter after runtime removal'
+    }
+} finally {
+    $held.Dispose()
+}
 $process = Start-Process -FilePath $uninstall -ArgumentList '/S /REMOVEAPPDATA' -Wait -PassThru
 $profileData = Join-Path $env:LOCALAPPDATA 'BetaSuite/data'
 if ($process.ExitCode -ne 0 -or (Test-Path $key) -or
-    (Test-Path (Join-Path $profileData 'catalog.sqlite')) -or (Test-Path $offline)) {
-    throw 'The retained recovery interpreter did not complete uninstall data cleanup'
+    (Test-Path (Join-Path $profileData 'catalog.sqlite')) -or (Test-Path $settings) -or (Test-Path $retry)) {
+    throw 'The staged interpreter did not complete uninstall data cleanup on retry'
 }
-Write-Host 'uninstall: the retained recovery interpreter removed app data after the managed interpreter was removed'
+Write-Host 'uninstall: recovery Python started app data cleanup and an independent copy completed it on retry'

@@ -114,8 +114,9 @@ The silent fixture uses the explicit `/S /REMOVEAPPDATA` switch; update
 mode takes precedence. A blank profile can be removed before first launch.
 Once profile data exists, cleanup needs a usable managed or recovery Python.
 The uninstaller copies it to private installer scratch so it can remove the
-original runtime. If no interpreter works, it aborts the selected cleanup
-and leaves the installation available for repair or ordinary uninstall.
+original runtime. It keeps a retry interpreter outside the data roots
+until cleanup completes. If no interpreter works, it aborts the selected
+cleanup and leaves the installation available for repair or ordinary uninstall.
 
 On Linux, the About screen records a choice for 15 minutes for the current
 account and package installation. A package change invalidates it. DEB
