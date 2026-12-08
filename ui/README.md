@@ -30,6 +30,14 @@ The builder stages the engine from the checkout's tracked runtime files, reads `
 
 The engine folder carries BetaSuite's license and notices and the desktop dependency license texts. Its `ffmpeg/` folder carries the upstream GPL text and `SOURCE.txt` with the exact binary archive, SHA-256, FFmpeg revision and build recipe revision. Before publishing installers, verify availability of the complete corresponding source for the statically linked FFmpeg build, including the exact linked dependency revisions.
 
+### Installer CI
+
+The installers workflow runs on PRs that affect the package, manual dispatch and app version tags. It builds one bundle per target using `native_packages.py --bundle`. It passes the package and its SHA-256 through runner-local storage. CI does not upload the installers. Complete corresponding source for the statically linked FFmpeg dependencies is still unverified.
+
+Ubuntu and Fedora install into fresh distro containers using APT and DNF. Fedora records the actual provider of the RPM's H.264 decoder requirement. The Windows Server x64 runner removes the build checkout before running the exact NSIS installer and checks the per-user installation record. The Windows install shares the runner OS image with the build, with a fresh application and WebView2 profile for smoke testing.
+
+The installed desktop provisions the CPU runtime and models through first run, relaunches, renders a synthetic clip, and checks H.264 playback of the input and output. The driver checks both process exits and the engine shutdown reply and reports the stage and bounded log tails on failure. The virtual displays and silent NSIS run cover repeatable install checks. The clean-system VM walk covers Wayland, Windows client behavior, and visible installer prompts.
+
 ### Clean-system checks for the packaging CI and VM walk
 
 - On a clean Ubuntu or Kubuntu amd64 desktop, install the DEB with APT. On a clean Fedora x86_64 desktop, install the RPM with DNF. Record the package-manager dependency resolution from the default repositories, including the H.264 decoder, and launch from the app menu. Check the desktop and taskbar icon on Wayland, play both a synthetic H.264 input and the tiny job's H.264 output, and record the first-frame and shutdown results

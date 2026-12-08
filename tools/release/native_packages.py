@@ -178,17 +178,21 @@ def package(system, target, bundles, build, archive, log):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--bundle', choices=('deb', 'rpm', 'nsis'), help='build just one native package')
     parser.add_argument('--ffmpeg-archive', type=Path, help='local archive to verify against the platform pin')
     parser.add_argument('--console-level', choices=ffmpeg_pin.LEVELS, default='info')
     args = parser.parse_args()
     system = platform.system()
     if system not in TARGETS or platform.machine().lower() not in ('amd64', 'x86_64'):
         parser.error(f'host {system} {platform.machine()} is unsupported; use x64 Linux or Windows')
+    target, bundles, media = TARGETS[system]
+    if args.bundle is not None and args.bundle not in bundles.split(','):
+        parser.error(f'--bundle={args.bundle} is unsupported on {system}; valid choices: {bundles}')
     BUILD.mkdir(parents=True, exist_ok=True)
     log = betautils_log.tool_logger('native_packages', BUILD / 'build.log', file_level='trace',
                                    console_level=args.console_level)
     try:
-        package(system, *TARGETS[system], args.ffmpeg_archive, log)
+        package(system, target, args.bundle or bundles, media, args.ffmpeg_archive, log)
     except (OSError, ValueError, subprocess.CalledProcessError) as error:
         log.error('%s', error)
         return 1
