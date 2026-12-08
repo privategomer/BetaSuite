@@ -13,6 +13,7 @@ from unittest.mock import Mock, patch
 
 import betaengine
 import betautils_catalog_store as catalog
+from betautils_config_store import ConfigStore
 import betautils_models as models
 import betautils_paths as paths
 import betautils_protocol as protocol
@@ -20,10 +21,12 @@ import betautils_runlock as runlock
 import betautils_upgrade_activation as activation
 import betautils_upgrade_state as state
 from betautils_version import get_version
+from tests import config_harness
 
 
 class ActivationTest(unittest.TestCase):
     def setUp(self):
+        self.enterContext(config_harness.preserved())
         scratch = self.enterContext(tempfile.TemporaryDirectory())
         self.profile = Path(scratch).resolve()
         environment = {
@@ -102,7 +105,7 @@ class ActivationTest(unittest.TestCase):
         files = {path: (path.read_bytes(), path.stat().st_mtime_ns)
                  for path in (self.settings, self.setup, self.venv, self.output)}
         self.assertEqual(self.activate()['models'], [])
-        self.assertEqual(state.read(self.directory), {**self.record, 'phase': 'activated'})
+        self.assertEqual(state.read(self.directory), {**self.record, 'phase': 'activated', 'regeneration': 'unknown'})
         self.assertFalse(state.blocks_writes())
         with runlock.acquire_library('test'), closing(sqlite3.connect(self.catalog)) as db:
             self.assertEqual(db.execute('SELECT kind FROM items').fetchall(), [('photo',)])
@@ -115,6 +118,25 @@ class ActivationTest(unittest.TestCase):
         self.runtime_check.assert_called_once_with('cpu', self.logger)
         for path, values in files.items():
             self.assertEqual((path.read_bytes(), path.stat().st_mtime_ns), values)
+
+    def test_regeneration_uses_effective_cache_keys_and_keeps_outputs(self):
+        self.seed_catalog(6)
+        store = ConfigStore()
+        text = self.settings.read_text(encoding='utf-8')
+        cases = (
+            ('', 'neither'),
+            ('encode_crf = 29\n', 'reencode'),
+            ('enable_betasuite_watermark = True\nencode_crf = 29\n', 'rerender'),
+            ('global_min_prob = 0.19\nenable_betasuite_watermark = True\n', 'redetect'),
+        )
+        for old_settings, expected in cases:
+            with self.subTest(expected=expected):
+                old_keys = store.evaluate(text + old_settings).keys
+                state.write(self.directory, {**self.record, 'keys_before': old_keys})
+                self.assertEqual(self.activate()['regeneration'], expected)
+                self.assertEqual(state.read(self.directory)['regeneration'], expected)
+                self.assertEqual(self.activate()['regeneration'], expected)
+                self.assertEqual(self.output.read_bytes(), b'rendered')
 
     def test_schema_at_target_keeps_sticker_metadata_and_gpu_selection(self):
         self.seed_catalog(6)

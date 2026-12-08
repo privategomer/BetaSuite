@@ -224,8 +224,12 @@ class Smoke:
         identity = {'kind': kind, 'old_version': '0.0.1', 'target_version': self.version}
         manifest = json.dumps({'identity': identity, 'runtime': str(runtime), 'entries': {}}).encode()
         (bundle / 'manifest.json').write_bytes(manifest)
+        # The synthetic previous keys differ from the installed engine's hashes.
+        previous_cache_keys = {'detection': 'previous-detection', 'censor': 'previous-censor',
+                               'encode': 'previous-encode'}
         record = {**identity, 'format': 1, 'phase': 'installed', 'bundle': bundle.name,
-                  'manifest_sha256': hashlib.sha256(manifest).hexdigest(), 'smoke_extra': [1, 2]}
+                  'manifest_sha256': hashlib.sha256(manifest).hexdigest(), 'smoke_extra': [1, 2],
+                  'keys_before': previous_cache_keys}
         transaction = directory / 'transaction.json'
         transaction.write_text(json.dumps(record), encoding='utf-8')
 
@@ -238,10 +242,12 @@ class Smoke:
 
         before = runtime_tree()
         self.startup('activation')
-        require(json.loads(transaction.read_bytes()) == {**record, 'phase': 'activated'},
-                'desktop did not activate the installed transaction')
+        expected = {**record, 'phase': 'activated', 'regeneration': 'redetect'}
+        actual = json.loads(transaction.read_bytes())
+        require(actual == expected, f'activation transaction differs: expected {expected!r}, got {actual!r}')
         require(runtime_tree() == before, 'activation with matching pins wrote to the installed runtime')
         self.startup('activated-relaunch')
+        require(json.loads(transaction.read_bytes()) == expected, 'activated relaunch changed the transaction')
         require(runtime_tree() == before, 'activated relaunch wrote to the installed runtime')
 
     def run(self):

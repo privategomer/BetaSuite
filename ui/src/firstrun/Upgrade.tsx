@@ -2,16 +2,16 @@ import { invoke } from '@tauri-apps/api/core';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { msgKey, t } from '../i18n/format';
 import { formatBytes } from '../library/names';
-import { uiReady } from '../shell';
+import { uiReady, type Regeneration } from '../shell';
 import { closeWindow } from '../unsaved';
 import { onSetupProgress } from './api';
 
 type Plan =
   | { stage: 'runtime'; package_set: 'cpu' | 'gpu'; steps: readonly string[]; download_bytes: number | null }
   | { stage: 'models'; models: readonly { id: string; size: number; sha256: string }[] }
-  | { stage: 'ready' };
+  | { stage: 'ready'; regeneration: Regeneration | null };
 
-export function Upgrade( { recoveryLog, onDone }: { recoveryLog: string; onDone: () => void } ) {
+export function Upgrade( { recoveryLog, onDone }: { recoveryLog: string; onDone: ( result: Regeneration | null ) => void } ) {
   const [ plan, setPlan ] = useState<Plan | null>( null );
   const [ error, setError ] = useState<string | null>( null );
   const [ busy, setBusy ] = useState( true );
@@ -46,7 +46,7 @@ export function Upgrade( { recoveryLog, onDone }: { recoveryLog: string; onDone:
   }, [] );
   useEffect( () => {
     if ( plan?.stage === 'ready' ) {
-      onDone();
+      onDone( plan.regeneration );
     }
   }, [ onDone, plan ] );
 

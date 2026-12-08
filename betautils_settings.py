@@ -842,6 +842,8 @@ _ENTRIES = [
     S( 'app_icon', 'choice', 'app_icon', 'app_icon', choices=app_icon_names, probe='bars_shield',
        app_only=True ),
     S( 'tray_icon_shown', 'bool', 'tray_icon_shown', 'tray_icon_shown', probe=False, app_only=True ),
+    S( 'check_updates_on_launch', 'bool', 'check_updates_on_launch', 'check_updates_on_launch',
+       probe=True, app_only=True ),
 ]
 
 # Keys an entry can move for some files only. A config-level key cannot

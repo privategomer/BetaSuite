@@ -31,7 +31,31 @@ pub enum Step {
     Models {
         models: Value,
     },
-    Ready,
+    Ready {
+        regeneration: Option<Regeneration>,
+    },
+}
+
+#[derive(Clone, Serialize)]
+pub struct Regeneration {
+    bundle: String,
+    outcome: String,
+}
+
+pub fn regeneration() -> Option<Regeneration> {
+    let directory = paths::state_dir()?.join("upgrade");
+    let record = read(&directory).ok()??;
+    if record["phase"] != "activated" || record["target_version"] != VERSION {
+        return None;
+    }
+    let outcome = record["regeneration"]
+        .as_str()
+        .filter(|value| matches!(*value, "redetect" | "rerender" | "reencode" | "neither"))
+        .unwrap_or("unknown");
+    Some(Regeneration {
+        bundle: record["bundle"].as_str()?.to_owned(),
+        outcome: outcome.to_owned(),
+    })
 }
 
 pub fn read(directory: &Path) -> Result<Option<Value>, String> {
@@ -224,7 +248,9 @@ impl Upgrade {
             });
         }
         app.state::<engine::Engine>().start();
-        Ok(Step::Ready)
+        Ok(Step::Ready {
+            regeneration: regeneration(),
+        })
     }
 
     fn check_runtime_backup(&self, record: &Value, steps: &[&str]) -> Result<(), String> {

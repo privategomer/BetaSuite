@@ -5,6 +5,8 @@ This fork's releases. Versions follow [semantic versioning](https://semver.org/)
 ## Unreleased
 ### Added
 
+- Installed desktop apps can check for stable updates from About or opt into one check on launch. The preview lists the matching native package and links to official instructions. About can stage a verified local installer for offline recovery. After activation, BetaSuite shows how changed cache keys affect the next run
+
 - Native desktop packaging builds a Windows x64 NSIS installer, an Ubuntu and Kubuntu amd64 DEB, and a Fedora x86_64 RPM. They include the desktop app, its matching engine and pinned ffmpeg and ffprobe. The first run provisions Python, engine packages and models in the user's data locations
 
 - Native desktop upgrades check for active writers and free disk space before replacement. The recovery copy contains the preceding official installer, the complete catalog, settings, setup state and any affected runtime directories. Matching runtime pins reuse the environment. Offline recovery uses the previous installer and the saved data
