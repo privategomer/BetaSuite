@@ -6,6 +6,7 @@ import csv
 import errno
 import hashlib
 import json
+import logging
 import os
 from pathlib import Path
 import re
@@ -273,13 +274,13 @@ def stage(directory, kind, source, checksum):
         if record and record['phase'] in state.BLOCKED_PHASES:
             raise Refused('Finish or recover the pending upgrade before staging another installer')
         artifact_identity(kind, source, old_version, checksum)
-        require_space(directory, source.stat().st_size)
         inbox = directory / 'previous'
         inbox.mkdir(mode=0o700, exist_ok=True)
         checked(inbox, private=True)
         filename = f'{checksum}.{KINDS[kind]}'
         target = inbox / filename
         if not target.exists():
+            require_space(directory, source.stat().st_size)
             with tempfile.TemporaryDirectory(dir=inbox) as temp:
                 copy = Path(temp) / filename
                 copy_file(source, copy)
@@ -299,6 +300,31 @@ def staged_artifact(directory, kind, release):
     artifact = checked(inbox / f"{staged['sha256']}.{KINDS[kind]}")
     artifact_identity(kind, artifact, release, staged['sha256'])
     return artifact
+
+
+def installed_keys(engine, venv):
+    """Use the previous engine's own read-only key calculation before replacement."""
+    python = venv / ('Scripts/python.exe' if os.name == 'nt' else 'bin/python')
+    if not python.is_file():
+        return None
+    probe = (
+        'import json, sys\n'
+        'sys.path.insert(0, sys.argv[1])\n'
+        'from betautils_config_store import ConfigStore, current_keys\n'
+        'ConfigStore().reload()\n'
+        'print(json.dumps(current_keys()))\n'
+    )
+    try:
+        data = subprocess.check_output([python, '-I', '-B', '-c', probe, engine], cwd=engine,
+                                       stderr=subprocess.PIPE, stdin=subprocess.DEVNULL, timeout=30)
+        keys = json.loads(data)
+        if isinstance(keys, dict) and all(isinstance(keys.get(key), str) and keys[key]
+                                          for key in ('detection', 'censor', 'encode')):
+            return keys
+        raise ValueError('Invalid cache keys from the previous engine')
+    except (OSError, ValueError, subprocess.SubprocessError) as error:
+        logging.getLogger('upgrade').warning('Cannot resolve previous cache keys: %s', error)
+        return None
 
 
 def pins(engine):
@@ -646,13 +672,16 @@ def prepare(directory, kind, engine, old, target, target_pins, install_bytes, he
             with stopped(files) as lock:
                 assert_idle(kind, engine)
                 selection = affected(pins(engine), target_pins, files['setup-state'])
+                keys_before = installed_keys(engine, files['venv'])
+
                 def working(bundle):
                     nonlocal record
                     record = save(directory, {**record, 'working': bundle.name}, 'preparing')
 
                 def publish(bundle, checksum):
                     nonlocal record
-                    record = {**record, 'bundle': bundle.name, 'manifest_sha256': checksum}
+                    record = {**record, 'bundle': bundle.name, 'manifest_sha256': checksum,
+                              'keys_before': keys_before}
                     del record['working'], record['previous_bundle']
                     read_verified(directory, record)
                     save(directory, record, 'prepared')

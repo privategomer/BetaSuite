@@ -8,6 +8,8 @@
  "setting.area_safety.tip": "Grow each box by this fraction of its size so edges stay covered.",
  "setting.art_style.label": "Art style",
  "setting.art_style.tip": "How the figures on the what-to-hide screen are drawn. It changes nothing in your videos or photos.",
+ "setting.check_updates_on_launch.label": "Check for updates on launch",
+ "setting.check_updates_on_launch.tip": "Request public release metadata once on a normal launch. Downloads require a separate action.",
  "setting.aspect_ratio.label": "Box shape limits",
  "setting.aspect_ratio.none": "No limit",
  "setting.aspect_ratio.tip": "Ignore or adjust boxes whose width-to-height ratio is outside this range.",

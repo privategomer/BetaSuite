@@ -16,6 +16,7 @@ mod logging;
 mod look;
 mod models;
 mod paths;
+mod releases;
 mod retention;
 mod setup;
 mod startup;
@@ -73,7 +74,9 @@ struct StartupInfo {
     measure_job: Option<Value>,
     /// This start shows the first-run screens (`setup_status` has the detail).
     first_run: bool,
+    native_updates: bool,
     upgrade_recovery_log: Option<String>,
+    regeneration: Option<upgrade::Regeneration>,
     shell_crash_folder: Option<String>,
     /// The `--open` video, already allowed, so the page's first render can
     /// start it; or why it could not be opened.
@@ -318,6 +321,25 @@ fn setup(
     }
     app.manage(app_icon::AppIcon::new(engine_dir.as_deref()));
     let first_run = firstrun::FirstRun::new(engine_dir.clone(), installed);
+    let status = first_run.status();
+    startup.first_run = upgrade.is_none()
+        && status.first_run
+        && !(activated && status.venv_ready && status.completed_before);
+    startup.regeneration = activated.then(upgrade::regeneration).flatten();
+    if installed && cfg!(all(target_arch = "x86_64", any(target_os = "linux", target_os = "windows"))) {
+        if let Some(dir) = engine_dir.as_ref() {
+            startup.native_updates = dir.join("upgrade.pyz").is_file();
+            if startup.native_updates {
+                let normal_launch = !startup.first_run
+                    && upgrade.is_none()
+                    && !app.state::<Startup>().measuring()
+                    && !startup.measure_scrub
+                    && startup.measure_library_scroll.is_none()
+                    && startup.measure_job.is_none();
+                app.manage(releases::Releases::new(dir.clone(), normal_launch));
+            }
+        }
+    }
     let engine = create_engine(
         app.handle(),
         engine_dir,
@@ -329,10 +351,6 @@ fn setup(
             .or_else(|| first_run.runtime_python()),
         installed,
     );
-    let status = first_run.status();
-    startup.first_run = upgrade.is_none()
-        && status.first_run
-        && !(activated && status.venv_ready && status.completed_before);
     if startup.first_run {
         // Also when the steps are done and only the model or the what-to-hide
         // answer is left (a start after a kill): the run ends at setup_finished.
@@ -443,7 +461,9 @@ pub fn run() -> i32 {
         measure_library_scroll: options.measure_library_scroll,
         measure_job,
         first_run: false,
+        native_updates: false,
         upgrade_recovery_log: None,
+        regeneration: None,
         shell_crash_folder: None,
         open: None,
         open_error: None,
@@ -533,7 +553,10 @@ pub fn run() -> i32 {
             firstrun::setup_start,
             firstrun::setup_cancel,
             firstrun::setup_finish,
-            upgrade::upgrade_step
+            upgrade::upgrade_step,
+            releases::check_releases,
+            releases::open_release,
+            releases::stage_previous
         ])
         .build(tauri::generate_context!());
     let app = match app {

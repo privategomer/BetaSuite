@@ -141,6 +141,21 @@ def check_catalog_schema(path):
                                      f'{", ".join(sorted(name for (name,) in missing))}')
 
 
+def regeneration(before, after):
+    from betautils_config_store import CACHE_KEYS, moved
+
+    if not isinstance(before, dict) or any(not isinstance(before.get(key), str) for key in CACHE_KEYS):
+        return 'unknown'
+    changes = moved(before, after)
+    if 'detection' in changes:
+        return 'redetect'
+    if 'censor' in changes:
+        return 'rerender'
+    if 'encode' in changes:
+        return 'reencode'
+    return 'neither'
+
+
 def activate(shell_version, protocol, package_set, consent, logger):
     import betautils_models as models
     from betautils_serve import require_matching_hello
@@ -159,7 +174,7 @@ def activate(shell_version, protocol, package_set, consent, logger):
             raise ValueError('Complete the offline recovery operation before opening BetaSuite')
         reply = {'engine': engine, 'protocol': protocol, 'models': []}
         if record['phase'] == 'activated':
-            return reply
+            return {**reply, 'regeneration': record.get('regeneration', 'unknown')}
         manifest = state.activation_manifest(directory, record)
         if manifest['identity'] != {key: record[key] for key in ('kind', 'old_version', 'target_version')}:
             raise ValueError('The recovery bundle is for a different upgrade')
@@ -186,16 +201,20 @@ def activate(shell_version, protocol, package_set, consent, logger):
                     logger.info('Downloading configured model %s after consent', row['id'])
                     models.install(row['id'])
                 activate_catalog(directory, lock, source_version, logger)
+                from betautils_config_store import current_keys
+
+                result = regeneration(record.get('keys_before'), current_keys())
                 downloads = Path(kind_dir('cache')) / 'setup-downloads'
                 try:
                     if downloads.exists():
                         shutil.rmtree(downloads)
                 except OSError:
                     logger.warning('Could not remove setup downloads after validation', exc_info=True)
-                state.write(directory, {**record, 'phase': 'activated'})
+                state.write(directory, {**record, 'phase': 'activated', 'regeneration': result})
                 logger.info('Activated target %s after settings, catalog, %s runtime and protocol %s checks',
                             target, package_set, protocol)
-                return reply
+                logger.info('Resolved regeneration from detection, censor and encode keys: %s', result)
+                return {**reply, 'regeneration': result}
 
 
 def run(args):

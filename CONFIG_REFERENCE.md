@@ -4453,6 +4453,13 @@ desktop with no tray (a Linux desktop without the AppIndicator library)
 shows none either way. It is in no cache key. The command-line tools
 ignore it.
 
+### `check_updates_on_launch`
+
+`False` (the default) leaves release checks to **Check for updates** in
+About. `True` permits one public release-metadata request on a normal
+launch of the installed app. Installer, runtime and model downloads
+require separate actions. This setting is in no cache key.
+
 ---
 
 ## The settings registry

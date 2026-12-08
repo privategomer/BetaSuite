@@ -96,6 +96,19 @@ fn strings(paths: Vec<tauri_plugin_dialog::FilePath>) -> Vec<String> {
         .collect()
 }
 
+pub(crate) async fn pick_local_file(
+    app: &AppHandle,
+    title: String,
+    filter: String,
+    extension: &str,
+) -> Result<Option<PathBuf>, String> {
+    let (sender, receiver) = mpsc::channel();
+    let dialog = parented(app, app.dialog().file().set_title(title).add_filter(filter, &[extension]));
+    dialog.pick_file(move |picked| { let _ = sender.send(picked); });
+    answer(receiver).await.map_err(|error| format!("{error:?}"))?
+        .map(|path| path.into_path().map_err(|error| error.to_string())).transpose()
+}
+
 /// The native dialog for adding videos to the library: one or more files.
 /// An empty list when cancelled.
 #[tauri::command]

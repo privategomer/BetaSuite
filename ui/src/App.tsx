@@ -14,6 +14,7 @@ import { LibraryView } from './library/LibraryView';
 import { RunCloseDialog } from './library/RunCloseDialog';
 import { ModelsView } from './models/ModelsView';
 import { PerformanceView } from './resources/PerformanceView';
+import { UpdateActions, UpdateDialog, useReleaseUpdates } from './releases/Updates';
 import { StickersView } from './stickers/StickersView';
 import { StorageView } from './resources/StorageView';
 import { AllSettings } from './settings/AllSettings';
@@ -57,6 +58,7 @@ export function App( { startup }: AppProps ) {
   // A library video to play: the path, and a count so the same one plays again.
   const [ playing, setPlaying ] = useState<{ path: string; nonce: number } | null>( null );
   const [ closingRun, setClosingRun ] = useState( false );
+  const updates = useReleaseUpdates( startup?.native_updates === true );
   useBackground();
   useAppIcon();
   const play = useCallback( ( path: string ) => {
@@ -148,7 +150,9 @@ export function App( { startup }: AppProps ) {
         {view === 'storage' && <StorageView />}
         {view === 'settings' && <SettingsView onHelp={onHelp} />}
         {view === 'all_settings' && <AllSettings initialQuery={startup?.search ?? ''} onHelp={onHelp} />}
-        {view === 'about' && <Suspense fallback={null}><AboutView /></Suspense>}
+        {view === 'about' && <Suspense fallback={null}><AboutView updates={
+          startup?.native_updates === true ? <UpdateActions updates={updates} /> : null
+        } /></Suspense>}
       </main>
       {help !== null && (
         <Suspense fallback={null}>
@@ -156,6 +160,7 @@ export function App( { startup }: AppProps ) {
         </Suspense>
       )}
       </div>
+      {startup?.native_updates === true && <UpdateDialog updates={updates} installed={startup.version} />}
       {asking !== null && guard !== null && (
         <UnsavedDialog guard={guard} closing={asking === 'close'} onDone={answered} onStay={() => { setAsking( null ); }} />
       )}

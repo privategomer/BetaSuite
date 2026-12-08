@@ -11,6 +11,7 @@ import tempfile
 from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
+import venv
 
 from tools.release.upgrade import recovery as upgrade
 import betautils_catalog_store as catalog
@@ -122,6 +123,30 @@ class UpgradeTest(unittest.TestCase):
         self.installed()
         self.installed()
         self.assertEqual(state.read(self.directory)['phase'], 'installed')
+
+    def test_offline_staging_verifies_the_selected_file_and_reuses_the_copy(self):
+        source = self.engine.parent / 'download.deb'
+        source.write_bytes(b'synthetic package')
+        with patch.object(upgrade, 'native_engine', return_value=self.engine):
+            with patch.object(upgrade, 'require_space', side_effect=AssertionError('copy already staged')):
+                upgrade.stage(self.directory, 'deb', source, self.checksum)
+            source.write_bytes(b'tampered')
+            with self.assertRaisesRegex(upgrade.Refused, 'checksum mismatch'):
+                upgrade.stage(self.directory, 'deb', source, self.checksum)
+        staged = upgrade.staged_artifact(self.directory, 'deb', self.old)
+        self.assertEqual(staged.read_bytes(), b'synthetic package')
+
+    def test_preflight_runs_the_previous_engine_key_calculation_before_replacement(self):
+        venv.create(self.files['venv'], with_pip=False)
+        keys = {'detection': 'old-d', 'censor': 'old-c', 'encode': 'old-e'}
+        (self.engine / 'betautils_config_store.py').write_text(
+            'class ConfigStore:\n    def reload(self):\n        pass\n'
+            f'def current_keys():\n    return {keys!r}\n', encoding='utf-8',
+        )
+        transaction = self.prepare()
+        self.assertEqual(transaction['keys_before'], keys)
+        (self.engine / 'betautils_config_store.py').unlink()
+        self.assertEqual(self.prepare()['keys_before'], keys)
 
     def test_post_activation_rollback_preserves_current_profile_and_forward_repair(self):
         self.prepare()
