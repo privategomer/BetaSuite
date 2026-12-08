@@ -2,7 +2,9 @@
 
 import hashlib
 import json
+import os
 from pathlib import Path
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -98,6 +100,46 @@ class InstalledLayoutTest(unittest.TestCase):
         # Fedora can satisfy the decoder capability without a software decoder.
         self.assertIn('gstreamer1-plugin-openh264', bundle['linux']['rpm']['depends'])
         self.assertIn('gstreamer1(decoder-video/x-h264)()(64bit)', bundle['linux']['rpm']['depends'])
+
+    @unittest.skipIf(os.name == 'nt', 'Linux package script interpreters')
+    def test_generated_native_hooks_preserve_first_install(self):
+        with tempfile.TemporaryDirectory() as scratch:
+            root = Path(scratch)
+            engine = root / 'engine'
+            packages.stage_engine(engine)
+            bundle = {'linux': {'deb': {}, 'rpm': {}}}
+            packages.stage_upgrade(root, engine, {'version': '2.0.3', 'bundle': bundle}, 'Linux')
+            subprocess.run([sys.executable, '-I', engine / 'upgrade.pyz', '--help'],
+                           check=True, capture_output=True)
+            for kind, args in (('deb', ('install',)), ('rpm', ('1',))):
+                hooks = bundle['linux'][kind]
+                subprocess.run(['/bin/sh', '-n', hooks['preInstallScript']], check=True)
+                subprocess.run(['/bin/sh', '-n', hooks['postInstallScript']], check=True)
+                subprocess.run(['/bin/sh', hooks['preInstallScript'], *args], check=True)
+                post_args = ('configure', '') if kind == 'deb' else ('1',)
+                subprocess.run(['/bin/sh', hooks['postInstallScript'], *post_args], check=True)
+
+    def test_nsis_preflight_cannot_follow_the_old_uninstaller(self):
+        template = (packages.UPGRADE / 'windows-installer.nsi').read_text(encoding='utf-8')
+        section = template.split('Section Install', 1)[1].split('SectionEnd', 1)[0]
+        self.assertLess(section.index('BETASUITE_BEFORE_PAYLOAD'), section.index('File "${MAINBINARYSRCPATH}"'))
+        self.assertLess(section.index('WriteUninstaller'), section.index('BETASUITE_AFTER_PAYLOAD'))
+        self.assertNotIn('PageLeaveReinstall', template)
+
+    def test_nsis_hook_uses_native_build_paths_and_tauri_install_directory(self):
+        with tempfile.TemporaryDirectory(prefix='package with spaces ') as scratch:
+            root = Path(scratch)
+            engine = root / 'engine'
+            packages.stage_engine(engine)
+            (engine / 'licenses').mkdir()
+            nsis = {}
+            bundles = {'windows': {'nsis': nsis}}
+            packages.stage_upgrade(root, engine, {'version': '2.0.3', 'bundle': bundles}, 'Windows')
+            hooks = Path(nsis['installerHooks']).read_text(encoding='utf-8')
+            self.assertIn(f'File "/oname=upgrade.pyz" "{engine / "upgrade.pyz"}"', hooks)
+            self.assertIn(f'File "/oname=upgrade.json" "{root / "upgrade.json"}"', hooks)
+            self.assertIn('ReadRegStr $0 SHCTX "${MANUPRODUCTKEY}" ""', hooks)
+            self.assertIn('"$BetaSuitePython" -I -B', hooks)
 
 
 if __name__ == '__main__':

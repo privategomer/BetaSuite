@@ -38,7 +38,7 @@ jobs:
   linux:
     name: installer (${{ matrix.target }})
     runs-on: ubuntu-24.04
-    timeout-minutes: 65
+    timeout-minutes: 85
     strategy:
       fail-fast: false
       matrix:
@@ -75,7 +75,7 @@ jobs:
             --volume "$(command -v rustup):/rustup:ro" \
             "$IMAGE" bash /transfer/installer_ci_linux.sh build "$BUNDLE"
       - name: Install and exercise the staged package in a fresh container
-        timeout-minutes: 22
+        timeout-minutes: 28
         run: |
           # Rootless Podman lets Fedora's GTK image loader create its nested
           # bubblewrap sandbox. WebKit also needs user namespaces.
@@ -87,7 +87,7 @@ jobs:
   windows:
     name: installer (Windows x64 NSIS)
     runs-on: windows-2025
-    timeout-minutes: 65
+    timeout-minutes: 85
     env:
       PYTHONUTF8: '1'
     steps:
@@ -113,21 +113,49 @@ jobs:
               if ($LASTEXITCODE -ne 0) { throw 'packaging: rustup failed' }
           } finally { Pop-Location }
           $env:CARGO_TARGET_DIR = Join-Path $PWD 'installer-target'
-          python tools/release/native_packages.py --bundle nsis
-          if ($LASTEXITCODE -ne 0) { throw 'packaging: NSIS build failed' }
+          function Write-InstallerError($Stage, $Lines) {
+              $detail = (($Lines | Select-Object -Last 30) -join "`n").Replace('%', '%25').Replace("`r", '%0D').Replace("`n", '%0A')
+              Write-Host "::error title=${Stage}::$detail"
+          }
+          function Build-NSIS($Stage) {
+              python tools/release/native_packages.py --bundle nsis
+              if ($LASTEXITCODE -ne 0) {
+                  $log = 'build/native-packages/build.log'
+                  if (Test-Path $log) { Write-InstallerError $Stage (Get-Content -Tail 30 $log) }
+                  throw $Stage
+              }
+          }
+          function Test-PythonContract($Pattern) {
+              $output = @(python -m unittest discover -s tests -p $Pattern 2>&1)
+              $exitCode = $LASTEXITCODE
+              $output | ForEach-Object { Write-Host $_ }
+              if ($exitCode -ne 0) {
+                  Write-InstallerError "Python contract failed ($Pattern)" $output
+                  throw "Python contract failed ($Pattern)"
+              }
+          }
+          Build-NSIS 'Target NSIS build failed'
           $transfer = New-Item -ItemType Directory (Join-Path $env:RUNNER_TEMP 'installer-transfer')
           $packages = @(Get-ChildItem installer-target/x86_64-pc-windows-msvc/release/bundle/nsis -Filter *.exe -File)
           if ($packages.Count -ne 1) { throw "packaging: expected one NSIS installer, found $($packages.Count)" }
           $digest = Get-FileHash -Algorithm SHA256 $packages[0].FullName
           $digest.Hash | Set-Content (Join-Path $transfer.FullName 'SHA256')
           Copy-Item $packages[0].FullName, VERSION, tools/release/installer_smoke.py, tools/release/installer_smoke_windows.ps1 $transfer.FullName
+          Copy-Item tools/release/upgrade/native_fixture.py, tools/release/upgrade/native_windows.ps1 $transfer.FullName
+          Test-PythonContract test_upgrade_recovery.py
+          Test-PythonContract test_native_packages.py
+          $previousDir = New-Item -ItemType Directory (Join-Path $transfer.FullName 'previous')
+          Remove-Item -LiteralPath $packages[0].FullName
+          Set-Content -Path VERSION -Value '0.0.1' -Encoding ascii
+          Build-NSIS 'Previous NSIS fixture build failed'
+          Copy-Item installer-target/x86_64-pc-windows-msvc/release/bundle/nsis/*.exe $previousDir.FullName
       - name: Isolate the Windows install from the build checkout
         run: |
           # A fresh hosted VM starts each job. Remove this job's build tree
           # before installing so the app cannot discover the uninstalled code.
           Remove-Item -LiteralPath (Join-Path $env:GITHUB_WORKSPACE 'installer-build') -Recurse -Force
       - name: Install and exercise the staged NSIS package
-        timeout-minutes: 22
+        timeout-minutes: 28
         run: |
           Set-Location (Join-Path $env:RUNNER_TEMP 'installer-transfer')
           $package = Get-ChildItem -Filter *.exe -File
@@ -156,3 +184,15 @@ jobs:
           if ($machine -ne 'X64') { throw "packaging: expected x64 Windows, got $machine" }
           python installer_smoke.py $binary (Join-Path $directory 'engine') $version
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $previous = @(Get-ChildItem previous -Filter *.exe -File)
+          if ($previous.Count -ne 1) { throw 'expected one prior NSIS fixture' }
+          try {
+              .\native_windows.ps1 $package.FullName $previous[0].FullName
+          } catch {
+              $log = Join-Path $env:LOCALAPPDATA 'BetaSuite/state/upgrade/recovery.log'
+              $output = @($_.Exception.Message)
+              if (Test-Path $log) { $output += Get-Content -Tail 20 $log }
+              $detail = ($output -join "`n").Replace('%', '%25').Replace("`r", '%0D').Replace("`n", '%0A')
+              Write-Host "::error title=Native Windows upgrade fixture::$detail"
+              throw
+          }

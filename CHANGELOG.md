@@ -7,6 +7,8 @@ This fork's releases. Versions follow [semantic versioning](https://semver.org/)
 
 - Native desktop packaging builds a Windows x64 NSIS installer, an Ubuntu and Kubuntu amd64 DEB, and a Fedora x86_64 RPM. They include the desktop app, its matching engine and pinned ffmpeg and ffprobe. The first run provisions Python, engine packages and models in the user's data locations
 
+- Native desktop upgrades check for active writers and free disk space before replacement. The recovery copy contains the preceding official installer, the complete catalog, settings, setup state and any affected runtime directories. Matching runtime pins reuse the environment. Offline recovery uses the previous installer and the saved data
+
 - BetaTV and BetaStare ask which labels to censor on first use. Default and Skip save `exposed_vulva` and `exposed_breast` in the same local config as the desktop. Unattended first use prints the command to set the defaults and exits. A saved empty selection is respected. Choosing labels can change the censor key
 
 - The `jav` folder selects a manual-only profile with a 6 s breast track gap, 1 s breast interpolation gap, and 3 s breast style dwell for both detector backends. The profile uses the user's label selection

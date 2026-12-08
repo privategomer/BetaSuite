@@ -15,6 +15,7 @@ here and are unchanged by it.
 """
 
 import argparse
+import sys
 
 LEVELS = ( 'trace', 'debug', 'info', 'warn', 'error' )
 
@@ -37,6 +38,10 @@ def build_parser():
 def main( argv=None ):
     args = build_parser().parse_args( argv )
     if args.command == 'serve':
+        import betautils_upgrade_state
+        if betautils_upgrade_state.blocks_writes():
+            sys.stderr.write( 'BetaSuite has a pending upgrade. Finish installation or run offline recovery.\n' )
+            return 2
         import betautils_serve
         return betautils_serve.run( log_path=args.log_file, log_level=args.log_level,
                                     console_level=args.console_level )

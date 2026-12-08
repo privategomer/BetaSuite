@@ -2,6 +2,7 @@
 """Build the native desktop packages on the current x64 platform."""
 
 import argparse
+import base64
 import json
 import os
 from pathlib import Path
@@ -10,6 +11,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import zipapp
 
 REPO = Path(__file__).resolve().parents[2]
 UI = REPO / 'ui'
@@ -21,6 +23,7 @@ import betautils_log  # noqa: E402
 from betautils_version import read_version_file  # noqa: E402
 import ffmpeg_pin  # noqa: E402
 from third_party_notices import npm_runtime  # noqa: E402
+from upgrade.recovery import pins  # noqa: E402
 
 TARGETS = {
     'Linux': ('x86_64-unknown-linux-gnu', 'deb,rpm', 'linux64'),
@@ -48,6 +51,52 @@ ENGINE_FILES = (
     'tools/bench/betabench.py', 'tools/bench/tune_machine.py',
     'tools/setup/local_config.py',
 )
+UPGRADE = Path(__file__).resolve().parent / 'upgrade'
+RECOVERY_MODULES = (
+    'betaconfig', 'betaconst', 'betautils_catalog_backup', 'betautils_catalog_store',
+    'betautils_labels', 'betautils_local', 'betautils_log', 'betautils_paths',
+    'betautils_retention', 'betautils_runlock',
+    'betautils_upgrade_state', 'betautils_version',
+)
+
+
+def stage_upgrade(scratch, engine, config, system):
+    source = scratch / 'recovery-source'
+    source.mkdir()
+    shutil.copy2(UPGRADE / 'recovery.py', source / '__main__.py')
+    for name in RECOVERY_MODULES:
+        shutil.copy2(REPO / f'{name}.py', source)
+    helper = engine / 'upgrade.pyz'
+    zipapp.create_archive(source, helper, compressed=True)
+    metadata = scratch / 'upgrade.json'
+    # Count the staged engine and reserve space for the desktop payload.
+    expanded_bytes = sum(path.stat().st_size for path in engine.rglob('*') if path.is_file())
+    metadata.write_text(json.dumps({'pins': pins(engine), 'bytes': expanded_bytes + 32 * 1024 * 1024}),
+                        encoding='utf-8')
+    bundle = config['bundle']
+    if system == 'Windows':
+        hooks = scratch / 'upgrade.nsh'
+        # makensis consumes these paths directly, without Tauri's path handling.
+        hooks.write_text((UPGRADE / 'windows-hooks.in').read_text(encoding='utf-8')
+                         .replace('@HELPER@', str(helper))
+                         .replace('@METADATA@', str(metadata)), encoding='utf-8')
+        bundle['windows']['nsis'].update(
+            template=(UPGRADE / 'windows-installer.nsi').as_posix(),
+            installerHooks=hooks.as_posix(),
+        )
+        # The template is also distributed with the source used to build it.
+        shutil.copy2(UPGRADE / 'TAURI-LICENSE-MIT', engine / 'licenses' / 'nsis-template-MIT.txt')
+        return
+    payload = base64.encodebytes(helper.read_bytes()).decode('ascii').strip()
+    manifest = base64.encodebytes(metadata.read_bytes()).decode('ascii').strip()
+    template = '#!/bin/sh\n' + (UPGRADE / 'linux-maintainer.in').read_text(encoding='utf-8')
+    for kind in ('deb', 'rpm'):
+        for action, hook in (('prepare', 'preInstallScript'), ('installed', 'postInstallScript')):
+            script = scratch / f'{kind}-{action}'
+            script.write_text(template.replace('@ACTION@', action).replace('@KIND@', kind)
+                              .replace('@VERSION@', config['version']).replace('@HELPER@', payload)
+                              .replace('@METADATA@', manifest), encoding='utf-8')
+            bundle['linux'][kind][hook] = script.as_posix()
 
 
 def stage_engine(destination):
@@ -156,6 +205,7 @@ def package(system, target, bundles, build, archive, log):
         stage_licenses(engine / 'licenses', target, log)
         config = json.loads((TAURI / 'installer.conf.json').read_text(encoding='utf-8'))
         config['version'] = read_version_file(engine / 'VERSION')
+        stage_upgrade(scratch, engine, config, system)
         config['bundle']['useLocalToolsDir'] = True
         if system == 'Linux':
             # The desktop filename must match the GTK application's Wayland ID.

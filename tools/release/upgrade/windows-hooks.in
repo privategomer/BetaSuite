@@ -1,0 +1,92 @@
+; Compiled into the official x64 installer. No app launch is needed.
+Var BetaSuiteMutex
+Var BetaSuitePython
+Var BetaSuitePrevious
+
+!macro BETASUITE_BEFORE_PAYLOAD
+  ; Serialize native installers, including first install.
+  System::Call 'kernel32::CreateMutexW(p 0, i 0, w "Global\BetaSuiteNativeInstaller") p.r4 ?e'
+  Pop $0
+  StrCpy $BetaSuiteMutex $4
+  ${If} $BetaSuiteMutex == 0
+  ${OrIf} $0 == 183
+    !insertmacro BETASUITE_ABORT "Another BetaSuite installer is open. Close it and try again."
+  ${EndIf}
+
+  ReadRegStr $BetaSuitePrevious HKCU "${UNINSTKEY}" "DisplayVersion"
+  ${If} $BetaSuitePrevious == ""
+    ${If} ${FileExists} "$INSTDIR\engine\VERSION"
+      !insertmacro BETASUITE_ABORT "BetaSuite has files at this location without a registered version. Repair that installation first."
+    ${EndIf}
+  ${Else}
+    ; Match the unquoted path used by RestorePreviousInstallLocation.
+    ReadRegStr $0 SHCTX "${MANUPRODUCTKEY}" ""
+    ${If} $0 != "$INSTDIR"
+      !insertmacro BETASUITE_ABORT "Select the existing BetaSuite installation folder before upgrading."
+    ${EndIf}
+    InitPluginsDir
+    SetOutPath "$PLUGINSDIR"
+    File "/oname=upgrade.pyz" "@HELPER@"
+    File "/oname=upgrade.json" "@METADATA@"
+    ; The managed interpreter exists before its runtime can be upgraded.
+    FindFirst $1 $2 "$LOCALAPPDATA\BetaSuite\data\runtime\python\*"
+    StrCpy $BetaSuitePython ""
+    ${Do}
+      ${If} $2 == ""
+        ${ExitDo}
+      ${EndIf}
+      ${If} ${FileExists} "$LOCALAPPDATA\BetaSuite\data\runtime\python\$2\python.exe"
+        StrCpy $BetaSuitePython "$LOCALAPPDATA\BetaSuite\data\runtime\python\$2\python.exe"
+        ${ExitDo}
+      ${EndIf}
+      FindNext $1 $2
+    ${Loop}
+    FindClose $1
+    ${If} $BetaSuitePython == ""
+      ; The current managed runtime may be missing after interrupted setup.
+      FindFirst $1 $2 "$LOCALAPPDATA\BetaSuite\state\upgrade\bundle-*"
+      ${Do}
+        ${If} $2 == ""
+          ${ExitDo}
+        ${EndIf}
+        ${If} ${FileExists} "$LOCALAPPDATA\BetaSuite\state\upgrade\$2\recovery-python\python.exe"
+          StrCpy $BetaSuitePython "$LOCALAPPDATA\BetaSuite\state\upgrade\$2\recovery-python\python.exe"
+          ${ExitDo}
+        ${EndIf}
+        FindNext $1 $2
+      ${Loop}
+      FindClose $1
+    ${EndIf}
+    ${If} $BetaSuitePython == ""
+      !insertmacro BETASUITE_ABORT "Finish first run in the installed BetaSuite, close it, and then retry this installer."
+    ${EndIf}
+    !insertmacro BETASUITE_RUN prepare "$BetaSuitePrevious"
+    SetOutPath "$INSTDIR"
+  ${EndIf}
+!macroend
+
+!macro BETASUITE_AFTER_PAYLOAD
+  ${If} $BetaSuitePrevious != ""
+    !insertmacro BETASUITE_RUN installed "$BetaSuitePrevious"
+  ${EndIf}
+!macroend
+
+!macro BETASUITE_ABORT MESSAGE
+  DetailPrint "${MESSAGE}"
+  IfSilent +2
+  MessageBox MB_ICONSTOP "${MESSAGE}"
+  SetErrorLevel 1
+  Abort
+!macroend
+
+!macro BETASUITE_RUN ACTION OLD
+  System::Call 'kernel32::GetCurrentProcessId() i.r3'
+  ; A recovery Python can run this hook. Keep its verified files unchanged.
+  nsExec::ExecToStack '"$BetaSuitePython" -I -B "$PLUGINSDIR\upgrade.pyz" ${ACTION} nsis --engine "$INSTDIR\engine" --old "${OLD}" --target "${VERSION}" --metadata "$PLUGINSDIR\upgrade.json" --installer-pid $3'
+  Pop $0
+  Pop $1
+  DetailPrint "$1"
+  ${If} $0 != 0
+    !insertmacro BETASUITE_ABORT "$1"
+  ${EndIf}
+!macroend
