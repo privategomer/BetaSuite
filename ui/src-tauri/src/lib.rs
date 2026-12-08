@@ -326,7 +326,12 @@ fn setup(
         && status.first_run
         && !(activated && status.venv_ready && status.completed_before);
     startup.regeneration = activated.then(upgrade::regeneration).flatten();
-    if installed && cfg!(all(target_arch = "x86_64", any(target_os = "linux", target_os = "windows"))) {
+    if installed
+        && cfg!(all(
+            target_arch = "x86_64",
+            any(target_os = "linux", target_os = "windows")
+        ))
+    {
         if let Some(dir) = engine_dir.as_ref() {
             startup.native_updates = dir.join("upgrade.pyz").is_file();
             if startup.native_updates {

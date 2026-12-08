@@ -248,7 +248,9 @@ impl Upgrade {
             });
         }
         app.state::<engine::Engine>().start();
-        Ok(Step::Ready { regeneration: regeneration() })
+        Ok(Step::Ready {
+            regeneration: regeneration(),
+        })
     }
 
     fn check_runtime_backup(&self, record: &Value, steps: &[&str]) -> Result<(), String> {
