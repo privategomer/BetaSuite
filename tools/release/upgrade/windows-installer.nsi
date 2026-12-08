@@ -579,7 +579,16 @@ Function un.onInit
   ${GetOptions} $CMDLINE "/REMOVEAPPDATA" $0
   ${IfNot} ${Errors}
   ${AndIf} $0 == ""
-    StrCpy $DeleteAppDataCheckboxState 1
+    ${If} $UpdateMode <> 1
+      ; The detached NSIS launcher reports creation of the child, not its
+      ; final status. Only allow scripted data removal in the real process.
+      GetFullPathName $1 "$EXEDIR"
+      GetFullPathName $2 "$INSTDIR"
+      ${If} $1 != $2
+        !insertmacro BETASUITE_ABORT "Run the installed uninstaller in place to select silent app data removal."
+      ${EndIf}
+      StrCpy $DeleteAppDataCheckboxState 1
+    ${EndIf}
   ${EndIf}
 FunctionEnd
 

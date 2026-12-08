@@ -110,8 +110,9 @@ runtime and model work for the local profile and asks for consent when needed.
 
 Windows keeps profile data by default. The confirmation checkbox selects
 cleanup before the installed executable and engine resources are deleted.
-The silent fixture uses the explicit `/S /REMOVEAPPDATA` switch; update
-mode takes precedence. A blank profile can be removed before first launch.
+The silent fixture runs the installed uninstaller in place with
+`/S /REMOVEAPPDATA _?=INSTALL_DIRECTORY` to get its actual exit status.
+Update mode takes precedence. A blank profile can be removed before first launch.
 Once profile data exists, cleanup needs a usable managed or recovery Python.
 The uninstaller copies it to private installer scratch so it can remove the
 original runtime. It keeps a retry interpreter outside the data roots

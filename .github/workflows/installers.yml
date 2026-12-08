@@ -183,9 +183,20 @@ jobs:
           }
           $machine = [Runtime.InteropServices.RuntimeInformation]::OSArchitecture
           if ($machine -ne 'X64') { throw "packaging: expected x64 Windows, got $machine" }
-          .\uninstall_windows.ps1 $package.FullName
-          python installer_smoke.py $binary (Join-Path $directory 'engine') $version --upgrade-kind nsis --windows-uninstall
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          try {
+              .\uninstall_windows.ps1 $package.FullName
+              python installer_smoke.py $binary (Join-Path $directory 'engine') $version --upgrade-kind nsis --windows-uninstall 2>&1 |
+                  Tee-Object -Variable output | ForEach-Object { Write-Host $_ }
+              $exitCode = $LASTEXITCODE
+              if ($exitCode -ne 0) { throw "Installed app fixture exited $exitCode`n$($output | Select-Object -Last 24 | Out-String)" }
+          } catch {
+              $log = Join-Path $env:LOCALAPPDATA 'BetaSuite-uninstall/removal.log'
+              $output = @($_.Exception.Message)
+              if (Test-Path $log) { $output += Get-Content -Tail 12 $log }
+              $detail = ($output -join "`n").Replace('%', '%25').Replace("`r", '%0D').Replace("`n", '%0A')
+              Write-Host "::error title=Windows NSIS removal fixture::$detail"
+              throw
+          }
           $previous = @(Get-ChildItem previous -Filter *.exe -File)
           if ($previous.Count -ne 1) { throw 'expected one prior NSIS fixture' }
           try {

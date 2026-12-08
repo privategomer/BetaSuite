@@ -8,7 +8,7 @@ $appData = Join-Path $env:LOCALAPPDATA 'BetaSuite'
 function Invoke-Native([string]$Path, [string]$Arguments, [bool]$Success) {
     $process = Start-Process -FilePath $Path -ArgumentList $Arguments -Wait -PassThru
     if (($process.ExitCode -eq 0) -ne $Success) {
-        throw "Unexpected native exit $($process.ExitCode) from $Path"
+        throw "Unexpected native exit $($process.ExitCode) from $Path with $Arguments"
     }
 }
 
@@ -20,7 +20,9 @@ function Get-Uninstaller {
 foreach ($kind in @('config', 'data', 'cache', 'state', 'library')) {
     if (Test-Path (Join-Path $appData $kind)) { throw 'Early uninstall fixture needs a blank Windows profile' }
 }
-Invoke-Native (Get-Uninstaller) '/S /REMOVEAPPDATA' $true
+$uninstaller = Get-Uninstaller
+$installation = Split-Path $uninstaller
+Invoke-Native $uninstaller "/S /REMOVEAPPDATA _?=$installation" $true
 if (Test-Path $key) { throw 'Uninstall before first launch did not finish' }
 Write-Host 'uninstall: NSIS removal before the first launch with no profile data passed'
 Invoke-Native $Package '/S' $true
@@ -49,7 +51,9 @@ if ((Test-Path $key) -or -not (Test-Path $log) -or -not (Test-Path $broken)) {
 }
 Write-Host 'uninstall: plain silent removal retained app data'
 Invoke-Native $Package '/S' $true
-Invoke-Native (Get-Uninstaller) '/S /UPDATE /REMOVEAPPDATA' $true
+$uninstaller = Get-Uninstaller
+$installation = Split-Path $uninstaller
+Invoke-Native $uninstaller "/S /UPDATE /REMOVEAPPDATA _?=$installation" $true
 if ((Test-Path $key) -or -not (Test-Path $log) -or -not (Test-Path $broken)) {
     throw 'Update-mode uninstall did not keep app data'
 }

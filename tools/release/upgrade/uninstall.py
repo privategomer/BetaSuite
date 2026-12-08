@@ -11,6 +11,7 @@ import re
 import shutil
 import sqlite3
 import stat
+import subprocess
 import sys
 import tempfile
 import time
@@ -482,9 +483,12 @@ def prepare_control(environ, owns):
 def copy_python(destination):
     """Move the cleanup interpreter out of the runtime it may have to erase."""
     base = Path(sys.base_prefix)
+    stdlib_zip = f'python{sys.version_info.major}{sys.version_info.minor}.zip'
     destination.mkdir()
     for source in base.iterdir():
-        if source.is_file() and source.suffix.lower() in ('.exe', '.dll', '._pth'):
+        if source.is_file() and (
+            source.suffix.lower() in ('.exe', '.dll', '.pyd', '._pth') or source.name == stdlib_zip
+        ):
             shutil.copy2(source, destination / source.name)
     for name in ('DLLs', 'Lib'):
         source = base / name
@@ -494,6 +498,12 @@ def copy_python(destination):
             ))
     if not (destination / 'python.exe').is_file():
         raise Refused('Managed Python could not be copied for app data removal')
+    probe = subprocess.run(
+        [destination / 'python.exe', '-I', '-B', '-c', 'import ctypes, sqlite3, zipimport'],
+        capture_output=True, text=True, errors='replace', timeout=20,
+    )
+    if probe.returncode:
+        raise Refused(f'The copied app data removal interpreter could not start: {probe.stderr.strip()}')
 
 
 def main():
@@ -567,7 +577,7 @@ def main():
         else:
             remove(environ, engine, owns, logger)
             record.unlink(missing_ok=True)
-    except (OSError, ValueError, RuntimeError, sqlite3.Error, catalog.CatalogError) as error:
+    except (OSError, ValueError, RuntimeError, sqlite3.Error, catalog.CatalogError, subprocess.SubprocessError) as error:
         detail = str(error)
         if isinstance(error, catalog.CatalogError):
             detail = 'BetaSuite desktop, catalog, CLI or upgrade is using this profile. Close it and retry.'

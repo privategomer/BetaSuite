@@ -96,7 +96,7 @@ try {
 } finally {
     $held.Dispose()
 }
-$process = Start-Process -FilePath $uninstall -ArgumentList '/S /REMOVEAPPDATA' -Wait -PassThru
+$process = Start-Process -FilePath $uninstall -ArgumentList "/S /REMOVEAPPDATA _?=$installation" -Wait -PassThru
 $profileData = Join-Path $env:LOCALAPPDATA 'BetaSuite/data'
 if ($process.ExitCode -ne 0 -or (Test-Path $key) -or
     (Test-Path (Join-Path $profileData 'catalog.sqlite')) -or (Test-Path $settings) -or (Test-Path $retry)) {
