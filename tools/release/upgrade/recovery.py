@@ -824,13 +824,25 @@ def replace_component(source, target, entry, bundle_name, *, junctions=None):
 
 def recovery_models(bundle, contents, record):
     result = {}
+    saved_models = record.get('activation_models', {})
+    absent_models = record.get('activation_absent_models', {})
+    if not isinstance(saved_models, dict) or not isinstance(absent_models, dict):
+        raise Refused('Invalid saved activation model records')
+    prior_pins = contents.get('prior_model_pins', {})
+    for name, target_pin in absent_models.items():
+        destination = model_path(name)
+        prior_pin = prior_pins.get(name) if isinstance(prior_pins, dict) else None
+        if (name in saved_models or not isinstance(prior_pin, str) or not HEX.fullmatch(prior_pin)
+                or not isinstance(target_pin, str) or not HEX.fullmatch(target_pin) or prior_pin == target_pin):
+            raise Refused(f'Invalid absent activation model record: {name}')
+        result[destination] = (None, None)
     for name, entry in contents.get('models', {}).items():
         destination = model_path(name)
         source = bundle / 'repair-models' / name
         if inventory(source) != entry:
             raise Refused(f'Forward repair model failed integrity verification: {name}')
         result[destination] = (source, entry)
-    for name, checksum in record.get('activation_models', {}).items():
+    for name, checksum in saved_models.items():
         destination = model_path(name)
         if not isinstance(checksum, str) or not HEX.fullmatch(checksum):
             raise Refused(f'Invalid saved model checksum: {name}')
@@ -927,7 +939,8 @@ def restore(directory, kind, engine, logger, *, preserve=False, repair=False, he
 
                 def publish_repair(saved):
                     clean = {key: value for key, value in record.items()
-                             if key not in ('recovery_pending', 'recovery_working', 'rollback_version', 'activation_models')}
+                             if key not in ('recovery_pending', 'recovery_working', 'rollback_version',
+                                            'activation_models', 'activation_absent_models')}
                     save(directory, {**clean, **forward, 'forward': saved, 'recovery_action': action}, 'restoring')
 
                 identity = {'kind': kind, 'old_version': old, 'target_version': target}
@@ -961,6 +974,8 @@ def restore(directory, kind, engine, logger, *, preserve=False, repair=False, he
                     replace_component(bundle / name, destination, entry, bundle.name, junctions=junctions)
             for destination, (source, entry) in models.items():
                 replace_component(source, destination, entry, bundle.name)
+                if entry is None:
+                    state.sync_directory(destination.parent)
             save(directory, record, 'restored')
             logger.info('Restored BetaSuite %s and its saved profile', old)
 

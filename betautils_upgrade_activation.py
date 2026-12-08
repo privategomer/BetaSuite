@@ -83,8 +83,16 @@ def model_offer(row):
     return {key: row[key] for key in ('id', 'size', 'sha256')}
 
 
-def preserve_model(directory, record, row, path):
-    if row['file'] in record.get('activation_models', {}) or not path.is_file():
+def preserve_model(directory, record, row, path, prior_pin=None):
+    name = row['file']
+    if name in record.get('activation_models', {}) or name in record.get('activation_absent_models', {}):
+        return
+    if not path.is_file():
+        # An old engine can use whatever bytes it finds at this filename.
+        # Restore true absence if the update adds a different pin there.
+        if prior_pin is not None and prior_pin != row['sha256'] and not os.path.lexists(path):
+            record.setdefault('activation_absent_models', {})[name] = row['sha256']
+            state.write(directory, record)
         return
     # A hash change can reuse a filename. Keep the bytes that the old engine
     # expects before invoking the installer, which may replace that filename.
@@ -100,7 +108,7 @@ def preserve_model(directory, record, row, path):
     target.with_suffix('.tmp').replace(target)
     state.sync_directory(saved)
     state.sync_directory(saved.parent)
-    record.setdefault('activation_models', {})[row['file']] = digest
+    record.setdefault('activation_models', {})[name] = digest
     state.write(directory, record)
 
 
@@ -208,11 +216,13 @@ def activate(shell_version, protocol, package_set, consent, logger):
                 check_runtime(package_set, logger)
                 check_settings(logger)
                 source_version = backup.describe(path)['version'] if Path(path).exists() else None
-                needed = required_models(models, manifest.get('prior_model_pins', {}), logger)
+                prior_pins = manifest.get('prior_model_pins', {})
+                needed = required_models(models, prior_pins, logger)
                 if needed and not {f"{row['id']}:{row['sha256']}" for row in needed} <= set(consent):
                     return {**reply, 'models': [model_offer(row) for row in needed]}
                 for row in needed:
-                    preserve_model(directory, record, row, Path(models.install_path(row)))
+                    preserve_model(directory, record, row, Path(models.install_path(row)),
+                                   prior_pin=prior_pins.get(row['file']))
                     logger.info('Downloading configured model %s after consent', row['id'])
                     models.install(row['id'])
                 activate_catalog(directory, lock, source_version, logger)
