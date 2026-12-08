@@ -6,7 +6,6 @@ import os
 from pathlib import Path, PureWindowsPath
 import shutil
 import sqlite3
-import subprocess
 import sys
 import tempfile
 import unittest
@@ -20,6 +19,7 @@ import betautils_runlock as runlock
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO / 'tools' / 'release' / 'upgrade'))
 import uninstall  # noqa: E402
+from windows_runtime import managed_junction_names  # noqa: E402
 
 
 @unittest.skipUnless(sys.platform == 'linux', 'Linux filesystem fixture')
@@ -259,18 +259,13 @@ class AppDataRemoval(unittest.TestCase):
 
 
 class NativeChoice(unittest.TestCase):
-    def test_windows_python_alias_requires_the_pinned_sibling(self):
-        runtime = PureWindowsPath('C:/Users/account/AppData/Local/BetaSuite/data/runtime')
-        python = runtime / 'python'
-        version = '3.12.14'
-        alias = python / 'cpython-3.12-windows-x86_64-none'
-        pinned = python / f'cpython-{version}-windows-x86_64-none'
-        self.assertTrue(uninstall.windows_python_alias(runtime, alias, pinned, version))
-        for outside in (runtime.parent / pinned.name, python / 'cpython-3.12.10-windows-x86_64-none',
-                        python / 'nested' / pinned.name, PureWindowsPath('D:/other') / pinned.name):
-            with self.subTest(outside=outside):
-                self.assertFalse(uninstall.windows_python_alias(runtime, alias, outside, version))
-        self.assertFalse(uninstall.windows_python_alias(runtime, alias.with_name('another-junction'), pinned, version))
+    def test_windows_python_alias_requires_the_same_major_and_minor(self):
+        for patch in ('10', '14'):
+            self.assertTrue(managed_junction_names('cpython-3.12-windows-x86_64-none',
+                                                   f'cpython-3.12.{patch}-windows-x86_64-none'))
+        self.assertFalse(managed_junction_names('cpython-3.12-windows-x86_64-none',
+                                                'cpython-3.11.9-windows-x86_64-none'))
+        self.assertFalse(managed_junction_names('another-junction', 'cpython-3.12.14-windows-x86_64-none'))
 
     def test_windows_default_owner_scope_is_confined_to_appdata_in_the_current_profile(self):
         home = PureWindowsPath('C:/Users/account')
@@ -300,7 +295,42 @@ class NativeChoice(unittest.TestCase):
 
 @unittest.skipUnless(os.name == 'nt', 'Windows junction fixture')
 class WindowsRuntimeJunction(unittest.TestCase):
-    def test_only_the_pinned_python_alias_is_removed_without_traversing_other_junctions(self):
+    def test_retained_older_python_alias_and_dangling_retry_allow_profile_cleanup(self):
+        from _winapi import CreateJunction
+
+        with tempfile.TemporaryDirectory() as folder:
+            runtime = Path(folder).resolve() / 'data' / 'runtime'
+            python = runtime / 'python'
+            older = python / 'cpython-3.11.9-windows-x86_64-none'
+            current = python / 'cpython-3.12.14-windows-x86_64-none'
+            retained = python / 'cpython-3.11-windows-x86_64-none'
+            current_alias = python / 'cpython-3.12-windows-x86_64-none'
+            for install in (older, current):
+                install.mkdir(parents=True)
+                (install / 'python.exe').write_bytes(b'fixture interpreter')
+            CreateJunction(str(older), str(retained))
+            CreateJunction(str(current), str(current_alias))
+            self.assertTrue(retained.is_junction())
+            self.assertTrue(current_alias.is_junction())
+            owns = Mock(return_value=True)
+            uninstall.validate_tree(runtime, owns, set(), runtime)
+            for unowned in (retained, older):
+                owns.side_effect = lambda path, _info: path != unowned
+                with self.assertRaises(uninstall.Refused):
+                    uninstall.validate_tree(runtime, owns, set(), runtime)
+            owns.side_effect = None
+
+            # A failed prior cleanup can remove the sibling before its alias.
+            shutil.rmtree(older)
+            self.assertTrue(retained.is_junction())
+            self.assertFalse(retained.exists())
+            uninstall.validate_tree(runtime, owns, set(), runtime)
+            shutil.rmtree(runtime)
+            self.assertFalse(runtime.exists())
+
+    def test_external_unexpected_and_chained_junctions_are_refused(self):
+        from _winapi import CreateJunction
+
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
             runtime = root / 'runtime'
@@ -314,21 +344,21 @@ class WindowsRuntimeJunction(unittest.TestCase):
             sentinel.write_text('keep')
             alias = python / 'cpython-3.12-windows-x86_64-none'
             owns = Mock(return_value=True)
-            for link, target in ((alias, other), (alias.with_name('unexpected'), pinned)):
+            nested = python / 'nested' / pinned.name
+            nested.mkdir(parents=True)
+            for link, target in ((alias, other), (alias, nested), (alias.with_name('unexpected'), pinned)):
                 with self.subTest(link=link, target=target):
-                    subprocess.run(['cmd.exe', '/d', '/c', 'mklink', '/J', str(link), str(target)],
-                                   check=True, capture_output=True, timeout=10)
+                    CreateJunction(str(target), str(link))
                     self.assertTrue(os.path.isjunction(link))
                     with self.assertRaisesRegex(uninstall.Refused, 'Link or junction'):
-                        uninstall.validate_tree(runtime, owns, set(), runtime, version)
+                        uninstall.validate_tree(runtime, owns, set(), runtime)
                     self.assertEqual(sentinel.read_text(), 'keep')
                     link.rmdir()
-            subprocess.run(['cmd.exe', '/d', '/c', 'mklink', '/J', str(alias), str(pinned)],
-                           check=True, capture_output=True, timeout=10)
-            self.assertTrue(os.path.isjunction(alias))
-            uninstall.validate_tree(runtime, owns, set(), runtime, version)
-            shutil.rmtree(runtime)
-            self.assertFalse(runtime.exists())
+            pinned.rmdir()
+            CreateJunction(str(other), str(pinned))
+            CreateJunction(str(pinned), str(alias))
+            with self.assertRaises(uninstall.Refused):
+                uninstall.validate_tree(runtime, owns, set(), runtime)
             self.assertEqual(sentinel.read_text(), 'keep')
 
 

@@ -64,6 +64,7 @@ def stage_upgrade(scratch, engine, config, system):
     source = scratch / 'recovery-source'
     source.mkdir()
     shutil.copy2(UPGRADE / 'recovery.py', source / '__main__.py')
+    shutil.copy2(UPGRADE / 'windows_runtime.py', source)
     for name in RECOVERY_MODULES:
         shutil.copy2(REPO / f'{name}.py', source)
     helper = engine / 'upgrade.pyz'

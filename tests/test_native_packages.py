@@ -156,6 +156,9 @@ class InstalledLayoutTest(unittest.TestCase):
             self.assertIn(f'File "/oname=upgrade.json" "{root / "upgrade.json"}"', hooks)
             self.assertIn('ReadRegStr $0 SHCTX "${MANUPRODUCTKEY}" ""', hooks)
             self.assertIn('"$BetaSuitePython" -I -B', hooks)
+            for helper in ('upgrade.pyz', 'uninstall.pyz'):
+                with ZipFile(engine / helper) as archive:
+                    self.assertIn('windows_runtime.py', archive.namelist())
 
 
 if __name__ == '__main__':

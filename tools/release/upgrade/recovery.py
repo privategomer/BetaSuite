@@ -23,12 +23,16 @@ import betautils_runlock as runlock
 import betautils_upgrade_state as state
 from betautils_version import read_version_file
 
+if __package__:
+    from .windows_runtime import managed_junction_names, managed_junction_target
+else:
+    from windows_runtime import managed_junction_names, managed_junction_target
+
 KINDS = {'deb': 'deb', 'rpm': 'rpm', 'nsis': 'exe'}
 HEX = re.compile(r'[a-f0-9]{64}')
 VERSION = re.compile(r'(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)')
 HEADROOM_BYTES = 16 * 1024 * 1024
 RUNTIME_COMPONENTS = {'uv', 'python', 'venv'}
-WINDOWS_PYTHON = re.compile(r'cpython-([0-9]+\.[0-9]+)\.[0-9]+-windows-x86_64-none')
 SYSTEM_ENGINE = Path('/usr/lib/betasuite/engine')
 PROFILE_VARS = (
     'XDG_CONFIG_HOME', 'XDG_DATA_HOME', 'XDG_STATE_HOME',
@@ -361,20 +365,10 @@ def affected(before, after, setup):
     return result
 
 
-def managed_junction_names(alias, target):
-    match = WINDOWS_PYTHON.fullmatch(target)
-    return match is not None and alias == f'cpython-{match[1]}-windows-x86_64-none'
-
-
 def windows_junction(path, info, runtime):
-    # uv retains installations across pin changes. Qualify the alias against
-    # its own minor version and validate the literal target without resolving it.
-    if (runtime is not None and path.parent == runtime / 'python'
-            and getattr(info, 'st_reparse_tag', 0) == stat.IO_REPARSE_TAG_MOUNT_POINT):
-        target = Path(os.readlink(path).removeprefix('\\\\?\\'))
-        if target.parent == path.parent and managed_junction_names(path.name, target.name):
-            if checked(target / 'python.exe', missing=True).is_file():
-                return target.name
+    target = managed_junction_target(runtime, path, info)
+    if target is not None and checked(target / 'python.exe', missing=True).is_file():
+        return target.name
     raise Refused(f'Unexpected Windows reparse point: {path}')
 
 

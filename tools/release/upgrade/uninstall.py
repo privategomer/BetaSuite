@@ -25,6 +25,11 @@ import betautils_storage as storage
 import betautils_upgrade_state as upgrade
 from betautils_version import read_version_file
 
+if __package__:
+    from .windows_runtime import managed_junction_target
+else:
+    from windows_runtime import managed_junction_target
+
 SYSTEM_ENGINE = Path('/usr/lib/betasuite/engine')
 BUNDLE = 'org.betasuite.desktop'
 CHOICE_SECONDS = 15 * 60
@@ -360,14 +365,7 @@ def mount_points():
         }
 
 
-def windows_python_alias(runtime, path, target, version):
-    minor, _, patch = version.rpartition('.')
-    return (patch.isdecimal() and path.parent == runtime / 'python'
-            and path.name == f'cpython-{minor}-windows-x86_64-none'
-            and target == path.with_name(f'cpython-{version}-windows-x86_64-none'))
-
-
-def validate_tree(path, owns, mounts, runtime, python_version=None):
+def validate_tree(path, owns, mounts, runtime):
     info = path.lstat()
     # On POSIX uv makes internal links in its own Python and virtualenv.
     # rmtree unlinks them without traversal. Relocated caches and everything
@@ -375,13 +373,11 @@ def validate_tree(path, owns, mounts, runtime, python_version=None):
     if os.name != 'nt' and stat.S_ISLNK(info.st_mode) and path.is_relative_to(runtime):
         if owns(path, info) and path.resolve().is_relative_to(runtime):
             return
-    # Windows uv creates one minor-version junction beside the pinned Python.
-    # Read its literal target and never walk through the junction. On Windows
-    # shutil.rmtree removes directory junctions without visiting their targets.
-    if (os.name == 'nt' and python_version is not None and path.parent == runtime / 'python'
-            and getattr(info, 'st_reparse_tag', 0) == stat.IO_REPARSE_TAG_MOUNT_POINT):
-        target = Path(os.readlink(path).removeprefix('\\\\?\\'))
-        if windows_python_alias(runtime, path, target, python_version) and owns(path, info):
+    # Windows rmtree removes junctions without visiting their targets. A
+    # cleanup retry may find the recognized sibling has already been removed.
+    if os.name == 'nt':
+        target = managed_junction_target(runtime, path, info)
+        if target is not None and owns(path, info):
             target_info = validate(target, owns, missing=True)
             if target_info is None or stat.S_ISDIR(target_info.st_mode):
                 return
@@ -395,7 +391,7 @@ def validate_tree(path, owns, mounts, runtime, python_version=None):
         ):
             raise Refused(f'App data contains a protected 1.x tree at {path}')
         for child in children:
-            validate_tree(child, owns, mounts, runtime, python_version)
+            validate_tree(child, owns, mounts, runtime)
 
 
 def active_writers(effective, default, owns):
@@ -443,12 +439,8 @@ def remove(environ, engine, owns, logger):
         active_writers(effective, default, owns)
         mounts = mount_points()
         runtime = default['data'] / 'runtime'
-        python_version = None
-        if os.name == 'nt' and runtime in chosen:
-            with (engine / 'assets' / 'setup' / 'runtime.json').open(encoding='utf-8') as stream:
-                python_version = json.load(stream)['python']['version']
         for path in chosen:
-            validate_tree(path, owns, mounts, runtime, python_version)
+            validate_tree(path, owns, mounts, runtime)
         retry_python = admission.directory(environ) / RETRY_PYTHON
         if os.name == 'nt':
             # A failure can arrive after the managed Python and recovery bundle
@@ -468,7 +460,7 @@ def remove(environ, engine, owns, logger):
                 info = validate(path, owns, missing=True)
                 if info is None:
                     continue
-                validate_tree(path, owns, mounts, runtime, python_version)
+                validate_tree(path, owns, mounts, runtime)
                 logger.trace('Removing %s', path)
                 if stat.S_ISDIR(info.st_mode):
                     shutil.rmtree(path)

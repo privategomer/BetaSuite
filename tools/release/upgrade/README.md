@@ -128,6 +128,10 @@ The uninstaller copies it to private installer scratch so it can remove the
 original runtime. It keeps a retry interpreter outside the data roots
 until cleanup completes. If no interpreter works, it aborts the selected
 cleanup and leaves the installation available for repair or ordinary uninstall.
+Cleanup accepts the same managed junction names and sibling targets as
+recovery, including older retained minor versions. It removes the junction
+itself. A retry can also remove a recognized junction whose sibling was
+already removed.
 
 On Linux, the About screen records a choice for 15 minutes for the current
 account and package installation. A package change invalidates it. DEB
