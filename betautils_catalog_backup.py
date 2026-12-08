@@ -182,6 +182,7 @@ def restore( source, path=None, logger=None, clock=time.time ):
     lock = bu_store.FileLock( _lock_path( path ), exclusive=True )
     kept = None
     try:
+        bu_store.require_writer_admission( path )
         restored = describe( source )
         staged = path + RESTORE_SUFFIX
         _remove( staged, staged + '-wal', staged + '-shm' )

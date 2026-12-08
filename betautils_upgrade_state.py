@@ -1,8 +1,10 @@
 """The on-disk boundary between native installation, recovery and activation."""
 
 import json
+import hashlib
 import os
 from pathlib import Path
+import re
 import tempfile
 
 import betautils_paths
@@ -12,6 +14,7 @@ PHASES = {'preparing', 'prepared', 'installed', 'restoring', 'restored', 'activa
 BLOCKED_PHASES = PHASES - {'restored', 'activated'}
 DIRECTORY = 'upgrade'
 RECORD = 'transaction.json'
+LOCK = 'upgrade.lock'
 
 
 def root():
@@ -35,9 +38,28 @@ def read(directory):
 def blocks_writes():
     try:
         record = read(root())
-        return record is not None and record['phase'] in BLOCKED_PHASES
+        return record is not None and (record['phase'] in BLOCKED_PHASES or 'recovery_pending' in record)
     except (OSError, ValueError, TypeError):
         return True
+
+
+def lock(directory):
+    from betautils_catalog_store import FileLock
+    return FileLock(directory / LOCK, exclusive=True)
+
+
+def activation_manifest(directory, record):
+    name = record.get('bundle')
+    if not isinstance(name, str) or not re.fullmatch(r'bundle-[a-z0-9_]+', name):
+        raise ValueError('Invalid upgrade recovery bundle name')
+    bundle = directory / name
+    path = bundle / 'manifest.json'
+    if bundle.is_symlink() or path.is_symlink():
+        raise ValueError('Upgrade recovery bundle must be local to the profile')
+    contents = path.read_bytes()
+    if hashlib.sha256(contents).hexdigest() != record.get('manifest_sha256'):
+        raise ValueError('Upgrade recovery manifest failed integrity verification')
+    return json.loads(contents)
 
 
 def sync_directory(directory):

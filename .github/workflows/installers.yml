@@ -182,7 +182,7 @@ jobs:
           }
           $machine = [Runtime.InteropServices.RuntimeInformation]::OSArchitecture
           if ($machine -ne 'X64') { throw "packaging: expected x64 Windows, got $machine" }
-          python installer_smoke.py $binary (Join-Path $directory 'engine') $version
+          python installer_smoke.py $binary (Join-Path $directory 'engine') $version --upgrade-kind nsis
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $previous = @(Get-ChildItem previous -Filter *.exe -File)
           if ($previous.Count -ne 1) { throw 'expected one prior NSIS fixture' }

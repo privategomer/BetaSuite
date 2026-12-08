@@ -123,6 +123,69 @@ class UpgradeTest(unittest.TestCase):
         self.installed()
         self.assertEqual(state.read(self.directory)['phase'], 'installed')
 
+    def test_post_activation_rollback_preserves_current_profile_and_forward_repair(self):
+        self.prepare()
+        self.installed()
+        transaction = state.read(self.directory)
+        state.write(self.directory, {**transaction, 'phase': 'activated', 'unknown': {'keep': 7}})
+        self.files['settings'].write_text('setting = 22\n', encoding='utf-8')
+        with self.open_catalog() as db:
+            db.execute("UPDATE recovery_fixture SET value = 'written after activation'")
+        with self.assertRaisesRegex(upgrade.Refused, 'predates writes'):
+            self.restore()
+        with self.assertRaisesRegex(upgrade.Refused, 'outside offline recovery'):
+            upgrade.prepare(self.directory, 'deb', self.engine, self.target, self.old,
+                            self.target_pins, 17, self.helper)
+        newer = self.engine.parent / 'current.deb'
+        newer.write_bytes(b'verified current package')
+        checksum = upgrade.digest(newer)
+        with (patch.object(upgrade, 'native_engine', return_value=self.engine),
+              patch.object(upgrade, 'artifact_identity') as verify):
+            upgrade.stage(self.directory, 'deb', newer, checksum)
+            with self.assertRaisesRegex(upgrade.Refused, 'awaiting installation'):
+                upgrade.restore(self.directory, 'deb', self.engine, Mock(), preserve=True)
+            self.assertTrue(all(call.args[2:] == (self.target, checksum) for call in verify.call_args_list))
+        saved = state.read(self.directory)
+        self.assertEqual(saved['phase'], 'restoring')
+        self.assertEqual(saved['unknown'], {'keep': 7})
+        self.assertTrue(state.blocks_writes())
+        self.previous_reinstalled()
+        self.restore()
+        self.restore()
+        self.assertEqual(self.files['settings'].read_text(encoding='utf-8'), 'setting = 7\n')
+        with self.open_catalog() as db:
+            self.assertEqual(db.execute('SELECT value FROM recovery_fixture').fetchone()[0], 'committed WAL data')
+            db.execute("UPDATE recovery_fixture SET value = 'written while downgraded'")
+        with self.assertRaisesRegex(upgrade.Refused, 'awaiting installation'):
+            upgrade.restore(self.directory, 'deb', self.engine, Mock(), repair=True)
+        self.installed()
+        upgrade.restore(self.directory, 'deb', self.engine, Mock(), repair=True)
+        upgrade.restore(self.directory, 'deb', self.engine, Mock(), repair=True)
+        self.assertEqual(self.files['settings'].read_text(encoding='utf-8'), 'setting = 22\n')
+        with self.open_catalog() as db:
+            self.assertEqual(db.execute('SELECT value FROM recovery_fixture').fetchone()[0], 'written after activation')
+        record = state.read(self.directory)
+        bundle, _ = upgrade.read_verified(self.directory, record['forward'])
+        with closing(sqlite3.connect(bundle / 'catalog')) as db:
+            self.assertEqual(db.execute('SELECT value FROM recovery_fixture').fetchone()[0], 'written while downgraded')
+
+    def test_recovery_restores_original_bytes_of_a_model_replaced_during_activation(self):
+        record = self.prepare()
+        self.installed()
+        model = upgrade.model_path('fixture.onnx')
+        model.parent.mkdir(parents=True, exist_ok=True)
+        model.write_bytes(b'old model')
+        from betautils_upgrade_activation import preserve_model
+        record = state.read(self.directory)
+        preserve_model(self.directory, record, {'file': model.name}, model)
+        model.write_bytes(b'replacement model')
+        with self.assertRaisesRegex(upgrade.Refused, 'awaiting installation'):
+            self.restore()
+        self.previous_reinstalled()
+        self.restore()
+        self.restore()
+        self.assertEqual(model.read_bytes(), b'old model')
+
     def test_restore_after_install_twice_recovers_settings_runtime_and_catalog(self):
         self.target_pins['python'] = 'new-python'
         self.prepare()

@@ -66,11 +66,12 @@ pub struct ProbeResult {
 
 impl FirstRun {
     /// Decides from the machine whether this start needs setup.
-    pub fn new(engine_dir: Option<std::path::PathBuf>) -> FirstRun {
-        let developer = engine_dir
-            .as_deref()
-            .and_then(engine::locate_python)
-            .is_some();
+    pub fn new(engine_dir: Option<std::path::PathBuf>, installed: bool) -> FirstRun {
+        let developer = !installed
+            && engine_dir
+                .as_deref()
+                .and_then(engine::locate_python)
+                .is_some();
         let layout = match (&engine_dir, developer) {
             (Some(dir), false) => Layout::for_app(dir.clone()),
             _ => None,
@@ -250,6 +251,9 @@ pub async fn setup_probe(app: AppHandle) -> Result<ProbeResult, ErrorCode> {
 /// at once; the steps report as `setup-progress` and end with `setup-result`.
 #[tauri::command]
 pub fn setup_start(app: AppHandle, set: String) -> Result<(), ErrorCode> {
+    if app.try_state::<crate::upgrade::Upgrade>().is_some() {
+        return Err(ErrorCode::new("ui.setup.pins_invalid", json!({})));
+    }
     let first_run = app.state::<FirstRun>();
     if set != "cpu" && set != "gpu" {
         return Err(ErrorCode::new("ui.setup.pins_invalid", json!({})));
@@ -354,6 +358,9 @@ pub fn setup_cancel(first_run: tauri::State<'_, FirstRun>) {
 /// and returns the bytes freed.
 #[tauri::command]
 pub fn setup_finish(app: AppHandle, model: String, hide: String) -> Result<u64, ErrorCode> {
+    if app.try_state::<crate::upgrade::Upgrade>().is_some() {
+        return Err(ErrorCode::new("ui.setup.pins_invalid", json!({})));
+    }
     if !is_hide_answer(&hide) {
         return Err(ErrorCode::new("ui.setup.pins_invalid", json!({})));
     }

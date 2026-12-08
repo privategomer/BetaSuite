@@ -21,6 +21,7 @@ mod setup;
 mod startup;
 mod tray;
 mod unsaved;
+mod upgrade;
 mod video;
 
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -72,6 +73,7 @@ struct StartupInfo {
     measure_job: Option<Value>,
     /// This start shows the first-run screens (`setup_status` has the detail).
     first_run: bool,
+    upgrade_recovery_log: Option<String>,
     shell_crash_folder: Option<String>,
     /// The `--open` video, already allowed, so the page's first render can
     /// start it; or why it could not be opened.
@@ -243,11 +245,16 @@ fn create_engine(
     transcript: Option<std::path::PathBuf>,
     crash_reports: Option<crash::Store>,
     runtime_python: Option<std::path::PathBuf>,
+    installed: bool,
 ) -> Engine {
     let mut config = engine::Config::new(VERSION);
     config.engine_dir = engine_dir;
     config.transcript = transcript;
     config.crash_reports = crash_reports;
+    config.managed_desktop = installed && runtime_python.is_some();
+    if config.managed_desktop {
+        config.python = runtime_python.clone();
+    }
     config.runtime_python = runtime_python;
     let status_app = app.clone();
     let event_app = app.clone();
@@ -296,46 +303,45 @@ fn setup(
             .as_ref()
             .is_some_and(|engine| engine == &resource.join("engine"))
     });
-    if installed {
-        if let Some(directory) = paths::state_dir() {
-            let transaction = directory.join("upgrade").join("transaction.json");
-            match std::fs::read(&transaction) {
-                Ok(bytes) => {
-                    let parsed = serde_json::from_slice::<serde_json::Value>(&bytes)?;
-                    let finished = parsed["format"].as_u64() == Some(1)
-                        && matches!(parsed["phase"].as_str(), Some("activated" | "restored"));
-                    if !finished {
-                        return Err(format!(
-                            "BetaSuite has a pending upgrade. Finish installation or run offline recovery. See {}",
-                            transaction.display()
-                        ).into());
-                    }
-                }
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-                Err(error) => return Err(error.into()),
-            }
-        }
-    }
+    let (upgrade, activated) = if installed {
+        engine_dir
+            .clone()
+            .map(upgrade::Upgrade::detect)
+            .transpose()?
+            .unwrap_or_default()
+    } else {
+        (None, false)
+    };
+    startup.upgrade_recovery_log = upgrade.as_ref().map(upgrade::Upgrade::recovery_log);
     if let Some(dir) = &engine_dir {
         log::info!("engine resources: {}", dir.display());
     }
     app.manage(app_icon::AppIcon::new(engine_dir.as_deref()));
-    let first_run = firstrun::FirstRun::new(engine_dir.clone());
+    let first_run = firstrun::FirstRun::new(engine_dir.clone(), installed);
     let engine = create_engine(
         app.handle(),
         engine_dir,
         transcript,
         crash_reports,
-        first_run.runtime_python(),
+        upgrade
+            .as_ref()
+            .and_then(upgrade::Upgrade::runtime_python)
+            .or_else(|| first_run.runtime_python()),
+        installed,
     );
     let status = first_run.status();
-    startup.first_run = status.first_run;
-    if status.first_run {
+    startup.first_run = upgrade.is_none()
+        && status.first_run
+        && !(activated && status.venv_ready && status.completed_before);
+    if startup.first_run {
         // Also when the steps are done and only the model or the what-to-hide
         // answer is left (a start after a kill): the run ends at setup_finished.
         app.state::<Startup>().wait_for_setup();
     }
-    if status.first_run && !status.venv_ready {
+    if let Some(upgrade) = upgrade {
+        log::info!("native update: the engine waits for activation");
+        app.manage(upgrade);
+    } else if status.first_run && !status.venv_ready {
         // The engine starts once setup has installed its Python.
         log::info!("first run: the engine waits for setup");
     } else {
@@ -437,6 +443,7 @@ pub fn run() -> i32 {
         measure_library_scroll: options.measure_library_scroll,
         measure_job,
         first_run: false,
+        upgrade_recovery_log: None,
         shell_crash_folder: None,
         open: None,
         open_error: None,
@@ -525,7 +532,8 @@ pub fn run() -> i32 {
             firstrun::setup_probe,
             firstrun::setup_start,
             firstrun::setup_cancel,
-            firstrun::setup_finish
+            firstrun::setup_finish,
+            upgrade::upgrade_step
         ])
         .build(tauri::generate_context!());
     let app = match app {

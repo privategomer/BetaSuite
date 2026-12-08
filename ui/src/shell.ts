@@ -32,6 +32,7 @@ export interface StartupInfo {
   measure_job: Readonly<Record<string, unknown>> | null;
   // This start shows the first-run screens (firstrun/).
   first_run: boolean;
+  upgrade_recovery_log: string | null;
   shell_crash_folder: string | null;
   // The --open video, already allowed, or why it could not be opened.
   open: PlayableVideo | null;

@@ -408,7 +408,7 @@ def _engine_info():
              'platform': sys.platform }
 
 
-def _hello( server, data ):
+def negotiate_hello( data ):
     offered = data.get( 'protocol' )
     if offered is None:
         raise bu_proto.ProtocolError( 'command.bad_params', { 'field': 'protocol', 'reason': 'missing' } )
@@ -421,6 +421,21 @@ def _hello( server, data ):
     if version is None:
         raise bu_proto.ProtocolError( 'protocol.unsupported_version',
                                       { 'got': offered, 'supported': list( bu_proto.SUPPORTED_VERSIONS ) } )
+    return version, client, _engine_info()
+
+
+def require_matching_hello( shell_version, protocol ):
+    selected, _, engine = negotiate_hello( {
+        'protocol': [protocol], 'client': {'name': 'betasuite-ui', 'version': shell_version},
+    } )
+    target = engine['version']
+    if target == '0.0.0' or target != shell_version or selected != protocol:
+        raise ValueError( f'Shell {shell_version} protocol {protocol} disagrees with engine {target} protocol {selected}' )
+    return engine
+
+
+def _hello( server, data ):
+    version, client, info = negotiate_hello( data )
     server.protocol = version
     # Settings changes an earlier engine left waiting for its jobs: written
     # once this answer is out, with nothing running yet.
@@ -435,7 +450,7 @@ def _hello( server, data ):
         str( client.get( 'name', '?' ) )[:64], str( client.get( 'version', '?' ) )[:64], version ) )
     return {
         'protocol': version,
-        'engine': _engine_info(),
+        'engine': info,
         'pid': os.getpid(),
         'commands': server.command_names,
         'events': list( EVENTS ),

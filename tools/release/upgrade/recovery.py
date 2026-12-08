@@ -291,6 +291,16 @@ def stage(directory, kind, source, checksum):
         state.write(inbox, {'kind': kind, 'version': old_version, 'sha256': checksum})
 
 
+def staged_artifact(directory, kind, release):
+    inbox = checked(directory / 'previous', private=True)
+    staged = json.loads(checked(inbox / state.RECORD).read_text(encoding='utf-8'))
+    if (staged['kind'], staged['version']) != (kind, release) or not HEX.fullmatch(staged['sha256']):
+        raise Refused(f'Stage the published BetaSuite {release} {kind} package and its SHA-256 first')
+    artifact = checked(inbox / f"{staged['sha256']}.{KINDS[kind]}")
+    artifact_identity(kind, artifact, release, staged['sha256'])
+    return artifact
+
+
 def pins(engine):
     with (engine / 'assets/setup/runtime.json').open(encoding='utf-8') as stream:
         runtime = json.load(stream)
@@ -514,10 +524,87 @@ def inventory_virtual(path, runtime, original):
     return inventory(path)
 
 
+def model_path(name):
+    if not isinstance(name, str) or not name or Path(name).name != name or name in ('.', '..'):
+        raise Refused(f'Invalid recovery model filename {name!r}')
+    return checked(Path(paths.legacy_path('resources', 'model')) / name, missing=True)
+
+
+def make_bundle(directory, identity, files, selection, artifact, helper, lock, *,
+                install=None, working=None, publish=None, model_names=()):
+    kind = identity['kind']
+    runtime = files['setup-state'].parent
+    sources = {name: path for name, path in files.items()
+               if name not in RUNTIME_COMPONENTS or name in selection}
+    sources.update(artifact=artifact, helper=helper)
+    if kind == 'nsis':
+        sources['recovery-python'] = windows_python(runtime).parent
+    entries = {name: inventory(path, runtime if name in selection else None, package_helper=name == 'helper')
+               for name, path in sources.items()}
+    extra = sum(Path(str(files['catalog']) + suffix).stat().st_size for suffix in ('-wal',)
+                if Path(str(files['catalog']) + suffix).exists())
+    models = {name: inventory(model_path(name)) for name in model_names}
+    needed = sum(tree_bytes(entry) for entry in (*entries.values(), *models.values())) + extra
+    require_space(directory, needed)
+    if install:
+        destination, install_bytes = install
+        require_space(destination, install_bytes + (needed if destination.stat().st_dev == directory.stat().st_dev else 0))
+    bundle = Path(tempfile.mkdtemp(prefix='bundle-', dir=directory))
+    try:
+        if working:
+            working(bundle)
+        for name, source in sources.items():
+            entry = entries[name]
+            if entry is None:
+                continue
+            if name == 'catalog':
+                backup.backup(str(bundle / 'catalog.sqlite'), path=str(source), held_lock=lock)
+                (bundle / 'catalog.sqlite').rename(bundle / name)
+                with (bundle / name).open('rb+') as stream:
+                    os.fsync(stream.fileno())
+                entries[name] = inventory(bundle / name)
+            else:
+                duplicate(source, bundle_entry(bundle, kind, name), entry)
+        if kind == 'nsis':
+            (bundle / 'recover.cmd').write_bytes(
+                b'@echo off\r\n'
+                b'"%~dp0recovery-python\\python.exe" -I -B "%~dp0helper" restore nsis\r\n'
+                b'set "result=%ERRORLEVEL%"\r\n'
+                b'if /i not "%~1"=="/quiet" pause\r\n'
+                b'exit /b %result%\r\n'
+            )
+        manifest_data = {'identity': identity, 'runtime': str(runtime),
+                         'paths': {name: str(path) for name, path in files.items()}, 'entries': entries}
+        if models:
+            model_backup = bundle / 'repair-models'
+            model_backup.mkdir(mode=0o700)
+            for name, entry in models.items():
+                if entry is not None:
+                    duplicate(model_path(name), model_backup / name, entry)
+            state.sync_directory(model_backup)
+            manifest_data['models'] = models
+        state.write(bundle, manifest_data)
+        manifest = bundle / 'manifest.json'
+        (bundle / state.RECORD).rename(manifest)
+        state.sync_directory(bundle)
+        state.sync_directory(directory)
+        if publish:
+            publish(bundle, digest(manifest))
+        return bundle
+    except BaseException:
+        # A record may already name the bundle if its directory sync failed.
+        published = state.read(directory)
+        if not published or bundle.name not in (published.get('bundle'), (published.get('forward') or {}).get('bundle')):
+            shutil.rmtree(bundle)
+        raise
+
+
 def prepare(directory, kind, engine, old, target, target_pins, install_bytes, helper, installer=None):
     version(old)
     with upgrade_lock(directory):
         record = state.read(directory)
+        if record and 'recovery_pending' in record:
+            raise Refused('Complete the current profile preservation before installing another release')
         if (record and record['phase'] == 'restoring' and record['kind'] == kind
                 and record['old_version'] == target and old in (record['target_version'], target)):
             read_verified(directory, record)
@@ -543,16 +630,10 @@ def prepare(directory, kind, engine, old, target, target_pins, install_bytes, he
             return
         identity = {'kind': kind, 'old_version': old, 'target_version': target}
         files = profile_paths()
-        runtime = files['setup-state'].parent
         checked(Path(backup._lock_path(str(files['catalog']))), missing=True)
         if read_version_file(engine / 'VERSION') != old:
             raise Refused('Installed package metadata and engine version disagree')
-        inbox = checked(directory / 'previous', private=True)
-        staged = json.loads(checked(inbox / state.RECORD).read_text(encoding='utf-8'))
-        if (staged['kind'], staged['version']) != (kind, old) or not HEX.fullmatch(staged['sha256']):
-            raise Refused(f'Stage the published BetaSuite {old} {kind} package and its SHA-256 before updating')
-        artifact = checked(inbox / f"{staged['sha256']}.{KINDS[kind]}")
-        artifact_identity(kind, artifact, old, staged['sha256'])
+        artifact = staged_artifact(directory, kind, old)
         # Announce before probing open writers. New processes cannot enter
         # while the snapshot is in progress.
         previous = record
@@ -565,59 +646,20 @@ def prepare(directory, kind, engine, old, target, target_pins, install_bytes, he
             with stopped(files) as lock:
                 assert_idle(kind, engine)
                 selection = affected(pins(engine), target_pins, files['setup-state'])
-                sources = {name: path for name, path in files.items()
-                           if name not in RUNTIME_COMPONENTS or name in selection}
-                sources.update(artifact=artifact, helper=helper)
-                if kind == 'nsis':
-                    sources['recovery-python'] = windows_python(runtime).parent
-                entries = {name: inventory(path, runtime if name in selection else None, package_helper=name == 'helper')
-                           for name, path in sources.items()}
-                extra = sum(Path(str(files['catalog']) + suffix).stat().st_size for suffix in ('-wal',)
-                            if Path(str(files['catalog']) + suffix).exists())
-                needed = sum(tree_bytes(entry) for entry in entries.values()) + extra
-                require_space(directory, needed)
-                require_space(engine.parent, install_bytes + (needed if engine.parent.stat().st_dev == directory.stat().st_dev else 0))
-                bundle = Path(tempfile.mkdtemp(prefix='bundle-', dir=directory))
-                try:
+                def working(bundle):
+                    nonlocal record
                     record = save(directory, {**record, 'working': bundle.name}, 'preparing')
-                    for name, source in sources.items():
-                        entry = entries[name]
-                        if entry is None:
-                            continue
-                        if name == 'catalog':
-                            backup.backup(str(bundle / 'catalog.sqlite'), path=str(source), held_lock=lock)
-                            (bundle / 'catalog.sqlite').rename(bundle / name)
-                            with (bundle / name).open('rb+') as stream:
-                                os.fsync(stream.fileno())
-                            entries[name] = inventory(bundle / name)
-                        else:
-                            duplicate(source, bundle_entry(bundle, kind, name), entry)
-                    if kind == 'nsis':
-                        (bundle / 'recover.cmd').write_bytes(
-                            b'@echo off\r\n'
-                            b'"%~dp0recovery-python\\python.exe" -I -B "%~dp0helper" restore nsis\r\n'
-                            b'set "result=%ERRORLEVEL%"\r\n'
-                            b'if /i not "%~1"=="/quiet" pause\r\n'
-                            b'exit /b %result%\r\n'
-                        )
-                    state.write(bundle, {'identity': identity, 'runtime': str(runtime),
-                                         'paths': {name: str(path) for name, path in files.items()},
-                                         'entries': entries})
-                    manifest = bundle / 'manifest.json'
-                    (bundle / state.RECORD).rename(manifest)
-                    state.sync_directory(bundle)
-                    record.update(bundle=bundle.name, manifest_sha256=digest(manifest))
+
+                def publish(bundle, checksum):
+                    nonlocal record
+                    record = {**record, 'bundle': bundle.name, 'manifest_sha256': checksum}
                     del record['working'], record['previous_bundle']
                     read_verified(directory, record)
-                    state.sync_directory(directory)
                     save(directory, record, 'prepared')
-                except BaseException:
-                    # A durable record may name this bundle if its directory
-                    # sync failed. Keep the data available on retry in that case.
-                    published = state.read(directory)
-                    if not published or published.get('bundle') != bundle.name:
-                        shutil.rmtree(bundle)
-                    raise
+
+                bundle = make_bundle(directory, identity, files, selection, artifact, helper,
+                                     lock, install=(engine.parent, install_bytes),
+                                     working=working, publish=publish)
             if previous_bundle != bundle.name:
                 remove_bundle(directory, previous_bundle)
         except BaseException:
@@ -671,13 +713,61 @@ def replace_component(source, target, entry, bundle_name):
         state.sync_directory(target.parent)
 
 
-def restore(directory, kind, engine, logger):
+def recovery_models(bundle, contents, record):
+    result = {}
+    for name, entry in contents.get('models', {}).items():
+        destination = model_path(name)
+        source = bundle / 'repair-models' / name
+        if inventory(source) != entry:
+            raise Refused(f'Forward repair model failed integrity verification: {name}')
+        result[destination] = (source, entry)
+    for name, checksum in record.get('activation_models', {}).items():
+        destination = model_path(name)
+        if not isinstance(checksum, str) or not HEX.fullmatch(checksum):
+            raise Refused(f'Invalid saved model checksum: {name}')
+        source = checked(bundle / 'activation-models' / checksum)
+        entry = inventory(source)
+        if not source.is_file() or digest(source) != checksum:
+            raise Refused(f'Saved model failed integrity verification: {name}')
+        result[destination] = (source, entry)
+    return result
+
+
+def preserve_current(directory, record, identity, files, selection, artifact, helper, lock,
+                     model_names, publish, action, engine):
+    if record.get('recovery_pending') not in (None, action):
+        raise Refused('A different recovery operation is pending')
+    remove_bundle(directory, record.get('recovery_working'))
+    record = {**record, 'recovery_pending': action}
+    state.write(directory, record)
+    assert_idle(record['kind'], engine)
+
+    def working(bundle):
+        state.write(directory, {**record, 'recovery_working': bundle.name})
+
+    def ready(bundle, checksum):
+        saved = {**identity, 'bundle': bundle.name, 'manifest_sha256': checksum}
+        read_verified(directory, saved)
+        publish(saved)
+
+    return make_bundle(directory, identity, files, selection, artifact, helper, lock,
+                       working=working, publish=ready, model_names=model_names)
+
+
+def restore(directory, kind, engine, logger, *, preserve=False, repair=False, helper=None):
     with upgrade_lock(directory):
         record = state.read(directory)
         if not record or record.get('kind') != kind or record['phase'] not in (
-            'prepared', 'installed', 'restoring', 'restored',
+            'prepared', 'installed', 'activated', 'restoring', 'restored',
         ):
             raise Refused('There is no pre-activation upgrade to recover')
+        action = 'repair' if repair else 'restore'
+        if record.get('recovery_pending') not in (None, action):
+            raise Refused('Resume the pending recovery operation')
+        if record['phase'] == 'restoring' and record.get('recovery_action', 'restore') != action:
+            raise Refused(f"Resume the pending {record['recovery_action']} operation")
+        if record['phase'] == 'activated' and (not preserve or repair):
+            raise Refused('The old snapshot predates writes after activation. Stage the current package and use restore --preserve-current.')
         bundle, contents = read_verified(directory, record)
         files = profile_paths()
         if contents['paths'] != {name: str(path) for name, path in files.items()}:
@@ -689,10 +779,56 @@ def restore(directory, kind, engine, logger):
         if record['phase'] == 'restored':
             if current != old:
                 raise Refused(f'This recovery was completed for {old}, but the installed version is {current}')
-            return
+            if not repair or record.get('recovery_action') == 'repair':
+                return
+            if not record.get('forward'):
+                raise Refused('There is no preserved forward repair')
+        if repair and record['phase'] not in ('restored', 'restoring'):
+            raise Refused('Finish the offline restore before running forward repair')
         assert_installer_exited(record)
         assert_idle(kind, engine)
+        models = recovery_models(bundle, contents, record)
         with stopped(files) as lock:
+            if record['phase'] == 'activated':
+                if current != target:
+                    raise Refused(f'Preservation requires the activated BetaSuite {target} package')
+                artifact = staged_artifact(directory, kind, current)
+                logger.info('Saving the current profile and package. The previous snapshot ends before activation.')
+
+                def publish_forward(saved):
+                    clean = {key: value for key, value in record.items()
+                             if key not in ('recovery_pending', 'recovery_working', 'rollback_version')}
+                    save(directory, {**clean, 'forward': saved, 'recovery_action': action}, 'restoring')
+
+                identity = {'kind': kind, 'old_version': target, 'target_version': old}
+                saved = preserve_current(directory, record, identity, files,
+                                         RUNTIME_COMPONENTS & contents['entries'].keys(), artifact,
+                                         helper or bundle / 'helper', lock, [p.name for p in models],
+                                         publish_forward, action, engine)
+                logger.info('Retained forward repair in %s', saved)
+                record = state.read(directory)
+            elif repair and record['phase'] == 'restored':
+                forward = record['forward']
+                next_bundle, next_contents = read_verified(directory, forward)
+                if next_contents['paths'] != contents['paths']:
+                    raise Refused('The forward repair belongs to another profile')
+                if (forward['old_version'], forward['target_version']) != (target, old):
+                    raise Refused('The forward repair is for a different version')
+                next_models = recovery_models(next_bundle, next_contents, forward)
+
+                def publish_repair(saved):
+                    clean = {key: value for key, value in record.items()
+                             if key not in ('recovery_pending', 'recovery_working', 'rollback_version', 'activation_models')}
+                    save(directory, {**clean, **forward, 'forward': saved, 'recovery_action': action}, 'restoring')
+
+                identity = {'kind': kind, 'old_version': old, 'target_version': target}
+                saved = preserve_current(directory, record, identity, files,
+                                         RUNTIME_COMPONENTS & next_contents['entries'].keys(),
+                                         bundle_entry(bundle, kind, 'artifact'), helper or bundle / 'helper',
+                                         lock, [p.name for p in next_models], publish_repair, action, engine)
+                logger.info('Retained the downgraded profile in %s', saved)
+                record, bundle, contents = state.read(directory), next_bundle, next_contents
+                old, models = record['old_version'], next_models
             save(directory, record, 'restoring')
             if current != old or record.get('rollback_version') != old:
                 artifact = bundle_entry(bundle, kind, 'artifact')
@@ -713,13 +849,15 @@ def restore(directory, kind, engine, logger):
                     state.sync_directory(destination.parent)
                 else:
                     replace_component(bundle / name, destination, entry, bundle.name)
+            for destination, (source, entry) in models.items():
+                replace_component(source, destination, entry, bundle.name)
             save(directory, record, 'restored')
-            logger.info('Restored BetaSuite %s and its pre-upgrade data', old)
+            logger.info('Restored BetaSuite %s and its saved profile', old)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('action', choices=('stage', 'prepare', 'installed', 'restore'))
+    parser.add_argument('action', choices=('stage', 'prepare', 'installed', 'restore', 'repair'))
     parser.add_argument('kind', choices=KINDS)
     parser.add_argument('--artifact', type=Path)
     parser.add_argument('--sha256')
@@ -728,6 +866,7 @@ def main():
     parser.add_argument('--target')
     parser.add_argument('--metadata', type=Path)
     parser.add_argument('--installer-pid', type=int)
+    parser.add_argument('--preserve-current', action='store_true')
     parser.add_argument('--console-level', choices=('trace', 'debug', 'info', 'warn', 'error'), default='info')
     args = parser.parse_args()
     logger = None
@@ -767,7 +906,9 @@ def main():
                 installed(directory, args.kind, engine, args.target)
             logger.info('%s checked for BetaSuite %s', args.action, args.target)
         else:
-            restore(directory, args.kind, args.engine or native_engine(args.kind), logger)
+            restore(directory, args.kind, args.engine or native_engine(args.kind), logger,
+                    preserve=args.preserve_current, repair=args.action == 'repair',
+                    helper=Path(sys.argv[0]).resolve())
         return 0
     except FileNotFoundError as error:
         message = f'{error}. Stage the previous official installer before retrying an upgrade.'

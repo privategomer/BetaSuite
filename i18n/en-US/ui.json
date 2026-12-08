@@ -863,5 +863,18 @@
  "unsaved.body_leave": "{count, plural, one {You have # change to what is hidden that you have not applied. Apply it before you leave this screen, or discard it.} other {You have # changes to what is hidden that you have not applied. Apply them before you leave this screen, or discard them.}}",
  "unsaved.discard": "Discard",
  "unsaved.stay": "Stay",
- "unsaved.title": "Apply your changes?"
+ "unsaved.title": "Apply your changes?",
+ "upgrade.download_models": "Download models and continue",
+ "upgrade.download_runtime": "Download runtime changes and continue",
+ "upgrade.failed": "BetaSuite could not finish the update.",
+ "upgrade.later": "Later",
+ "upgrade.model_size": "{name} ({size})",
+ "upgrade.models": "The update needs these models for your current settings.",
+ "upgrade.recover": "Close BetaSuite to pause or use offline recovery. The recovery bundle location is recorded in {log}.",
+ "upgrade.runtime": "Your {set} runtime needs these setup steps before the app can open.",
+ "upgrade.runtime_step": "Setting up: {step}",
+ "upgrade.size_estimate": "Estimated download allowance: {bytes}",
+ "upgrade.size_unknown": "Download size depends on the Python and packages already available.",
+ "upgrade.title": "Finishing the BetaSuite update",
+ "upgrade.working": "Working on the update. You can close BetaSuite and resume later."
 }
