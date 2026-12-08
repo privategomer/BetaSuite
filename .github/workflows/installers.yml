@@ -38,7 +38,7 @@ jobs:
   linux:
     name: installer (${{ matrix.target }})
     runs-on: ubuntu-24.04
-    timeout-minutes: 65
+    timeout-minutes: 85
     strategy:
       fail-fast: false
       matrix:
@@ -75,7 +75,7 @@ jobs:
             --volume "$(command -v rustup):/rustup:ro" \
             "$IMAGE" bash /transfer/installer_ci_linux.sh build "$BUNDLE"
       - name: Install and exercise the staged package in a fresh container
-        timeout-minutes: 22
+        timeout-minutes: 28
         run: |
           # Rootless Podman lets Fedora's GTK image loader create its nested
           # bubblewrap sandbox. WebKit also needs user namespaces.
@@ -87,7 +87,7 @@ jobs:
   windows:
     name: installer (Windows x64 NSIS)
     runs-on: windows-2025
-    timeout-minutes: 65
+    timeout-minutes: 85
     env:
       PYTHONUTF8: '1'
     steps:
@@ -121,13 +121,22 @@ jobs:
           $digest = Get-FileHash -Algorithm SHA256 $packages[0].FullName
           $digest.Hash | Set-Content (Join-Path $transfer.FullName 'SHA256')
           Copy-Item $packages[0].FullName, VERSION, tools/release/installer_smoke.py, tools/release/installer_smoke_windows.ps1 $transfer.FullName
+          Copy-Item tools/release/upgrade/native_fixture.py, tools/release/upgrade/native_windows.ps1 $transfer.FullName
+          python -m unittest discover -s tests -p test_upgrade_recovery.py
+          if ($LASTEXITCODE -ne 0) { throw 'upgrade preflight contract tests failed' }
+          $previousDir = New-Item -ItemType Directory (Join-Path $transfer.FullName 'previous')
+          Remove-Item -LiteralPath $packages[0].FullName
+          Set-Content -Path VERSION -Value '0.0.1' -Encoding ascii
+          python tools/release/native_packages.py --bundle nsis
+          if ($LASTEXITCODE -ne 0) { throw 'previous NSIS fixture build failed' }
+          Copy-Item installer-target/x86_64-pc-windows-msvc/release/bundle/nsis/*.exe $previousDir.FullName
       - name: Isolate the Windows install from the build checkout
         run: |
           # A fresh hosted VM starts each job. Remove this job's build tree
           # before installing so the app cannot discover the uninstalled code.
           Remove-Item -LiteralPath (Join-Path $env:GITHUB_WORKSPACE 'installer-build') -Recurse -Force
       - name: Install and exercise the staged NSIS package
-        timeout-minutes: 22
+        timeout-minutes: 28
         run: |
           Set-Location (Join-Path $env:RUNNER_TEMP 'installer-transfer')
           $package = Get-ChildItem -Filter *.exe -File
@@ -156,3 +165,6 @@ jobs:
           if ($machine -ne 'X64') { throw "packaging: expected x64 Windows, got $machine" }
           python installer_smoke.py $binary (Join-Path $directory 'engine') $version
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $previous = @(Get-ChildItem previous -Filter *.exe -File)
+          if ($previous.Count -ne 1) { throw 'expected one prior NSIS fixture' }
+          .\native_windows.ps1 $package.FullName $previous[0].FullName

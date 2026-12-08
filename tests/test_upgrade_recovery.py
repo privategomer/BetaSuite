@@ -1,0 +1,320 @@
+"""Exercise installer recovery with a synthetic profile and whole catalog."""
+
+from contextlib import contextmanager
+import errno
+import json
+import os
+from pathlib import Path
+import sqlite3
+import tempfile
+import unittest
+from unittest.mock import Mock, patch
+
+from tools.release.upgrade import recovery as upgrade
+import betautils_catalog_store as catalog
+import betautils_runlock as runlock
+import betautils_upgrade_state as state
+
+
+class UpgradeTest(unittest.TestCase):
+    def setUp(self):
+        if os.name != 'nt':
+            self.addCleanup(os.umask, os.umask(0o077))
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        root = Path(temp.name).resolve()
+        environment = {
+            'HOME': str(root), 'USERPROFILE': str(root), 'LOCALAPPDATA': str(root),
+            'XDG_CONFIG_HOME': str(root / 'config'), 'XDG_DATA_HOME': str(root / 'data'),
+            'XDG_STATE_HOME': str(root / 'state'), 'BETASUITE_DATA_ROOT': '',
+            'BETASUITE_INPUT_DIR': '', 'BETASUITE_OUTPUT_DIR': '', 'BETASUITE_LOCAL_CONFIG': '',
+        }
+        self.enterContext(patch.dict(os.environ, environment))
+        # Some engine tests intentionally initialize betaconst before their
+        # profile variables change. Give the lock API its scratch lock.
+        self.enterContext(patch.object(runlock, 'default_path', return_value=str(root / 'run.lock')))
+        self.directory = state.root()
+        self.directory.mkdir(parents=True, mode=0o700)
+        self.files = upgrade.profile_paths()
+        self.engine = root / 'engine'
+        self.engine.mkdir()
+        self.old, self.target = '2.0.0', '2.0.2'
+        (self.engine / 'VERSION').write_text(self.old, encoding='utf-8')
+        pin_dir = self.engine / 'assets/setup'
+        pin_dir.mkdir(parents=True)
+        (pin_dir / 'runtime.json').write_text(
+            json.dumps({'uv': 'old-uv', 'python': 'old-python'}), encoding='utf-8'
+        )
+        for name in ('requirements.txt', 'requirements-cpu.txt', 'requirements-gpu.txt', 'gpu-requirements.txt'):
+            (self.engine / name).write_text('old requirements', encoding='utf-8')
+        self.target_pins = upgrade.pins(self.engine)
+        self.helper = root / 'upgrade.pyz'
+        self.helper.write_bytes(b'fake recovery helper')
+        self.files['settings'].parent.mkdir(parents=True)
+        self.files['settings'].write_text('setting = 7\n', encoding='utf-8')
+        self.files['setup-state'].parent.mkdir(parents=True)
+        self.files['setup-state'].write_text('{"package_set":"cpu","completed_before":true}', encoding='utf-8')
+        self.files['venv'].mkdir()
+        (self.files['venv'] / 'installed').write_bytes(b'old wheel')
+        with self.open_catalog() as database:
+            database.execute('CREATE TABLE recovery_fixture(value TEXT)')
+            database.execute('INSERT INTO recovery_fixture VALUES (?)', ('committed WAL data',))
+        artifact = root / 'previous.deb'
+        artifact.write_bytes(b'synthetic package')
+        self.checksum = upgrade.digest(artifact)
+        self.identity = self.enterContext(patch.object(upgrade, 'artifact_identity', wraps=self.check_hash))
+        with patch.object(upgrade, 'native_engine', return_value=self.engine):
+            upgrade.stage(self.directory, 'deb', artifact, self.checksum)
+
+    @contextmanager
+    def open_catalog(self):
+        store = catalog.Store(str(self.files['catalog']))
+        try:
+            with store.write() as connection:
+                yield connection
+        finally:
+            store.close()
+
+    def check_hash(self, kind, path, release, checksum):
+        self.assertEqual(kind, 'deb')
+        self.assertEqual(release, self.old)
+        if upgrade.digest(path) != checksum:
+            raise upgrade.Refused('checksum mismatch')
+
+    def prepare(self, target=None):
+        upgrade.prepare(self.directory, 'deb', self.engine, self.old, target or self.target,
+                        self.target_pins, 17, self.helper)
+        return state.read(self.directory)
+
+    def installed(self):
+        (self.engine / 'VERSION').write_text(self.target, encoding='utf-8')
+        upgrade.installed(self.directory, 'deb', self.engine, self.target)
+
+    def restore(self):
+        upgrade.restore(self.directory, 'deb', self.engine, Mock())
+
+    def previous_reinstalled(self):
+        (self.engine / 'VERSION').write_text(self.old, encoding='utf-8')
+        upgrade.installed(self.directory, 'deb', self.engine, self.old)
+
+    def test_preflight_is_retryable_and_matching_pins_leave_venv_out(self):
+        transaction = self.prepare()
+        self.assertEqual(transaction['phase'], 'prepared')
+        self.assertEqual(self.prepare(), transaction)
+        self.assertEqual(self.prepare(), transaction)
+        bundle, manifest = upgrade.read_verified(self.directory, transaction)
+        self.assertNotIn('venv', manifest['entries'])
+        self.assertEqual(upgrade.digest(bundle / 'previous.deb'), self.checksum)
+        self.assertEqual((self.files['venv'] / 'installed').read_bytes(), b'old wheel')
+        self.installed()
+        self.installed()
+        self.assertEqual(state.read(self.directory)['phase'], 'installed')
+
+    def test_restore_after_install_twice_recovers_settings_runtime_and_catalog(self):
+        self.target_pins['python'] = 'new-python'
+        self.prepare()
+        self.installed()
+        self.files['settings'].write_text('setting = 100\n', encoding='utf-8')
+        (self.files['venv'] / 'installed').write_bytes(b'new wheel')
+        with sqlite3.connect(self.files['catalog']) as connection:
+            connection.execute('DELETE FROM recovery_fixture')
+        with self.assertRaisesRegex(upgrade.Refused, 'awaiting installation'):
+            self.restore()
+        self.assertEqual(state.read(self.directory)['phase'], 'restoring')
+        self.previous_reinstalled()
+        self.restore()
+        expected = state.read(self.directory)
+        for _ in range(2):
+            self.restore()
+            self.assertEqual(state.read(self.directory), expected)
+        self.assertEqual(expected['phase'], 'restored')
+        self.assertEqual(self.files['settings'].read_text(encoding='utf-8'), 'setting = 7\n')
+        self.assertEqual((self.files['venv'] / 'installed').read_bytes(), b'old wheel')
+        with self.open_catalog() as connection:
+            self.assertEqual(connection.execute('SELECT value FROM recovery_fixture').fetchone()[0],
+                             'committed WAL data')
+
+    def test_snapshot_includes_live_wal_without_mutating_source(self):
+        with sqlite3.connect(self.files['catalog']) as raw:
+            raw.execute('PRAGMA journal_mode=WAL')
+            raw.execute('PRAGMA wal_autocheckpoint=0')
+            raw.execute('INSERT INTO recovery_fixture VALUES (?)', ('WAL only',))
+            raw.commit()
+            self.assertTrue(Path(str(self.files['catalog']) + '-wal').exists())
+            record = self.prepare()
+            bundle, _ = upgrade.read_verified(self.directory, record)
+            with sqlite3.connect(bundle / 'catalog') as copy:
+                self.assertEqual(copy.execute('SELECT count(*) FROM recovery_fixture').fetchone()[0], 2)
+
+    def test_live_cli_catalog_and_another_installer_each_refuse(self):
+        with runlock.acquire_library('fixture'):
+            with self.assertRaises(runlock.RunLocked):
+                self.prepare()
+        with self.open_catalog():
+            with self.assertRaises(catalog.CatalogError):
+                self.prepare()
+        with catalog.FileLock(self.directory / 'upgrade.lock', exclusive=True):
+            with self.assertRaises(catalog.CatalogError):
+                self.prepare()
+        self.assertIsNone(state.read(self.directory))
+
+    def test_prepared_blocks_writers_and_a_competing_version(self):
+        self.prepare()
+        with self.assertRaises(runlock.RunLocked):
+            runlock.acquire_library('fixture')
+        with self.assertRaises(catalog.CatalogError):
+            catalog.Store()
+        with self.assertRaisesRegex(upgrade.Refused, 'different upgrade'):
+            self.prepare('2.0.3')
+
+    def test_tampering_is_detected_before_restore_changes_destinations(self):
+        transaction = self.prepare()
+        bundle, _ = upgrade.read_verified(self.directory, transaction)
+        (bundle / 'settings').write_text('tampered', encoding='utf-8')
+        with self.assertRaisesRegex(upgrade.Refused, 'integrity check failed'):
+            self.restore()
+        self.assertEqual(self.files['settings'].read_text(encoding='utf-8'), 'setting = 7\n')
+        self.assertEqual(state.read(self.directory)['phase'], 'prepared')
+
+    def test_manifest_tampering_is_detected_before_restore(self):
+        transaction = self.prepare()
+        manifest = self.directory / transaction['bundle'] / 'manifest.json'
+        manifest.write_bytes(manifest.read_bytes() + b' ')
+        with self.assertRaisesRegex(upgrade.Refused, 'manifest failed integrity'):
+            self.restore()
+
+    @unittest.skipIf(os.name == 'nt', 'Linux native profile discovery')
+    def test_graphical_installer_can_find_a_staged_custom_xdg_profile(self):
+        custom_state = os.environ['XDG_STATE_HOME']
+        upgrade.register_linux_profile()
+        with patch.dict(os.environ, {'XDG_STATE_HOME': ''}):
+            upgrade.use_linux_profile()
+            self.assertEqual(os.environ['XDG_STATE_HOME'], custom_state)
+        with patch.dict(os.environ, {'XDG_STATE_HOME': '/other'}):
+            with self.assertRaisesRegex(upgrade.Refused, 'differs from the staged profile'):
+                upgrade.use_linux_profile()
+
+    def test_low_disk_and_disk_full_mid_snapshot_leave_original_and_allow_retry(self):
+        with patch.object(upgrade.shutil, 'disk_usage', return_value=Mock(free=0)):
+            with self.assertRaises(OSError) as error:
+                self.prepare()
+            self.assertEqual(error.exception.errno, errno.ENOSPC)
+        with patch.object(upgrade, 'copy_file', side_effect=OSError(errno.ENOSPC, 'disk full')):
+            with self.assertRaises(OSError):
+                self.prepare()
+        self.assertIsNone(state.read(self.directory))
+        self.assertFalse(list(self.directory.glob('bundle-*')))
+        self.assertEqual(self.files['settings'].read_text(encoding='utf-8'), 'setting = 7\n')
+        self.assertEqual(self.prepare()['phase'], 'prepared')
+
+    def test_interrupted_preparation_resumes_under_the_same_versions(self):
+        incomplete = self.directory / 'bundle-interrupted'
+        incomplete.mkdir(mode=0o700)
+        (incomplete / 'partial').write_bytes(b'interrupted snapshot')
+        state.write(self.directory, {'format': 1, 'kind': 'deb', 'phase': 'preparing',
+                                     'old_version': self.old, 'target_version': self.target,
+                                     'working': incomplete.name})
+        self.assertEqual(self.prepare()['phase'], 'prepared')
+        self.assertFalse(incomplete.exists())
+
+    def test_interrupted_restore_repeats_safely(self):
+        self.prepare()
+        with self.assertRaisesRegex(upgrade.Refused, 'awaiting installation'):
+            self.restore()
+        self.previous_reinstalled()
+        original = upgrade.replace_component
+        call_count = 0
+
+        def interrupt(*args):
+            nonlocal call_count
+            original(*args)
+            call_count += 1
+            if call_count == 1:
+                raise KeyboardInterrupt
+
+        with patch.object(upgrade, 'replace_component', side_effect=interrupt):
+            with self.assertRaises(KeyboardInterrupt):
+                self.restore()
+        self.assertEqual(state.read(self.directory)['phase'], 'restoring')
+        self.restore()
+        self.restore()
+        self.assertEqual(state.read(self.directory)['phase'], 'restored')
+
+    def test_wrong_version_recovery_is_refused(self):
+        self.prepare()
+        (self.engine / 'VERSION').write_text('3.0.0', encoding='utf-8')
+        with self.assertRaisesRegex(upgrade.Refused, 'neither recovery version'):
+            self.restore()
+
+    def test_recovery_waits_for_the_exact_native_installer_process(self):
+        transaction = self.prepare()
+        installer = {'pid': os.getpid(), 'birth': upgrade.process_birth(os.getpid())}
+        state.write(self.directory, {**transaction, 'installer': installer})
+        with self.assertRaisesRegex(upgrade.Refused, 'native installer to finish'):
+            self.restore()
+        installer['birth'] = 'a reused PID'
+        state.write(self.directory, {**transaction, 'installer': installer})
+        with self.assertRaisesRegex(upgrade.Refused, 'awaiting installation'):
+            self.restore()
+
+    @unittest.skipIf(os.name == 'nt', 'POSIX permissions')
+    def test_recovery_permissions_and_symlink_escape(self):
+        with patch.object(upgrade.os, 'getuid', return_value=self.directory.stat().st_uid):
+            if self.directory.stat().st_uid != 0:
+                self.assertEqual(upgrade.profile_directory(), self.directory)
+                self.directory.chmod(0o755)
+                with self.assertRaisesRegex(upgrade.Refused, 'private write access'):
+                    upgrade.profile_directory()
+                self.directory.chmod(0o700)
+        self.files['settings'].unlink()
+        self.files['settings'].symlink_to(self.helper)
+        with self.assertRaisesRegex(upgrade.Refused, 'Links and junctions'):
+            self.prepare()
+
+    @unittest.skipIf(os.name == 'nt', 'uv Linux venv links')
+    def test_relative_and_absolute_runtime_links_survive_rollback(self):
+        python = self.files['python']
+        venv = self.files['venv']
+        python.mkdir()
+        (python / 'interpreter').write_bytes(b'synthetic interpreter')
+        (venv / 'relative').symlink_to('../python/interpreter')
+        (venv / 'absolute').symlink_to(python / 'interpreter')
+        self.target_pins['python'] = 'changed python pin'
+        self.prepare()
+        with self.assertRaisesRegex(upgrade.Refused, 'awaiting installation'):
+            self.restore()
+        self.previous_reinstalled()
+        (venv / 'absolute').unlink()
+        (python / 'interpreter').write_bytes(b'different interpreter')
+        self.restore()
+        self.assertEqual((venv / 'relative').read_bytes(), b'synthetic interpreter')
+        self.assertEqual((venv / 'absolute').read_bytes(), b'synthetic interpreter')
+
+    @unittest.skipUnless(os.name == 'nt', 'Windows file sharing')
+    def test_windows_probe_refuses_files_with_exclusive_handles(self):
+        shell = self.engine.parent / 'betasuite.exe'
+        shell.write_bytes(b'synthetic binary')
+        with upgrade_windows_lock(shell):
+            with self.assertRaisesRegex(upgrade.Refused, 'anything using'):
+                upgrade.windows_idle(self.engine)
+        upgrade.windows_idle(self.engine)
+
+
+@contextmanager
+def upgrade_windows_lock(path):
+    import ctypes
+    from ctypes import wintypes
+    dll = ctypes.WinDLL('kernel32', use_last_error=True)
+    dll.CreateFileW.argtypes = (
+        wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, ctypes.c_void_p,
+        wintypes.DWORD, wintypes.DWORD, wintypes.HANDLE,
+    )
+    dll.CreateFileW.restype = wintypes.HANDLE
+    dll.CloseHandle.argtypes = (wintypes.HANDLE,)
+    handle = dll.CreateFileW(str(path), 0x80000000, 0, None, 3, 0, None)
+    if handle == ctypes.c_void_p(-1).value:
+        raise ctypes.WinError(ctypes.get_last_error())
+    try:
+        yield
+    finally:
+        dll.CloseHandle(handle)

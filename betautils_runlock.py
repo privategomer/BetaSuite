@@ -306,7 +306,7 @@ class LibraryLock:
         return False
 
 
-def acquire_library( program, paths=None, clock=time.time, logger=None ):
+def acquire_library( program, paths=None, clock=time.time, logger=None, *, allow_pending=False ):
     """
     Take every lock of this library (library_paths()) or none of them.
 
@@ -318,6 +318,10 @@ def acquire_library( program, paths=None, clock=time.time, logger=None ):
     try:
         for path in ( library_paths() if paths is None else paths ):
             taken.append( acquire( program, path=path, clock=clock, logger=logger ) )
+        if not allow_pending:
+            import betautils_upgrade_state
+            if betautils_upgrade_state.blocks_writes():
+                raise RunLocked( taken[0].path, {'program': 'installer or offline recovery'} )
     except BaseException:
         for lock in reversed( taken ):
             lock.release()

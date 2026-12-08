@@ -291,6 +291,31 @@ fn setup(
         resource_dir.as_deref(),
         &exe,
     );
+    let installed = resource_dir.as_ref().is_some_and(|resource| {
+        engine_dir
+            .as_ref()
+            .is_some_and(|engine| engine == &resource.join("engine"))
+    });
+    if installed {
+        if let Some(directory) = paths::state_dir() {
+            let transaction = directory.join("upgrade").join("transaction.json");
+            match std::fs::read(&transaction) {
+                Ok(bytes) => {
+                    let parsed = serde_json::from_slice::<serde_json::Value>(&bytes)?;
+                    let finished = parsed["format"].as_u64() == Some(1)
+                        && matches!(parsed["phase"].as_str(), Some("activated" | "restored"));
+                    if !finished {
+                        return Err(format!(
+                            "BetaSuite has a pending upgrade. Finish installation or run offline recovery. See {}",
+                            transaction.display()
+                        ).into());
+                    }
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                Err(error) => return Err(error.into()),
+            }
+        }
+    }
     if let Some(dir) = &engine_dir {
         log::info!("engine resources: {}", dir.display());
     }

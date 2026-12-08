@@ -311,6 +311,16 @@ class FileLock:
                 os.close( self._fd )
                 self._fd = None
 
+    @property
+    def held( self ):
+        return self._fd is not None
+
+    def __enter__( self ):
+        return self
+
+    def __exit__( self, *exc ):
+        self.release()
+
 
 # ---------------------------------------------------------------------------
 # Opening and migrating
@@ -446,6 +456,10 @@ class Store:
             raise CatalogError( 'catalog.unavailable', reason='not_writable' ) from err
         self._mutex = threading.RLock()
         try:
+            if os.path.abspath( self.path ) == os.path.abspath( default_path() ):
+                import betautils_upgrade_state
+                if betautils_upgrade_state.blocks_writes():
+                    raise CatalogError( 'catalog.unavailable', reason='in_use' )
             self._db = _connect( self.path )
             try:
                 # Refused before anything writes: switching to WAL alone

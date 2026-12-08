@@ -1,0 +1,89 @@
+# Generated into a maintainer script with the matching preflight helper.
+set -eu
+PATH=/usr/sbin:/usr/bin:/sbin:/bin
+export PATH
+umask 077
+cd /
+engine=/usr/lib/betasuite/engine
+action=@ACTION@
+kind=@KIND@
+target=@VERSION@
+
+# A first install leaves profile creation to the desktop's first run.
+if [ "$action" = prepare ]; then
+    if [ "$kind" = deb ] && [ "${1:-}" = install ] && [ -z "${2:-}" ]; then
+        exit 0
+    fi
+    if [ "$kind" = rpm ] && [ "${1:-}" = 1 ]; then
+        exit 0
+    fi
+    if [ ! -r "$engine/VERSION" ]; then
+        echo 'BetaSuite upgrade: missing installed engine VERSION. Repair the installed package first.' >&2
+        exit 1
+    fi
+    old=$(cat "$engine/VERSION")
+    for process in /proc/[0-9]*/exe; do
+        executable=$(readlink "$process" 2>/dev/null) || continue
+        case "$executable" in
+            /usr/bin/betasuite|'/usr/bin/betasuite (deleted)')
+                echo 'BetaSuite upgrade: close BetaSuite in every desktop session and retry.' >&2
+                exit 1 ;;
+        esac
+    done
+else
+    if [ "$kind" = deb ] && [ -z "${2:-}" ]; then
+        exit 0
+    fi
+    if [ "$kind" = rpm ] && [ "${1:-}" = 1 ]; then
+        exit 0
+    fi
+    old=$target
+fi
+
+work=$(mktemp -d /tmp/betasuite-installer.XXXXXXXX)
+trap 'rm -r -- "$work"' EXIT
+base64 -d > "$work/upgrade.pyz" <<'BETASUITE_HELPER'
+@HELPER@
+BETASUITE_HELPER
+base64 -d > "$work/upgrade.json" <<'BETASUITE_METADATA'
+@METADATA@
+BETASUITE_METADATA
+chmod 0644 "$work/upgrade.pyz" "$work/upgrade.json"
+chmod 0755 "$work"
+
+# PackageKit and direct root invocations have no SUDO_USER. Resolve existing
+# default profiles as well as the initiating user's preserved environment.
+# No root process opens a profile file or executes a user-provided command.
+accounts=$(getent passwd)
+profiles=0
+while IFS=: read -r name password uid gid gecos home shell; do
+    if [ "$uid" -lt 1000 ] || [ "$uid" -ge 65534 ] || [ ! -d "$home" ]; then
+        continue
+    fi
+    if [ "$name" = "${SUDO_USER:-}" ] && [ "$uid" = "${SUDO_UID:-}" ]; then
+        set -- "XDG_CONFIG_HOME=${XDG_CONFIG_HOME:-}" "XDG_DATA_HOME=${XDG_DATA_HOME:-}" \
+                 "XDG_STATE_HOME=${XDG_STATE_HOME:-}" "BETASUITE_INPUT_DIR=${BETASUITE_INPUT_DIR:-}" \
+                 "BETASUITE_OUTPUT_DIR=${BETASUITE_OUTPUT_DIR:-}" \
+                 "BETASUITE_LOCAL_CONFIG=${BETASUITE_LOCAL_CONFIG:-}" "BETASUITE_DATA_ROOT=${BETASUITE_DATA_ROOT:-}"
+    else
+        set --
+    fi
+    if ! runuser -u "$name" -- /usr/bin/env --ignore-environment "HOME=$home" PATH=/usr/bin:/bin "$@" /bin/sh -c '
+        [ -f "$HOME/.local/state/betasuite/upgrade-profile/transaction.json" ] ||
+        [ -d "${XDG_STATE_HOME:-$HOME/.local/state}/betasuite" ] ||
+        [ -d "${XDG_CONFIG_HOME:-$HOME/.config}/betasuite" ] ||
+        [ -d "${XDG_DATA_HOME:-$HOME/.local/share}/betasuite/data" ]
+    '; then
+        continue
+    fi
+    profiles=$((profiles + 1))
+    runuser -u "$name" -- /usr/bin/env --ignore-environment "HOME=$home" PATH=/usr/bin:/bin "$@" \
+        /usr/bin/python3 -I "$work/upgrade.pyz" "$action" "$kind" \
+        --engine "$engine" --old "$old" --target "$target" --metadata "$work/upgrade.json" --installer-pid "$PPID"
+done <<BETASUITE_ACCOUNTS
+$accounts
+BETASUITE_ACCOUNTS
+if [ "$profiles" = 0 ] && [ "$action" = prepare ]; then
+    echo "BetaSuite upgrade: stage the official $old $kind package as the desktop user before retrying." >&2
+    exit 1
+fi

@@ -34,8 +34,15 @@ build() {
     local packages=(/tmp/installer-target/x86_64-unknown-linux-gnu/release/bundle/"$1"/*."$1")
     test "${#packages[@]}" -eq 1
     cp "${packages[0]}" /transfer/
-    cp VERSION tools/release/installer_smoke.py /transfer/
+    cp VERSION tools/release/installer_smoke.py tools/release/upgrade/native_fixture.py /transfer/
     (cd /transfer && sha256sum -- *."$1" > SHA256SUMS)
+    # Reuse the release build's dependency cache and keep the actual release
+    # package as the upgrade target.
+    mkdir /transfer/previous
+    rm -- "${packages[0]}"
+    printf '%s\n' 0.0.1 > VERSION
+    CARGO_TARGET_DIR=/tmp/installer-target python3 tools/release/native_packages.py --bundle "$1"
+    cp /tmp/installer-target/x86_64-unknown-linux-gnu/release/bundle/"$1"/*."$1" /transfer/previous/
 }
 
 smoke() {
@@ -78,6 +85,41 @@ smoke() {
     runuser -u installer-smoke -- dbus-run-session -- xvfb-run -a \
         --server-args='-screen 0 1600x1000x24 -nolisten tcp' \
         /usr/bin/python3 /transfer/installer_smoke.py /usr/bin/betasuite /usr/lib/betasuite/engine "$version"
+    upgrade "$1" "$package" "$version"
+}
+
+upgrade() {
+    local kind=$1 target=$2 version=$3
+    local previous=(/transfer/previous/*."$kind")
+    local engine=/usr/lib/betasuite/engine bundle checksum
+    test "${#previous[@]}" -eq 1
+    case "$kind" in
+        deb) dpkg -P betasuite; dpkg -i "${previous[0]}" ;;
+        rpm) rpm -e betasuite; rpm -i "${previous[0]}" ;;
+    esac
+    runuser -u installer-smoke -- /usr/bin/python3 /transfer/native_fixture.py seed "$engine"
+    checksum=$(sha256sum "${previous[0]}")
+    runuser -u installer-smoke -- /usr/bin/python3 -I "$engine/upgrade.pyz" \
+        stage "$kind" --artifact "${previous[0]}" --sha256 "${checksum%% *}"
+    case "$kind" in
+        deb) dpkg -i "$target" ;;
+        rpm) rpm -U "$target" ;;
+    esac
+    test "$(cat "$engine/VERSION")" = "$version"
+    bundle=$(runuser -u installer-smoke -- /usr/bin/python3 /transfer/native_fixture.py installed "$engine")
+    runuser -u installer-smoke -- /usr/bin/python3 /transfer/native_fixture.py damage "$engine"
+    if runuser -u installer-smoke -- /usr/bin/python3 -I "$bundle/helper" restore "$kind"; then
+        echo 'Recovery completed before the old package was restored' >&2
+        exit 1
+    fi
+    case "$kind" in
+        deb) dpkg -i "$bundle/previous.deb" ;;
+        rpm) rpm -U --oldpackage "$bundle/previous.rpm" ;;
+    esac
+    test "$(cat "$engine/VERSION")" = 0.0.1
+    runuser -u installer-smoke -- /usr/bin/python3 -I "$bundle/helper" restore "$kind"
+    runuser -u installer-smoke -- /usr/bin/python3 -I "$bundle/helper" restore "$kind"
+    runuser -u installer-smoke -- /usr/bin/python3 /transfer/native_fixture.py restored "$engine"
 }
 
 case "${1:-}:${2:-}" in
