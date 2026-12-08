@@ -6,7 +6,7 @@ import errno
 from functools import cache
 import json
 import os
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 import re
 import shutil
 import sqlite3
@@ -70,8 +70,15 @@ def windows_folders():
     return result
 
 
-def windows_owner():
-    """Return a predicate for ownership by the current Windows token SID."""
+def windows_appdata_roots(environ):
+    home = PureWindowsPath(environ['USERPROFILE'])
+    folders = (PureWindowsPath(environ[key]) for key in ('LOCALAPPDATA', 'APPDATA'))
+    return tuple(folder for folder in folders if folder.is_absolute() and '..' not in folder.parts
+                 and folder != home and folder.is_relative_to(home))
+
+
+def windows_owner(environ):
+    """Check the individual SID and the default owner inside this user's AppData."""
     import ctypes
     from ctypes import wintypes as w
 
@@ -91,14 +98,22 @@ def windows_owner():
     token = w.HANDLE()
     if not security.OpenProcessToken(kernel.GetCurrentProcess(), 8, ctypes.byref(token)):
         raise ctypes.WinError(ctypes.get_last_error())
-    try:
+
+    def token_information(kind):
         size = w.DWORD()
-        security.GetTokenInformation(token, 1, None, 0, ctypes.byref(size))
-        user = ctypes.create_string_buffer(size.value)
-        if not security.GetTokenInformation(token, 1, user, size, ctypes.byref(size)):
+        security.GetTokenInformation(token, kind, None, 0, ctypes.byref(size))
+        buffer = ctypes.create_string_buffer(size.value)
+        if not security.GetTokenInformation(token, kind, buffer, size, ctypes.byref(size)):
             raise ctypes.WinError(ctypes.get_last_error())
+        return buffer
+
+    try:
+        user = token_information(1)  # TokenUser
+        default = token_information(4)  # TokenOwner
     finally:
         kernel.CloseHandle(token)
+
+    scoped = windows_appdata_roots(environ)
 
     def owns(path, _info):
         owner, descriptor = ctypes.c_void_p(), ctypes.c_void_p()
@@ -107,7 +122,13 @@ def windows_owner():
         if error:
             raise ctypes.WinError(error)
         try:
-            return bool(security.EqualSid(owner, ctypes.cast(user, ctypes.POINTER(ctypes.c_void_p))[0]))
+            user_sid = ctypes.cast(user, ctypes.POINTER(ctypes.c_void_p))[0]
+            default_sid = ctypes.cast(default, ctypes.POINTER(ctypes.c_void_p))[0]
+            # Elevated processes may create files owned by the Administrators
+            # group. A shared owner SID alone never authorizes a relocated path.
+            return bool(security.EqualSid(owner, user_sid) or (
+                security.EqualSid(owner, default_sid) and any(path.is_relative_to(root) for root in scoped)
+            ))
         finally:
             kernel.LocalFree(descriptor)
 
@@ -162,8 +183,10 @@ def validate(path, owns, *, missing=False):
 def validate_entry(path, info, owns):
     if stat.S_ISLNK(info.st_mode) or getattr(info, 'st_file_attributes', 0) & 0x400:
         raise Refused(f'Link or junction at {path}; app data removal stopped')
-    if not (stat.S_ISDIR(info.st_mode) or stat.S_ISREG(info.st_mode)) or not owns(path, info):
-        raise Refused(f'App data removal requires regular files and directories owned by this account: {path}')
+    if not (stat.S_ISDIR(info.st_mode) or stat.S_ISREG(info.st_mode)):
+        raise Refused(f'Unsupported file type at {path}')
+    if not owns(path, info):
+        raise Refused(f'{path} must be owned by this account')
 
 
 def overlap(first, second):
@@ -529,7 +552,7 @@ def main():
                     raise Refused('Missing private installer scratch directory')
                 copy_python(args.destination)
                 return 0
-            owns = windows_owner()
+            owns = windows_owner(environ)
         else:
             import pwd
             if os.getuid() == 0 or engine != SYSTEM_ENGINE:

@@ -3,7 +3,7 @@
 import errno
 import json
 import os
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 import sqlite3
 import sys
 import tempfile
@@ -257,6 +257,17 @@ class AppDataRemoval(unittest.TestCase):
 
 
 class NativeChoice(unittest.TestCase):
+    def test_windows_default_owner_scope_is_confined_to_appdata_in_the_current_profile(self):
+        home = PureWindowsPath('C:/Users/account')
+        local = home / 'AppData/Local'
+        roaming = home / 'AppData/Roaming'
+        profile = {'USERPROFILE': home, 'LOCALAPPDATA': local, 'APPDATA': roaming}
+        self.assertEqual(uninstall.windows_appdata_roots(profile), (local, roaming))
+        for outside in (home, home / '../other/AppData/Roaming',
+                        home.parent / 'other/AppData/Roaming', PureWindowsPath('D:/Relocated')):
+            with self.subTest(outside=outside):
+                self.assertEqual(uninstall.windows_appdata_roots(dict(profile, APPDATA=outside)), (local,))
+
     def test_choice_requires_current_package_kind_identity_and_time(self):
         package = ['deb', '2.1.0', 1, 2, 3]
         choice = {'package': package, 'time': 1000, 'environment': {}}

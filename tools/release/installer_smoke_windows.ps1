@@ -60,7 +60,7 @@ public static class SmokeInput {
     private static string Caption(IntPtr window) {
         // GetWindowText does not retrieve another process's child-control text.
         const uint getText = 0x000d;
-        var text = new StringBuilder(160);
+        var text = new StringBuilder(512);
         UIntPtr ignored;
         return ReadMessageTimeout(window, getText, new IntPtr(text.Capacity), text,
             abortIfHung, timeoutMs, out ignored) == IntPtr.Zero ? "<unavailable>" : text.ToString();
