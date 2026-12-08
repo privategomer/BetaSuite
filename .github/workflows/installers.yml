@@ -96,7 +96,8 @@ jobs:
           cp tools/release/installer_ci_linux.sh "$RUNNER_TEMP/installer-transfer/"
           node_root="$(dirname "$(dirname "$(command -v node)")")"
           docker pull --platform linux/amd64 "$IMAGE"
-          INSTALLER_BUILD_IMAGE="$(docker image inspect --format '{{index .RepoDigests 0}}' "$IMAGE")"
+          repo_digest="$(docker image inspect --format '{{index .RepoDigests 0}}' "$IMAGE")"
+          INSTALLER_BUILD_IMAGE="${IMAGE%:*}@${repo_digest##*@}"
           echo "IMAGE=$INSTALLER_BUILD_IMAGE" >> "$GITHUB_ENV"
           export INSTALLER_BUILD_IMAGE ImageVersion
           docker run --rm \

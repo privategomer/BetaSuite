@@ -124,7 +124,9 @@ class ArtifactTests(unittest.TestCase):
             self.assertEqual(releases.stage_usb(args), self.provenance)
             self.assertEqual((usb / self.name).read_bytes(), self.package.read_bytes())
             self.assertEqual(releases.read_json(usb / releases.SOURCE_RECORD), entry)
-            bundle.write_bytes(b'replacement')
+            with zipfile.ZipFile(bundle, 'a') as rewrapped:
+                rewrapped.comment = b'changed ZIP metadata with the same valid source inputs'
+            self.assertNotEqual(releases.verify_bundle(bundle, archive_digest), entry['source_sha256'])
             with self.assertRaisesRegex(ValueError, 'reviewed digest'):
                 releases.stage_usb(args)
 
