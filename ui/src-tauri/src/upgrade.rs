@@ -48,10 +48,10 @@ pub fn regeneration() -> Option<Regeneration> {
     if record["phase"] != "activated" || record["target_version"] != VERSION {
         return None;
     }
-    let outcome = match record["regeneration"].as_str() {
-        Some(value @ ("redetect" | "rerender" | "reencode" | "neither")) => value,
-        _ => "unknown",
-    };
+    let outcome = record["regeneration"]
+        .as_str()
+        .filter(|value| matches!(*value, "redetect" | "rerender" | "reencode" | "neither"))
+        .unwrap_or("unknown");
     Some(Regeneration {
         bundle: record["bundle"].as_str()?.to_owned(),
         outcome: outcome.to_owned(),
