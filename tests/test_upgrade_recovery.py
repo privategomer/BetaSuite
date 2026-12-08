@@ -2,6 +2,7 @@
 
 from contextlib import closing, contextmanager
 import errno
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -16,6 +17,7 @@ import venv
 
 from tools.release.upgrade import recovery as upgrade
 import betautils_catalog_store as catalog
+import betautils_models as models
 import betautils_runlock as runlock
 import betautils_upgrade_state as state
 
@@ -181,6 +183,45 @@ class UpgradeTest(unittest.TestCase):
         self.installed()
         self.assertEqual(state.read(self.directory)['phase'], 'installed')
 
+    def test_preflight_snapshots_previous_model_pins_through_install_and_rollback(self):
+        previous = models.load(models.CATALOG_PATH)
+        catalog_path = self.engine / 'assets/models/catalog.json'
+        catalog_path.parent.mkdir()
+        catalog_path.write_text(json.dumps(previous), encoding='utf-8')
+        expected = {row['file']: row['sha256'] for row in previous['models']}
+        self.prepare()
+        # The target can ship a different hash at the same filename.
+        previous['models'][0]['sha256'] = 'a' * 64
+        catalog_path.write_text(json.dumps(previous), encoding='utf-8')
+        self.prepare()
+        for phase in ('prepared', 'installed', 'restoring', 'restored'):
+            with self.subTest(phase=phase):
+                record = state.read(self.directory)
+                self.assertEqual(record['phase'], phase)
+                manifest = state.activation_manifest(self.directory, record)
+                self.assertEqual(manifest['prior_model_pins'], expected)
+            if phase == 'prepared':
+                self.installed()
+                self.installed()
+            elif phase == 'installed':
+                with self.assertRaisesRegex(upgrade.Refused, 'awaiting installation'):
+                    self.restore()
+            elif phase == 'restoring':
+                self.previous_reinstalled()
+                self.restore()
+        self.restore()
+        self.assertEqual(state.read(self.directory), record)
+
+    def test_preflight_can_prepare_without_a_valid_previous_model_catalog(self):
+        catalog_path = self.engine / 'assets/models/catalog.json'
+        catalog_path.parent.mkdir()
+        catalog_path.write_text('{"format":1,"models":[null]}', encoding='utf-8')
+        record = self.prepare()
+        manifest = state.activation_manifest(self.directory, record)
+        self.assertNotIn('prior_model_pins', manifest)
+        self.assertTrue(any('previous model catalog' in args[0]
+                            for args, _ in self.logger.warning.call_args_list))
+
     def test_offline_staging_verifies_the_selected_file_and_reuses_the_copy(self):
         source = self.engine.parent / 'download.deb'
         source.write_bytes(b'synthetic package')
@@ -207,6 +248,9 @@ class UpgradeTest(unittest.TestCase):
 
     def test_missing_previous_keys_warn_through_the_recovery_logger(self):
         venv.create(self.files['venv'], with_pip=False)
+        catalog_path = self.engine / 'assets/models/catalog.json'
+        catalog_path.parent.mkdir()
+        shutil.copyfile(models.CATALOG_PATH, catalog_path)
         transaction = self.prepare()
         self.assertIsNone(transaction['keys_before'])
         self.assertEqual(transaction['phase'], 'prepared')
@@ -216,9 +260,7 @@ class UpgradeTest(unittest.TestCase):
         self.assertIsInstance(error, upgrade.subprocess.CalledProcessError)
 
     def test_post_activation_rollback_preserves_current_profile_and_forward_repair(self):
-        self.prepare()
-        self.installed()
-        transaction = state.read(self.directory)
+        transaction, model, _ = self.record_absent_model()
         state.write(self.directory, {**transaction, 'phase': 'activated', 'unknown': {'keep': 7}})
         self.files['settings'].write_text('setting = 22\n', encoding='utf-8')
         with self.open_catalog() as db:
@@ -241,9 +283,13 @@ class UpgradeTest(unittest.TestCase):
         self.assertEqual(saved['phase'], 'restoring')
         self.assertEqual(saved['unknown'], {'keep': 7})
         self.assertTrue(state.blocks_writes())
+        forward, manifest = upgrade.read_verified(self.directory, saved['forward'])
+        self.assertEqual((forward / 'repair-models' / model.name).read_bytes(), b'target model')
+        self.assertEqual(manifest['models'][model.name]['sha256'], upgrade.digest(model))
         self.previous_reinstalled()
         self.restore()
         self.restore()
+        self.assertFalse(model.exists())
         self.assertEqual(self.files['settings'].read_text(encoding='utf-8'), 'setting = 7\n')
         with self.open_catalog() as db:
             self.assertEqual(db.execute('SELECT value FROM recovery_fixture').fetchone()[0], 'committed WAL data')
@@ -253,13 +299,94 @@ class UpgradeTest(unittest.TestCase):
         self.installed()
         upgrade.restore(self.directory, 'deb', self.engine, Mock(), repair=True)
         upgrade.restore(self.directory, 'deb', self.engine, Mock(), repair=True)
+        self.assertEqual(model.read_bytes(), b'target model')
         self.assertEqual(self.files['settings'].read_text(encoding='utf-8'), 'setting = 22\n')
         with self.open_catalog() as db:
             self.assertEqual(db.execute('SELECT value FROM recovery_fixture').fetchone()[0], 'written after activation')
         record = state.read(self.directory)
-        bundle, _ = upgrade.read_verified(self.directory, record['forward'])
+        self.assertNotIn('activation_absent_models', record)
+        bundle, manifest = upgrade.read_verified(self.directory, record['forward'])
+        self.assertEqual(manifest['models'], {model.name: None})
         with closing(sqlite3.connect(bundle / 'catalog')) as db:
             self.assertEqual(db.execute('SELECT value FROM recovery_fixture').fetchone()[0], 'written while downgraded')
+
+    def record_absent_model(self):
+        pinned = models.load(models.CATALOG_PATH)
+        row = pinned['models'][0]
+        catalog_path = self.engine / 'assets/models/catalog.json'
+        catalog_path.parent.mkdir()
+        catalog_path.write_text(json.dumps(pinned), encoding='utf-8')
+        self.prepare()
+        self.installed()
+        model = upgrade.model_path(row['file'])
+        self.assertFalse(model.exists())
+        model.parent.mkdir(parents=True, exist_ok=True)
+        target = b'target model'
+        record = {**state.read(self.directory),
+                  'activation_absent_models': {model.name: hashlib.sha256(target).hexdigest()}}
+        state.write(self.directory, record)
+        model.write_bytes(target)
+        return record, model, row['sha256']
+
+    def test_pre_activation_rollback_displaces_model_acquired_at_changed_pin_and_retries(self):
+        record, model, _ = self.record_absent_model()
+        with self.assertRaisesRegex(upgrade.Refused, 'awaiting installation'):
+            self.restore()
+        self.assertEqual(model.read_bytes(), b'target model')
+        self.previous_reinstalled()
+        original = upgrade.replace_component
+
+        def interrupt(source, target, entry, bundle_name, **kwargs):
+            original(source, target, entry, bundle_name, **kwargs)
+            if target == model:
+                raise InterruptedError()
+
+        with patch.object(upgrade, 'replace_component', side_effect=interrupt):
+            with self.assertRaises(InterruptedError):
+                self.restore()
+        restoring = state.read(self.directory)
+        self.assertEqual(restoring['phase'], 'restoring')
+        self.assertFalse(model.exists())
+        aside = model.with_name(f".{model.name}.{record['bundle']}.displaced")
+        self.assertEqual(aside.read_bytes(), b'target model')
+        model.write_bytes(b'recreated model')
+        with self.assertRaises(upgrade.Refused) as conflict:
+            self.restore()
+        self.assertIn(str(model), str(conflict.exception))
+        self.assertEqual(state.read(self.directory), restoring)
+        self.assertEqual(model.read_bytes(), b'recreated model')
+        self.assertEqual(aside.read_bytes(), b'target model')
+
+        resolved = model.with_suffix('.saved')
+        model.rename(resolved)
+        for _ in range(2):
+            self.restore()
+            self.assertFalse(model.exists())
+            self.assertEqual(state.read(self.directory)['phase'], 'restored')
+        self.assertEqual(resolved.read_bytes(), b'recreated model')
+        self.assertEqual(aside.read_bytes(), b'target model')
+
+    def test_restore_refuses_malformed_absence_records_before_changes(self):
+        record, model, prior_pin = self.record_absent_model()
+        target_pin = upgrade.digest(model)
+        cases = (
+            {'activation_absent_models': None},
+            {'activation_absent_models': [model.name]},
+            {'activation_absent_models': {model.name: None}},
+            {'activation_absent_models': {model.name: 'invalid'}},
+            {'activation_absent_models': {model.name: prior_pin}},
+            {'activation_absent_models': {'../outside.onnx': target_pin}},
+            {'activation_absent_models': {'unknown.onnx': target_pin}},
+            {'activation_models': {model.name: prior_pin}},
+        )
+        for change in cases:
+            with self.subTest(change=change):
+                invalid = {**record, **change}
+                state.write(self.directory, invalid)
+                with self.assertRaisesRegex(upgrade.Refused, 'Invalid .*model'):
+                    self.restore()
+                self.assertEqual(state.read(self.directory), invalid)
+                self.assertEqual(model.read_bytes(), b'target model')
 
     def test_recovery_restores_original_bytes_of_a_model_replaced_during_activation(self):
         record = self.prepare()

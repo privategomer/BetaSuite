@@ -12,6 +12,7 @@ engine = Path(engine_arg)
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(engine))
 
+import betautils_models as models  # noqa: E402
 import betautils_paths as paths  # noqa: E402
 import betautils_upgrade_state as state  # noqa: E402
 
@@ -52,7 +53,12 @@ else:
     record = state.read(state.root())
     require(record['phase'] == action, f'expected {action}: {record}')
     bundle = state.root() / record['bundle']
-    manifest = json.loads((bundle / 'manifest.json').read_text(encoding='utf-8'))
+    manifest = state.activation_manifest(state.root(), record)
+    # Native fixtures change the version and sometimes runtime pins. Both
+    # packages ship the same model catalog.
+    pinned = models.load(engine / 'assets/models/catalog.json')
+    expected_pins = {row['file']: row['sha256'] for row in models.entries(pinned)}
+    require(manifest.get('prior_model_pins') == expected_pins, 'previous model pins were not retained')
     changed_python = options == ['changed-python']
     for component in ('python', 'venv'):
         require((component in manifest['entries']) == changed_python,

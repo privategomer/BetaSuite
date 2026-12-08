@@ -1,7 +1,9 @@
 """Installed-update admission and migration with disposable profile data."""
 
 from contextlib import closing
+from copy import deepcopy
 import hashlib
+from io import BytesIO
 import json
 import logging
 import os
@@ -168,12 +170,215 @@ class ActivationTest(unittest.TestCase):
             install.assert_called_once_with('selected')
             self.assertFalse(downloads.exists())
 
-    def test_configured_model_offer_ignores_other_missing_models(self):
-        chosen = {'id': 'configured', 'file': 'configured.onnx', 'size': 3, 'sha256': 'c' * 64}
-        other = {'id': 'alternate', 'file': 'alternate.onnx', 'size': 3, 'sha256': 'd' * 64}
-        with (patch.object(models, 'load', return_value={'models': [chosen, other]}),
-              patch.object(models, 'in_use', return_value={'detector': None, 'person': 'configured', 'custom': {}})):
-            self.assertEqual(self.plan_models(models), [chosen])
+    def model_fixture(self, prior_pin=None, detector_path=None, *, missing_person=False):
+        # Use the real selection and installation code with small synthetic weights.
+        self.models.side_effect = self.plan_models
+        pinned = deepcopy(models.load())
+        self.enterContext(patch.object(models, '_catalog', pinned))
+        detector = models.entry('nudenet-320n', pinned)
+        person = models.entry('rf-detr-seg-nano', pinned)
+        target = b'target model bytes'
+        detector.update(size=len(target), sha256=hashlib.sha256(target).hexdigest())
+        path = Path(models.install_path(detector))
+        path.parent.mkdir(parents=True)
+        if not missing_person:
+            person.update(size=len(target), sha256=detector['sha256'])
+            Path(models.install_path(person)).write_bytes(target)
+        manifest_path = self.directory / self.record['bundle'] / 'manifest.json'
+        manifest = json.loads(manifest_path.read_bytes())
+        if prior_pin is not None:
+            manifest['prior_model_pins'] = {detector['file']: prior_pin}
+        contents = json.dumps(manifest).encode()
+        manifest_path.write_bytes(contents)
+        self.record['manifest_sha256'] = hashlib.sha256(contents).hexdigest()
+        state.write(self.directory, self.record)
+        settings = self.settings.read_text(encoding='utf-8')
+        settings += ("detector_backend = {'selected': 'nudenet_v3', 'nudenet_v3': "
+                     f"{{'model_variant': '320n', 'model_path': {str(detector_path or path)!r}}}}}\n")
+        settings += "person_backend = {'selected': 'rf_detr_seg', 'rf_detr_seg': {'model_variant': 'nano'}}\n"
+        self.settings.write_text(settings, encoding='utf-8')
+        network = self.enterContext(patch('urllib.request.urlopen', autospec=True))
+        network.side_effect = AssertionError('unexpected model download')
+        return detector, person, path, target, network
+
+    def assert_kept_on_activation(self, path, network):
+        contents, mtime = path.read_bytes(), path.stat().st_mtime_ns
+        identity = hashlib.sha256(contents).hexdigest()
+        store = ConfigStore()
+        keys = store.evaluate(self.settings.read_text(encoding='utf-8')).keys
+        self.record['keys_before'] = keys
+        state.write(self.directory, self.record)
+        for _ in range(2):
+            self.assertEqual(self.activate()['models'], [])
+            self.assertEqual(state.read(self.directory)['regeneration'], 'neither')
+            self.assertEqual(models.file_identity(str(path)), identity)
+            self.assertEqual((path.read_bytes(), path.stat().st_mtime_ns), (contents, mtime))
+        network.assert_not_called()
+
+    def test_app_only_activation_keeps_canonical_override_at_unchanged_pin(self):
+        target_pin = hashlib.sha256(b'target model bytes').hexdigest()
+        _, _, path, _, network = self.model_fixture(prior_pin=target_pin)
+        path.write_bytes(b'user model')
+        self.assert_kept_on_activation(path, network)
+
+    def test_activation_keeps_canonical_override_even_when_the_catalog_pin_changed(self):
+        old_pin = hashlib.sha256(b'old pinned model').hexdigest()
+        _, _, path, _, network = self.model_fixture(prior_pin=old_pin)
+        path.write_bytes(b'user model')
+        self.assert_kept_on_activation(path, network)
+
+    def test_legacy_record_keeps_existing_canonical_model(self):
+        _, _, path, _, network = self.model_fixture()
+        path.write_bytes(b'old bytes with unknown provenance')
+        self.assert_kept_on_activation(path, network)
+
+    def test_legacy_record_offers_genuinely_missing_managed_detector(self):
+        detector, _, path, target, network = self.model_fixture()
+        self.assertEqual(self.activate()['models'], [activation.model_offer(detector)])
+        self.assertEqual(state.read(self.directory)['phase'], 'installed')
+        network.assert_not_called()
+        self.download_from_fixture(network, target)
+        self.assertEqual(self.activate(consent=[f"{detector['id']}:{detector['sha256']}"])['models'], [])
+        self.assertEqual(path.read_bytes(), target)
+        self.assertNotIn('activation_absent_models', state.read(self.directory))
+
+    def test_missing_detector_at_unchanged_pin_does_not_record_absence(self):
+        target_pin = hashlib.sha256(b'target model bytes').hexdigest()
+        detector, _, path, target, network = self.model_fixture(prior_pin=target_pin)
+        self.download_from_fixture(network, target)
+        self.assertEqual(self.activate(consent=[f"{detector['id']}:{detector['sha256']}"])['models'], [])
+        self.assertEqual(path.read_bytes(), target)
+        self.assertNotIn('activation_absent_models', state.read(self.directory))
+
+    def test_selected_unchanged_pinned_detector_is_kept_with_person_windows_off(self):
+        target_pin = hashlib.sha256(b'target model bytes').hexdigest()
+        _, person, path, target, network = self.model_fixture(prior_pin=target_pin, missing_person=True)
+        path.write_bytes(target)
+        self.assertFalse(Path(models.install_path(person)).exists())
+        self.assert_kept_on_activation(path, network)
+        self.assertEqual(models.in_use()['person'], person['id'])
+
+    def test_custom_detector_is_kept_and_missing_custom_detector_is_rejected(self):
+        custom = self.profile / 'custom.onnx'
+        _, _, _, _, network = self.model_fixture(detector_path=custom)
+        with self.assertRaisesRegex(ValueError, 'Configured custom detector model is missing'):
+            self.activate()
+        custom.write_bytes(b'custom detector')
+        self.assert_kept_on_activation(custom, network)
+
+    def set_person_windows(self, reverse, enabled, custom=None):
+        if custom is not None:
+            settings = self.settings.read_text(encoding='utf-8').replace(
+                "'model_variant': 'nano'", f"'model_variant': 'nano', 'model_path': {str(custom)!r}")
+            self.settings.write_text(settings, encoding='utf-8')
+        with self.settings.open('a', encoding='utf-8') as stream:
+            stream.write(f"reverse = {{'enabled': {reverse}, 'person_windows': {{'enabled': {enabled}}}}}\n")
+
+    def test_missing_custom_person_model_is_ignored_when_reverse_is_off(self):
+        _, _, path, target, network = self.model_fixture(missing_person=True)
+        path.write_bytes(target)
+        self.set_person_windows(False, True, self.profile / 'absent-person.onnx')
+        self.assert_kept_on_activation(path, network)
+
+    def test_missing_managed_person_model_is_ignored_when_only_reverse_is_on(self):
+        _, _, path, target, network = self.model_fixture(missing_person=True)
+        path.write_bytes(target)
+        self.set_person_windows(True, False)
+        self.assert_kept_on_activation(path, network)
+
+    def test_enabled_missing_managed_person_weight_is_offered(self):
+        _, person, path, target, network = self.model_fixture(missing_person=True)
+        path.write_bytes(target)
+        self.set_person_windows(True, True)
+        self.assertEqual(self.activate()['models'], [activation.model_offer(person)])
+        self.assertEqual(state.read(self.directory)['phase'], 'installed')
+        network.assert_not_called()
+
+    def test_enabled_missing_custom_person_weight_still_fails_validation(self):
+        _, _, path, target, network = self.model_fixture(missing_person=True)
+        path.write_bytes(target)
+        self.set_person_windows(True, True, self.profile / 'absent-person.onnx')
+        with self.assertRaisesRegex(ValueError, 'person model .*absent-person.onnx is missing'):
+            self.activate()
+        self.assertEqual(state.read(self.directory)['phase'], 'installed')
+        network.assert_not_called()
+
+    def test_changed_prior_pin_requires_exact_consent_and_retains_old_bytes_on_retry(self):
+        old = b'old pinned model'
+        prior_pin = hashlib.sha256(old).hexdigest()
+        detector, _, path, target, network = self.model_fixture(prior_pin=prior_pin)
+        path.write_bytes(old)
+        offered = [activation.model_offer(detector)]
+        consent = [f"{detector['id']}:{detector['sha256']}"]
+        self.assertEqual(self.activate()['models'], offered)
+        self.assertEqual(self.activate(consent=[f"{detector['id']}:{prior_pin}"])['models'], offered)
+        network.assert_not_called()
+        self.assertEqual(path.read_bytes(), old)
+        self.assertNotIn('activation_models', state.read(self.directory))
+        for body in (b'?' * len(target), target):
+            self.download_from_fixture(network, body)
+            if body != target:
+                with self.assertRaises(models.ModelError) as error:
+                    self.activate(consent=consent)
+                self.assertEqual(error.exception.code, 'model.hash_mismatch')
+                self.assertEqual(path.read_bytes(), old)
+            else:
+                with patch.object(activation, 'activate_catalog', side_effect=InterruptedError):
+                    with self.assertRaises(InterruptedError):
+                        self.activate(consent=consent)
+                self.assertEqual(path.read_bytes(), target)
+            self.assertEqual(state.read(self.directory)['phase'], 'installed')
+        bundle = self.directory / self.record['bundle']
+        self.assertEqual(state.read(self.directory)['activation_models'], {path.name: prior_pin})
+        self.assertEqual((bundle / 'activation-models' / prior_pin).read_bytes(), old)
+        self.assertEqual(self.activate()['models'], [])
+        self.assertEqual(state.read(self.directory)['phase'], 'activated')
+        self.assertEqual(network.call_count, 2)
+
+    def download_from_fixture(self, network, payload):
+        response = BytesIO(payload)
+        response.status = 200
+        network.side_effect = None
+        network.return_value = response
+
+    def test_missing_detector_at_changed_pin_records_absence_before_download_and_retries(self):
+        old = b'old pinned model'
+        prior_pin = hashlib.sha256(old).hexdigest()
+        detector, _, path, target, network = self.model_fixture(prior_pin=prior_pin)
+        consent = [f"{detector['id']}:{detector['sha256']}"]
+        journal = {path.name: detector['sha256']}
+        self.assertEqual(self.activate()['models'], [activation.model_offer(detector)])
+        self.assertNotIn('activation_absent_models', state.read(self.directory))
+        network.assert_not_called()
+
+        def interrupt_install(model_id):
+            self.assertEqual(model_id, detector['id'])
+            record = state.read(self.directory)
+            self.assertEqual(record['activation_absent_models'], journal)
+            self.assertNotIn('activation_models', record)
+            self.assertFalse(path.exists())
+            raise InterruptedError()
+
+        with patch.object(models, 'install', side_effect=interrupt_install):
+            with self.assertRaises(InterruptedError):
+                self.activate(consent=consent)
+        original = state.read(self.directory)
+        path.write_bytes(old)
+        self.download_from_fixture(network, target)
+        with patch.object(activation, 'activate_catalog', side_effect=InterruptedError):
+            with self.assertRaises(InterruptedError):
+                self.activate(consent=consent)
+        self.assertEqual(state.read(self.directory), original)
+        self.assertEqual(path.read_bytes(), target)
+        self.assertEqual(self.activate()['models'], [])
+        self.assertEqual(state.read(self.directory)['activation_absent_models'], journal)
+        network.assert_called_once()
+
+    def test_existing_directory_at_model_path_is_not_recorded_as_absent(self):
+        detector, _, path, _, _ = self.model_fixture(prior_pin='a' * 64)
+        path.mkdir()
+        activation.preserve_model(self.directory, self.record, detector, path, prior_pin='a' * 64)
+        self.assertNotIn('activation_absent_models', state.read(self.directory))
 
     def test_interruption_after_migration_resumes_without_reapplying_it(self):
         self.seed_catalog(4)

@@ -54,7 +54,7 @@ ENGINE_FILES = (
 UPGRADE = Path(__file__).resolve().parent / 'upgrade'
 RECOVERY_MODULES = (
     'betaconfig', 'betaconst', 'betautils_catalog_backup', 'betautils_catalog_store',
-    'betautils_labels', 'betautils_local', 'betautils_log', 'betautils_paths',
+    'betautils_labels', 'betautils_local', 'betautils_log', 'betautils_models', 'betautils_paths',
     'betautils_profile_lock', 'betautils_retention', 'betautils_runlock',
     'betautils_upgrade_state', 'betautils_version',
 )

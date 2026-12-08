@@ -18,6 +18,7 @@ import tempfile
 
 import betautils_catalog_backup as backup
 import betautils_catalog_store as catalog
+import betautils_models as models
 import betautils_paths as paths
 import betautils_runlock as runlock
 import betautils_upgrade_state as state
@@ -349,6 +350,15 @@ def pins(engine):
     }
 
 
+def installed_model_pins(engine, logger):
+    try:
+        previous = models.load(engine / 'assets/models/catalog.json')
+    except (models.CatalogError, OSError, ValueError, TypeError, AttributeError) as error:
+        logger.warning('Cannot resolve previous model catalog pins: %s', error)
+        return None
+    return {row['file']: row['sha256'] for row in models.entries(previous)}
+
+
 def affected(before, after, setup):
     if before == after:
         return set()
@@ -605,7 +615,7 @@ def model_path(name):
 
 
 def make_bundle(directory, identity, files, selection, artifact, helper, lock, *,
-                install=None, working=None, publish=None, model_names=()):
+                install=None, working=None, publish=None, model_names=(), prior_model_pins=None):
     kind = identity['kind']
     runtime = files['setup-state'].parent
     sources = {name: path for name, path in files.items()
@@ -654,6 +664,8 @@ def make_bundle(directory, identity, files, selection, artifact, helper, lock, *
             )
         manifest_data = {'identity': identity, 'runtime': str(runtime),
                          'paths': {name: str(path) for name, path in files.items()}, 'entries': entries}
+        if prior_model_pins is not None:
+            manifest_data['prior_model_pins'] = prior_model_pins
         if python_junctions:
             # Keep the backup tree link-free so the previous installer can
             # verify its existing entries when it runs during offline rollback.
@@ -733,6 +745,7 @@ def prepare(directory, kind, engine, old, target, target_pins, install_bytes, he
                     executable = windows_python(files['python'].parent)
                     logger.debug('Selected direct managed Python for native recovery: %s', executable)
                 keys_before = installed_keys(engine, files['venv'], logger)
+                prior_model_pins = installed_model_pins(engine, logger)
 
                 def working(bundle):
                     nonlocal record
@@ -748,7 +761,7 @@ def prepare(directory, kind, engine, old, target, target_pins, install_bytes, he
 
                 bundle = make_bundle(directory, identity, files, selection, artifact, helper,
                                      lock, install=(engine.parent, install_bytes),
-                                     working=working, publish=publish)
+                                     working=working, publish=publish, prior_model_pins=prior_model_pins)
             if previous_bundle != bundle.name:
                 remove_bundle(directory, previous_bundle)
         except BaseException:
@@ -811,13 +824,25 @@ def replace_component(source, target, entry, bundle_name, *, junctions=None):
 
 def recovery_models(bundle, contents, record):
     result = {}
+    saved_models = record.get('activation_models', {})
+    absent_models = record.get('activation_absent_models', {})
+    if not isinstance(saved_models, dict) or not isinstance(absent_models, dict):
+        raise Refused('Invalid saved activation model records')
+    prior_pins = contents.get('prior_model_pins', {})
+    for name, target_pin in absent_models.items():
+        destination = model_path(name)
+        prior_pin = prior_pins.get(name) if isinstance(prior_pins, dict) else None
+        if (name in saved_models or not isinstance(prior_pin, str) or not HEX.fullmatch(prior_pin)
+                or not isinstance(target_pin, str) or not HEX.fullmatch(target_pin) or prior_pin == target_pin):
+            raise Refused(f'Invalid absent activation model record: {name}')
+        result[destination] = (None, None)
     for name, entry in contents.get('models', {}).items():
         destination = model_path(name)
         source = bundle / 'repair-models' / name
         if inventory(source) != entry:
             raise Refused(f'Forward repair model failed integrity verification: {name}')
         result[destination] = (source, entry)
-    for name, checksum in record.get('activation_models', {}).items():
+    for name, checksum in saved_models.items():
         destination = model_path(name)
         if not isinstance(checksum, str) or not HEX.fullmatch(checksum):
             raise Refused(f'Invalid saved model checksum: {name}')
@@ -914,7 +939,8 @@ def restore(directory, kind, engine, logger, *, preserve=False, repair=False, he
 
                 def publish_repair(saved):
                     clean = {key: value for key, value in record.items()
-                             if key not in ('recovery_pending', 'recovery_working', 'rollback_version', 'activation_models')}
+                             if key not in ('recovery_pending', 'recovery_working', 'rollback_version',
+                                            'activation_models', 'activation_absent_models')}
                     save(directory, {**clean, **forward, 'forward': saved, 'recovery_action': action}, 'restoring')
 
                 identity = {'kind': kind, 'old_version': old, 'target_version': target}
@@ -948,6 +974,10 @@ def restore(directory, kind, engine, logger, *, preserve=False, repair=False, he
                     replace_component(bundle / name, destination, entry, bundle.name, junctions=junctions)
             for destination, (source, entry) in models.items():
                 replace_component(source, destination, entry, bundle.name)
+                if entry is None:
+                    if os.path.lexists(destination):
+                        raise Refused(f'Move the model at {destination} to another path and retry offline recovery')
+                    state.sync_directory(destination.parent)
             save(directory, record, 'restored')
             logger.info('Restored BetaSuite %s and its saved profile', old)
 
