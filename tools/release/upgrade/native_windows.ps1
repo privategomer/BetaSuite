@@ -82,8 +82,11 @@ if ((Get-ItemProperty $key).DisplayVersion -ne '0.0.1') { throw 'Previous versio
 & $offline -B $fixture restored $engine
 if ($LASTEXITCODE -ne 0) { throw 'Restored profile did not match the original' }
 
-# An offline recovery interpreter can also clean an otherwise broken profile.
-Remove-Item -LiteralPath $managed -Recurse -Force
+# Matching pins leave the managed runtime in place, outside the recovery snapshot.
+# The interpreter removed before rollback must stay absent for the cleanup fallback.
+if ((Test-Path -LiteralPath $managed) -or -not (Test-Path -LiteralPath $offline -PathType Leaf)) {
+    throw 'Rollback did not leave only the retained recovery interpreter available'
+}
 $uninstall = Join-Path $installation 'uninstall.exe'
 $settings = Join-Path $env:LOCALAPPDATA 'BetaSuite/config/betaconfig_local.py'
 $retry = Join-Path $env:LOCALAPPDATA 'BetaSuite-uninstall/cleanup-python/python.exe'
