@@ -33,6 +33,7 @@ export interface StartupInfo {
   // This start shows the first-run screens (firstrun/).
   first_run: boolean;
   native_updates: boolean;
+  native_uninstall_choice: boolean;
   upgrade_recovery_log: string | null;
   regeneration: Regeneration | null;
   shell_crash_folder: string | null;

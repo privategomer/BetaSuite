@@ -150,7 +150,7 @@ export function App( { startup }: AppProps ) {
         {view === 'storage' && <StorageView />}
         {view === 'settings' && <SettingsView onHelp={onHelp} />}
         {view === 'all_settings' && <AllSettings initialQuery={startup?.search ?? ''} onHelp={onHelp} />}
-        {view === 'about' && <Suspense fallback={null}><AboutView updates={
+        {view === 'about' && <Suspense fallback={null}><AboutView uninstall={startup?.native_uninstall_choice === true} updates={
           startup?.native_updates === true ? <UpdateActions updates={updates} /> : null
         } /></Suspense>}
       </main>

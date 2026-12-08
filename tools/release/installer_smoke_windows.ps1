@@ -2,7 +2,8 @@ param(
     [int]$AppPid,
     [string]$Label,
     [int]$Seconds,
-    [switch]$Radio
+    [switch]$Radio,
+    [switch]$CheckBox
 )
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes, WindowsBase
@@ -44,7 +45,9 @@ $pidProperty = [System.Windows.Automation.AutomationElement]::ProcessIdProperty
 $controlProperty = [System.Windows.Automation.AutomationElement]::ControlTypeProperty
 $windowCondition = [System.Windows.Automation.PropertyCondition]::new($pidProperty, $AppPid)
 $controlType = if ($Radio) { [System.Windows.Automation.ControlType]::RadioButton } else {
-    [System.Windows.Automation.ControlType]::Button
+    if ($CheckBox) { [System.Windows.Automation.ControlType]::CheckBox } else {
+        [System.Windows.Automation.ControlType]::Button
+    }
 }
 $condition = [System.Windows.Automation.PropertyCondition]::new($controlProperty, $controlType)
 $clock = [System.Diagnostics.Stopwatch]::StartNew()
@@ -54,11 +57,20 @@ while ($clock.Elapsed.TotalSeconds -lt $Seconds -and (Get-Process -Id $AppPid -E
             foreach ($control in $window.FindAll([System.Windows.Automation.TreeScope]::Descendants, $condition)) {
                 $current = $control.Current
                 if (-not $current.IsEnabled -or $current.IsOffscreen) { continue }
-                $matchesLabel = if ($Radio) {
+                $matchesLabel = if ($Radio -or $CheckBox) {
                     $current.Name.StartsWith($Label, [StringComparison]::Ordinal)
                 } else { $current.Name -ceq $Label }
                 if (-not $matchesLabel) { continue }
                 $pattern = $null
+                if ($CheckBox) {
+                    if (-not $control.TryGetCurrentPattern(
+                        [System.Windows.Automation.TogglePattern]::Pattern, [ref]$pattern)) { continue }
+                    if ($pattern.Current.ToggleState -ne [System.Windows.Automation.ToggleState]::Off) {
+                        throw 'The uninstall app data checkbox was checked by default'
+                    }
+                    $pattern.Toggle()
+                    exit 0
+                }
                 if ($Radio -and $control.TryGetCurrentPattern(
                     [System.Windows.Automation.SelectionItemPattern]::Pattern, [ref]$pattern)) {
                     $pattern.Select()

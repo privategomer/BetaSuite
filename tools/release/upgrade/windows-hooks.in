@@ -90,3 +90,78 @@ Var BetaSuitePrevious
     !insertmacro BETASUITE_ABORT "$1"
   ${EndIf}
 !macroend
+
+!macro BETASUITE_UNINSTALL_ADMISSION
+  System::Call 'kernel32::CreateMutexW(p 0, i 0, w "Global\BetaSuiteNativeInstaller") p.r4 ?e'
+  Pop $0
+  StrCpy $BetaSuiteMutex $4
+  ${If} $BetaSuiteMutex == 0
+  ${OrIf} $0 == 183
+    !insertmacro BETASUITE_ABORT "Another BetaSuite installer is open. Close it and try again."
+  ${EndIf}
+!macroend
+
+!macro BETASUITE_TRY_UNINSTALL_PYTHON CANDIDATE
+  ${If} ${FileExists} "${CANDIDATE}"
+    nsExec::ExecToStack '"${CANDIDATE}" -I -B "$INSTDIR\engine\uninstall.pyz" copy-python nsis --destination "$PLUGINSDIR\uninstall-python"'
+    Pop $0
+    Pop $R0
+    ${If} $0 == 0
+      StrCpy $BetaSuitePython "$PLUGINSDIR\uninstall-python\python.exe"
+      ${ExitDo}
+    ${EndIf}
+    DetailPrint "Could not use ${CANDIDATE}: $R0"
+    RMDir /r "$PLUGINSDIR\uninstall-python"
+  ${EndIf}
+!macroend
+
+!macro BETASUITE_UNINSTALL_FUNCTION
+Function un.RemoveBetaSuiteData
+  SetShellVarContext current
+  InitPluginsDir
+  StrCpy $BetaSuitePython ""
+  FindFirst $1 $2 "$LOCALAPPDATA\BetaSuite\data\runtime\python\*"
+  ${DoWhile} $2 != ""
+    !insertmacro BETASUITE_TRY_UNINSTALL_PYTHON "$LOCALAPPDATA\BetaSuite\data\runtime\python\$2\python.exe"
+    FindNext $1 $2
+  ${Loop}
+  FindClose $1
+  ${If} $BetaSuitePython == ""
+    FindFirst $1 $2 "$LOCALAPPDATA\BetaSuite\state\upgrade\bundle-*"
+    ${DoWhile} $2 != ""
+      !insertmacro BETASUITE_TRY_UNINSTALL_PYTHON "$LOCALAPPDATA\BetaSuite\state\upgrade\$2\recovery-python\python.exe"
+      FindNext $1 $2
+    ${Loop}
+    FindClose $1
+  ${EndIf}
+
+  ${If} $BetaSuitePython == ""
+    ; A new install has no profile folders until it is opened. Environment
+    ; overrides can also describe app data and must be evaluated by the helper.
+    ReadEnvStr $0 "BETASUITE_CACHE_DIR"
+    ReadEnvStr $1 "BETASUITE_LOCAL_CONFIG"
+    ${If} $0 == ""
+    ${AndIf} $1 == ""
+    ${AndIfNot} ${FileExists} "$LOCALAPPDATA\BetaSuite\config\."
+    ${AndIfNot} ${FileExists} "$LOCALAPPDATA\BetaSuite\data\."
+    ${AndIfNot} ${FileExists} "$LOCALAPPDATA\BetaSuite\cache\."
+    ${AndIfNot} ${FileExists} "$LOCALAPPDATA\BetaSuite\state\."
+    ${AndIfNot} ${FileExists} "$LOCALAPPDATA\${BUNDLEID}\."
+    ${AndIfNot} ${FileExists} "$APPDATA\${BUNDLEID}\."
+      DetailPrint "No BetaSuite profile data was found before first run."
+      Return
+    ${EndIf}
+    !insertmacro BETASUITE_ABORT "App data was kept because BetaSuite could not start its cleanup helper. Repair or finish setup and retry, or uninstall with the app data option unchecked."
+  ${EndIf}
+
+  DetailPrint "Removing app data for the current Windows account..."
+  nsExec::ExecToStack '"$BetaSuitePython" -I -B "$INSTDIR\engine\uninstall.pyz" erase nsis'
+  Pop $0
+  Pop $R0
+  DetailPrint "$R0"
+  ${If} $0 != 0
+    !insertmacro BETASUITE_ABORT "App data removal did not complete. Review the installer details and $LOCALAPPDATA\BetaSuite-uninstall\removal.log, then retry."
+  ${EndIf}
+  DetailPrint "BetaSuite app data removal completed."
+FunctionEnd
+!macroend

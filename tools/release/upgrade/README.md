@@ -105,3 +105,27 @@ runtime storage beyond keeping the offered installer. Leave an unavailable field
 or target out, or set its value to null. Zero means measured or known zero.
 These previews provide release guidance. Activation determines the actual
 runtime and model work for the local profile and asks for consent when needed.
+
+## Native removal fixtures
+
+Windows keeps profile data by default. The confirmation checkbox selects
+cleanup before the installed executable and engine resources are deleted.
+The silent fixture uses the explicit `/S /REMOVEAPPDATA` switch; update
+mode takes precedence. A blank profile can be removed before first launch.
+Once profile data exists, cleanup needs a usable managed or recovery Python.
+The uninstaller copies it to private installer scratch so it can remove the
+original runtime. If no interpreter works, it aborts the selected cleanup
+and leaves the installation available for repair or ordinary uninstall.
+
+On Linux, the About screen records a choice for 15 minutes for the current
+account and package installation. A package change invalidates it. DEB
+`prerm remove` and RPM `%preun` on final erase consume the choice while the
+package-owned helper is still available. The hook runs the helper as each
+account that has made a choice. An ordinary erase retains other profiles.
+
+The cleanup guard is shared with desktop and CLI writers. The per-user
+`betasuite-uninstall` directory (Windows `BetaSuite-uninstall`) sits beside
+the app data layout and retains the removal log. Cleanup validates the
+scope and links before deleting, reports individual failures, and retries
+from files that are still present. Under a relocated cache, its known file
+patterns and dedicated setup download directory define the removal scope.

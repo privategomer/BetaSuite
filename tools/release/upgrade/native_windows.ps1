@@ -16,12 +16,14 @@ function Invoke-Installer([string]$Path, [bool]$ShouldSucceed) {
     }
 }
 
-$entry = Get-ItemProperty $key
-$expected = $entry.DisplayVersion
-$uninstall = Join-Path $entry.InstallLocation.Trim('"') 'uninstall.exe'
-$process = Start-Process -FilePath $uninstall -ArgumentList '/S' -Wait -PassThru
-if ($process.ExitCode -ne 0 -or (Test-Path $key)) {
-    throw 'Could not remove the clean-install fixture'
+$expected = (Get-Content (Join-Path $PSScriptRoot 'VERSION') -Raw).Trim()
+if (Test-Path $key) {
+    $entry = Get-ItemProperty $key
+    $uninstall = Join-Path $entry.InstallLocation.Trim('"') 'uninstall.exe'
+    $process = Start-Process -FilePath $uninstall -ArgumentList '/S' -Wait -PassThru
+    if ($process.ExitCode -ne 0 -or (Test-Path $key)) {
+        throw 'Could not remove the clean-install fixture'
+    }
 }
 
 Invoke-Installer $Previous $true

@@ -21,6 +21,7 @@ mod retention;
 mod setup;
 mod startup;
 mod tray;
+mod uninstall;
 mod unsaved;
 mod upgrade;
 mod video;
@@ -75,6 +76,7 @@ struct StartupInfo {
     /// This start shows the first-run screens (`setup_status` has the detail).
     first_run: bool,
     native_updates: bool,
+    native_uninstall_choice: bool,
     upgrade_recovery_log: Option<String>,
     regeneration: Option<upgrade::Regeneration>,
     shell_crash_folder: Option<String>,
@@ -334,6 +336,9 @@ fn setup(
     {
         if let Some(dir) = engine_dir.as_ref() {
             startup.native_updates = dir.join("upgrade.pyz").is_file();
+            startup.native_uninstall_choice = cfg!(target_os = "linux")
+                && dir == std::path::Path::new("/usr/lib/betasuite/engine")
+                && dir.join("uninstall.pyz").is_file();
             if startup.native_updates {
                 let normal_launch = !startup.first_run
                     && upgrade.is_none()
@@ -419,6 +424,14 @@ pub fn run() -> i32 {
         return 0;
     }
 
+    #[cfg(any(target_os = "linux", windows))]
+    let _profile_admission = match uninstall::admit() {
+        Ok(admission) => admission,
+        Err(error) => {
+            eprintln!("BetaSuite could not open the profile. Wait for app data removal to finish and retry: {error}");
+            return 1;
+        }
+    };
     let log_file = logging::init(&options);
     log::info!(
         "BetaSuite {VERSION} starting on {} {}, pid {}",
@@ -467,6 +480,7 @@ pub fn run() -> i32 {
         measure_job,
         first_run: false,
         native_updates: false,
+        native_uninstall_choice: false,
         upgrade_recovery_log: None,
         regeneration: None,
         shell_crash_folder: None,
@@ -558,6 +572,7 @@ pub fn run() -> i32 {
             firstrun::setup_start,
             firstrun::setup_cancel,
             firstrun::setup_finish,
+            uninstall::uninstall_choice,
             upgrade::upgrade_step,
             releases::check_releases,
             releases::open_release,

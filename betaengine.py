@@ -59,8 +59,10 @@ def main( argv=None ):
             except ( ValueError, betautils_serve.bu_proto.ProtocolError ) as error:
                 sys.stderr.write( f'BetaSuite desktop and engine are incompatible: {error}\n' )
                 return 2
-        return betautils_serve.run( log_path=args.log_file, log_level=args.log_level,
-                                    console_level=args.console_level )
+        import betautils_runlock
+        return betautils_runlock.run_profile_writer(
+            lambda: betautils_serve.run( log_path=args.log_file, log_level=args.log_level,
+                                        console_level=args.console_level ) )
     return 2
 
 

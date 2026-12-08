@@ -34,7 +34,7 @@ def tail(path):
         return stream.read(TAIL_BYTES).decode('utf-8', errors='replace')
 
 
-def profile_environment(root):
+def profile_environment(root, windows_uninstall=False):
     env = {key: value for key, value in os.environ.items()
            if not key.startswith(('BETASUITE_', 'PYTHON', 'UV_', 'WEBVIEW2_'))
            and key not in ('VIRTUAL_ENV', 'CONDA_PREFIX', '__PYVENV_LAUNCHER__')}
@@ -42,9 +42,10 @@ def profile_environment(root):
     if WINDOWS:
         system = Path(os.environ['SystemRoot'])
         env.update(PATH=os.pathsep.join(map(str, (system / 'System32', system, system / 'System32' / 'Wbem'))),
-                   LOCALAPPDATA=str(root / 'local'), APPDATA=str(root / 'roaming'),
                    WEBVIEW2_USER_DATA_FOLDER=str(root / 'webview'))
-        data = root / 'local' / 'BetaSuite' / 'data'
+        if not windows_uninstall:
+            env.update(LOCALAPPDATA=str(root / 'local'), APPDATA=str(root / 'roaming'))
+        data = Path(env['LOCALAPPDATA']) / 'BetaSuite' / 'data'
     else:
         for variable in ('XDG_CONFIG_HOME', 'XDG_DATA_HOME', 'XDG_CACHE_HOME', 'XDG_STATE_HOME', 'XDG_RUNTIME_DIR'):
             folder = root / variable.split('_')[1].lower()
@@ -95,25 +96,27 @@ def click_linux(proc, label, timeout, radio):
     raise RuntimeError(f'could not activate setup button {label!r}; app exit={proc.poll()}')
 
 
-def click(proc, label, timeout, *, radio=False):
+def click(proc, label, timeout, *, radio=False, checkbox=False):
     LOG.info('waiting for setup control %r', label)
     if WINDOWS:
         args = ['powershell.exe', '-NoProfile', '-NonInteractive', '-File', str(DRIVER),
                 str(proc.pid), label, str(timeout)]
         if radio:
             args.append('-Radio')
+        if checkbox:
+            args.append('-CheckBox')
         subprocess.run(args, check=True, timeout=timeout + 15)
     else:
         click_linux(proc, label, timeout, radio)
 
 
 class Smoke:
-    def __init__(self, root, binary, engine, version):
+    def __init__(self, root, binary, engine, version, windows_uninstall=False):
         self.root = root
         self.binary = binary
         self.engine = engine
         self.version = version
-        self.env, self.data = profile_environment(root)
+        self.env, self.data = profile_environment(root, windows_uninstall)
         self.setup_state = self.data / 'runtime' / 'setup-state.json'
         self.phase = 'packaging'
 
@@ -291,6 +294,45 @@ class Smoke:
                 and all(path.stat().st_mtime_ns == mtime for path, mtime in provisioned),
                 'relaunch modified the provisioned runtime')
 
+    def uninstall_windows(self):
+        self.phase = 'Windows app data removal'
+        profile = self.data.parent
+        settings = profile / 'config' / 'betaconfig_local.py'
+        relocated = self.root / 'relocated'
+        (relocated / 'thumbnails').mkdir(parents=True)
+        with settings.open('a', encoding='utf-8') as stream:
+            stream.write(f'\ncache_dir = {str(relocated)!r}\n')
+        known = relocated / 'thumbnails' / '0123456789abcdef.png'
+        sentinel = relocated / 'thumbnails' / 'keep.png'
+        for path in (known, sentinel):
+            path.write_bytes(b'synthetic thumbnail')
+        media = {}
+        for kind in ('input', 'output'):
+            for path in (self.root / kind).rglob('*.mp4'):
+                with path.open('rb') as stream:
+                    media[path] = hashlib.file_digest(stream, 'sha256').hexdigest()
+        require(len(media) >= 2 and self.setup_state.is_file(), 'provisioned Windows fixture is incomplete')
+        exe = self.binary.parent / 'uninstall.exe'
+        # _?= runs in place so the window is owned by the tracked process.
+        with subprocess.Popen(f'"{exe}" _?={exe.parent}', cwd=self.root, env=self.env) as process:
+            try:
+                click(process, 'Remove my BetaSuite settings', 40, checkbox=True)
+                click(process, 'Uninstall', 40)
+                click(process, 'Close', 150)
+                require(process.wait(timeout=15) == 0, 'the uninstaller reported failure')
+            finally:
+                if process.poll() is None:
+                    process.kill()
+        for path in (settings, self.setup_state, self.data / 'catalog.sqlite', known, self.binary):
+            require(not path.exists(), f'owned uninstall fixture still exists: {path}')
+        require(sentinel.is_file(), 'uninstall removed an unowned file in relocated cache')
+        for path, digest in media.items():
+            with path.open('rb') as stream:
+                require(hashlib.file_digest(stream, 'sha256').hexdigest() == digest, f'uninstall altered {path}')
+        log = Path(self.env['LOCALAPPDATA']) / 'BetaSuite-uninstall' / 'removal.log'
+        require('App data removal complete' in tail(log), f'cleanup completion is missing from {log}')
+        LOG.info('uninstall: selected the unchecked NSIS option after normal setup and verified removal')
+
 
 def main():
     global LOG
@@ -299,7 +341,14 @@ def main():
     parser.add_argument('engine', type=Path)
     parser.add_argument('version')
     parser.add_argument('--upgrade-kind', choices=('deb', 'rpm', 'nsis'))
+    parser.add_argument('--windows-uninstall', action='store_true')
     args = parser.parse_args()
+    if args.windows_uninstall and (
+        not WINDOWS or os.environ.get('RUNNER_ENVIRONMENT') != 'github-hosted'
+        or any((Path(os.environ['LOCALAPPDATA']) / 'BetaSuite' / kind).exists()
+               for kind in ('config', 'data', 'cache', 'state', 'library'))
+    ):
+        parser.error('Windows uninstall smoke requires an empty profile on a disposable hosted runner')
     engine = args.engine.resolve()
     if not (engine / 'betautils_log.py').is_file():
         parser.error(f'packaging: no installed logger at {engine / "betautils_log.py"}')
@@ -311,12 +360,14 @@ def main():
     with tempfile.TemporaryDirectory(prefix='betasuite-smoke-') as temp:
         root = Path(temp).resolve()
         LOG = tool_logger('installer_smoke', root / 'smoke-driver.log', console_stream=sys.stderr)
-        smoke = Smoke(root, args.binary.resolve(), engine, args.version)
+        smoke = Smoke(root, args.binary.resolve(), engine, args.version, args.windows_uninstall)
         try:
             LOG.info('target %s %s, package version %s', platform.system(), platform.machine(), args.version)
             smoke.run()
             if args.upgrade_kind:
                 smoke.activation(args.upgrade_kind)
+            if args.windows_uninstall:
+                smoke.uninstall_windows()
         except (OSError, ValueError, KeyError, RuntimeError, sqlite3.Error, subprocess.SubprocessError):
             LOG.exception('%s failed', smoke.phase)
             for pattern in ('*.log', '*.stdout', '*.jsonl'):
