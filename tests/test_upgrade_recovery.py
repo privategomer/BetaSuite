@@ -1,6 +1,6 @@
 """Exercise installer recovery with a synthetic profile and whole catalog."""
 
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 import errno
 import json
 import os
@@ -129,7 +129,7 @@ class UpgradeTest(unittest.TestCase):
         self.installed()
         self.files['settings'].write_text('setting = 100\n', encoding='utf-8')
         (self.files['venv'] / 'installed').write_bytes(b'new wheel')
-        with sqlite3.connect(self.files['catalog']) as connection:
+        with closing(sqlite3.connect(self.files['catalog'])) as connection, connection:
             connection.execute('DELETE FROM recovery_fixture')
         with self.assertRaisesRegex(upgrade.Refused, 'awaiting installation'):
             self.restore()
@@ -148,7 +148,7 @@ class UpgradeTest(unittest.TestCase):
                              'committed WAL data')
 
     def test_snapshot_includes_live_wal_without_mutating_source(self):
-        with sqlite3.connect(self.files['catalog']) as raw:
+        with closing(sqlite3.connect(self.files['catalog'])) as raw:
             raw.execute('PRAGMA journal_mode=WAL')
             raw.execute('PRAGMA wal_autocheckpoint=0')
             raw.execute('INSERT INTO recovery_fixture VALUES (?)', ('WAL only',))
@@ -156,7 +156,7 @@ class UpgradeTest(unittest.TestCase):
             self.assertTrue(Path(str(self.files['catalog']) + '-wal').exists())
             record = self.prepare()
             bundle, _ = upgrade.read_verified(self.directory, record)
-            with sqlite3.connect(bundle / 'catalog') as copy:
+            with closing(sqlite3.connect(bundle / 'catalog')) as copy:
                 self.assertEqual(copy.execute('SELECT count(*) FROM recovery_fixture').fetchone()[0], 2)
 
     def test_live_cli_catalog_and_another_installer_each_refuse(self):
