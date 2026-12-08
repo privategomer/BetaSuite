@@ -344,13 +344,26 @@ class UpgradeTest(unittest.TestCase):
         with patch.object(upgrade, 'replace_component', side_effect=interrupt):
             with self.assertRaises(InterruptedError):
                 self.restore()
-        self.assertEqual(state.read(self.directory)['phase'], 'restoring')
+        restoring = state.read(self.directory)
+        self.assertEqual(restoring['phase'], 'restoring')
         self.assertFalse(model.exists())
+        aside = model.with_name(f".{model.name}.{record['bundle']}.displaced")
+        self.assertEqual(aside.read_bytes(), b'target model')
+        model.write_bytes(b'recreated model')
+        with self.assertRaises(upgrade.Refused) as conflict:
+            self.restore()
+        self.assertIn(str(model), str(conflict.exception))
+        self.assertEqual(state.read(self.directory), restoring)
+        self.assertEqual(model.read_bytes(), b'recreated model')
+        self.assertEqual(aside.read_bytes(), b'target model')
+
+        resolved = model.with_suffix('.saved')
+        model.rename(resolved)
         for _ in range(2):
             self.restore()
             self.assertFalse(model.exists())
             self.assertEqual(state.read(self.directory)['phase'], 'restored')
-        aside = model.with_name(f".{model.name}.{record['bundle']}.displaced")
+        self.assertEqual(resolved.read_bytes(), b'recreated model')
         self.assertEqual(aside.read_bytes(), b'target model')
 
     def test_restore_refuses_malformed_absence_records_before_changes(self):

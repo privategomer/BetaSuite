@@ -975,6 +975,8 @@ def restore(directory, kind, engine, logger, *, preserve=False, repair=False, he
             for destination, (source, entry) in models.items():
                 replace_component(source, destination, entry, bundle.name)
                 if entry is None:
+                    if os.path.lexists(destination):
+                        raise Refused(f'Move the model at {destination} to another path and retry offline recovery')
                     state.sync_directory(destination.parent)
             save(directory, record, 'restored')
             logger.info('Restored BetaSuite %s and its saved profile', old)
