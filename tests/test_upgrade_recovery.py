@@ -49,6 +49,7 @@ class UpgradeTest(unittest.TestCase):
         self.enterContext(patch.object(runlock, 'default_path', return_value=str(root / 'run.lock')))
         self.directory = state.root()
         self.directory.mkdir(parents=True, mode=0o700)
+        self.logger = Mock()
         self.files = upgrade.profile_paths()
         self.engine = root / 'engine'
         self.engine.mkdir()
@@ -97,7 +98,7 @@ class UpgradeTest(unittest.TestCase):
 
     def prepare(self, target=None):
         upgrade.prepare(self.directory, 'deb', self.engine, self.old, target or self.target,
-                        self.target_pins, 17, self.helper)
+                        self.target_pins, 17, self.helper, self.logger)
         return state.read(self.directory)
 
     def installed(self):
@@ -148,6 +149,16 @@ class UpgradeTest(unittest.TestCase):
         (self.engine / 'betautils_config_store.py').unlink()
         self.assertEqual(self.prepare()['keys_before'], keys)
 
+    def test_missing_previous_keys_warn_through_the_recovery_logger(self):
+        venv.create(self.files['venv'], with_pip=False)
+        transaction = self.prepare()
+        self.assertIsNone(transaction['keys_before'])
+        self.assertEqual(transaction['phase'], 'prepared')
+        self.logger.warning.assert_called_once()
+        message, error = self.logger.warning.call_args.args
+        self.assertIn('Cannot resolve previous cache keys', message)
+        self.assertIsInstance(error, upgrade.subprocess.CalledProcessError)
+
     def test_post_activation_rollback_preserves_current_profile_and_forward_repair(self):
         self.prepare()
         self.installed()
@@ -160,7 +171,7 @@ class UpgradeTest(unittest.TestCase):
             self.restore()
         with self.assertRaisesRegex(upgrade.Refused, 'outside offline recovery'):
             upgrade.prepare(self.directory, 'deb', self.engine, self.target, self.old,
-                            self.target_pins, 17, self.helper)
+                            self.target_pins, 17, self.helper, self.logger)
         newer = self.engine.parent / 'current.deb'
         newer.write_bytes(b'verified current package')
         checksum = upgrade.digest(newer)

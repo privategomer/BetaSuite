@@ -6,7 +6,6 @@ import csv
 import errno
 import hashlib
 import json
-import logging
 import os
 from pathlib import Path
 import re
@@ -302,7 +301,7 @@ def staged_artifact(directory, kind, release):
     return artifact
 
 
-def installed_keys(engine, venv):
+def installed_keys(engine, venv, logger):
     """Use the previous engine's own read-only key calculation before replacement."""
     python = venv / ('Scripts/python.exe' if os.name == 'nt' else 'bin/python')
     if not python.is_file():
@@ -323,7 +322,7 @@ def installed_keys(engine, venv):
             return keys
         raise ValueError('Invalid cache keys from the previous engine')
     except (OSError, ValueError, subprocess.SubprocessError) as error:
-        logging.getLogger('upgrade').warning('Cannot resolve previous cache keys: %s', error)
+        logger.warning('Cannot resolve previous cache keys: %s', error)
         return None
 
 
@@ -625,7 +624,7 @@ def make_bundle(directory, identity, files, selection, artifact, helper, lock, *
         raise
 
 
-def prepare(directory, kind, engine, old, target, target_pins, install_bytes, helper, installer=None):
+def prepare(directory, kind, engine, old, target, target_pins, install_bytes, helper, logger, installer=None):
     version(old)
     with upgrade_lock(directory):
         record = state.read(directory)
@@ -672,7 +671,7 @@ def prepare(directory, kind, engine, old, target, target_pins, install_bytes, he
             with stopped(files) as lock:
                 assert_idle(kind, engine)
                 selection = affected(pins(engine), target_pins, files['setup-state'])
-                keys_before = installed_keys(engine, files['venv'])
+                keys_before = installed_keys(engine, files['venv'], logger)
 
                 def working(bundle):
                     nonlocal record
@@ -926,7 +925,7 @@ def main():
                     raise Refused('The native installer exited before preflight completed')
                 installer = {'pid': args.installer_pid, 'birth': birth} if birth else None
                 prepare(directory, args.kind, engine, args.old, args.target, metadata['pins'],
-                        metadata['bytes'], Path(sys.argv[0]).resolve(), installer)
+                        metadata['bytes'], Path(sys.argv[0]).resolve(), logger, installer)
                 record = state.read(directory)
                 if record and record['phase'] == 'prepared':
                     logger.info('Retained the previous installer and data before replacement in %s',

@@ -556,6 +556,13 @@ mod tests {
         json!({ "tag_name": tag, "draft": false, "prerelease": false, "assets": assets })
     }
 
+    fn models_release() -> Value {
+        release(
+            "models-v1",
+            &[json!({"name": "320n.onnx", "state": "uploaded", "size": 1024})],
+        )
+    }
+
     fn fixture() -> Vec<u8> {
         let mut draft = release("v9.1.0", &[asset("9.1.0", Package::Deb, None)]);
         draft["draft"] = json!(true);
@@ -576,7 +583,7 @@ mod tests {
         newest["body"] = json!("Notes\r\n<!-- betasuite-update-v1\r\n{\"linux-x86_64-deb\":{\"runtime\":\"New wheels may be required\",\"extra_download_bytes\":0}}\r\n-->");
         serde_json::to_vec(&[
             draft, prerelease,
-            release("models-v10", &[asset("10.0.0", Package::Deb, None)]),
+            models_release(),
             release("v7.0.0-rc.1", &[asset("7.0.0", Package::Deb, None)]),
             release("v3.0.0", &[json!({"name": "BetaSuite-3.0.0-linux-aarch64-deb.deb", "state": "uploaded", "size": 1})]),
             release("v2.9.0", &[asset("2.9.0", Package::Deb, None)]),
@@ -584,6 +591,16 @@ mod tests {
             release("v1.5.0", &[asset("1.5.0", Package::Deb, None)]),
             newest,
         ]).unwrap()
+    }
+
+    #[test]
+    fn a_models_only_release_page_offers_no_app_package() {
+        let bytes = serde_json::to_vec(&[models_release()]).unwrap();
+        for package in [Package::Nsis, Package::Deb, Package::Rpm] {
+            let selection = select(&bytes, "2.0.0", package).unwrap();
+            assert!(selection.offered.is_none());
+            assert!(selection.previous.is_none());
+        }
     }
 
     #[test]
