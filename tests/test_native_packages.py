@@ -95,6 +95,8 @@ class InstalledLayoutTest(unittest.TestCase):
         self.assertEqual((tauri / nsis['installerIcon']).read_bytes(),
                          (REPO / 'assets/icons/censored_play/icon.ico').read_bytes())
         self.assertIn('gstreamer1.0-libav', bundle['linux']['deb']['depends'])
+        # Fedora can satisfy the decoder capability without a software decoder.
+        self.assertIn('gstreamer1-plugin-openh264', bundle['linux']['rpm']['depends'])
         self.assertIn('gstreamer1(decoder-video/x-h264)()(64bit)', bundle['linux']['rpm']['depends'])
 
 

@@ -66,7 +66,7 @@ smoke() {
             rpm -qpR "$package"
             dnf repolist
             dnf -y install "$package"
-            rpm -q betasuite
+            rpm -q betasuite gstreamer1-plugin-openh264 openh264
             rpm -q --whatprovides 'gstreamer1(decoder-video/x-h264)()(64bit)'
             dnf -y install ca-certificates xorg-x11-server-Xvfb xorg-x11-xauth dbus-daemon \
                 at-spi2-core python3-gobject-base dejavu-sans-fonts shadow-utils

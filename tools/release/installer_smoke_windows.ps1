@@ -71,15 +71,15 @@ while ($clock.Elapsed.TotalSeconds -lt $Seconds -and (Get-Process -Id $AppPid -E
                 }
                 # WebView2 can expose an enabled radio without SelectionItem.
                 # Click its UIA point only when the installed app still owns it.
-                $point = [System.Windows.Point]::new()
+                $point = [System.Windows.Point]::new(0.0, 0.0)
                 if (-not $control.TryGetClickablePoint([ref]$point)) {
                     $bounds = $current.BoundingRectangle
                     if ($bounds.IsEmpty) { continue }
                     $point = [System.Windows.Point]::new(
                         $bounds.X + $bounds.Width / 2, $bounds.Y + $bounds.Height / 2)
                 }
-                if ([SmokeInput]::Click([int]$point.X, [int]$point.Y,
-                    [IntPtr]$window.Current.NativeWindowHandle)) {
+                $windowHandle = [IntPtr]::new($window.Current.NativeWindowHandle)
+                if ([SmokeInput]::Click([int]$point.X, [int]$point.Y, $windowHandle)) {
                     exit 0
                 }
             }
