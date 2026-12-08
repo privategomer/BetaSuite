@@ -96,7 +96,7 @@ def click_linux(proc, label, timeout, radio):
     raise RuntimeError(f'could not activate setup button {label!r}; app exit={proc.poll()}')
 
 
-def click(proc, label, timeout, *, radio=False, checkbox=False):
+def click(proc, label, timeout, *, radio=False, checkbox=False, native=False):
     LOG.info('waiting for setup control %r', label)
     if WINDOWS:
         args = ['powershell.exe', '-NoProfile', '-NonInteractive', '-File', str(DRIVER),
@@ -105,6 +105,8 @@ def click(proc, label, timeout, *, radio=False, checkbox=False):
             args.append('-Radio')
         if checkbox:
             args.append('-CheckBox')
+        if native:
+            args.append('-Native')
         subprocess.run(args, check=True, timeout=timeout + 15)
     else:
         click_linux(proc, label, timeout, radio)
@@ -327,9 +329,9 @@ class Smoke:
         # _?= runs in place so the window is owned by the tracked process.
         with subprocess.Popen(f'"{exe}" _?={exe.parent}', cwd=self.root, env=env) as process:
             try:
-                click(process, 'Remove my BetaSuite settings', 40, checkbox=True)
-                click(process, 'Uninstall', 40)
-                click(process, 'Close', 150)
+                click(process, 'Remove my BetaSuite settings', 40, checkbox=True, native=True)
+                click(process, 'Uninstall', 40, native=True)
+                click(process, 'Close', 150, native=True)
                 require(process.wait(timeout=15) == 0, 'the uninstaller reported failure')
             finally:
                 if process.poll() is None:
