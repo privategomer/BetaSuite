@@ -116,6 +116,8 @@ pub struct Config {
     /// The venv Python first-run setup installs, used when neither
     /// `PYTHON_BIN` nor the engine folder's `.venv` gives one.
     pub runtime_python: Option<PathBuf>,
+    /// Give the managed engine an exact version and protocol to check before serving.
+    pub managed_desktop: bool,
     /// Extra arguments after `serve`.
     pub args: Vec<String>,
     /// Sent in `hello` as the client's version.
@@ -135,6 +137,7 @@ impl Config {
             engine_dir: None,
             python: None,
             runtime_python: None,
+            managed_desktop: false,
             args: Vec::new(),
             client_version: client_version.to_owned(),
             hello_timeout: Duration::from_secs(30),
@@ -424,6 +427,9 @@ impl Inner {
             })
             .ok_or_else(|| ErrorCode::new("ui.engine.python_not_found", json!({})))?;
         let mut command = Command::new(&python);
+        if self.config.managed_desktop {
+            command.args(["-B", "-E"]);
+        }
         command
             .arg(engine_dir.join("betaengine.py"))
             .arg("serve")
@@ -432,6 +438,15 @@ impl Inner {
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
+        if self.config.managed_desktop {
+            command
+                .args([
+                    "--desktop-version",
+                    &self.config.client_version,
+                    "--desktop-protocol",
+                ])
+                .arg(PROTOCOL_VERSION.to_string());
+        }
         let media_bin = engine_dir.join("ffmpeg").join("bin");
         if media_bin.is_dir() {
             let suffix = env::consts::EXE_SUFFIX;

@@ -2,6 +2,7 @@
 """Exercise a native installation from an empty profile, using the installed desktop."""
 
 import argparse
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -211,6 +212,38 @@ class Smoke:
         LOG.info('job: %s, %d bytes, %s', counts, output.stat().st_size, probe['streams'][0])
         return output
 
+    def activation(self, kind):
+        """Launch the installed shell with a native-format activation handoff."""
+        self.phase = 'activation'
+        local_state = self.data.parent / 'state' if WINDOWS else Path(self.env['XDG_STATE_HOME']) / 'betasuite'
+        directory = local_state / 'upgrade'
+        bundle = directory / 'bundle-smoke'
+        bundle.mkdir(parents=True, mode=0o700)
+        (directory / 'upgrade.lock').touch()
+        runtime = self.setup_state.parent
+        identity = {'kind': kind, 'old_version': '0.0.1', 'target_version': self.version}
+        manifest = json.dumps({'identity': identity, 'runtime': str(runtime), 'entries': {}}).encode()
+        (bundle / 'manifest.json').write_bytes(manifest)
+        record = {**identity, 'format': 1, 'phase': 'installed', 'bundle': bundle.name,
+                  'manifest_sha256': hashlib.sha256(manifest).hexdigest(), 'smoke_extra': [1, 2]}
+        transaction = directory / 'transaction.json'
+        transaction.write_text(json.dumps(record), encoding='utf-8')
+
+        def runtime_tree():
+            files = {}
+            for path in runtime.rglob('*'):
+                info = path.lstat()
+                files[path.relative_to(runtime)] = (info.st_size, info.st_mtime_ns, info.st_ino)
+            return files
+
+        before = runtime_tree()
+        self.startup('activation')
+        require(json.loads(transaction.read_bytes()) == {**record, 'phase': 'activated'},
+                'desktop did not activate the installed transaction')
+        require(runtime_tree() == before, 'activation with matching pins wrote to the installed runtime')
+        self.startup('activated-relaunch')
+        require(runtime_tree() == before, 'activated relaunch wrote to the installed runtime')
+
     def run(self):
         require(self.binary.is_file() and (self.engine / 'betaengine.py').is_file(),
                 'installed shell or engine entry point is missing')
@@ -259,6 +292,7 @@ def main():
     parser.add_argument('binary', type=Path)
     parser.add_argument('engine', type=Path)
     parser.add_argument('version')
+    parser.add_argument('--upgrade-kind', choices=('deb', 'rpm', 'nsis'))
     args = parser.parse_args()
     engine = args.engine.resolve()
     if not (engine / 'betautils_log.py').is_file():
@@ -275,6 +309,8 @@ def main():
         try:
             LOG.info('target %s %s, package version %s', platform.system(), platform.machine(), args.version)
             smoke.run()
+            if args.upgrade_kind:
+                smoke.activation(args.upgrade_kind)
         except (OSError, ValueError, KeyError, RuntimeError, sqlite3.Error, subprocess.SubprocessError):
             LOG.exception('%s failed', smoke.phase)
             for pattern in ('*.log', '*.stdout', '*.jsonl'):

@@ -14,6 +14,14 @@ The helper logs the location of the retained bundle in `upgrade/recovery.log` un
 
 To roll back before activation, close BetaSuite and run `python3 -I BUNDLE/helper restore deb` on Ubuntu or Kubuntu, or use `restore rpm` on Fedora. On Windows, run `recover.cmd` inside the bundle. The command prints the native offline reinstall command. Execute that command and rerun recovery. Repeating recovery after completion verifies the bundle and installed version and leaves the restored data in place.
 
+The first launch of the new desktop validates the existing settings and catalog, checks the selected managed runtime, and verifies the shell and engine handshake. It reuses matching runtime pins and installed weights. If the pins or configured models require downloads, the desktop asks before fetching them. Close the desktop to pause. A later launch rechecks the completed steps and requests consent for any remaining downloads. Finish initial onboarding on the previous release before updating.
+
+### Downgrade after activation
+
+The pre-upgrade snapshot ends before the new release opens for normal use. A plain restore refuses after activation. To downgrade and keep the changes made since then, close BetaSuite, stage the **currently installed** release's package and SHA-256 with its installed helper, then run the retained bundle's helper with `restore KIND --preserve-current`. Use the independent `recovery-python\python.exe` and `helper` from that bundle on Windows. Run these commands as the desktop user. Follow the native reinstall command in the log and rerun the same restore command.
+
+The helper saves the current settings, catalog, setup and queue state, relevant runtime components and current package before permitting the downgrade. Outputs, the library and sticker files stay in their profile folders throughout. The previous release opens with its own catalog snapshot. Changes made since activation remain in the forward recovery bundle. To return to that release and recover those changes, use the same helper with `repair KIND`, follow its offline reinstall command, and repeat `repair KIND`. Forward repair also saves the profile from the time spent on the previous release. The log records both bundle locations.
+
 ## Transaction contract
 
 The record is `upgrade/transaction.json` under the OS state folder. It has integer `format: 1`, package `kind` (`deb`, `rpm`, or `nsis`), `old_version`, `target_version` and `phase`. The helper writes updates by replacing the record atomically.
@@ -27,4 +35,4 @@ The record is `upgrade/transaction.json` under the OS state folder. It has integ
 | `restoring` | Offline rollback requested. The previous installer records `rollback_version` after replacing its payload |
 | `restored` | The previous package and all saved data are back in place |
 
-The shell, engine and library writer admission must hold ordinary writes during `preparing`, `prepared`, `installed` and `restoring`. Activation may consume an `installed` record whose target matches the installed engine. The `bundle`, `manifest_sha256`, and native installer identity fields are recovery internals and must survive phase changes. Recovery refuses an `activated` record, since that snapshot predates any unprotected writes.
+The shell, engine and library writer admission hold ordinary writes during `preparing`, `prepared`, `installed` and `restoring`, and while recovery preserves the current profile. Activation consumes an `installed` record whose target matches the installed engine. It preserves the other record fields, including recovery internals that it does not interpret. The helper only opens a post-activation downgrade once it has durably recorded the forward bundle.

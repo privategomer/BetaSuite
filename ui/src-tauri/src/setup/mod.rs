@@ -411,7 +411,7 @@ pub fn no_window(command: &mut Command) {
 
 /// On Linux a child ends with the app: a killed app must not leave a uv
 /// still installing into the folder the next run repairs.
-fn die_with_parent(command: &mut Command) {
+pub(crate) fn die_with_parent(command: &mut Command) {
     #[cfg(target_os = "linux")]
     {
         use std::os::unix::process::CommandExt;
@@ -493,7 +493,7 @@ mod job {
 
 /// Ties a started child to the app's lifetime where the platform needs it
 /// after the start (Windows); Linux does it before the start.
-fn adopt(child: &Child) {
+pub(crate) fn adopt(child: &Child) {
     #[cfg(windows)]
     job::adopt(child);
     #[cfg(not(windows))]
@@ -630,6 +630,29 @@ impl Runner<'_> {
         })
     }
 
+    fn steps_for(fingerprints: &Fingerprints) -> [(&'static str, &String); 4] {
+        [
+            ("uv", &fingerprints.uv),
+            ("python", &fingerprints.python),
+            ("venv", &fingerprints.venv),
+            ("packages", &fingerprints.packages),
+        ]
+    }
+
+    pub fn upgrade_steps(&self, state: &State) -> Result<Vec<&'static str>, Failure> {
+        let fingerprints = self.fingerprints()?;
+        let mut downstream = false;
+        Ok(Self::steps_for(&fingerprints)
+            .into_iter()
+            .filter_map(|(step, fingerprint)| {
+                let redo =
+                    downstream || !state.is_done(step, fingerprint) || !self.is_present(step);
+                downstream = redo && step != "uv";
+                redo.then_some(step)
+            })
+            .collect())
+    }
+
     fn emit_step(&self, step: &str, state: &'static str) {
         (self.progress)(&Progress::Step {
             step: step.to_owned(),
@@ -703,16 +726,17 @@ impl Runner<'_> {
     /// Runs every step not yet done. Returns once the venv is ready, on the
     /// first failure, or on a stop request.
     pub fn run(&self) -> Result<(), Failure> {
+        self.run_steps(State::load(&self.layout.state_file()), false)
+    }
+
+    pub fn run_upgrade(&self, state: State) -> Result<(), Failure> {
+        self.run_steps(state, true)
+    }
+
+    fn run_steps(&self, mut state: State, preserve_onboarding: bool) -> Result<(), Failure> {
         let fingerprints = self.fingerprints()?;
         let state_file = self.layout.state_file();
-        let mut state = State::load(&state_file);
-        let steps: [(&str, &String); 4] = [
-            ("uv", &fingerprints.uv),
-            ("python", &fingerprints.python),
-            ("venv", &fingerprints.venv),
-            ("packages", &fingerprints.packages),
-        ];
-        for (step, fingerprint) in steps {
+        for (step, fingerprint) in Self::steps_for(&fingerprints) {
             if state.is_done(step, fingerprint) && self.is_present(step) {
                 self.emit_step(step, "skipped");
                 continue;
@@ -723,7 +747,11 @@ impl Runner<'_> {
             let previous_set = state.package_set.clone();
             // uv is only the tool: redoing it leaves what it installed alone.
             let redone: &[&str] = if step == "uv" { &["uv"] } else { &STEPS };
+            let finished = state.finished.clone();
             state.forget_from(step, redone);
+            if preserve_onboarding {
+                state.finished = finished;
+            }
             if step == "packages" {
                 state.package_set = Some(self.set.to_owned());
             }
@@ -947,7 +975,7 @@ impl Runner<'_> {
     fn check_imports(&self) -> Result<(), Failure> {
         let mut command = Command::new(self.layout.venv_python());
         command
-            .args(["-I", "-c", "import numpy, cv2, onnxruntime"])
+            .args(["-I", "-B", "-c", "import numpy, cv2, onnxruntime"])
             .current_dir(&self.layout.runtime)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
