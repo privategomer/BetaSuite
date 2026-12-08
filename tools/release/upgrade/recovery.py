@@ -315,13 +315,13 @@ def affected(before, after, setup):
     return result
 
 
-def inventory(path, runtime=None):
+def inventory(path, runtime=None, *, package_helper=False):
     """Describe complete trees without following a link out of the managed runtime."""
     try:
         info = path.lstat()
     except FileNotFoundError:
         return None
-    if os.name != 'nt' and info.st_uid != os.getuid():
+    if os.name != 'nt' and info.st_uid != os.getuid() and not (package_helper and info.st_uid == 0):
         raise Refused(f'Recovery requires ownership of {path}')
     if stat.S_ISLNK(info.st_mode):
         link = os.readlink(path)
@@ -566,7 +566,7 @@ def prepare(directory, kind, engine, old, target, target_pins, install_bytes, he
                 sources.update(artifact=artifact, helper=helper)
                 if kind == 'nsis':
                     sources['recovery-python'] = windows_python(runtime).parent
-                entries = {name: inventory(path, runtime if name in selection else None)
+                entries = {name: inventory(path, runtime if name in selection else None, package_helper=name == 'helper')
                            for name, path in sources.items()}
                 extra = sum(Path(str(files['catalog']) + suffix).stat().st_size for suffix in ('-wal',)
                             if Path(str(files['catalog']) + suffix).exists())

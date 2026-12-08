@@ -33,7 +33,7 @@ if action == 'seed':
     import betautils_catalog_store
     os.umask(0o077)
     config.mkdir(parents=True, exist_ok=True)
-    settings.write_text('min_track_hits = 2\n', encoding='utf-8')
+    settings.write_text('default_min_track_hits = 2\n', encoding='utf-8')
     venv.parent.mkdir(parents=True, exist_ok=True)
     venv.write_bytes(b'matching pins preserve this environment')
     setup.write_text('{"package_set":"cpu","completed_before":true}', encoding='utf-8')
@@ -45,7 +45,7 @@ if action == 'seed':
     finally:
         store.close()
 elif action == 'damage':
-    settings.write_text('min_track_hits = 1\n', encoding='utf-8')
+    settings.write_text('default_min_track_hits = 1\n', encoding='utf-8')
     with sqlite3.connect(catalog) as connection:
         connection.execute('UPDATE recovery_fixture SET value = ?', ('interrupted',))
 else:
@@ -55,7 +55,7 @@ else:
     manifest = json.loads((bundle / 'manifest.json').read_text(encoding='utf-8'))
     require('venv' not in manifest['entries'], 'matching pins copied the venv')
     require(venv.read_bytes() == b'matching pins preserve this environment', 'venv changed')
-    require(settings.read_text(encoding='utf-8') == 'min_track_hits = 2\n', 'settings changed')
+    require(settings.read_text(encoding='utf-8') == 'default_min_track_hits = 2\n', 'settings changed')
     require(json.loads(setup.read_text(encoding='utf-8'))['completed_before'], 'setup state changed')
     with sqlite3.connect(catalog) as connection:
         require(connection.execute('SELECT value FROM recovery_fixture').fetchone()[0] == 'original',

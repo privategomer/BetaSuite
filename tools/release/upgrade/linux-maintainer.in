@@ -11,6 +11,9 @@ target=@VERSION@
 
 # A first install leaves profile creation to the desktop's first run.
 if [ "$action" = prepare ]; then
+    if [ "$kind" = deb ] && [ "${1:-}" != install ] && [ "${1:-}" != upgrade ]; then
+        exit 0
+    fi
     if [ "$kind" = deb ] && [ "${1:-}" = install ] && [ -z "${2:-}" ]; then
         exit 0
     fi
@@ -31,7 +34,7 @@ if [ "$action" = prepare ]; then
         esac
     done
 else
-    if [ "$kind" = deb ] && [ -z "${2:-}" ]; then
+    if [ "$kind" = deb ] && { [ "${1:-}" != configure ] || [ -z "${2:-}" ]; }; then
         exit 0
     fi
     if [ "$kind" = rpm ] && [ "${1:-}" = 1 ]; then

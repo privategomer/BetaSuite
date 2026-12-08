@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import sqlite3
 import tempfile
+from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 
@@ -193,6 +194,16 @@ class UpgradeTest(unittest.TestCase):
         with patch.dict(os.environ, {'XDG_STATE_HOME': '/other'}):
             with self.assertRaisesRegex(upgrade.Refused, 'differs from the staged profile'):
                 upgrade.use_linux_profile()
+
+    @unittest.skipIf(os.name == 'nt', 'Linux package maintainer helper ownership')
+    def test_root_owned_package_helper_is_the_only_ownership_exception(self):
+        info = self.helper.stat()
+        package_file = SimpleNamespace(st_uid=0, st_mode=info.st_mode, st_size=info.st_size)
+        with patch.object(Path, 'lstat', return_value=package_file), patch.object(upgrade.os, 'getuid', return_value=1000):
+            with self.assertRaisesRegex(upgrade.Refused, 'requires ownership'):
+                upgrade.inventory(self.helper)
+            self.assertEqual(upgrade.inventory(self.helper, package_helper=True)['sha256'],
+                             upgrade.digest(self.helper))
 
     def test_low_disk_and_disk_full_mid_snapshot_leave_original_and_allow_retry(self):
         with patch.object(upgrade.shutil, 'disk_usage', return_value=Mock(free=0)):
