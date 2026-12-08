@@ -7,7 +7,7 @@ import sqlite3
 import stat
 import sys
 
-action, engine_arg = sys.argv[1:]
+action, engine_arg, *options = sys.argv[1:]
 engine = Path(engine_arg)
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(engine))
@@ -53,7 +53,10 @@ else:
     require(record['phase'] == action, f'expected {action}: {record}')
     bundle = state.root() / record['bundle']
     manifest = json.loads((bundle / 'manifest.json').read_text(encoding='utf-8'))
-    require('venv' not in manifest['entries'], 'matching pins copied the venv')
+    changed_python = options == ['changed-python']
+    for component in ('python', 'venv'):
+        require((component in manifest['entries']) == changed_python,
+                f'unexpected recovery entry for {component} with {options or "matching pins"}')
     require(venv.read_bytes() == b'matching pins preserve this environment', 'venv changed')
     require(settings.read_text(encoding='utf-8') == 'default_min_track_hits = 2\n', 'settings changed')
     require(json.loads(setup.read_text(encoding='utf-8'))['completed_before'], 'setup state changed')

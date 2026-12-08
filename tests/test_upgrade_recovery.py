@@ -5,6 +5,7 @@ import errno
 import json
 import os
 from pathlib import Path
+import shutil
 import sqlite3
 import sys
 import tempfile
@@ -28,6 +29,61 @@ class WindowsLocationTest(unittest.TestCase):
             registry.OpenKey.return_value.__exit__ = Mock()
             with patch.dict(sys.modules, winreg=registry):
                 self.assertEqual(upgrade.native_engine('nsis'), Path(scratch) / 'engine')
+
+
+@unittest.skipUnless(os.name == 'nt', 'Windows managed Python junctions')
+class WindowsJunctionTest(unittest.TestCase):
+    def setUp(self):
+        from _winapi import CreateJunction
+
+        self.create_junction = CreateJunction
+        scratch = self.enterContext(tempfile.TemporaryDirectory(prefix='upgrade junctions '))
+        self.root = Path(scratch).resolve()
+        self.runtime = self.root / 'runtime'
+        self.python = self.runtime / 'python'
+        self.direct = self.python / 'cpython-3.12.14-windows-x86_64-none'
+        self.alias = self.python / 'cpython-3.12-windows-x86_64-none'
+        self.direct.mkdir(parents=True)
+        (self.direct / 'python.exe').write_bytes(b'fixture Python')
+
+    def test_selects_direct_interpreter_without_entering_managed_alias(self):
+        self.create_junction(str(self.direct), str(self.alias))
+        self.assertTrue(self.alias.is_junction())
+        self.assertEqual(upgrade.windows_python(self.runtime), self.direct / 'python.exe')
+
+    def test_refuses_external_unexpected_and_chained_aliases(self):
+        external = self.root / self.direct.name
+        wrong_minor = self.python / 'cpython-3.11.14-windows-x86_64-none'
+        nested = self.direct / self.direct.name
+        for target in (external, wrong_minor, nested):
+            target.mkdir()
+            (target / 'python.exe').write_bytes(b'unexpected Python')
+        for alias, target in ((self.alias, external), (self.alias, wrong_minor), (self.alias, nested),
+                              (self.python / 'unexpected', self.direct)):
+            with self.subTest(alias=alias, target=target):
+                self.create_junction(str(target), str(alias))
+                try:
+                    with self.assertRaises(upgrade.Refused):
+                        upgrade.windows_python(self.runtime)
+                    with self.assertRaises(upgrade.Refused):
+                        upgrade.inventory(self.python, self.runtime)
+                finally:
+                    alias.rmdir()
+        shutil.rmtree(self.direct)
+        self.create_junction(str(external), str(self.direct))
+        self.create_junction(str(self.direct), str(self.alias))
+        with self.assertRaises(upgrade.Refused):
+            upgrade.windows_python(self.runtime)
+
+    def test_profile_paths_and_other_runtime_locations_still_reject_junctions(self):
+        self.create_junction(str(self.direct), str(self.alias))
+        with self.assertRaises(upgrade.Refused):
+            upgrade.checked(self.alias / 'python.exe')
+        elsewhere = self.runtime / 'venv'
+        elsewhere.mkdir()
+        self.create_junction(str(self.direct), str(elsewhere / self.alias.name))
+        with self.assertRaises(upgrade.Refused):
+            upgrade.inventory(elsewhere, self.runtime)
 
 
 class UpgradeTest(unittest.TestCase):
@@ -347,9 +403,9 @@ class UpgradeTest(unittest.TestCase):
         original = upgrade.replace_component
         call_count = 0
 
-        def interrupt(*args):
+        def interrupt(*args, **kwargs):
             nonlocal call_count
-            original(*args)
+            original(*args, **kwargs)
             call_count += 1
             if call_count == 1:
                 raise KeyboardInterrupt
@@ -411,6 +467,66 @@ class UpgradeTest(unittest.TestCase):
         self.restore()
         self.assertEqual((venv / 'relative').read_bytes(), b'synthetic interpreter')
         self.assertEqual((venv / 'absolute').read_bytes(), b'synthetic interpreter')
+
+    @unittest.skipUnless(os.name == 'nt', 'Windows managed Python junctions')
+    def test_changed_python_restores_junctions_to_final_siblings_and_retries(self):
+        from _winapi import CreateJunction
+
+        python = self.files['python']
+        aliases = {}
+        for minor, patch_version in (('3.11', '3.11.9'), ('3.12', '3.12.13')):
+            direct = python / f'cpython-{patch_version}-windows-x86_64-none'
+            direct.mkdir(parents=True)
+            (direct / 'python.exe').write_text(patch_version, encoding='utf-8')
+            alias = python / f'cpython-{minor}-windows-x86_64-none'
+            CreateJunction(str(direct), str(alias))
+            aliases[alias.name] = direct.name
+
+        identity = {'kind': 'nsis', 'old_version': self.old, 'target_version': self.target}
+        artifact = self.directory / 'previous.exe'
+        artifact.write_bytes(b'synthetic previous installer')
+        with upgrade.stopped(self.files) as lock:
+            bundle = upgrade.make_bundle(self.directory, identity, self.files, {'python', 'venv'},
+                                         artifact, self.helper, lock)
+        manifest = bundle / 'manifest.json'
+        record = {**identity, 'format': state.FORMAT, 'phase': 'restoring',
+                  'bundle': bundle.name, 'manifest_sha256': upgrade.digest(manifest),
+                  'rollback_version': self.old}
+        _, contents = upgrade.read_verified(self.directory, record)
+        self.assertEqual(contents['python_junctions'], aliases)
+        for alias in aliases:
+            self.assertFalse((bundle / 'python' / alias).is_junction())
+            self.assertNotIn(alias, contents['entries']['python']['children'])
+        state.write(self.directory, record)
+        shutil.rmtree(python)
+        (self.files['venv'] / 'installed').write_bytes(b'new wheel')
+
+        def interrupt_junctions(source, destination):
+            if Path(destination).name == next(reversed(aliases)):
+                raise OSError('interrupted junction repair')
+            CreateJunction(source, destination)
+
+        with patch('_winapi.CreateJunction', side_effect=interrupt_junctions):
+            with self.assertRaisesRegex(OSError, 'interrupted junction repair'):
+                upgrade.restore(self.directory, 'nsis', self.engine, self.logger)
+        self.assertEqual(state.read(self.directory)['phase'], 'restoring')
+        self.assertTrue((python / next(iter(aliases))).is_junction())
+        for _ in range(2):
+            upgrade.restore(self.directory, 'nsis', self.engine, self.logger)
+            self.assertEqual(state.read(self.directory)['phase'], 'restored')
+            for alias, sibling in aliases.items():
+                junction = python / alias
+                self.assertTrue(junction.is_junction())
+                self.assertEqual(Path(os.readlink(junction).removeprefix('\\\\?\\')), python / sibling)
+            self.assertEqual((self.files['venv'] / 'installed').read_bytes(), b'old wheel')
+
+        # Even a newly checksummed manifest cannot direct creation outside Python.
+        outside = python.parent / aliases[next(reversed(aliases))]
+        for target in (str(outside), '..\\external', next(iter(aliases.values()))):
+            changed = {**contents, 'python_junctions': {next(reversed(aliases)): target}}
+            manifest.write_text(json.dumps(changed), encoding='utf-8')
+            with self.assertRaisesRegex(upgrade.Refused, 'Invalid managed Python junctions'):
+                upgrade.read_verified(self.directory, {**record, 'manifest_sha256': upgrade.digest(manifest)})
 
     @unittest.skipUnless(os.name == 'nt', 'Windows file sharing')
     def test_windows_probe_refuses_files_with_exclusive_handles(self):

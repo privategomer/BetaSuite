@@ -3,6 +3,54 @@ Var BetaSuiteMutex
 Var BetaSuitePython
 Var BetaSuitePrevious
 
+; Return attributes in $6 only when every component of $5 is direct.
+; Walk parents before probing children so a junction cannot redirect a probe.
+Function BetaSuiteDirectAttributes
+  System::Call 'kernel32::GetFullPathNameW(w "$5\..", i ${NSIS_MAX_STRLEN}, w .r7, p 0) i.r6'
+  ${If} $6 == 0
+  ${OrIf} $6 >= ${NSIS_MAX_STRLEN}
+    StrCpy $6 -1
+    Return
+  ${EndIf}
+  ${If} $7 != $5
+    Push $5
+    StrCpy $5 $7
+    Call BetaSuiteDirectAttributes
+    Pop $5
+    ${If} $6 == -1
+      Return
+    ${EndIf}
+  ${EndIf}
+  System::Call 'kernel32::GetFileAttributesW(w r5) i.r6'
+  IntOp $7 $6 & 0x400
+  ${If} $7 != 0
+    StrCpy $6 -1
+  ${EndIf}
+FunctionEnd
+
+!macro BETASUITE_FIND_UPGRADE_PYTHON ROOT PATTERN SUFFIX
+  StrCpy $5 "${ROOT}"
+  Call BetaSuiteDirectAttributes
+  ${If} $6 != -1
+    FindFirst $1 $2 "${ROOT}\${PATTERN}"
+    ${DoWhile} $2 != ""
+      ${If} $2 != "."
+      ${AndIf} $2 != ".."
+        StrCpy $5 "${ROOT}\$2\${SUFFIX}"
+        Call BetaSuiteDirectAttributes
+        IntOp $7 $6 & 0x10
+        ${If} $6 != -1
+        ${AndIf} $7 == 0
+          StrCpy $BetaSuitePython $5
+          ${ExitDo}
+        ${EndIf}
+      ${EndIf}
+      FindNext $1 $2
+    ${Loop}
+    FindClose $1
+  ${EndIf}
+!macroend
+
 !macro BETASUITE_BEFORE_PAYLOAD
   ; Serialize native installers, including first install.
   System::Call 'kernel32::CreateMutexW(p 0, i 0, w "Global\BetaSuiteNativeInstaller") p.r4 ?e'
@@ -28,34 +76,12 @@ Var BetaSuitePrevious
     SetOutPath "$PLUGINSDIR"
     File "/oname=upgrade.pyz" "@HELPER@"
     File "/oname=upgrade.json" "@METADATA@"
-    ; The managed interpreter exists before its runtime can be upgraded.
-    FindFirst $1 $2 "$LOCALAPPDATA\BetaSuite\data\runtime\python\*"
+    ; As in uninstall, use the direct interpreter beside uv's junction.
     StrCpy $BetaSuitePython ""
-    ${Do}
-      ${If} $2 == ""
-        ${ExitDo}
-      ${EndIf}
-      ${If} ${FileExists} "$LOCALAPPDATA\BetaSuite\data\runtime\python\$2\python.exe"
-        StrCpy $BetaSuitePython "$LOCALAPPDATA\BetaSuite\data\runtime\python\$2\python.exe"
-        ${ExitDo}
-      ${EndIf}
-      FindNext $1 $2
-    ${Loop}
-    FindClose $1
+    !insertmacro BETASUITE_FIND_UPGRADE_PYTHON "$LOCALAPPDATA\BetaSuite\data\runtime\python" "*" "python.exe"
     ${If} $BetaSuitePython == ""
       ; The current managed runtime may be missing after interrupted setup.
-      FindFirst $1 $2 "$LOCALAPPDATA\BetaSuite\state\upgrade\bundle-*"
-      ${Do}
-        ${If} $2 == ""
-          ${ExitDo}
-        ${EndIf}
-        ${If} ${FileExists} "$LOCALAPPDATA\BetaSuite\state\upgrade\$2\recovery-python\python.exe"
-          StrCpy $BetaSuitePython "$LOCALAPPDATA\BetaSuite\state\upgrade\$2\recovery-python\python.exe"
-          ${ExitDo}
-        ${EndIf}
-        FindNext $1 $2
-      ${Loop}
-      FindClose $1
+      !insertmacro BETASUITE_FIND_UPGRADE_PYTHON "$LOCALAPPDATA\BetaSuite\state\upgrade" "bundle-*" "recovery-python\python.exe"
     ${EndIf}
     ${If} $BetaSuitePython == ""
       !insertmacro BETASUITE_ABORT "Finish first run in the installed BetaSuite, close it, and then retry this installer."
