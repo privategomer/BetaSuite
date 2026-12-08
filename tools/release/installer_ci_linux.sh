@@ -56,7 +56,7 @@ smoke() {
             DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends "$package"
             dpkg-query -W -f='${Package} ${Version}\n' betasuite gstreamer1.0-libav
             DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-                xvfb xauth dbus-daemon at-spi2-core gir1.2-atspi-2.0 python3-gi fonts-dejavu-core
+                ca-certificates xvfb xauth dbus-daemon at-spi2-core gir1.2-atspi-2.0 python3-gi fonts-dejavu-core
             ;;
         rpm)
             test "$(uname -m)" = x86_64
@@ -68,13 +68,15 @@ smoke() {
             dnf -y install "$package"
             rpm -q betasuite
             rpm -q --whatprovides 'gstreamer1(decoder-video/x-h264)()(64bit)'
-            dnf -y install xorg-x11-server-Xvfb xorg-x11-xauth dbus-daemon \
+            dnf -y install ca-certificates xorg-x11-server-Xvfb xorg-x11-xauth dbus-daemon \
                 at-spi2-core python3-gobject-base dejavu-sans-fonts shadow-utils
             ;;
     esac
     test -f /usr/share/applications/betasuite.desktop
     useradd --create-home installer-smoke
     cd /tmp
+    # Xvfb has no real DRM device to share WebKit video buffers with.
+    export WEBKIT_DISABLE_DMABUF_RENDERER=1
     runuser -u installer-smoke -- dbus-run-session -- xvfb-run -a \
         --server-args='-screen 0 1600x1000x24 -nolisten tcp' \
         /usr/bin/python3 /transfer/installer_smoke.py /usr/bin/betasuite /usr/lib/betasuite/engine "$version"

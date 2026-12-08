@@ -3,7 +3,6 @@
 
 import argparse
 import json
-import logging
 import os
 from pathlib import Path
 import platform
@@ -16,7 +15,7 @@ import time
 from contextlib import closing
 
 WINDOWS = os.name == 'nt'
-LOG = logging.getLogger('installer-smoke')
+LOG = None
 TAIL_BYTES = 12 * 1024
 DRIVER = Path(__file__).resolve().with_name('installer_smoke_windows.ps1')
 
@@ -38,8 +37,9 @@ def profile_environment(root):
     env = {key: value for key, value in os.environ.items()
            if not key.startswith(('BETASUITE_', 'PYTHON', 'UV_', 'WEBVIEW2_'))
            and key not in ('VIRTUAL_ENV', 'CONDA_PREFIX', '__PYVENV_LAUNCHER__')}
+    env['RUST_BACKTRACE'] = '1'
     if WINDOWS:
-        system = Path(env['SystemRoot'])
+        system = Path(os.environ['SystemRoot'])
         env.update(PATH=os.pathsep.join(map(str, (system / 'System32', system, system / 'System32' / 'Wbem'))),
                    LOCALAPPDATA=str(root / 'local'), APPDATA=str(root / 'roaming'),
                    WEBVIEW2_USER_DATA_FOLDER=str(root / 'webview'))
@@ -251,15 +251,24 @@ class Smoke:
 
 
 def main():
+    global LOG
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('binary', type=Path)
     parser.add_argument('engine', type=Path)
     parser.add_argument('version')
     args = parser.parse_args()
-    logging.basicConfig(level=logging.INFO, format='%(levelname)s %(name)s: %(message)s')
+    engine = args.engine.resolve()
+    if not (engine / 'betautils_log.py').is_file():
+        parser.error(f'packaging: no installed logger at {engine / "betautils_log.py"}')
+    # Use the shipped logger without writing Python cache files to the installation.
+    sys.dont_write_bytecode = True
+    sys.path.insert(0, str(engine))
+    from betautils_log import tool_logger
+
     with tempfile.TemporaryDirectory(prefix='betasuite-smoke-') as temp:
         root = Path(temp).resolve()
-        smoke = Smoke(root, args.binary.resolve(), args.engine.resolve(), args.version)
+        LOG = tool_logger('installer_smoke', root / 'smoke-driver.log', console_stream=sys.stderr)
+        smoke = Smoke(root, args.binary.resolve(), engine, args.version)
         try:
             LOG.info('target %s %s, package version %s', platform.system(), platform.machine(), args.version)
             smoke.run()
@@ -267,10 +276,15 @@ def main():
             LOG.exception('%s failed', smoke.phase)
             for pattern in ('*.log', '*.stdout', '*.jsonl'):
                 for path in sorted(root.glob(pattern)):
+                    if path.name == 'smoke-driver.log':
+                        continue
                     body = tail(path)
                     if body:
                         LOG.error('tail of %s\n  %s', path.name, '\n  '.join(body.splitlines()))
             return 1
+        finally:
+            # Windows holds the log open until its handler is closed.
+            tool_logger('installer_smoke', console_level=None)
     return 0
 
 

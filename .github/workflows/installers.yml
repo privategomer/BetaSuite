@@ -85,6 +85,8 @@ jobs:
     name: installer (Windows x64 NSIS)
     runs-on: windows-2025
     timeout-minutes: 65
+    env:
+      PYTHONUTF8: '1'
     steps:
       - uses: actions/checkout@v7
         with:
