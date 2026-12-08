@@ -329,6 +329,7 @@ class Smoke:
                     media[path] = hashlib.file_digest(stream, 'sha256').hexdigest()
         require(len(media) >= 2 and setup_state.is_file(), 'provisioned Windows fixture is incomplete')
         exe = self.binary.parent / 'uninstall.exe'
+        log = Path(env['LOCALAPPDATA']) / 'BetaSuite-uninstall' / 'removal.log'
         # _?= runs in place so the window is owned by the tracked process.
         with subprocess.Popen(f'"{exe}" _?={exe.parent}', cwd=self.root, env=env) as process:
             try:
@@ -336,6 +337,10 @@ class Smoke:
                 click(process, 'Uninstall', 40, native=True)
                 click(process, 'Close', 150, native=True)
                 require(process.wait(timeout=15) == 0, 'the uninstaller reported failure')
+            except (RuntimeError, subprocess.SubprocessError) as error:
+                lines = tail(log).splitlines()
+                progress = '\n'.join(lines[-6:])[-2100:] if lines else 'The helper produced no removal log.'
+                raise RuntimeError(f'{progress}\n{error}') from error
             finally:
                 if process.poll() is None:
                     process.kill()
@@ -345,7 +350,6 @@ class Smoke:
         for path, digest in media.items():
             with path.open('rb') as stream:
                 require(hashlib.file_digest(stream, 'sha256').hexdigest() == digest, f'uninstall altered {path}')
-        log = Path(env['LOCALAPPDATA']) / 'BetaSuite-uninstall' / 'removal.log'
         require('App data removal complete' in tail(log), f'cleanup completion is missing from {log}')
         LOG.info('uninstall: selected the unchecked NSIS option after normal setup and verified removal')
 

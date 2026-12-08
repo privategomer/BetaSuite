@@ -77,20 +77,30 @@ public static class SmokeInput {
 
     public static bool ActivateNative(uint pid, string label, bool checkbox) {
         var button = IntPtr.Zero;
+        string failure = null;
         var examined = 0;
         EnumWindows((outer, unused) => {
             if (!BelongsTo(outer, pid)) return true;
             EnumChildWindows(outer, (child, ignored) => {
                 if (!IsWindowEnabled(child) || !IsWindowVisible(child)) return true;
-                if (!BelongsTo(child, pid) || WindowClass(child) != "Button") return true;
+                if (!BelongsTo(child, pid)) return true;
+                var windowClass = WindowClass(child);
+                var status = label == "Close" && windowClass == "Static";
+                if (!status && windowClass != "Button") return true;
                 if (++examined > 16) return false;
                 var caption = Caption(child).Replace("&", "");
+                if (status) {
+                    if (!caption.StartsWith("App data removal did not complete", StringComparison.Ordinal)) return true;
+                    failure = caption;
+                    return false;
+                }
                 if (!(checkbox ? caption.StartsWith(label, StringComparison.Ordinal) : caption == label)) return true;
                 button = child;
                 return false;
             }, IntPtr.Zero);
-            return button == IntPtr.Zero && examined < 16;
+            return button == IntPtr.Zero && failure == null && examined < 16;
         }, IntPtr.Zero);
+        if (failure != null) throw new InvalidOperationException(failure);
         if (button == IntPtr.Zero || !BelongsTo(button, pid)) return false;
         const uint getCheck = 0xf0, click = 0xf5;
         if (!checkbox) return PostMessage(button, click, IntPtr.Zero, IntPtr.Zero);

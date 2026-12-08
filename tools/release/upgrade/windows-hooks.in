@@ -165,7 +165,7 @@ Function un.RemoveBetaSuiteData
   Pop $R0
   DetailPrint "$R0"
   ${If} $0 != 0
-    !insertmacro BETASUITE_ABORT "App data removal did not complete. Review the installer details and $LOCALAPPDATA\BetaSuite-uninstall\removal.log, then retry."
+    !insertmacro BETASUITE_ABORT "App data removal did not complete (helper result $0). $R0$\r$\nReview the installer details and $LOCALAPPDATA\BetaSuite-uninstall\removal.log, then retry."
   ${EndIf}
   DetailPrint "BetaSuite app data removal completed."
 FunctionEnd
