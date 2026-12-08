@@ -1,8 +1,13 @@
 {
   "win64": {
-    "blocked": "matching Windows recipe and staged source revisions identified; linked runtime and rav1e build-dependency evidence and reviewed source delivery are incomplete"
+    "binary_archive_sha256": "e1f9fc491ef1969e666cfe36ec1d6c02b53baf49df800d5256eda10c942b1251",
+    "source_sha256": "531525ac3e78c8e7a4b3a4f7e326d1316de15a4510bc577b75f615be05977324",
+    "blocked": "verified local source bundle available for the private candidate; public artifact export needs an approved HTTPS delivery URL"
   },
   "linux64": {
-    "blocked": "matching Linux recipe identified; historical Implib.so wrapper inputs, linked runtime and rav1e dependency evidence and reviewed source delivery are incomplete"
-  }
+    "blocked": "the staged source bundle still needs review of the historical Implib.so wrapper inputs before distribution",
+    "binary_archive_sha256": "26d2ecd0cefba99f9d1ea92252a3a4f743a58df4c1c3cf9f8bbaaa40b1fca5b0",
+    "source_sha256": "5d9830a83e29adbbb0564d9eb1116bc871f010fbd413aa3ce6391fc88b4facc1"
+  },
+  "sealed_candidate_recipient_sha256": "f30c627563d5f28699431f5fa0238c43ecf64afdba2df6fbf347679f0feef30b"
 }

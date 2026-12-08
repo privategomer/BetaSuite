@@ -33,6 +33,7 @@ SUMS = 'SHA256SUMS'
 UPDATE_MARKER = 'betasuite-update-v1'
 SOURCE_RECORD = 'ffmpeg-source.json'
 SOURCE_INVENTORY = 'SOURCE-INPUTS.json'
+CANDIDATE_CERT = REPO / 'tools/release/candidate-recipient.pem'
 
 
 def read_json(path):
@@ -69,14 +70,21 @@ def asset_name(kind, version):
 def source_review(kind, archive_sha256):
     platform = TARGETS[kind][2]
     entry = read_json(SOURCE_REVIEW).get(platform, {})
-    url = urlsplit(entry.get('source_url', ''))
     if (entry.get('binary_archive_sha256') != archive_sha256
-            or not DIGEST.fullmatch(entry.get('source_sha256', ''))
-            or url.scheme != 'https' or not url.hostname or url.username or url.password
-            or url.query or url.fragment):
+            or not DIGEST.fullmatch(entry.get('source_sha256', ''))):
         reason = entry.get('blocked', 'no reviewed corresponding-source entry for this archive')
         raise ValueError(f'FFmpeg {platform} ({archive_sha256}): {reason}')
     return entry
+
+
+def delivery_url(entry):
+    location = entry.get('source_url') or ''
+    url = urlsplit(location)
+    if (entry.get('blocked') or url.scheme != 'https' or not url.hostname or url.username or url.password
+            or url.query or url.fragment):
+        reason = entry.get('blocked', 'a stable, unauthenticated HTTPS source URL is required')
+        raise ValueError(f"FFmpeg {entry['binary_archive_sha256']}: {reason}")
+    return location
 
 
 def stage(args):
@@ -233,17 +241,18 @@ def verify_distribution_source(metadata, local_bundle):
     with tempfile.TemporaryDirectory(prefix='betasuite-source-') as directory:
         bundle = local_bundle
         if bundle is None:
+            url = delivery_url(entry)
             bundle = Path(directory) / 'source.zip'
             subprocess.run(
                 ['curl', '--disable', '--proto', '=https', '--proto-redir', '=https',
                  '--fail', '--silent', '--show-error', '--location', '--max-time', '900',
-                 '--output', str(bundle), entry['source_url']],
+                 '--output', str(bundle), url],
                 check=True,
             )
         if sha256(bundle) != expected:
             raise ValueError(f"FFmpeg source archive SHA-256 differs from its reviewed digest {expected}")
         verify_bundle(bundle, entry['binary_archive_sha256'])
-    return {key: entry[key] for key in ('binary_archive_sha256', 'source_sha256', 'source_url')}
+    return {key: entry.get(key) for key in ('binary_archive_sha256', 'source_sha256', 'source_url')}
 
 
 def release_body(notes, impact):
@@ -308,6 +317,43 @@ def stage_usb(args):
     return verify(args.output, 'nsis', args.commit, args.ref)
 
 
+def stage_hosted_candidate(args):
+    metadata = verify(args.directory, args.kind, args.commit, args.ref)
+    entry = check_source(metadata)
+    if entry.get('source_url') and not entry.get('blocked'):
+        write_json(args.directory / SOURCE_RECORD, verify_distribution_source(metadata, None))
+        return 'public'
+
+    certificate_digest = read_json(SOURCE_REVIEW).get('sealed_candidate_recipient_sha256', '')
+    if not DIGEST.fullmatch(certificate_digest) or not CANDIDATE_CERT.is_file():
+        raise ValueError('Candidate needs a reviewed HTTPS source URL or a pinned public recipient certificate')
+    certificate_der = subprocess.check_output(
+        ['openssl', 'x509', '-in', str(CANDIDATE_CERT), '-outform', 'DER'], timeout=30,
+    )
+    if hashlib.sha256(certificate_der).hexdigest() != certificate_digest:
+        raise ValueError('Candidate public recipient certificate differs from its reviewed SHA-256')
+    subprocess.run(['openssl', 'x509', '-in', str(CANDIDATE_CERT), '-checkend', '0', '-noout'],
+                   check=True, timeout=30)
+    args.output.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix='.sealed-candidate-', dir=args.output.parent) as scratch:
+        scratch = Path(scratch)
+        plaintext = scratch / 'candidate.zip'
+        with zipfile.ZipFile(plaintext, 'x', compression=zipfile.ZIP_STORED) as bundle:
+            for name in (metadata['asset']['name'], PROVENANCE, SUMS):
+                bundle.write(args.directory / name, name)
+            if args.kind == 'nsis':
+                bundle.write(args.directory / 'windows-signatures.json', 'windows-signatures.json')
+        ciphertext = scratch / 'candidate.cms'
+        subprocess.run(
+            ['openssl', 'cms', '-encrypt', '-binary', '-aes-256-gcm', '-outform', 'DER',
+             '-in', str(plaintext), '-out', str(ciphertext), '-recip', str(CANDIDATE_CERT),
+             '-keyopt', 'rsa_padding_mode:oaep', '-keyopt', 'rsa_oaep_md:sha256'],
+            check=True, timeout=120,
+        )
+        ciphertext.rename(args.output)
+    return 'sealed'
+
+
 def prepare_publication(args):
     expected_ref = f'refs/tags/v{args.version}'
     asset_name('nsis', args.version)
@@ -320,7 +366,8 @@ def prepare_publication(args):
                 or metadata['build']['run_attempt'] != str(args.attempt)):
             raise ValueError(f'{directory} must come from the requested stable tag run and attempt')
         entry = check_source(metadata)
-        expected_source = {key: entry[key] for key in ('binary_archive_sha256', 'source_sha256', 'source_url')}
+        expected_source = {'binary_archive_sha256': entry['binary_archive_sha256'],
+                           'source_sha256': entry['source_sha256'], 'source_url': delivery_url(entry)}
         if read_json(directory / SOURCE_RECORD) != expected_source:
             raise ValueError(f'{directory}: source record differs from the reviewed source')
         name = metadata['asset']['name']
@@ -375,6 +422,13 @@ def main():
     source_check = commands.add_parser('source-verify')
     source_check.add_argument('bundle', type=Path)
     source_check.add_argument('--binary-sha256', required=True)
+    candidate = commands.add_parser('hosted-candidate')
+    candidate.add_argument('kind', choices=TARGETS)
+    candidate.add_argument('directory', type=Path)
+    candidate.add_argument('output', type=Path)
+    candidate.add_argument('--commit', required=True)
+    candidate.add_argument('--ref', required=True)
+    candidate.add_argument('--github-output', type=Path, required=True)
     usb = commands.add_parser('usb')
     usb.add_argument('directory', type=Path)
     usb.add_argument('output', type=Path)
@@ -410,6 +464,12 @@ def main():
                                    encoding='utf-8', newline='\n')
             log.info('prepared release body in %s', args.output)
             return 0
+        if args.command == 'hosted-candidate':
+            mode = stage_hosted_candidate(args)
+            with args.github_output.open('a', encoding='utf-8') as outputs:
+                outputs.write(f'mode={mode}\n')
+            log.info('protected %s candidate staging mode: %s', args.kind, mode)
+            return 0
         if args.command == 'prepare':
             prepare_publication(args)
             log.info('verified publication files staged in %s', args.output)
@@ -425,7 +485,7 @@ def main():
                 if args.record_source:
                     write_json(args.directory / SOURCE_RECORD, reviewed)
                 log.info('reviewed FFmpeg source SHA-256 %s at %s', reviewed['source_sha256'],
-                         reviewed['source_url'])
+                         args.source_bundle or reviewed['source_url'])
         asset = metadata['asset']
         log.info('%s, %d bytes, SHA-256 %s, source %s', asset['name'], asset['size'], asset['sha256'],
                  metadata['source']['commit'])

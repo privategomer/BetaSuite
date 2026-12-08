@@ -7,7 +7,7 @@ The three canonical asset names and optional release-body comment are defined in
 ## Trust and acquisition
 
 - Pull requests and ordinary dispatches run the installer checks with read-only permissions and keep binaries on the runner
-- Before the workflow is on the default branch, use a push from a reviewed merge onto the explicitly named protected installer milestone branch. The workflow checks the protected ref and exact commit, runs the same installer checks and can stage the tested Windows package after the Windows FFmpeg source gate. The job has no signing or publication credentials. It can export only the candidate NSIS files. Download `candidate-nsis-ATTEMPT` from that exact protected push run after the installer checks pass. Match the run ref, commit and attempt against `provenance.json` before handing it to the kit verifier
+- Before the workflow is on the default branch, use a push from a reviewed merge onto the explicitly named protected installer milestone branch. The workflow checks the protected ref and exact commit, runs the same installer checks and can stage the tested Windows package after the Windows FFmpeg source gate. The jobs have no signing or publication credentials. They can stage each tested package as a sealed candidate. A platform with reviewed equivalent source at a stable HTTPS location can instead stage its plaintext candidate. Download the target artifact from that exact protected push run after the installer checks pass. Match the run ref, commit and attempt against `provenance.json` before handing it to the kit verifier
 - After the workflow is on the default branch, the protected default branch can opt in to staging with `stage_release`. The stable tag path requires a protected tag matching `VERSION` and tag commit ancestry on the default branch. Only these two release modes can attest. The attestation job runs after all three installers pass, with OIDC and attestation permissions confined to that job
 - GitHub Actions artifacts in a public repository are downloadable by signed-in users with repository read access. Treat all artifact uploads as distribution. Both modes check the platform's reviewed source archive before upload. The tag job does not implicitly create a GitHub release
 - Keep a single successful run attempt together. Use **Re-run all jobs** if needed. A partially rerun attempt cannot assemble a candidate release from different attempts
@@ -23,9 +23,27 @@ $transfer = Join-Path $env:TEMP 'betasuite-installer-transfer'
 
 Run `installer_ci_windows_smoke.ps1` from the transfer directory against the same transfer directory in a fresh Windows VM/snapshot without the build checkout or an existing profile. The fixture requires the same Python and its launcher on PATH. Keep the transfer storage private and controlled by the build operator. Record the reviewed commit, tree, package SHA-256 and size, FFmpeg archive SHA-256, installed shell SHA-256, Windows build environment and smoke result. The local manifest is an audit record. Hosted release authenticity is verified with the repository's signed workflow attestation.
 
+## Sealed pre-main transfer
+
+The protected milestone push can stage encrypted NSIS, DEB and RPM candidates while the paired source archives are available privately to the recipient. Commit the temporary **public certificate only** at `tools/release/candidate-recipient.pem` and its SHA-256 over DER bytes as `sealed_candidate_recipient_sha256` in the source-review record. Use a short-lived RSA certificate without personal metadata. The recipient controls and retains the private key outside the repository and CI. Remove the public certificate and pin after the candidate run.
+
+Each protected job verifies the exact package and looks up its pinned source archive digest from the reviewed checkout. When public distribution is blocked and the certificate matches, it seals the package, checksums and provenance for that recipient using OpenSSL CMS with AES-256-GCM and RSA-OAEP SHA-256. The Windows archive also carries the unsigned shell and installer smoke record. GitHub receives only ciphertext in the corresponding `sealed-{nsis,deb,rpm}-ATTEMPT` artifact. The normal plaintext export still requires fetching and verifying equivalent source at its approved HTTPS location. The sealed workflow has no signing, attestation or publication authority.
+
+Download the ciphertext from the expected protected branch run. Match its run, ref, commit and attempt, then decrypt on the private host. Abort on any OpenSSL error. The authenticated encryption protects the payload against changes. Trust in the build comes from selecting the protected workflow run and verifying its recorded commit and package digest.
+
+```sh
+openssl cms -decrypt -binary -inform DER -in windows-candidate.cms \
+  -recip PUBLIC_CERT.pem -inkey PRIVATE_KEY.pem -out candidate.zip
+python3 -m zipfile -e candidate.zip CANDIDATE_DIRECTORY
+python3 tools/release/release_artifacts.py usb CANDIDATE_DIRECTORY USB_DIRECTORY \
+  --commit COMMIT --ref refs/heads/worktree-m16b-installer-release --source-bundle VERIFIED_WINDOWS_SOURCE.zip
+```
+
+Use a fresh private directory for decryption and keep the verified source ZIP with the private transfer evidence. For either Linux package, select that format with `release_artifacts.py verify KIND CANDIDATE_DIRECTORY --commit COMMIT --ref refs/heads/worktree-m16b-installer-release --source-bundle VERIFIED_LINUX_SOURCE.zip` before the private Kubuntu or Fedora checks. The Linux wrapper review still gates public distribution. A source-only Actions artifact may help transport a copy of the source, but does not supply durable download access for a public installer.
+
 ## Windows USB acceptance
 
-Stage the checked package and verifier from the successful protected-branch run, or from the checked private build. Use the reviewed checkout and the exact commit. For local verification with an existing source archive, pass `--source-bundle PATH`. Without that argument the tool fetches the reviewed source from its recorded HTTPS URL.
+Stage the checked package and verifier from the successful protected-branch run, or from the checked private build. Use the reviewed checkout and the exact commit. For the private local build, pass `--source-bundle PATH` with the verified Windows archive. The tool checks the archive against its independently reviewed digest and requires no hosted URL. Keep the source archive available to the private candidate recipient. The protected GitHub push path requires the exact archive at an approved, stable HTTPS URL with unauthenticated download. The hosted runner cannot read an operator-local file or USB mount. Use the sealed route or the private local VM path while the source location is pending.
 
 ```sh
 python3 tools/release/release_artifacts.py usb CANDIDATE_DIRECTORY USB_DIRECTORY --commit COMMIT
@@ -98,4 +116,4 @@ The reviewed candidate pins and status are described in [the FFmpeg source audit
 }
 ```
 
-Store it as `SOURCE-INPUTS.json` beside the files and run `release_artifacts.py source-pack INPUT_DIRECTORY OUTPUT.zip`. Use `source-verify OUTPUT.zip --binary-sha256 DIGEST` to verify the embedded binding and all members. Review completeness against the actual configuration and build recipe before promoting it. Add the exact `binary_archive_sha256`, source ZIP `source_sha256` and stable HTTPS `source_url` under the appropriate platform in `ffmpeg-source-review.json` in a reviewed change. The distribution gate fetches and verifies that exact source archive before any package becomes accessible. The packer verifies archive integrity and deliberately leaves the correspondence decision to review.
+Store it as `SOURCE-INPUTS.json` beside the files and run `release_artifacts.py source-pack INPUT_DIRECTORY OUTPUT.zip`. Use `source-verify OUTPUT.zip --binary-sha256 DIGEST` to verify the embedded binding and all members. Review completeness against the actual configuration and build recipe before promoting it. Record the exact `binary_archive_sha256` and source ZIP `source_sha256` under the appropriate platform in `ffmpeg-source-review.json` in a reviewed change. For public candidate or release files, add the approved stable HTTPS `source_url` and resolve the distribution blocker in that record. The distribution gate fetches and verifies that exact source archive before any package becomes accessible. The packer verifies archive integrity and deliberately leaves the correspondence decision to review.

@@ -70,6 +70,31 @@ class ArtifactTests(unittest.TestCase):
                 with self.subTest(kind=kind), self.assertRaisesRegex(ValueError, asset):
                     releases.source_review(kind, pinned[asset]['sha256'])
 
+    def test_public_source_refuses_an_unresolved_blocker_even_with_https(self):
+        entry = {'binary_archive_sha256': DIGEST, 'source_url': 'https://example.org/source.zip',
+                 'blocked': 'wrapper audit required'}
+        with self.assertRaisesRegex(ValueError, 'wrapper audit required'):
+            releases.delivery_url(entry)
+
+    def test_hosted_candidate_refuses_a_different_recipient_before_sealing(self):
+        archive_digest = releases.read_json(releases.FFMPEG_PIN)['builds']['win64']['sha256']
+        self.provenance['ffmpeg'] = {'platform': 'win64', 'archive_sha256': archive_digest}
+        releases.write_json(self.directory / releases.PROVENANCE, self.provenance)
+        review = self.directory / 'review.json'
+        releases.write_json(review, {
+            'win64': {'binary_archive_sha256': archive_digest, 'source_sha256': DIGEST},
+            'sealed_candidate_recipient_sha256': DIGEST,
+        })
+        cert = self.directory / 'recipient.pem'
+        cert.write_bytes(b'synthetic certificate')
+        output = self.directory / 'candidate.cms'
+        args = SimpleNamespace(kind='nsis', directory=self.directory, commit=COMMIT, ref=REF, output=output)
+        with patch.object(releases, 'SOURCE_REVIEW', review), patch.object(releases, 'CANDIDATE_CERT', cert), \
+                patch.object(releases.subprocess, 'check_output', return_value=b'different DER'):
+            with self.assertRaisesRegex(ValueError, 'certificate differs'):
+                releases.stage_hosted_candidate(args)
+        self.assertFalse(output.exists())
+
     def test_source_bundle_pack_repeat_and_verify(self):
         item = self.directory / 'source.tar.gz'
         item.write_bytes(b'source')
@@ -108,7 +133,7 @@ class ArtifactTests(unittest.TestCase):
         bundle = self.directory / 'source.zip'
         review = self.directory / 'review.json'
         entry = {
-            'binary_archive_sha256': archive_digest, 'source_url': 'https://example.org/source.zip',
+            'binary_archive_sha256': archive_digest,
             'source_sha256': releases.pack(self.directory, bundle),
         }
         releases.write_json(review, {'win64': entry})
@@ -123,7 +148,9 @@ class ArtifactTests(unittest.TestCase):
             self.assertEqual(releases.stage_usb(args), self.provenance)
             self.assertEqual(releases.stage_usb(args), self.provenance)
             self.assertEqual((usb / self.name).read_bytes(), self.package.read_bytes())
-            self.assertEqual(releases.read_json(usb / releases.SOURCE_RECORD), entry)
+            self.assertEqual(releases.read_json(usb / releases.SOURCE_RECORD), dict(entry, source_url=None))
+            with self.assertRaisesRegex(ValueError, 'HTTPS source URL'):
+                releases.verify_distribution_source(self.provenance, None)
             with zipfile.ZipFile(bundle, 'a') as rewrapped:
                 rewrapped.comment = b'changed ZIP metadata with the same valid source inputs'
             self.assertNotEqual(releases.verify_bundle(bundle, archive_digest), entry['source_sha256'])
