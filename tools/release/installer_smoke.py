@@ -300,6 +300,8 @@ class Smoke:
                 'relaunch modified the provisioned runtime')
 
     def uninstall_windows(self):
+        from _winapi import CreateJunction
+
         self.phase = 'Windows app data removal'
         # Leave the existing setup, job and playback smoke on its isolated
         # profile. NSIS can only remove data from the account's real profile.
@@ -314,6 +316,7 @@ class Smoke:
                 target = alias.resolve(strict=True)
                 require(target.parent == source_python, f'Unexpected managed Python junction: {alias} to {target}')
                 junctions[alias.name] = target.name
+        require(junctions, 'Native setup did not create a managed Python junction')
         for kind in kinds:
             source = self.data.parent / kind
             if source.is_dir():
@@ -325,10 +328,18 @@ class Smoke:
         for alias, target in junctions.items():
             junction = python_root / alias
             junction.rmdir()
-            subprocess.run(['cmd.exe', '/d', '/c', 'mklink', '/J', str(junction), str(python_root / target)],
-                           env=env, check=True, capture_output=True, timeout=10)
+            CreateJunction(str(python_root / target), str(junction))
             require(os.path.isjunction(junction) and junction.resolve(strict=True) == python_root / target,
                     f'Could not preserve the managed Python junction: {junction}')
+        pin = json.loads((self.engine / 'assets/setup/runtime.json').read_text(encoding='utf-8'))['python']['version']
+        major, minor, _ = map(int, pin.split('.'))
+        older = f'{major}.{minor - 1}'
+        retained_python = python_root / f'cpython-{older}.1-windows-x86_64-none'
+        retained_python.mkdir()
+        (retained_python / 'LICENSE.txt').write_text('Retained managed Python fixture', encoding='utf-8')
+        retained_alias = python_root / f'cpython-{older}-windows-x86_64-none'
+        CreateJunction(str(retained_python), str(retained_alias))
+        require(retained_alias.is_junction(), 'Could not create the retained minor-version junction')
         setup_state = data / 'runtime' / 'setup-state.json'
         settings = profile / 'config' / 'betaconfig_local.py'
         relocated = self.root / 'relocated'
@@ -361,14 +372,14 @@ class Smoke:
             finally:
                 if process.poll() is None:
                     process.kill()
-        for path in (settings, setup_state, data / 'catalog.sqlite', known, self.binary):
+        for path in (settings, setup_state, data / 'catalog.sqlite', python_root, known, self.binary):
             require(not path.exists(), f'owned uninstall fixture still exists: {path}')
         require(sentinel.is_file(), 'uninstall removed an unowned file in relocated cache')
         for path, digest in media.items():
             with path.open('rb') as stream:
                 require(hashlib.file_digest(stream, 'sha256').hexdigest() == digest, f'uninstall altered {path}')
         require('App data removal complete' in tail(log), f'cleanup completion is missing from {log}')
-        LOG.info('uninstall: selected the unchecked NSIS option after normal setup and verified removal')
+        LOG.info('uninstall: selected the NSIS option and verified removal with a retained Python minor version')
 
 
 def main():

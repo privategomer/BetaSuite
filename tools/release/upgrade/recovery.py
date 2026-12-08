@@ -23,6 +23,11 @@ import betautils_runlock as runlock
 import betautils_upgrade_state as state
 from betautils_version import read_version_file
 
+if __package__:
+    from .windows_runtime import managed_junction_names, managed_junction_target
+else:
+    from windows_runtime import managed_junction_names, managed_junction_target
+
 KINDS = {'deb': 'deb', 'rpm': 'rpm', 'nsis': 'exe'}
 HEX = re.compile(r'[a-f0-9]{64}')
 VERSION = re.compile(r'(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)')
@@ -50,6 +55,10 @@ def digest(path):
         return hashlib.file_digest(stream, 'sha256').hexdigest()
 
 
+def is_reparse(info):
+    return getattr(info, 'st_file_attributes', 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
+
+
 def checked(path, *, missing=False, private=False):
     """Reject symlinks and reparse points along a profile path."""
     if not path.is_absolute() or '..' in path.parts:
@@ -61,7 +70,7 @@ def checked(path, *, missing=False, private=False):
             if missing:
                 break
             raise
-        if stat.S_ISLNK(info.st_mode) or getattr(info, 'st_file_attributes', 0) & 0x400:
+        if stat.S_ISLNK(info.st_mode) or is_reparse(info):
             raise Refused(f'Links and junctions are unsupported on recovery paths: {entry}')
         if entry == path and os.name != 'nt':
             if info.st_uid != os.getuid() or info.st_mode & (0o077 if private else 0o022):
@@ -304,6 +313,8 @@ def staged_artifact(directory, kind, release):
 def installed_keys(engine, venv, logger):
     """Use the previous engine's own read-only key calculation before replacement."""
     python = venv / ('Scripts/python.exe' if os.name == 'nt' else 'bin/python')
+    if os.name == 'nt':
+        checked(python, missing=True)
     if not python.is_file():
         return None
     probe = (
@@ -354,6 +365,13 @@ def affected(before, after, setup):
     return result
 
 
+def windows_junction(path, info, runtime):
+    target = managed_junction_target(runtime, path, info)
+    if target is not None and checked(target / 'python.exe', missing=True).is_file():
+        return target.name
+    raise Refused(f'Unexpected Windows reparse point: {path}')
+
+
 def inventory(path, runtime=None, *, package_helper=False):
     """Describe complete trees without following a link out of the managed runtime."""
     try:
@@ -362,14 +380,14 @@ def inventory(path, runtime=None, *, package_helper=False):
         return None
     if os.name != 'nt' and info.st_uid != os.getuid() and not (package_helper and info.st_uid == 0):
         raise Refused(f'Recovery requires ownership of {path}')
+    if is_reparse(info):
+        return {'junction': windows_junction(path, info, runtime)}
     if stat.S_ISLNK(info.st_mode):
         link = os.readlink(path)
         destination = Path(os.path.normpath(path.parent / link))
         if runtime is None or not destination.is_relative_to(runtime):
             raise Refused(f'Unexpected link outside the managed runtime: {path}')
         return {'link': link}
-    if getattr(info, 'st_file_attributes', 0) & 0x400:
-        raise Refused(f'Unsupported Windows reparse point: {path}')
     if os.name != 'nt' and info.st_mode & 0o022:
         raise Refused(f'Recovery cannot use a file writable by another user: {path}')
     mode = stat.S_IMODE(info.st_mode)
@@ -408,10 +426,21 @@ def require_space(path, needed):
 
 
 def windows_python(runtime):
-    candidates = sorted(runtime.glob('python/*/python.exe'))
+    root = checked(runtime / 'python', missing=True)
+    candidates = []
+    if root.is_dir():
+        for child in sorted(root.iterdir()):
+            info = child.lstat()
+            if is_reparse(info):
+                windows_junction(child, info, runtime)
+                continue
+            if stat.S_ISDIR(info.st_mode):
+                executable = checked(child / 'python.exe', missing=True)
+                if executable.is_file():
+                    candidates.append(executable)
     if not candidates:
         raise Refused('BetaSuite needs its managed Python for offline recovery. Finish first run and retry.')
-    return checked(candidates[0])
+    return candidates[0]
 
 
 def windows_idle(engine):
@@ -503,6 +532,21 @@ def remove_bundle(directory, name):
             shutil.rmtree(checked(bundle, private=True))
 
 
+def verify_python_junctions(contents, kind):
+    junctions = contents.get('python_junctions', {})
+    if not isinstance(junctions, dict) or (junctions and kind != 'nsis'):
+        raise Refused('Invalid managed Python junctions in recovery manifest')
+    children = (contents['entries'].get('python') or {}).get('children', {})
+    present = {name.casefold() for name in children}
+    for alias, sibling in junctions.items():
+        if (not isinstance(sibling, str) or not managed_junction_names(alias, sibling)
+                or alias.casefold() in present):
+            raise Refused(f'Invalid managed Python junctions in recovery manifest: {alias}')
+        executable = (children.get(sibling) or {}).get('children', {}).get('python.exe') or {}
+        if 'sha256' not in executable:
+            raise Refused(f'Invalid managed Python junctions in recovery manifest: {alias} has no direct interpreter')
+
+
 def read_verified(directory, record):
     name = record.get('bundle')
     checksum = record.get('manifest_sha256')
@@ -524,6 +568,7 @@ def read_verified(directory, record):
         check_runtime = runtime if name in RUNTIME_COMPONENTS else None
         if bundle_inventory(bundle_entry(bundle, record['kind'], name), check_runtime, name) != entry:
             raise Refused(f'Recovery integrity check failed for {name}')
+    verify_python_junctions(contents, record['kind'])
     return bundle, contents
 
 
@@ -536,13 +581,17 @@ def bundle_inventory(path, runtime, name):
 
 
 def inventory_virtual(path, runtime, original):
-    if path.is_symlink():
+    try:
+        info = path.lstat()
+    except FileNotFoundError:
+        return None
+    if stat.S_ISLNK(info.st_mode):
         link = os.readlink(path)
         if not Path(os.path.normpath(original.parent / link)).is_relative_to(runtime):
             raise Refused(f'Unexpected runtime link: {path}')
         return {'link': link}
-    if path.is_dir() and not getattr(path.lstat(), 'st_file_attributes', 0) & 0x400:
-        info = checked(path).stat()
+    if stat.S_ISDIR(info.st_mode) and not is_reparse(info):
+        checked(path)
         return {'mode': stat.S_IMODE(info.st_mode),
                 'children': {child.name: inventory_virtual(child, runtime, original / child.name)
                              for child in sorted(path.iterdir())}}
@@ -566,6 +615,11 @@ def make_bundle(directory, identity, files, selection, artifact, helper, lock, *
         sources['recovery-python'] = windows_python(runtime).parent
     entries = {name: inventory(path, runtime if name in selection else None, package_helper=name == 'helper')
                for name, path in sources.items()}
+    python_children = (entries.get('python') or {}).get('children', {})
+    python_junctions = {name: entry['junction'] for name, entry in python_children.items()
+                        if 'junction' in entry}
+    for alias in python_junctions:
+        del python_children[alias]
     extra = sum(Path(str(files['catalog']) + suffix).stat().st_size for suffix in ('-wal',)
                 if Path(str(files['catalog']) + suffix).exists())
     models = {name: inventory(model_path(name)) for name in model_names}
@@ -600,6 +654,10 @@ def make_bundle(directory, identity, files, selection, artifact, helper, lock, *
             )
         manifest_data = {'identity': identity, 'runtime': str(runtime),
                          'paths': {name: str(path) for name, path in files.items()}, 'entries': entries}
+        if python_junctions:
+            # Keep the backup tree link-free so the previous installer can
+            # verify its existing entries when it runs during offline rollback.
+            manifest_data['python_junctions'] = python_junctions
         if models:
             model_backup = bundle / 'repair-models'
             model_backup.mkdir(mode=0o700)
@@ -671,6 +729,9 @@ def prepare(directory, kind, engine, old, target, target_pins, install_bytes, he
             with stopped(files) as lock:
                 assert_idle(kind, engine)
                 selection = affected(pins(engine), target_pins, files['setup-state'])
+                if kind == 'nsis':
+                    executable = windows_python(files['python'].parent)
+                    logger.debug('Selected direct managed Python for native recovery: %s', executable)
                 keys_before = installed_keys(engine, files['venv'], logger)
 
                 def working(bundle):
@@ -718,10 +779,10 @@ def installed(directory, kind, engine, target):
         save(directory, record, 'installed')
 
 
-def replace_component(source, target, entry, bundle_name):
+def replace_component(source, target, entry, bundle_name, *, junctions=None):
     checked(target, missing=True)
     target.parent.mkdir(parents=True, exist_ok=True)
-    aside = target.with_name(f'.{target.name}.{bundle_name}.displaced')
+    aside = checked(target.with_name(f'.{target.name}.{bundle_name}.displaced'), missing=True)
     if entry is None:
         if target.exists() and not aside.exists():
             target.rename(aside)
@@ -738,6 +799,13 @@ def replace_component(source, target, entry, bundle_name):
         elif not aside.exists() and target.exists():
             target.rename(aside)
         ready.replace(target)
+        if junctions:
+            from _winapi import CreateJunction
+
+            # Junctions use absolute paths and need their targets to exist.
+            # The restoring phase keeps writers out until all are rebuilt.
+            for alias, sibling in junctions.items():
+                CreateJunction(str(target / sibling), str(target / alias))
         state.sync_directory(target.parent)
 
 
@@ -876,7 +944,8 @@ def restore(directory, kind, engine, logger, *, preserve=False, repair=False, he
                     backup.restore_upgrade_snapshot(str(bundle / name), str(destination), lock)
                     state.sync_directory(destination.parent)
                 else:
-                    replace_component(bundle / name, destination, entry, bundle.name)
+                    junctions = contents.get('python_junctions') if name == 'python' else None
+                    replace_component(bundle / name, destination, entry, bundle.name, junctions=junctions)
             for destination, (source, entry) in models.items():
                 replace_component(source, destination, entry, bundle.name)
             save(directory, record, 'restored')

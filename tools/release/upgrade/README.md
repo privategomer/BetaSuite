@@ -24,6 +24,16 @@ The Linux hooks run as each affected desktop user. Staging registers the account
 
 The helper logs the location of the retained bundle in `upgrade/recovery.log` under the user's state folder. The bundle contains a verified `previous.deb`, `previous.rpm` or `previous.exe`, settings, setup and queue state, the complete SQLite backup, and any managed runtime directories affected by the new pins.
 
+Windows preflight starts a direct Python executable. For a Python-pin change,
+the snapshot records each uv minor-version junction immediately under
+`runtime\python` whose target is a direct sibling CPython directory for the
+same major and minor version. This includes older patch versions and retained
+minor versions. The target must contain a direct `python.exe`. Backup copies
+the target directory once and records the alias in the manifest. Recovery
+recreates the junction at its original location before marking the rollback
+complete. Missing targets, external targets, junction chains and other
+reparse points are refused.
+
 To roll back before activation, close BetaSuite and run `python3 -I BUNDLE/helper restore deb` on Ubuntu or Kubuntu, or use `restore rpm` on Fedora. On Windows, run `recover.cmd` inside the bundle. The command prints the native offline reinstall command. Execute that command and rerun recovery. Repeating recovery after completion verifies the bundle and installed version and leaves the restored data in place.
 
 The first launch of the new desktop validates the existing settings and catalog, checks the selected managed runtime, and verifies the shell and engine handshake. It reuses matching runtime pins and installed weights. If the pins or configured models require downloads, the desktop asks before fetching them. Close the desktop to pause. A later launch rechecks the completed steps and requests consent for any remaining downloads. Finish initial onboarding on the previous release before updating.
@@ -118,6 +128,10 @@ The uninstaller copies it to private installer scratch so it can remove the
 original runtime. It keeps a retry interpreter outside the data roots
 until cleanup completes. If no interpreter works, it aborts the selected
 cleanup and leaves the installation available for repair or ordinary uninstall.
+Cleanup accepts the same managed junction names and sibling targets as
+recovery, including older retained minor versions. It removes the junction
+itself. A retry can also remove a recognized junction whose sibling was
+already removed.
 
 On Linux, the About screen records a choice for 15 minutes for the current
 account and package installation. A package change invalidates it. DEB
