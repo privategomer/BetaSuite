@@ -278,7 +278,13 @@ fn setup(
 ) -> Result<(), Box<dyn std::error::Error>> {
     // A secondary invocation exits in the single-instance plugin, before setup.
     startup.shell_crash_folder = crash_reports.as_ref().and_then(crash::start_shell);
-    let resource_dir = app.path().resource_dir().ok();
+    // Windows can return a verbatim path that OpenCV cannot use for packaged art.
+    let resource_dir = app.path().resource_dir().ok().and_then(|dir| {
+        tauri_plugin_dialog::FilePath::Path(dir)
+            .simplified()
+            .into_path()
+            .ok()
+    });
     let exe = std::env::current_exe()?;
     let engine_dir = engine::resolve_engine_dir(
         std::env::var_os("BETASUITE_ENGINE_DIR"),

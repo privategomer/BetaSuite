@@ -144,9 +144,12 @@ class Smoke:
                 'engine did not exit cleanly')
         resource = re.search(r'engine resources: (.+)$', log_text, flags=re.MULTILINE)
         require(f'BetaSuite {self.version} starting' in log_text
-                and resource and Path(resource[1]).resolve() == self.engine,
+                and resource and Path(resource[1]).samefile(self.engine),
                 'the desktop version or resolved engine path differs from the installation')
         require('using bundled ffmpeg and ffprobe' in log_text, 'engine did not select packaged media tools')
+        if setup:
+            require(any(msg['name'] == 'preview.look' and msg.get('ok') for msg in messages),
+                    'first run did not render the packaged preview art')
         transcript.rename(self.root / f'{name}.jsonl')
         LOG.info('%s: protocol %s, engine %s, Python %s, clean exit',
                  name, hello[0]['protocol'], hello[0]['engine']['version'], hello[0]['engine']['python'])
