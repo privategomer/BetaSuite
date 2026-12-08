@@ -55,7 +55,7 @@ UPGRADE = Path(__file__).resolve().parent / 'upgrade'
 RECOVERY_MODULES = (
     'betaconfig', 'betaconst', 'betautils_catalog_backup', 'betautils_catalog_store',
     'betautils_labels', 'betautils_local', 'betautils_log', 'betautils_paths',
-    'betautils_retention', 'betautils_runlock',
+    'betautils_profile_lock', 'betautils_retention', 'betautils_runlock',
     'betautils_upgrade_state', 'betautils_version',
 )
 
@@ -73,6 +73,9 @@ def stage_upgrade(scratch, engine, config, system):
     expanded_bytes = sum(path.stat().st_size for path in engine.rglob('*') if path.is_file())
     metadata.write_text(json.dumps({'pins': pins(engine), 'bytes': expanded_bytes + 32 * 1024 * 1024}),
                         encoding='utf-8')
+    shutil.copy2(UPGRADE / 'uninstall.py', source / '__main__.py')
+    shutil.copy2(REPO / 'betautils_storage.py', source)
+    zipapp.create_archive(source, engine / 'uninstall.pyz', compressed=True)
     bundle = config['bundle']
     if system == 'Windows':
         hooks = scratch / 'upgrade.nsh'
@@ -97,6 +100,10 @@ def stage_upgrade(scratch, engine, config, system):
                               .replace('@VERSION@', config['version']).replace('@HELPER@', payload)
                               .replace('@METADATA@', manifest), encoding='utf-8')
             bundle['linux'][kind][hook] = script.as_posix()
+        script = scratch / f'{kind}-remove'
+        script.write_text('#!/bin/sh\n' + (UPGRADE / 'linux-remove.in').read_text(encoding='utf-8')
+                          .replace('@KIND@', kind), encoding='utf-8')
+        bundle['linux'][kind]['preRemoveScript'] = script.as_posix()
 
 
 def stage_engine(destination):

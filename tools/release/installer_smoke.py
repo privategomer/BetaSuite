@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 import platform
 import re
+import shutil
 import sqlite3
 import subprocess
 import sys
@@ -95,13 +96,20 @@ def click_linux(proc, label, timeout, radio):
     raise RuntimeError(f'could not activate setup button {label!r}; app exit={proc.poll()}')
 
 
-def click(proc, label, timeout, *, radio=False):
+def click(proc, label, timeout, *, radio=False, checkbox=False, native=False):
     LOG.info('waiting for setup control %r', label)
     if WINDOWS:
         args = ['powershell.exe', '-NoProfile', '-NonInteractive', '-File', str(DRIVER),
                 str(proc.pid), label, str(timeout)]
         if radio:
             args.append('-Radio')
+        if checkbox:
+            args.append('-CheckBox')
+        if native:
+            args.append('-Native')
+            result = subprocess.run(args, capture_output=True, text=True, errors='replace', timeout=timeout + 15)
+            require(result.returncode == 0, result.stderr.strip()[:3600] or f'NSIS control {label!r} failed in PID {proc.pid}')
+            return
         subprocess.run(args, check=True, timeout=timeout + 15)
     else:
         click_linux(proc, label, timeout, radio)
@@ -291,6 +299,77 @@ class Smoke:
                 and all(path.stat().st_mtime_ns == mtime for path, mtime in provisioned),
                 'relaunch modified the provisioned runtime')
 
+    def uninstall_windows(self):
+        self.phase = 'Windows app data removal'
+        # Leave the existing setup, job and playback smoke on its isolated
+        # profile. NSIS can only remove data from the account's real profile.
+        env = dict(self.env, LOCALAPPDATA=os.environ['LOCALAPPDATA'], APPDATA=os.environ['APPDATA'])
+        profile = Path(env['LOCALAPPDATA']) / 'BetaSuite'
+        kinds = ('config', 'data', 'state', 'cache')
+        require(not any((profile / kind).exists() for kind in kinds), 'Windows app data fixture is not empty')
+        source_python = self.data / 'runtime' / 'python'
+        junctions = {}
+        for alias in source_python.iterdir():
+            if os.path.isjunction(alias):
+                target = alias.resolve(strict=True)
+                require(target.parent == source_python, f'Unexpected managed Python junction: {alias} to {target}')
+                junctions[alias.name] = target.name
+        for kind in kinds:
+            source = self.data.parent / kind
+            if source.is_dir():
+                shutil.move(source, profile / kind)
+        data = profile / 'data'
+        # uv stores an absolute junction target. Keep the installed fixture's
+        # junction pointed at the same managed interpreter after the move.
+        python_root = data / 'runtime' / 'python'
+        for alias, target in junctions.items():
+            junction = python_root / alias
+            junction.rmdir()
+            subprocess.run(['cmd.exe', '/d', '/c', 'mklink', '/J', str(junction), str(python_root / target)],
+                           env=env, check=True, capture_output=True, timeout=10)
+            require(os.path.isjunction(junction) and junction.resolve(strict=True) == python_root / target,
+                    f'Could not preserve the managed Python junction: {junction}')
+        setup_state = data / 'runtime' / 'setup-state.json'
+        settings = profile / 'config' / 'betaconfig_local.py'
+        relocated = self.root / 'relocated'
+        (relocated / 'thumbnails').mkdir(parents=True)
+        with settings.open('a', encoding='utf-8') as stream:
+            stream.write(f'\ncache_dir = {str(relocated)!r}\n')
+        known = relocated / 'thumbnails' / '0123456789abcdef.png'
+        sentinel = relocated / 'thumbnails' / 'keep.png'
+        for path in (known, sentinel):
+            path.write_bytes(b'synthetic thumbnail')
+        media = {}
+        for kind in ('input', 'output'):
+            for path in (self.root / kind).rglob('*.mp4'):
+                with path.open('rb') as stream:
+                    media[path] = hashlib.file_digest(stream, 'sha256').hexdigest()
+        require(len(media) >= 2 and setup_state.is_file(), 'provisioned Windows fixture is incomplete')
+        exe = self.binary.parent / 'uninstall.exe'
+        log = Path(env['LOCALAPPDATA']) / 'BetaSuite-uninstall' / 'removal.log'
+        # _?= runs in place so the window is owned by the tracked process.
+        with subprocess.Popen(f'"{exe}" _?={exe.parent}', cwd=self.root, env=env) as process:
+            try:
+                click(process, 'Remove my BetaSuite settings', 40, checkbox=True, native=True)
+                click(process, 'Uninstall', 40, native=True)
+                click(process, 'Close', 150, native=True)
+                require(process.wait(timeout=15) == 0, 'the uninstaller reported failure')
+            except (RuntimeError, subprocess.SubprocessError) as error:
+                lines = tail(log).splitlines()
+                progress = '\n'.join(lines[-6:])[-2100:] if lines else 'The helper produced no removal log.'
+                raise RuntimeError(f'{progress}\n{error}') from error
+            finally:
+                if process.poll() is None:
+                    process.kill()
+        for path in (settings, setup_state, data / 'catalog.sqlite', known, self.binary):
+            require(not path.exists(), f'owned uninstall fixture still exists: {path}')
+        require(sentinel.is_file(), 'uninstall removed an unowned file in relocated cache')
+        for path, digest in media.items():
+            with path.open('rb') as stream:
+                require(hashlib.file_digest(stream, 'sha256').hexdigest() == digest, f'uninstall altered {path}')
+        require('App data removal complete' in tail(log), f'cleanup completion is missing from {log}')
+        LOG.info('uninstall: selected the unchecked NSIS option after normal setup and verified removal')
+
 
 def main():
     global LOG
@@ -299,7 +378,14 @@ def main():
     parser.add_argument('engine', type=Path)
     parser.add_argument('version')
     parser.add_argument('--upgrade-kind', choices=('deb', 'rpm', 'nsis'))
+    parser.add_argument('--windows-uninstall', action='store_true')
     args = parser.parse_args()
+    if args.windows_uninstall and (
+        not WINDOWS or os.environ.get('RUNNER_ENVIRONMENT') != 'github-hosted'
+        or any((Path(os.environ['LOCALAPPDATA']) / 'BetaSuite' / kind).exists()
+               for kind in ('config', 'data', 'cache', 'state', 'library'))
+    ):
+        parser.error('Windows uninstall smoke requires an empty profile on a disposable hosted runner')
     engine = args.engine.resolve()
     if not (engine / 'betautils_log.py').is_file():
         parser.error(f'packaging: no installed logger at {engine / "betautils_log.py"}')
@@ -317,7 +403,12 @@ def main():
             smoke.run()
             if args.upgrade_kind:
                 smoke.activation(args.upgrade_kind)
-        except (OSError, ValueError, KeyError, RuntimeError, sqlite3.Error, subprocess.SubprocessError):
+            if args.windows_uninstall:
+                smoke.uninstall_windows()
+        except (OSError, ValueError, KeyError, RuntimeError, sqlite3.Error, subprocess.SubprocessError) as error:
+            if args.windows_uninstall:
+                detail = f'{smoke.phase}: {error}'.replace('%', '%25').replace('\r', '%0D').replace('\n', '%0A')
+                print(f'::error title=Installed Windows app fixture::{detail}', flush=True)
             LOG.exception('%s failed', smoke.phase)
             for pattern in ('*.log', '*.stdout', '*.jsonl'):
                 for path in sorted(root.glob(pattern)):

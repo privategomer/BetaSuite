@@ -16,12 +16,14 @@ function Invoke-Installer([string]$Path, [bool]$ShouldSucceed) {
     }
 }
 
-$entry = Get-ItemProperty $key
-$expected = $entry.DisplayVersion
-$uninstall = Join-Path $entry.InstallLocation.Trim('"') 'uninstall.exe'
-$process = Start-Process -FilePath $uninstall -ArgumentList '/S' -Wait -PassThru
-if ($process.ExitCode -ne 0 -or (Test-Path $key)) {
-    throw 'Could not remove the clean-install fixture'
+$expected = (Get-Content (Join-Path $PSScriptRoot 'VERSION') -Raw).Trim()
+if (Test-Path $key) {
+    $entry = Get-ItemProperty $key
+    $uninstall = Join-Path $entry.InstallLocation.Trim('"') 'uninstall.exe'
+    $process = Start-Process -FilePath $uninstall -ArgumentList '/S' -Wait -PassThru
+    if ($process.ExitCode -ne 0 -or (Test-Path $key)) {
+        throw 'Could not remove the clean-install fixture'
+    }
 }
 
 Invoke-Installer $Previous $true
@@ -79,3 +81,28 @@ if ((Get-ItemProperty $key).DisplayVersion -ne '0.0.1') { throw 'Previous versio
 }
 & $offline -B $fixture restored $engine
 if ($LASTEXITCODE -ne 0) { throw 'Restored profile did not match the original' }
+
+# Matching pins leave the managed runtime in place, outside the recovery snapshot.
+# The interpreter removed before rollback must stay absent for the cleanup fallback.
+if ((Test-Path -LiteralPath $managed) -or -not (Test-Path -LiteralPath $offline -PathType Leaf)) {
+    throw 'Rollback did not leave only the retained recovery interpreter available'
+}
+$uninstall = Join-Path $installation 'uninstall.exe'
+$settings = Join-Path $env:LOCALAPPDATA 'BetaSuite/config/betaconfig_local.py'
+$retry = Join-Path $env:LOCALAPPDATA 'BetaSuite-uninstall/cleanup-python/python.exe'
+$held = [IO.File]::Open($settings, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::Read)
+try {
+    $process = Start-Process -FilePath $uninstall -ArgumentList "/S /REMOVEAPPDATA _?=$installation" -Wait -PassThru
+    if ($process.ExitCode -eq 0 -or -not (Test-Path $key) -or -not (Test-Path $retry) -or (Test-Path $offline)) {
+        throw 'A locked settings file did not retain a retry interpreter after runtime removal'
+    }
+} finally {
+    $held.Dispose()
+}
+$process = Start-Process -FilePath $uninstall -ArgumentList "/S /REMOVEAPPDATA _?=$installation" -Wait -PassThru
+$profileData = Join-Path $env:LOCALAPPDATA 'BetaSuite/data'
+if ($process.ExitCode -ne 0 -or (Test-Path $key) -or
+    (Test-Path (Join-Path $profileData 'catalog.sqlite')) -or (Test-Path $settings) -or (Test-Path $retry)) {
+    throw 'The staged interpreter did not complete uninstall data cleanup on retry'
+}
+Write-Host 'uninstall: recovery Python started app data cleanup and an independent copy completed it on retry'

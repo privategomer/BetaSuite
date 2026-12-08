@@ -227,7 +227,10 @@ Var DeleteAppDataCheckbox
 Var DeleteAppDataCheckboxState
 !define /ifndef WS_EX_LAYOUTRTL         0x00400000
 !define MUI_PAGE_CUSTOMFUNCTION_SHOW un.ConfirmShow
-Function un.ConfirmShow ; Add add a `Delete app data` check box
+Function un.ConfirmShow
+  ${If} $UpdateMode = 1
+    Return
+  ${EndIf}
   ; $1 inner dialog HWND
   ; $2 window DPI
   ; $3 style
@@ -246,19 +249,21 @@ Function un.ConfirmShow ; Add add a `Delete app data` check box
   ${EndIf}
   IntOp $5 100 * $2
   IntOp $6 400 * $2
-  IntOp $7 25 * $2
+  IntOp $7 40 * $2
   IntOp $4 $4 / 96
   IntOp $5 $5 / 96
   IntOp $6 $6 / 96
   IntOp $7 $7 / 96
-  System::Call 'user32::CreateWindowEx(i r3, w "${__NSD_CheckBox_CLASS}", w "$(deleteAppData)", i ${__NSD_CheckBox_STYLE}, i r4, i r5, i r6, i r7, p r1, i0, i0, i0) i .s'
+  System::Call 'user32::CreateWindowEx(i r3, w "${__NSD_CheckBox_CLASS}", w "Remove my BetaSuite settings, catalog, models, caches,$\r$\nruntime and logs. Keep input and output media.", i ${__NSD_CheckBox_STYLE}, i r4, i r5, i r6, i r7, p r1, i0, i0, i0) p .s'
   Pop $DeleteAppDataCheckbox
   SendMessage $HWNDPARENT ${WM_GETFONT} 0 0 $1
   SendMessage $DeleteAppDataCheckbox ${WM_SETFONT} $1 1
 FunctionEnd
 !define MUI_PAGE_CUSTOMFUNCTION_LEAVE un.ConfirmLeave
 Function un.ConfirmLeave
-  SendMessage $DeleteAppDataCheckbox ${BM_GETCHECK} 0 0 $DeleteAppDataCheckboxState
+  ${If} $UpdateMode <> 1
+    SendMessage $DeleteAppDataCheckbox ${BM_GETCHECK} 0 0 $DeleteAppDataCheckboxState
+  ${EndIf}
 FunctionEnd
 !define MUI_PAGE_CUSTOMFUNCTION_PRE un.SkipIfPassive
 !insertmacro MUI_UNPAGE_CONFIRM
@@ -567,7 +572,27 @@ Function un.onInit
   ${IfNot} ${Errors}
     StrCpy $UpdateMode 1
   ${EndIf}
+  ; The flag is the explicit equivalent of the checkbox for scripted removal.
+  IfSilent +2
+  Return
+  ClearErrors
+  ${GetOptions} $CMDLINE "/REMOVEAPPDATA" $0
+  ${IfNot} ${Errors}
+  ${AndIf} $0 == ""
+    ${If} $UpdateMode <> 1
+      ; The detached NSIS launcher reports creation of the child, not its
+      ; final status. Only allow scripted data removal in the real process.
+      GetFullPathName $1 "$EXEDIR"
+      GetFullPathName $2 "$INSTDIR"
+      ${If} $1 != $2
+        !insertmacro BETASUITE_ABORT "Run the installed uninstaller in place to select silent app data removal."
+      ${EndIf}
+      StrCpy $DeleteAppDataCheckboxState 1
+    ${EndIf}
+  ${EndIf}
 FunctionEnd
+
+!insertmacro BETASUITE_UNINSTALL_FUNCTION
 
 Section Uninstall
 
@@ -575,7 +600,14 @@ Section Uninstall
     !insertmacro NSIS_HOOK_PREUNINSTALL
   !endif
 
+  ${If} $UpdateMode <> 1
+    !insertmacro BETASUITE_UNINSTALL_ADMISSION
+  ${EndIf}
   !insertmacro CheckIfAppIsRunning "$INSTDIR\${MAINBINARYNAME}.exe" "${PRODUCTNAME}"
+  ${If} $UpdateMode <> 1
+  ${AndIf} $DeleteAppDataCheckboxState = 1
+    Call un.RemoveBetaSuiteData
+  ${EndIf}
 
   ; Delete the app directory and its content from disk
   ; Copy main executable
@@ -674,9 +706,6 @@ Section Uninstall
     DeleteRegKey /ifempty HKCU "${MANUPRODUCTKEY}"
     DeleteRegKey /ifempty HKCU "${MANUKEY}"
 
-    SetShellVarContext current
-    RmDir /r "$APPDATA\${BUNDLEID}"
-    RmDir /r "$LOCALAPPDATA\${BUNDLEID}"
   ${EndIf}
 
   !ifmacrodef NSIS_HOOK_POSTUNINSTALL

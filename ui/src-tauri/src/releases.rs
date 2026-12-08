@@ -28,7 +28,7 @@ pub enum Package {
 }
 
 impl Package {
-    fn kind(self) -> &'static str {
+    pub(crate) fn kind(self) -> &'static str {
         match self {
             Self::Nsis => "nsis",
             Self::Deb => "deb",
@@ -52,7 +52,7 @@ impl Package {
         }
     }
 
-    fn installed() -> Option<Self> {
+    pub(crate) fn installed() -> Option<Self> {
         #[cfg(target_os = "windows")]
         {
             Some(Self::Nsis)

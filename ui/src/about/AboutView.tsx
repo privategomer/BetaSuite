@@ -12,8 +12,9 @@ import notice from '../../../NOTICE?raw';
 import thirdParty from '../../../THIRD_PARTY_NOTICES.md?raw';
 import { useEngineStatus } from '../engine/status';
 import { t } from '../i18n/format';
+import { UninstallChoice } from './UninstallChoice';
 
-export function AboutView( { updates }: { updates: ReactNode } ) {
+export function AboutView( { updates, uninstall }: { updates: ReactNode, uninstall: boolean } ) {
   const engine = useEngineStatus();
   const notices = useMemo( () => markdownIt( { html: false, linkify: false, typographer: false } ).render( thirdParty ), [] );
   return (
@@ -24,6 +25,7 @@ export function AboutView( { updates }: { updates: ReactNode } ) {
       </p>
 
       {updates}
+      {uninstall && <UninstallChoice />}
 
       <section className="about-notice" aria-labelledby="about-adults">
         <h3 id="about-adults">{t( 'about.adults.title' )}</h3>

@@ -141,9 +141,10 @@ jobs:
           $digest = Get-FileHash -Algorithm SHA256 $packages[0].FullName
           $digest.Hash | Set-Content (Join-Path $transfer.FullName 'SHA256')
           Copy-Item $packages[0].FullName, VERSION, tools/release/installer_smoke.py, tools/release/installer_smoke_windows.ps1 $transfer.FullName
-          Copy-Item tools/release/upgrade/native_fixture.py, tools/release/upgrade/native_windows.ps1 $transfer.FullName
+          Copy-Item tools/release/upgrade/native_fixture.py, tools/release/upgrade/native_windows.ps1, tools/release/upgrade/uninstall_windows.ps1 $transfer.FullName
           Test-PythonContract test_upgrade_recovery.py
           Test-PythonContract test_native_packages.py
+          Test-PythonContract test_uninstall_data.py
           $previousDir = New-Item -ItemType Directory (Join-Path $transfer.FullName 'previous')
           Remove-Item -LiteralPath $packages[0].FullName
           Set-Content -Path VERSION -Value '0.0.1' -Encoding ascii
@@ -182,8 +183,20 @@ jobs:
           }
           $machine = [Runtime.InteropServices.RuntimeInformation]::OSArchitecture
           if ($machine -ne 'X64') { throw "packaging: expected x64 Windows, got $machine" }
-          python installer_smoke.py $binary (Join-Path $directory 'engine') $version --upgrade-kind nsis
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          try {
+              .\uninstall_windows.ps1 $package.FullName
+              python installer_smoke.py $binary (Join-Path $directory 'engine') $version --upgrade-kind nsis --windows-uninstall 2>&1 |
+                  Tee-Object -Variable output | ForEach-Object { Write-Host $_ }
+              $exitCode = $LASTEXITCODE
+              if ($exitCode -ne 0) { throw "Installed app fixture exited $exitCode`n$($output | Select-Object -Last 24 | Out-String)" }
+          } catch {
+              $log = Join-Path $env:LOCALAPPDATA 'BetaSuite-uninstall/removal.log'
+              $output = @($_.Exception.Message)
+              if (Test-Path $log) { $output += Get-Content -Tail 12 $log }
+              $detail = ($output -join "`n").Replace('%', '%25').Replace("`r", '%0D').Replace("`n", '%0A')
+              Write-Host "::error title=Windows NSIS removal fixture::$detail"
+              throw
+          }
           $previous = @(Get-ChildItem previous -Filter *.exe -File)
           if ($previous.Count -ne 1) { throw 'expected one prior NSIS fixture' }
           try {

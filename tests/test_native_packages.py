@@ -111,6 +111,8 @@ class InstalledLayoutTest(unittest.TestCase):
             packages.stage_upgrade(root, engine, {'version': '2.0.3', 'bundle': bundle}, 'Linux')
             subprocess.run([sys.executable, '-I', engine / 'upgrade.pyz', '--help'],
                            check=True, capture_output=True)
+            subprocess.run([sys.executable, '-I', engine / 'uninstall.pyz', '--help'],
+                           check=True, capture_output=True)
             for kind, args in (('deb', ('install',)), ('rpm', ('1',))):
                 hooks = bundle['linux'][kind]
                 subprocess.run(['/bin/sh', '-n', hooks['preInstallScript']], check=True)
@@ -118,6 +120,10 @@ class InstalledLayoutTest(unittest.TestCase):
                 subprocess.run(['/bin/sh', hooks['preInstallScript'], *args], check=True)
                 post_args = ('configure', '') if kind == 'deb' else ('1',)
                 subprocess.run(['/bin/sh', hooks['postInstallScript'], *post_args], check=True)
+                remove = hooks['preRemoveScript']
+                subprocess.run(['/bin/sh', '-n', remove], check=True)
+                for arg in (('upgrade', 'deconfigure', 'failed-upgrade') if kind == 'deb' else ('1', '2')):
+                    subprocess.run(['/bin/sh', remove, arg], check=True)
 
     def test_nsis_preflight_cannot_follow_the_old_uninstaller(self):
         template = (packages.UPGRADE / 'windows-installer.nsi').read_text(encoding='utf-8')
@@ -125,6 +131,16 @@ class InstalledLayoutTest(unittest.TestCase):
         self.assertLess(section.index('BETASUITE_BEFORE_PAYLOAD'), section.index('File "${MAINBINARYSRCPATH}"'))
         self.assertLess(section.index('WriteUninstaller'), section.index('BETASUITE_AFTER_PAYLOAD'))
         self.assertNotIn('PageLeaveReinstall', template)
+
+    def test_nsis_app_data_choice_is_gated_and_runs_before_payload_deletion(self):
+        template = (packages.UPGRADE / 'windows-installer.nsi').read_text(encoding='utf-8')
+        section = template.split('Section Uninstall', 1)[1].split('SectionEnd', 1)[0]
+        self.assertLess(section.index('CheckIfAppIsRunning'), section.index('Call un.RemoveBetaSuiteData'))
+        self.assertLess(section.index('Call un.RemoveBetaSuiteData'), section.index('Delete resources'))
+        gates = section[:section.index('Call un.RemoveBetaSuiteData')]
+        self.assertIn('$UpdateMode <> 1', gates)
+        self.assertIn('$DeleteAppDataCheckboxState = 1', gates)
+        self.assertNotIn('RmDir /r "$LOCALAPPDATA', section)
 
     def test_nsis_hook_uses_native_build_paths_and_tauri_install_directory(self):
         with tempfile.TemporaryDirectory(prefix='package with spaces ') as scratch:
