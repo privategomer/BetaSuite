@@ -16,8 +16,8 @@ export type EngineStatus =
   | { state: 'ready'; version: string; protocol: number; pid: number }
   | { state: 'stopping' }
   | { state: 'stopped'; code: number | null; signal: number | null }
-  | { state: 'exited'; code: number | null; signal: number | null }
-  | { state: 'failed'; error: EngineError };
+  | { state: 'exited'; code: number | null; signal: number | null; crash_report_folder: string | null }
+  | { state: 'failed'; error: EngineError; crash_report_folder: string | null };
 
 export interface EngineEvent {
   name: string;

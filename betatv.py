@@ -99,6 +99,7 @@ def _startup():
     bu_cli.apply_cli_overrides( betaconfig, args )
 
     logger = bu_log.get_logger()
+    bu_log.prepare_stats( logger )
     bu_signals.install_handler( logger )
     bu_log.log_data_layout( logger )
     logger.info( "videos: put them in %s; results go to %s"%(
