@@ -63,15 +63,19 @@ if ($LASTEXITCODE -ne 0) { throw 'Installed transaction verification failed' }
 & $python $fixture damage $engine
 if ($LASTEXITCODE -ne 0) { throw 'Could not simulate interrupted activation' }
 $offline = Join-Path $bundle 'recovery-python/python.exe'
-$recovery = Join-Path $bundle 'helper'
+$recovery = Join-Path $bundle 'recover.cmd'
 Remove-Item -LiteralPath $managed -Recurse -Force
-& $offline -I $recovery restore nsis
+& $recovery /quiet
 if ($LASTEXITCODE -eq 0) { throw 'Restoration completed before the previous installer ran' }
+$record = Join-Path (Split-Path $bundle -Parent) 'transaction.json'
+if ((Get-Content $record -Raw | ConvertFrom-Json).phase -ne 'restoring') {
+    throw 'The recovery helper failed before requesting native rollback'
+}
 Invoke-Installer (Join-Path $bundle 'previous.exe') $true
 if ((Get-ItemProperty $key).DisplayVersion -ne '0.0.1') { throw 'Previous version was not reinstalled' }
 1..2 | ForEach-Object {
-    & $offline -I $recovery restore nsis
+    & $recovery /quiet
     if ($LASTEXITCODE -ne 0) { throw 'Offline restoration failed' }
 }
-& $offline $fixture restored $engine
+& $offline -B $fixture restored $engine
 if ($LASTEXITCODE -ne 0) { throw 'Restored profile did not match the original' }

@@ -595,7 +595,7 @@ def prepare(directory, kind, engine, old, target, target_pins, install_bytes, he
                     if kind == 'nsis':
                         (bundle / 'recover.cmd').write_bytes(
                             b'@echo off\r\n'
-                            b'"%~dp0recovery-python\\python.exe" -I "%~dp0helper" restore nsis\r\n'
+                            b'"%~dp0recovery-python\\python.exe" -I -B "%~dp0helper" restore nsis\r\n'
                             b'set "result=%ERRORLEVEL%"\r\n'
                             b'if /i not "%~1"=="/quiet" pause\r\n'
                             b'exit /b %result%\r\n'

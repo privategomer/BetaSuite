@@ -139,6 +139,7 @@ class InstalledLayoutTest(unittest.TestCase):
             self.assertIn(f'File "/oname=upgrade.pyz" "{engine / "upgrade.pyz"}"', hooks)
             self.assertIn(f'File "/oname=upgrade.json" "{root / "upgrade.json"}"', hooks)
             self.assertIn('ReadRegStr $0 SHCTX "${MANUPRODUCTKEY}" ""', hooks)
+            self.assertIn('"$BetaSuitePython" -I -B', hooks)
 
 
 if __name__ == '__main__':

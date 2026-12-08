@@ -81,7 +81,8 @@ Var BetaSuitePrevious
 
 !macro BETASUITE_RUN ACTION OLD
   System::Call 'kernel32::GetCurrentProcessId() i.r3'
-  nsExec::ExecToStack '"$BetaSuitePython" -I "$PLUGINSDIR\upgrade.pyz" ${ACTION} nsis --engine "$INSTDIR\engine" --old "${OLD}" --target "${VERSION}" --metadata "$PLUGINSDIR\upgrade.json" --installer-pid $3'
+  ; A recovery Python can run this hook. Keep its verified files unchanged.
+  nsExec::ExecToStack '"$BetaSuitePython" -I -B "$PLUGINSDIR\upgrade.pyz" ${ACTION} nsis --engine "$INSTDIR\engine" --old "${OLD}" --target "${VERSION}" --metadata "$PLUGINSDIR\upgrade.json" --installer-pid $3'
   Pop $0
   Pop $1
   DetailPrint "$1"
