@@ -138,7 +138,8 @@ uninstall_fixture() {
             umask 077
             cd "$HOME"
             mkdir -p .config/betasuite .local/share/betasuite/data .local/share/betasuite/library \
-                .local/state/betasuite/logs relocated/thumbnails legacy/resources legacy/output
+                .local/state/betasuite/logs relocated/thumbnails legacy/resources legacy/output \
+                .local/share/org.betasuite.desktop/WebKitCache
             runtime=.local/share/betasuite/data/runtime
             mkdir -p "$runtime/python/bin" "$runtime/venv/bin"
             touch "$runtime/python/bin/python"
@@ -147,7 +148,8 @@ uninstall_fixture() {
             touch .local/share/betasuite/data/catalog.sqlite .local/share/betasuite/library/source.mp4 \
                 .local/share/betasuite/library/result.mp4 .local/state/betasuite/logs/ui.log \
                 relocated/thumbnails/0123456789abcdef.png relocated/thumbnails/photo.png \
-                relocated/unowned legacy/output/result.mp4
+                relocated/unowned legacy/output/result.mp4 \
+                .local/share/org.betasuite.desktop/WebKitCache/salt .local/share/org.betasuite.desktop/keep
         '
     done
     case "$kind" in
@@ -170,9 +172,11 @@ uninstall_fixture() {
     test ! -f "$root/.local/share/betasuite/data/catalog.sqlite"
     test ! -d "$root/.local/share/betasuite/data/runtime"
     test ! -f "$root/.local/state/betasuite/logs/ui.log"
+    test ! -f "$root/.local/share/org.betasuite.desktop/WebKitCache/salt"
     test ! -f "$root/relocated/thumbnails/0123456789abcdef.png"
     for path in .local/share/betasuite/library/source.mp4 .local/share/betasuite/library/result.mp4 \
-                relocated/thumbnails/photo.png relocated/unowned legacy/output/result.mp4; do
+                relocated/thumbnails/photo.png relocated/unowned legacy/output/result.mp4 \
+                .local/share/org.betasuite.desktop/keep; do
         test -f "$root/$path"
     done
     test -f "$other/.local/share/betasuite/data/catalog.sqlite"

@@ -81,3 +81,14 @@ if ((Get-ItemProperty $key).DisplayVersion -ne '0.0.1') { throw 'Previous versio
 }
 & $offline -B $fixture restored $engine
 if ($LASTEXITCODE -ne 0) { throw 'Restored profile did not match the original' }
+
+# An offline recovery interpreter can also clean an otherwise broken profile.
+Remove-Item -LiteralPath $managed -Recurse -Force
+$uninstall = Join-Path $installation 'uninstall.exe'
+$process = Start-Process -FilePath $uninstall -ArgumentList '/S /REMOVEAPPDATA' -Wait -PassThru
+$profileData = Join-Path $env:LOCALAPPDATA 'BetaSuite/data'
+if ($process.ExitCode -ne 0 -or (Test-Path $key) -or
+    (Test-Path (Join-Path $profileData 'catalog.sqlite')) -or (Test-Path $offline)) {
+    throw 'The retained recovery interpreter did not complete uninstall data cleanup'
+}
+Write-Host 'uninstall: the retained recovery interpreter removed app data after the managed interpreter was removed'

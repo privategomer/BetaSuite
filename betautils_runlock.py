@@ -356,17 +356,19 @@ def acquire_profile():
         ) from None
 
 
-def run_profile_writer( main ):
+def run_profile_writer( main, *, locked_exit=EXIT_LOCKED ):
     """Enter before startup writes any logs or stats, and release on exit."""
     import sys
     from contextlib import nullcontext
 
     try:
-        with acquire_profile() or nullcontext():
-            return main()
-    except RunLocked as locked:
-        print(locked.message(), file=sys.stderr)
-        return EXIT_LOCKED
+        admission = acquire_profile()
+    except (OSError, RunLocked) as error:
+        message = error.message() if isinstance(error, RunLocked) else f'Cannot open the BetaSuite profile: {error}'
+        print(message, file=sys.stderr)
+        return locked_exit
+    with admission or nullcontext():
+        return main()
 
 
 def library_held():

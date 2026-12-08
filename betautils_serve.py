@@ -202,6 +202,8 @@ def isolate_stdio():
         private copies of fds 0 and 1, and the StrayOutput now installed
         as sys.stdout.
     """
+    if sys.stdin is None:
+        raise OSError( 'The engine requires an open standard input stream' )
     for stream in ( sys.stdout, sys.stderr ):
         try:
             stream.flush()
@@ -565,6 +567,19 @@ def run( log_path=None, log_level=None, console_level=None, commands=None ):
     """
     try:
         proto_in, proto_out, stray = isolate_stdio()
+    except Exception:
+        traceback.print_exc( file=sys.stderr )
+        return EXIT_STARTUP_FAILED
+    # Reserve the protocol descriptors first. Opening a profile lock earlier
+    # can reuse fd 0 if the caller neglected to provide an input stream.
+    import betautils_runlock
+    return betautils_runlock.run_profile_writer(
+        lambda: _serve( proto_in, proto_out, stray, log_path, log_level, console_level, commands ),
+        locked_exit=EXIT_STARTUP_FAILED )
+
+
+def _serve( proto_in, proto_out, stray, log_path, log_level, console_level, commands ):
+    try:
         faulthandler.enable( file=sys.stderr )
         import betaconfig
         import betautils_log as bu_log

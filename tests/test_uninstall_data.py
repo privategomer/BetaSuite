@@ -79,6 +79,21 @@ class AppDataRemoval(unittest.TestCase):
             self.assertTrue(all(not file.exists() for file in owned))
             self.assertTrue(all(file.read_text() == 'fixture' for file in protected))
 
+    def test_linux_webview_profile_uses_the_xdg_data_base_and_retains_unowned_files(self):
+        local = self.root / 'xdg-data'
+        self.env['XDG_DATA_HOME'] = str(local)
+        webview = local / uninstall.BUNDLE
+        owned = [
+            self.write(webview / 'WebKitCache/Version 17/salt'),
+            self.write(webview / 'CacheStorage/salt'),
+            self.write(webview / 'storage/salt'),
+            self.write(webview / 'hsts-storage.sqlite'),
+        ]
+        sentinel = self.write(webview / 'other-data')
+        self.remove()
+        self.assertTrue(all(not path.exists() for path in owned))
+        self.assertTrue(sentinel.exists())
+
     def test_current_previous_and_override_caches_keep_unrecognized_files(self):
         shared = self.root / 'shared-cache'
         previous = self.root / 'previous-cache'

@@ -44,6 +44,10 @@ STATE_ENTRIES = {
     'run.lock', 'run.lock' + runlock.HOLDER_SUFFIX, 'upgrade', 'upgrade-profile',
 }
 CONFIG_ENTRIES = {paths.LOCAL_CONFIG_FILE, 'betaconfig_machine.py'}
+WEBKIT_ENTRIES = {
+    'CacheStorage', 'WebKitCache', 'cookies', 'mediakeys', 'storage',
+    'hsts-storage.sqlite', 'hsts-storage.sqlite-shm', 'hsts-storage.sqlite-wal',
+}
 
 
 class Refused(ValueError):
@@ -193,7 +197,14 @@ def relocated_entries(path, owns):
     info = validate(path, owns)
     if not stat.S_ISDIR(info.st_mode):
         raise Refused(f'Expected a BetaSuite cache directory at {path}')
-    return [child for child in sorted(path.iterdir()) if storage.is_relocated_cache_file(path.name, child.name)]
+    entries = []
+    for child in sorted(path.iterdir()):
+        if not storage.is_relocated_cache_file(path.name, child.name):
+            continue
+        if not stat.S_ISREG(validate(child, owns).st_mode):
+            raise Refused(f'Expected a regular BetaSuite cache file at {child}')
+        entries.append(child)
+    return entries
 
 
 def reject_legacy(folder):
@@ -244,7 +255,7 @@ def targets(environ, engine, owns):
         protected.add(Path(migration['source']))
     watched, indexed_media = catalog_media(default['data'], owns)
     protected.update(watched)
-    uv = default['cache'].parent / 'uv'
+    uv = (Path(environ['LOCALAPPDATA']) if os.name == 'nt' else default['cache'].parent) / 'uv'
     protected.add(uv)
     if config_file is not None and config_file != default['config'] / paths.LOCAL_CONFIG_FILE:
         protected.add(config_file)
@@ -260,6 +271,10 @@ def targets(environ, engine, owns):
     if os.name == 'nt':
         for name in ('LOCALAPPDATA', 'APPDATA'):
             roots[Path(environ[name]) / BUNDLE] = {'EBWebView'}
+    else:
+        # Wry sets both WebKit data and cache paths to Tauri's local data
+        # directory. On Linux that is under XDG_DATA_HOME, not XDG_CACHE_HOME.
+        roots[default['data'].parents[1] / BUNDLE] = WEBKIT_ENTRIES
     all_roots = {*roots, *caches}
     for folder in all_roots:
         validate(folder, owns, missing=True)
