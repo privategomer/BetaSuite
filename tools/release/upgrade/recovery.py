@@ -135,7 +135,7 @@ def windows_private_directory(directory):
         return
     system = Path(os.environ['SystemRoot']) / 'System32'
     output = subprocess.check_output([system / 'whoami.exe', '/user', '/fo', 'csv', '/nh'],
-                                     text=True, timeout=10)
+                                     encoding='utf-8', errors='replace', timeout=10)
     sid = next(csv.reader(output.splitlines()))[1]
     if not re.fullmatch(r'S-1-(?:[0-9]+-)*[0-9]+', sid):
         raise Refused('Could not read the current Windows user SID')
@@ -205,9 +205,13 @@ def artifact_identity(kind, artifact, expected, checksum):
                   for field in ('Package', 'Version', 'Architecture')]
         valid = values == ['betasuite', expected, 'amd64']
     elif kind == 'rpm':
-        values = subprocess.check_output(
-            ['/usr/bin/rpm', '-qp', '--qf', '%{NAME} %{VERSION} %{ARCH}', artifact], text=True
-        ).split()
+        # A package-file query needs no installed-package database. The
+        # package manager owns its transaction lock while running this hook.
+        with tempfile.TemporaryDirectory(prefix='betasuite-rpm-query-') as scratch:
+            values = subprocess.check_output(
+                ['/usr/bin/rpm', '--noplugins', '--dbpath', scratch, '-qp', '--qf',
+                 '%{NAME} %{VERSION} %{ARCH}', artifact], text=True, timeout=30,
+            ).split()
         valid = values == ['betasuite', expected, 'x86_64']
     else:
         import ctypes
