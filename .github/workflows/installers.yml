@@ -1,0 +1,158 @@
+name: installers
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/installers.yml'
+      - '.python-version'
+      - 'VERSION'
+      - 'LICENSE'
+      - 'NOTICE'
+      - 'THIRD_PARTY_NOTICES.md'
+      - 'beta*.py'
+      - 'detectors/**'
+      - 'segmenters/**'
+      - 'protocol/**'
+      - 'i18n/**'
+      - 'assets/**'
+      - '*requirements*.txt'
+      - 'tools/bench/betabench.py'
+      - 'tools/bench/tune_machine.py'
+      - 'tools/setup/local_config.py'
+      - 'tools/lib/ffmpeg_pin.*'
+      - 'tools/release/**'
+      - 'ui/**'
+      - '!ui/README.md'
+  workflow_dispatch:
+  push:
+    tags: ['v[0-9]+.[0-9]+.[0-9]+*']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: installers-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  linux:
+    name: installer (${{ matrix.target }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 65
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: Ubuntu amd64 DEB
+            image: ubuntu:24.04
+            bundle: deb
+            smoke-runner: docker
+          - target: Fedora x86_64 RPM
+            image: docker.io/library/fedora:44
+            bundle: rpm
+            smoke-runner: podman
+    env:
+      IMAGE: ${{ matrix.image }}
+      BUNDLE: ${{ matrix.bundle }}
+      SMOKE_RUNNER: ${{ matrix.smoke-runner }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          package-manager-cache: false
+      - name: Build and stage the native package locally
+        run: |
+          mkdir "$RUNNER_TEMP/installer-transfer"
+          cp tools/release/installer_ci_linux.sh "$RUNNER_TEMP/installer-transfer/"
+          node_root="$(dirname "$(dirname "$(command -v node)")")"
+          docker run --rm \
+            --volume "$GITHUB_WORKSPACE:/checkout:ro" \
+            --volume "$RUNNER_TEMP/installer-transfer:/transfer" \
+            --volume "$node_root:/node:ro" \
+            --volume "$(command -v rustup):/rustup:ro" \
+            "$IMAGE" bash /transfer/installer_ci_linux.sh build "$BUNDLE"
+      - name: Install and exercise the staged package in a fresh container
+        timeout-minutes: 22
+        run: |
+          # Rootless Podman lets Fedora's GTK image loader create its nested
+          # bubblewrap sandbox. WebKit also needs user namespaces.
+          "$SMOKE_RUNNER" run --rm --shm-size=512m \
+            --security-opt seccomp=unconfined --security-opt apparmor=unconfined \
+            --volume "$RUNNER_TEMP/installer-transfer:/transfer:ro" \
+            "$IMAGE" bash /transfer/installer_ci_linux.sh smoke "$BUNDLE"
+
+  windows:
+    name: installer (Windows x64 NSIS)
+    runs-on: windows-2025
+    timeout-minutes: 65
+    env:
+      PYTHONUTF8: '1'
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          path: installer-build
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          package-manager-cache: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version-file: installer-build/.python-version
+      - name: Build and stage the NSIS package locally
+        working-directory: installer-build
+        run: |
+          npm --prefix ui ci
+          if ($LASTEXITCODE -ne 0) { throw 'packaging: npm ci failed' }
+          Push-Location ui/src-tauri
+          try {
+              rustup toolchain install
+              if ($LASTEXITCODE -ne 0) { throw 'packaging: rustup failed' }
+          } finally { Pop-Location }
+          $env:CARGO_TARGET_DIR = Join-Path $PWD 'installer-target'
+          python tools/release/native_packages.py --bundle nsis
+          if ($LASTEXITCODE -ne 0) { throw 'packaging: NSIS build failed' }
+          $transfer = New-Item -ItemType Directory (Join-Path $env:RUNNER_TEMP 'installer-transfer')
+          $packages = @(Get-ChildItem installer-target/x86_64-pc-windows-msvc/release/bundle/nsis -Filter *.exe -File)
+          if ($packages.Count -ne 1) { throw "packaging: expected one NSIS installer, found $($packages.Count)" }
+          $digest = Get-FileHash -Algorithm SHA256 $packages[0].FullName
+          $digest.Hash | Set-Content (Join-Path $transfer.FullName 'SHA256')
+          Copy-Item $packages[0].FullName, VERSION, tools/release/installer_smoke.py, tools/release/installer_smoke_windows.ps1 $transfer.FullName
+      - name: Isolate the Windows install from the build checkout
+        run: |
+          # A fresh hosted VM starts each job. Remove this job's build tree
+          # before installing so the app cannot discover the uninstalled code.
+          Remove-Item -LiteralPath (Join-Path $env:GITHUB_WORKSPACE 'installer-build') -Recurse -Force
+      - name: Install and exercise the staged NSIS package
+        timeout-minutes: 22
+        run: |
+          Set-Location (Join-Path $env:RUNNER_TEMP 'installer-transfer')
+          $package = Get-ChildItem -Filter *.exe -File
+          $expected = (Get-Content SHA256 -Raw).Trim()
+          $actual = (Get-FileHash -Algorithm SHA256 $package.FullName).Hash
+          if ($actual -ne $expected) { throw 'packaging: NSIS SHA-256 differs from the build' }
+          $version = (Get-Content VERSION -Raw).Trim()
+          Write-Host "packaging: $($package.Name), SHA-256 $actual, expected version $version"
+          $key = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\BetaSuite'
+          if (Test-Path $key) { throw 'packaging: BetaSuite was already registered before install' }
+          $install = Start-Process -FilePath $package.FullName -ArgumentList '/S' -PassThru
+          if (-not $install.WaitForExit(240000)) {
+              throw 'packaging: NSIS did not finish in four minutes'
+          }
+          if ($install.ExitCode -ne 0) { throw "packaging: NSIS exit $($install.ExitCode)" }
+          $entry = Get-ItemProperty $key
+          if ($entry.DisplayVersion -ne $version) {
+              throw "packaging: NSIS registered version $($entry.DisplayVersion), expected $version"
+          }
+          $directory = $entry.InstallLocation.Trim('"')
+          $binary = Join-Path $directory 'betasuite.exe'
+          if (-not (Test-Path (Join-Path $directory 'uninstall.exe') -PathType Leaf)) {
+              throw 'packaging: NSIS did not register an uninstaller'
+          }
+          $machine = [Runtime.InteropServices.RuntimeInformation]::OSArchitecture
+          if ($machine -ne 'X64') { throw "packaging: expected x64 Windows, got $machine" }
+          python installer_smoke.py $binary (Join-Path $directory 'engine') $version
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

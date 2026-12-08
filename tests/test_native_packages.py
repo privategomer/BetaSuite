@@ -15,6 +15,29 @@ import native_packages as packages  # noqa: E402
 
 
 class InstalledLayoutTest(unittest.TestCase):
+    def test_builder_accepts_only_native_bundles_and_can_select_one(self):
+        with (
+            tempfile.TemporaryDirectory() as scratch,
+            patch.object(packages, 'BUILD', Path(scratch)),
+            patch.object(packages.platform, 'system', return_value='Linux'),
+            patch.object(packages.platform, 'machine', return_value='x86_64'),
+            patch.object(packages.betautils_log, 'tool_logger'),
+            patch.object(packages, 'package') as build,
+        ):
+            with patch.object(sys, 'argv', ['native_packages.py', '--bundle', 'rpm']):
+                self.assertEqual(packages.main(), 0)
+                self.assertEqual(build.call_args.args[:4],
+                                 ('Linux', 'x86_64-unknown-linux-gnu', 'rpm', 'linux64'))
+            build.reset_mock()
+            with (
+                patch.object(sys, 'argv', ['native_packages.py', '--bundle', 'nsis']),
+                patch.object(sys, 'stderr'),
+                self.assertRaises(SystemExit) as error,
+            ):
+                packages.main()
+            self.assertEqual(error.exception.code, 2)
+            build.assert_not_called()
+
     def test_staged_engine_keeps_paths_and_release_version(self):
         with tempfile.TemporaryDirectory() as scratch:
             engine = Path(scratch) / 'engine'
@@ -72,6 +95,8 @@ class InstalledLayoutTest(unittest.TestCase):
         self.assertEqual((tauri / nsis['installerIcon']).read_bytes(),
                          (REPO / 'assets/icons/censored_play/icon.ico').read_bytes())
         self.assertIn('gstreamer1.0-libav', bundle['linux']['deb']['depends'])
+        # Fedora can satisfy the decoder capability without a software decoder.
+        self.assertIn('gstreamer1-plugin-openh264', bundle['linux']['rpm']['depends'])
         self.assertIn('gstreamer1(decoder-video/x-h264)()(64bit)', bundle['linux']['rpm']['depends'])
 
 
