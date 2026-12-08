@@ -307,11 +307,28 @@ class Smoke:
         profile = Path(env['LOCALAPPDATA']) / 'BetaSuite'
         kinds = ('config', 'data', 'state', 'cache')
         require(not any((profile / kind).exists() for kind in kinds), 'Windows app data fixture is not empty')
+        source_python = self.data / 'runtime' / 'python'
+        junctions = {}
+        for alias in source_python.iterdir():
+            if os.path.isjunction(alias):
+                target = alias.resolve(strict=True)
+                require(target.parent == source_python, f'Unexpected managed Python junction: {alias} to {target}')
+                junctions[alias.name] = target.name
         for kind in kinds:
             source = self.data.parent / kind
             if source.is_dir():
                 shutil.move(source, profile / kind)
         data = profile / 'data'
+        # uv stores an absolute junction target. Keep the installed fixture's
+        # junction pointed at the same managed interpreter after the move.
+        python_root = data / 'runtime' / 'python'
+        for alias, target in junctions.items():
+            junction = python_root / alias
+            junction.rmdir()
+            subprocess.run(['cmd.exe', '/d', '/c', 'mklink', '/J', str(junction), str(python_root / target)],
+                           env=env, check=True, capture_output=True, timeout=10)
+            require(os.path.isjunction(junction) and junction.resolve(strict=True) == python_root / target,
+                    f'Could not preserve the managed Python junction: {junction}')
         setup_state = data / 'runtime' / 'setup-state.json'
         settings = profile / 'config' / 'betaconfig_local.py'
         relocated = self.root / 'relocated'

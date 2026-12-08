@@ -122,7 +122,14 @@ Function un.RemoveBetaSuiteData
   StrCpy $BetaSuitePython ""
   FindFirst $1 $2 "$LOCALAPPDATA\BetaSuite\data\runtime\python\*"
   ${DoWhile} $2 != ""
-    !insertmacro BETASUITE_TRY_UNINSTALL_PYTHON "$LOCALAPPDATA\BetaSuite\data\runtime\python\$2\python.exe"
+    ; Try the installed interpreter directly, without entering a uv junction.
+    System::Call 'kernel32::GetFileAttributesW(w "$LOCALAPPDATA\BetaSuite\data\runtime\python\$2") i.r3'
+    IntOp $3 $3 & 0x400
+    ${If} $3 == 0
+    ${AndIf} $2 != "."
+    ${AndIf} $2 != ".."
+      !insertmacro BETASUITE_TRY_UNINSTALL_PYTHON "$LOCALAPPDATA\BetaSuite\data\runtime\python\$2\python.exe"
+    ${EndIf}
     FindNext $1 $2
   ${Loop}
   FindClose $1
