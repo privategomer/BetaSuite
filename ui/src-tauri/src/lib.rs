@@ -239,11 +239,13 @@ const EXIT_FORCED: i32 = 2;
 
 fn create_engine(
     app: &tauri::AppHandle,
+    engine_dir: Option<std::path::PathBuf>,
     transcript: Option<std::path::PathBuf>,
     crash_reports: Option<crash::Store>,
     runtime_python: Option<std::path::PathBuf>,
 ) -> Engine {
     let mut config = engine::Config::new(VERSION);
+    config.engine_dir = engine_dir;
     config.transcript = transcript;
     config.crash_reports = crash_reports;
     config.runtime_python = runtime_python;
@@ -276,9 +278,21 @@ fn setup(
 ) -> Result<(), Box<dyn std::error::Error>> {
     // A secondary invocation exits in the single-instance plugin, before setup.
     startup.shell_crash_folder = crash_reports.as_ref().and_then(crash::start_shell);
-    let first_run = firstrun::FirstRun::new(engine::locate_engine_dir());
+    let resource_dir = app.path().resource_dir().ok();
+    let exe = std::env::current_exe()?;
+    let engine_dir = engine::resolve_engine_dir(
+        std::env::var_os("BETASUITE_ENGINE_DIR"),
+        resource_dir.as_deref(),
+        &exe,
+    );
+    if let Some(dir) = &engine_dir {
+        log::info!("engine resources: {}", dir.display());
+    }
+    app.manage(app_icon::AppIcon::new(engine_dir.as_deref()));
+    let first_run = firstrun::FirstRun::new(engine_dir.clone());
     let engine = create_engine(
         app.handle(),
+        engine_dir,
         transcript,
         crash_reports,
         first_run.runtime_python(),
@@ -421,9 +435,6 @@ pub fn run() -> i32 {
         .manage(unsaved::Unsaved::new())
         .manage(startup_timing)
         .manage(tray::Tray::default())
-        .manage(app_icon::AppIcon::new(
-            engine::locate_engine_dir().as_deref(),
-        ))
         // First, so a second start exits here: before its webview (which
         // would share this one's profile) or its engine exists.
         .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {

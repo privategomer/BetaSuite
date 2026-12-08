@@ -322,7 +322,7 @@ pip install -r requirements-cpu.txt
 
 | File | Contents |
 |---|---|
-| `requirements.txt` | numpy, opencv-python (shared) |
+| `requirements.txt` | numpy, opencv-python-headless (shared) |
 | `requirements-cpu.txt` | shared + `onnxruntime` |
 | `requirements-gpu.txt` | shared + `onnxruntime-gpu` (CUDA 12 build) + `gpu-requirements.txt` |
 | `gpu-requirements.txt` | CUDA 12.9 / cuDNN 9.10 runtime libraries as pip wheels |

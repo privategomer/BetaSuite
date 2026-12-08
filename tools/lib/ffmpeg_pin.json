@@ -1,6 +1,8 @@
 {
   "version": "n8.0.1-66-g27b8d1a017",
   "source": "the FFmpeg-Builds project's GPL build (x264 included), month-end release autobuild-2026-02-28-12-59",
+  "source_url": "https://github.com/FFmpeg/FFmpeg/tree/27b8d1a017de62b51c0f3a039327b5cc2d7ea13f",
+  "build_recipe_url": "https://github.com/FFmpeg-Builds/FFmpeg-Builds/tree/c482a075076c29edf6dd9c5a7c9d3113d0babed6",
   "builds": {
     "linux64": {
       "url": "https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/autobuild-2026-02-28-12-59/ffmpeg-n8.0.1-66-g27b8d1a017-linux64-gpl-8.0.tar.xz",

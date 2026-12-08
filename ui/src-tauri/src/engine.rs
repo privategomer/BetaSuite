@@ -189,16 +189,30 @@ pub struct Engine {
     inner: Arc<Inner>,
 }
 
-/// The first folder holding betaengine.py: `BETASUITE_ENGINE_DIR` when set
-/// (and only it), else the executable's folder or one of its parents, which
-/// covers a binary built inside the repository and one placed in it.
+/// Locate the checkout for developer and supervisor launches.
 pub fn locate_engine_dir() -> Option<PathBuf> {
+    let exe = env::current_exe().ok()?;
+    resolve_engine_dir(env::var_os("BETASUITE_ENGINE_DIR"), None, &exe)
+}
+
+/// The package and checkout share the same engine layout. An explicit
+/// override stays authoritative, including when it points at a missing file.
+pub fn resolve_engine_dir(
+    override_dir: Option<std::ffi::OsString>,
+    resource_dir: Option<&Path>,
+    exe: &Path,
+) -> Option<PathBuf> {
     let has_engine = |dir: &Path| dir.join("betaengine.py").is_file();
-    if let Some(dir) = env::var_os("BETASUITE_ENGINE_DIR").filter(|d| !d.is_empty()) {
+    if let Some(dir) = override_dir.filter(|d| !d.is_empty()) {
         let dir = PathBuf::from(dir);
         return has_engine(&dir).then_some(dir);
     }
-    let exe = env::current_exe().ok()?;
+    if let Some(dir) = resource_dir
+        .map(|dir| dir.join("engine"))
+        .filter(|dir| has_engine(dir))
+    {
+        return Some(dir);
+    }
     exe.ancestors()
         .skip(1)
         .find(|dir| has_engine(dir))
@@ -418,6 +432,38 @@ impl Inner {
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
+        let media_bin = engine_dir.join("ffmpeg").join("bin");
+        if media_bin.is_dir() {
+            let suffix = env::consts::EXE_SUFFIX;
+            if ["ffmpeg", "ffprobe"]
+                .iter()
+                .any(|name| !media_bin.join(format!("{name}{suffix}")).is_file())
+            {
+                log::error!(
+                    "incomplete packaged ffmpeg tools in {}",
+                    media_bin.display()
+                );
+                return Err(ErrorCode::new(
+                    "ui.engine.spawn_failed",
+                    json!({ "os_error": "ffmpeg" }),
+                ));
+            }
+            let inherited = env::var_os("PATH");
+            let path = env::join_paths(
+                std::iter::once(media_bin.clone())
+                    .chain(inherited.iter().flat_map(env::split_paths)),
+            )
+            .map_err(|error| {
+                log::error!("cannot add packaged ffmpeg directory to PATH: {error}");
+                ErrorCode::new("ui.engine.spawn_failed", json!({ "os_error": "PATH" }))
+            })?;
+            command.env("PATH", path);
+            command.env("PYTHONDONTWRITEBYTECODE", "1");
+            log::info!(
+                "using bundled ffmpeg and ffprobe in {}",
+                media_bin.display()
+            );
+        }
         #[cfg(windows)]
         {
             use std::os::windows::process::CommandExt;

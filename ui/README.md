@@ -22,6 +22,20 @@ App options go after three `--` in dev (npm, the Tauri CLI and cargo each take o
 
 There is no development server. Both commands build the page into `dist/` first, and the app always loads it through its own scheme, so no port is ever opened and video behaves the same in debug and release builds.
 
+## Native packages
+
+After `npm ci` in `ui/`, run `python tools/release/native_packages.py` from the repository root with Python and Git on PATH. An x64 Windows build uses the MSVC toolchain and produces the per-user NSIS installer. An x64 Linux build produces the DEB and RPM and requires the AppIndicator development files (`libayatana-appindicator3-dev` on Ubuntu, `libayatana-appindicator-gtk3-devel` on Fedora). The bundles are under `ui/src-tauri/target/<target>/release/bundle/`, or the equivalent directory under `CARGO_TARGET_DIR`. The build log is in `build/native-packages/build.log`.
+
+The builder stages the engine from the checkout's tracked runtime files, reads `VERSION`, and checks the ffmpeg archive against the platform SHA-256. To use a previously downloaded archive, pass `--ffmpeg-archive PATH`. The first run uses the packaged setup pins and requirements to provision Python, packages and models in the usual app data folders. The desktop entry and the NSIS shortcuts start the same app as the development build. Linux installs the engine under `/usr/lib/betasuite/engine`. Windows installs it in the `engine` folder beside the app executable.
+
+The engine folder carries BetaSuite's license and notices and the desktop dependency license texts. Its `ffmpeg/` folder carries the upstream GPL text and `SOURCE.txt` with the exact binary archive, SHA-256, FFmpeg revision and build recipe revision. Before publishing installers, verify availability of the complete corresponding source for the statically linked FFmpeg build, including the exact linked dependency revisions.
+
+### Clean-system checks for the packaging CI and VM walk
+
+- On a clean Ubuntu or Kubuntu amd64 desktop, install the DEB with APT. On a clean Fedora x86_64 desktop, install the RPM with DNF. Record the package-manager dependency resolution from the default repositories, including the H.264 decoder, and launch from the app menu. Check the desktop and taskbar icon on Wayland, play both a synthetic H.264 input and the tiny job's H.264 output, and record the first-frame and shutdown results
+- On clean Windows 10 and 11 x64 with default Defender settings, record the NSIS and WebView2 install, SmartScreen publisher prompt, install and Start Menu icons, and first-run success. Note Defender results for the installer, installed shell, uv, Python, ffmpeg and ffprobe. Verify normal shutdown without the watchdog. Compare the installer scan with the existing VirusTotal baseline
+- On every platform, use an empty scratch profile and test media. Record the installed package version, engine hello, setup result, bundled ffmpeg and ffprobe versions, and the tiny job's result. Check that first-run writes stay in the profile and repeat launch without setup. Capture package metadata, logs and the relevant screenshots as clean-system evidence
+
 ## Checks
 
 ```
@@ -33,7 +47,7 @@ CI runs the same, and builds a Windows release binary kept as an artifact for a 
 
 ## The engine
 
-The shell starts the engine as a child process, `python betaengine.py serve`, and speaks the protocol in `protocol/README.md` with it (`src-tauri/src/engine.rs`). It looks for the engine in `BETASUITE_ENGINE_DIR` when that is set, else in the executable's folder or one of its parents, so a binary built in the repository, or copied into a checkout's root, finds it. Python is `PYTHON_BIN` when set, else the checkout's `.venv` (a developer's Python), else the one first-run setup installed. A Python on PATH is never used: without a developer's Python the app runs its first run (below). Serve mode needs only the standard library. The engine inherits the app's environment, `BETASUITE_DATA_ROOT` included, and runs in the engine's folder.
+The shell starts the engine as a child process, `python betaengine.py serve`, and speaks the protocol in `protocol/README.md` with it (`src-tauri/src/engine.rs`). It looks for the engine in `BETASUITE_ENGINE_DIR` when set, then in the app's installed resources, then beside the executable or in one of its parent folders. Python is `PYTHON_BIN` when set, else the engine folder's `.venv` for development, else the one first-run setup installed. Serve mode needs only the standard library. The engine inherits the app's environment, `BETASUITE_DATA_ROOT` included, and the package prepends its own ffmpeg directory to the engine process's PATH.
 
 Closing the window closes it at once; the app then sends the engine `shutdown`, waits up to 5 s, kills the engine if it is still running, then exits. Exit codes: 0 after a normal close, 1 when the app failed to start, 2 when the window's event loop had not finished 3 s after the close and the process was ended (logged as a warning). If the engine ends on its own, the page is told (`exited`, with the exit code or signal) and can restart it. Every message to and from the engine is recorded in `engine-transcript.jsonl` beside the log (the previous run's copy is kept as `.1`), and the engine's stderr goes into the log at debug.
 

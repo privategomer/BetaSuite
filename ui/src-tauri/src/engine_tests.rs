@@ -13,6 +13,35 @@ fn repo() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("..")
 }
 
+#[test]
+fn installed_resources_precede_the_checkout_and_respect_an_explicit_override() {
+    let scratch = Scratch::new("installer-engine");
+    let root = &scratch.0;
+    let exe = root.join("bin/betasuite");
+    let resources = root.join("lib/betasuite");
+    let packaged = resources.join("engine");
+    fs::create_dir_all(&packaged).unwrap();
+    fs::write(packaged.join("betaengine.py"), "").unwrap();
+    fs::write(root.join("betaengine.py"), "").unwrap();
+    assert_eq!(
+        resolve_engine_dir(None, Some(&resources), &exe),
+        Some(packaged)
+    );
+    assert_eq!(resolve_engine_dir(None, None, &exe), Some(root.clone()));
+    assert_eq!(
+        resolve_engine_dir(Some(root.clone().into_os_string()), Some(&resources), &exe),
+        Some(root.clone())
+    );
+    assert_eq!(
+        resolve_engine_dir(
+            Some(root.join("missing").into_os_string()),
+            Some(&resources),
+            &exe
+        ),
+        None
+    );
+}
+
 fn python() -> PathBuf {
     locate_python(&repo())
         .or_else(python_on_path)
