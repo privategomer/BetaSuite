@@ -13,7 +13,6 @@
 
 use std::collections::HashMap;
 use std::env;
-use std::fs::{self, File};
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStderr, ChildStdin, ChildStdout, Command, ExitStatus, Stdio};
@@ -24,6 +23,8 @@ use std::time::{Duration, Instant};
 
 use serde::Serialize;
 use serde_json::{json, Map, Value};
+
+use crate::retention::Stream;
 
 pub const PROTOCOL_VERSION: u64 = 1;
 
@@ -88,9 +89,13 @@ pub enum Status {
     Exited {
         code: Option<i32>,
         signal: Option<i32>,
+        crash_report_folder: Option<String>,
     },
     /// Could not be started, or failed its handshake.
-    Failed { error: ErrorCode },
+    Failed {
+        error: ErrorCode,
+        crash_report_folder: Option<String>,
+    },
 }
 
 impl Status {
@@ -121,6 +126,7 @@ pub struct Config {
     /// Every message in and out, one JSON object per line. An existing file
     /// is kept as `<name>.1` when the Engine is created.
     pub transcript: Option<PathBuf>,
+    pub(crate) crash_reports: Option<crate::crash::Store>,
 }
 
 impl Config {
@@ -135,6 +141,7 @@ impl Config {
             request_timeout: Duration::from_secs(30),
             shutdown_timeout: Duration::from_secs(5),
             transcript: None,
+            crash_reports: None,
         }
     }
 }
@@ -174,7 +181,7 @@ struct Inner {
     on_event: EventFn,
     shared: Mutex<Shared>,
     changed: Condvar,
-    transcript: Mutex<Option<File>>,
+    transcript: Mutex<Option<Stream>>,
 }
 
 #[derive(Clone)]
@@ -245,26 +252,15 @@ fn exit_parts(status: ExitStatus) -> (Option<i32>, Option<i32>) {
 
 impl Engine {
     pub fn new(config: Config, on_status: StatusFn, on_event: EventFn) -> Self {
-        let transcript = config.transcript.as_ref().and_then(|path| {
-            let open = || -> std::io::Result<File> {
-                if let Some(parent) = path.parent() {
-                    fs::create_dir_all(parent)?;
-                }
-                if path.exists() {
-                    let mut old = path.clone().into_os_string();
-                    old.push(".1");
-                    fs::rename(path, old)?;
-                }
-                File::create(path)
-            };
-            open()
-                .map_err(|error| {
-                    log::warn!(
-                        "cannot write the engine transcript {}: {error}",
-                        path.display()
-                    )
-                })
-                .ok()
+        let transcript = config.transcript.as_ref().map(|path| {
+            let mut stream = Stream::new(path.clone(), true);
+            if let Err(error) = stream.prepare() {
+                log::warn!(
+                    "cannot write the engine transcript {}: {error}",
+                    path.display()
+                );
+            }
+            stream
         });
         Engine {
             inner: Arc::new(Inner {
@@ -369,21 +365,31 @@ impl Inner {
             if let Some(file) = transcript.as_mut() {
                 let ms = (started.elapsed().as_secs_f64() * 10_000.0).round() / 10.0;
                 let line = json!({ "ms": ms, "dir": direction, "message": message });
-                let _ = writeln!(file, "{line}").and_then(|()| file.flush());
+                if let Some(error) = file.append(format!("{line}\n").as_bytes()) {
+                    log::warn!("cannot append the engine transcript: {error}");
+                }
             }
         }
     }
 
     fn fail_start(&self, generation: u64, error: ErrorCode) {
+        let mut shared = self.lock();
+        // A late hello error must leave the observed exit and report location visible.
+        if shared.generation != generation || matches!(shared.status, Status::Exited { .. }) {
+            return;
+        }
         log::error!(
             "the engine could not start: {} {:?}",
             error.code,
             error.params
         );
-        let mut shared = self.lock();
-        if shared.generation == generation {
-            self.set_status(&mut shared, Status::Failed { error });
-        }
+        self.set_status(
+            &mut shared,
+            Status::Failed {
+                error,
+                crash_report_folder: None,
+            },
+        );
     }
 
     fn spawn(&self) -> Result<(Child, PathBuf), ErrorCode> {
@@ -716,45 +722,59 @@ impl Inner {
         for (_, reply) in session.pending {
             let _ = reply.send(Err(ErrorCode::new("ui.engine.exited", json!({}))));
         }
-        let status = match (&shared.status, session.exit_expected) {
-            (Status::Failed { .. }, _) => shared.status.clone(),
-            (_, true) => Status::Stopped { code, signal },
-            (_, false) => Status::Exited { code, signal },
-        };
-        if session.exit_expected {
+        let crash_report_folder = if session.exit_expected {
             log::info!(
                 "engine process {} exited (code {code:?}, signal {signal:?})",
                 session.pid
             );
+            None
         } else {
             log::error!(
                 "engine process {} ended unexpectedly (code {code:?}, signal {signal:?})",
                 session.pid
             );
-        }
+            // Taking the session above makes this the only report for this child.
+            self.config
+                .crash_reports
+                .as_ref()
+                .and_then(|store| store.engine_exit(code, signal))
+        };
+        let status = match (&shared.status, session.exit_expected) {
+            (Status::Failed { error, .. }, _) => Status::Failed {
+                error: error.clone(),
+                crash_report_folder,
+            },
+            (_, true) => Status::Stopped { code, signal },
+            (_, false) => Status::Exited {
+                code,
+                signal,
+                crash_report_folder,
+            },
+        };
         self.set_status(&mut shared, status);
     }
 
     fn kill(&self, generation: u64) {
-        let child = {
-            let mut shared = self.lock();
-            match shared
-                .session
-                .as_mut()
-                .filter(|s| s.generation == generation)
-            {
-                Some(session) => {
-                    session.exit_expected = true;
-                    Arc::clone(&session.child)
-                }
-                None => return,
-            }
+        let mut shared = self.lock();
+        let Some(session) = shared
+            .session
+            .as_mut()
+            .filter(|s| s.generation == generation)
+        else {
+            return;
         };
-        let mut child = child
+        let mut child = session
+            .child
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        if let Err(error) = child.kill() {
-            log::warn!("cannot kill the engine: {error}");
+        // A failed hello write can race with the child exiting on its own.
+        // Preserve that exit as unexpected if the child has already stopped.
+        if matches!(child.try_wait(), Ok(Some(_))) {
+            return;
+        }
+        match child.kill() {
+            Ok(()) => session.exit_expected = true,
+            Err(error) => log::warn!("cannot kill the engine: {error}"),
         }
     }
 

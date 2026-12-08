@@ -26,6 +26,7 @@ import errno
 import json
 import logging
 import os
+from pathlib import Path
 import re
 import sys
 import threading
@@ -33,6 +34,7 @@ import time
 
 import betaconfig
 import betautils_paths as bu_paths
+import betautils_retention as retention
 
 
 # --- Level vocabulary -------------------------------------------------------
@@ -328,8 +330,29 @@ class LogFileHandler( logging.FileHandler ):
         super().handleError( record )
 
 
+class BoundedLogHandler( logging.Handler ):
+    """Engine and serve share a destination by default, even across processes."""
+
+    def __init__( self, path ):
+        super().__init__()
+        self.path = Path( path ).absolute()
+        _write_bounded( self.path, b'', create=True )
+
+    def emit( self, record ):
+        try:
+            line = self.format( record ) + '\n'
+            if os.name == 'nt':
+                line = line.replace( '\n', '\r\n' )
+            line = line.encode( 'utf-8' )
+            if len( line ) > retention.FILE_BYTES:
+                line = b'[WARNING] log record dropped: exceeds 10 MiB\n'
+            _write_bounded( self.path, line )
+        except Exception:
+            self.handleError( record )
+
+
 def tool_logger( name, log_path=None, file_level='info', console_level='info', file_mode='a',
-                 file_format=FILE_FORMAT, console_format=CONSOLE_FORMAT, console_stream=None ):
+                 file_format=FILE_FORMAT, console_format=CONSOLE_FORMAT, console_stream=None, bounded=False ):
     """
     A tool's own logger: everything at file_level to log_path, and a view
     filtered at console_level to the terminal. Trace-capable, so it can
@@ -342,6 +365,7 @@ def tool_logger( name, log_path=None, file_level='info', console_level='info', f
             logging ints. console_level None means no terminal output.
         file_mode: 'a' to append, 'w' to start the file fresh.
         file_format, console_format: logging format strings.
+        bounded: Use shared engine retention for an append-only destination.
         console_stream: Where the terminal view goes; stdout by default.
 
     Returns:
@@ -360,7 +384,8 @@ def tool_logger( name, log_path=None, file_level='info', console_level='info', f
         log_dir = os.path.dirname( log_path )
         if log_dir:
             os.makedirs( log_dir, exist_ok=True )
-        file_handler = LogFileHandler( log_path, mode=file_mode, encoding='UTF-8' )
+        file_handler = ( BoundedLogHandler( log_path ) if bounded else
+                         LogFileHandler( log_path, mode=file_mode, encoding='UTF-8' ) )
         file_handler.setLevel( _as_level( file_level ) )
         file_handler.setFormatter( logging.Formatter( file_format ) )
         logger.addHandler( file_handler )
@@ -412,11 +437,7 @@ def _build_configured_logger():
     logger.setLevel( min( file_level, console_level ) )
 
     if getattr( betaconfig, 'logging_enabled', False ):
-        log_path = configured_log_path()
-        log_dir = os.path.dirname( log_path )
-        if log_dir:
-            os.makedirs( log_dir, exist_ok=True )
-        file_handler = LogFileHandler( log_path, encoding='UTF-8' )
+        file_handler = BoundedLogHandler( configured_log_path() )
         file_handler.setLevel( file_level )
         file_handler.setFormatter( logging.Formatter( FILE_FORMAT ) )
         logger.addHandler( file_handler )
@@ -626,7 +647,33 @@ def format_duration( seconds ):
 
 # --- Structured run stats ---------------------------------------------------
 
-_stats_lock = threading.Lock()
+def prepare_stats( logger ):
+    """Apply retention on startup, even if the session records no stats."""
+    if not getattr( betaconfig, 'stats_enabled', False ):
+        return
+    path = configured_stats_path()
+    for stream in ( path, failures_path_for( path ) ):
+        try:
+            _write_bounded( Path( stream ).absolute(), b'', jsonl=True )
+        except OSError as error:
+            logger.warning( "failed to prepare stats retention: %s", error )
+
+
+def _write_bounded( path, line, *, jsonl=False, create=False ):
+    """Retry once after giving up the reserve, while keeping rotation serialized."""
+    with_reserve = False
+    for attempt in range( 2 ):
+        try:
+            path.parent.mkdir( parents=True, exist_ok=True )
+            with retention.directory_lock( path.parent ):
+                retention.prepare( path, jsonl=jsonl, incoming=len( line ), startup=not line )
+                if line or create:
+                    _append_whole( path, line, _write if jsonl else os.write )
+            return with_reserve
+        except OSError as error:
+            if attempt or error.errno != errno.ENOSPC or not release_reserve():
+                raise
+            with_reserve = True
 
 
 def write_stats( record ):
@@ -689,35 +736,29 @@ def _append_record( path, record, what ):
     payload = dict( record )
     payload.setdefault( 'timestamp', time.time() )
     try:
-        directory = os.path.dirname( path )
-        if directory:
-            os.makedirs( directory, exist_ok=True )
         line = ( json.dumps( payload, default=str ) + "\n" ).encode( 'UTF-8' )
-        with _stats_lock:
-            try:
-                _append_whole( path, line )
-            except OSError as err:
-                if err.errno != errno.ENOSPC or not release_reserve():
-                    raise
-                get_logger().warning( "the disk is full: gave up the space reserve to record a %s"%( what, ) )
-                _append_whole( path, line )
+        oversized = len( line ) > retention.FILE_BYTES
+        if _write_bounded( Path( path ).absolute(), b'' if oversized else line, jsonl=True ):
+            get_logger().warning( "the disk is full: gave up the space reserve to record a %s"%( what, ) )
+        if oversized:
+            get_logger().warning( "%s dropped: exceeds 10 MiB", what )
     except Exception as err:
         get_logger().warning( "failed to write %s: %s"%( what, err ) )
 
 
-# The one write the record appends make; tests replace it to fill the disk.
+# The structured record write; tests simulate a failure independently of the text log.
 _write = os.write
 
 
-def _append_whole( path, line ):
+def _append_whole( path, line, write ):
     """Append line in full, or leave the file as it was and raise OSError."""
-    fd = os.open( path, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o644 )
+    fd = os.open( path, os.O_WRONLY | os.O_APPEND | os.O_CREAT | getattr( os, 'O_BINARY', 0 ), 0o644 )
     try:
         start = os.fstat( fd ).st_size
         written = 0
         try:
             while written < len( line ):
-                count = _write( fd, line[written:] )
+                count = write( fd, line[written:] )
                 if count <= 0:
                     raise OSError( errno.ENOSPC, os.strerror( errno.ENOSPC ) )
                 written += count

@@ -28,6 +28,7 @@ import { isEngineError, type EngineError } from '../engine/client';
 import { FeedbackPanel } from '../feedback/FeedbackPanel';
 import { errorText } from '../i18n/errors';
 import { t } from '../i18n/format';
+import { abortBenchmark, finishBenchmark } from '../benchmark';
 import { describeError, log } from '../log';
 import { openVideo } from '../library/api';
 import { isPhotoPath, MEDIA_EXTENSIONS } from '../library/names';
@@ -79,9 +80,10 @@ interface PlayerProps {
   request: { path: string; nonce: number } | null;
   // --measure-scrub: sweep the scrub track once per strip pass and log what it showed.
   measureScrub?: boolean;
+  measureScrubOnce?: boolean;
 }
 
-export function Player( { openAtStart, openError, request, measureScrub = false }: PlayerProps ) {
+export function Player( { openAtStart, openError, request, measureScrub = false, measureScrubOnce = false }: PlayerProps ) {
   const [ video, setVideo ] = useState<PlayableVideo | null>( openAtStart );
   const [ autoPlay, setAutoPlay ] = useState( openAtStart !== null );
   // Only --open starts muted: it plays with no one having asked.
@@ -308,7 +310,10 @@ export function Player( { openAtStart, openError, request, measureScrub = false 
   const sweeps = useRef<Promise<void>>( Promise.resolve() );
   useEffect( () => {
     const node = element.current;
-    if ( !measureScrub || strip === null || node === null || duration <= 0 || measured.current.has( strip.density ) ) {
+    if ( !( measureScrub || measureScrubOnce ) || strip === null || node === null || duration <= 0 || measured.current.has( strip.density ) ) {
+      return;
+    }
+    if ( measureScrubOnce && strip.density !== 'even' ) {
       return;
     }
     measured.current.add( strip.density );
@@ -325,9 +330,16 @@ export function Player( { openAtStart, openError, request, measureScrub = false 
       let changes = 0;
       let lagTotal = 0;
       const began = performance.now();
+      const drawTimesMs: number[] = [];
       for ( let step = 0; step <= steps; step += 1 ) {
         const seconds = forward ? start + ( span * step ) / steps : start + span - ( span * step ) / steps;
-        drawFrame( canvas.current, strip, seconds );
+        if ( measureScrubOnce ) {
+          setDragTime( seconds );
+        }
+        if ( !drawFrame( canvas.current, strip, seconds ) ) {
+          throw new Error( 'scrub strip draw failed' );
+        }
+        drawTimesMs.push( performance.now() - began );
         const index = frameAt( strip.frames, seconds );
         if ( index !== shown ) {
           shown = index;
@@ -341,18 +353,28 @@ export function Player( { openAtStart, openError, request, measureScrub = false 
       const seeked = new Promise<number>( ( resolve ) => { onReleased.current = resolve; } );
       release( target );
       const releaseMs = await Promise.race( [ seeked, sleep( 10000 ).then( () => -1 ) ] );
-      log.info( `scrub-measure ${JSON.stringify( {
+      const sample = {
         density: strip.density, strip_frames: strip.frames.length, swept_seconds: span, wall_seconds: Number( elapsed.toFixed( 2 ) ),
         frames_shown_per_s: Number( ( changes / elapsed ).toFixed( 1 ) ),
         mean_content_lag_s: Number( ( lagTotal / ( steps + 1 ) ).toFixed( 2 ) ),
-        pointer_to_picture_ms: 'one draw per move, same task',
+        draw_times_ms: drawTimesMs,
+        draw_updates_per_s: drawTimesMs.length / elapsed,
         release_to_exact_frame_ms: Math.round( releaseMs ),
-      } )}` );
+      };
+      if ( measureScrubOnce ) {
+        await finishBenchmark( 'scrub-measure', sample );
+      } else {
+        log.info( `scrub-measure ${JSON.stringify( sample )}` );
+      }
     };
     sweeps.current = sweeps.current.then( sweep ).catch( ( reason: unknown ) => {
-      log.warn( `scrub-measure failed: ${describeError( reason )}` );
+      if ( measureScrubOnce ) {
+        abortBenchmark( 'scrub-measure', reason );
+      } else {
+        log.warn( `scrub-measure failed: ${describeError( reason )}` );
+      }
     } );
-  }, [ measureScrub, strip, duration, release ] );
+  }, [ measureScrub, measureScrubOnce, strip, duration, release ] );
 
   const shownTime = dragTime ?? current;
   const showStrip = dragTime !== null && strip !== null;

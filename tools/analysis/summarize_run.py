@@ -57,6 +57,7 @@ sys.path.insert( 0, os.path.dirname( os.path.dirname( os.path.dirname( os.path.a
 import betaconfig
 import betautils_cache_paths as bu_cache
 import betautils_log as bu_log
+from betautils_retention import retained_lines
 import betautils_paths as bu_paths
 
 
@@ -84,10 +85,8 @@ def load_rows( stats_path ):
     """
     rows = []
     skipped = 0
-    if not os.path.exists( stats_path ):
-        return rows, skipped
-    with open( stats_path, 'r', encoding='UTF-8' ) as fin:
-        for line in fin:
+    try:
+        for line in retained_lines( stats_path ):
             line = line.strip()
             if not line:
                 continue
@@ -95,6 +94,8 @@ def load_rows( stats_path ):
                 rows.append( json.loads( line ) )
             except Exception:
                 skipped += 1
+    except FileNotFoundError:
+        pass
     return rows, skipped
 
 
