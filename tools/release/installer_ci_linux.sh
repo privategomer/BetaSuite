@@ -75,8 +75,6 @@ smoke() {
     test -f /usr/share/applications/betasuite.desktop
     useradd --create-home installer-smoke
     cd /tmp
-    # Xvfb has no real DRM device to share WebKit video buffers with.
-    export WEBKIT_DISABLE_DMABUF_RENDERER=1
     runuser -u installer-smoke -- dbus-run-session -- xvfb-run -a \
         --server-args='-screen 0 1600x1000x24 -nolisten tcp' \
         /usr/bin/python3 /transfer/installer_smoke.py /usr/bin/betasuite /usr/lib/betasuite/engine "$version"

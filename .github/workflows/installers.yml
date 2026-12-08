@@ -46,12 +46,15 @@ jobs:
           - target: Ubuntu amd64 DEB
             image: ubuntu:24.04
             bundle: deb
+            smoke-runner: docker
           - target: Fedora x86_64 RPM
-            image: fedora:44
+            image: docker.io/library/fedora:44
             bundle: rpm
+            smoke-runner: podman
     env:
       IMAGE: ${{ matrix.image }}
       BUNDLE: ${{ matrix.bundle }}
+      SMOKE_RUNNER: ${{ matrix.smoke-runner }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -74,9 +77,9 @@ jobs:
       - name: Install and exercise the staged package in a fresh container
         timeout-minutes: 22
         run: |
-          # WebKit's bubblewrap needs user namespaces within this container.
-          # Only the package and driver are mounted into the smoke environment.
-          docker run --rm --shm-size=512m \
+          # Rootless Podman lets Fedora's GTK image loader create its nested
+          # bubblewrap sandbox. WebKit also needs user namespaces.
+          "$SMOKE_RUNNER" run --rm --shm-size=512m \
             --security-opt seccomp=unconfined --security-opt apparmor=unconfined \
             --volume "$RUNNER_TEMP/installer-transfer:/transfer:ro" \
             "$IMAGE" bash /transfer/installer_ci_linux.sh smoke "$BUNDLE"
