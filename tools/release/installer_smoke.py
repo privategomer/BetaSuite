@@ -107,6 +107,9 @@ def click(proc, label, timeout, *, radio=False, checkbox=False, native=False):
             args.append('-CheckBox')
         if native:
             args.append('-Native')
+            result = subprocess.run(args, capture_output=True, text=True, errors='replace', timeout=timeout + 15)
+            require(result.returncode == 0, result.stderr.strip()[:3600] or f'NSIS control {label!r} failed in PID {proc.pid}')
+            return
         subprocess.run(args, check=True, timeout=timeout + 15)
     else:
         click_linux(proc, label, timeout, radio)

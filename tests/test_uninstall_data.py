@@ -243,6 +243,18 @@ class AppDataRemoval(unittest.TestCase):
             self.assertIn('uninstall', raised.exception.message())
         self.assertFalse((self.dirs['state'] / 'run.lock').exists())
 
+    def test_writer_admission_with_xdg_state_leaves_the_home_registration_directory_absent(self):
+        scratch_state = self.root / 'xdg-state'
+        with patch.dict(os.environ, dict(self.env, XDG_STATE_HOME=str(scratch_state)), clear=True):
+            registration = self.home / '.local/state/betasuite-uninstall'
+            self.assertEqual(admission.directory(), registration)
+            with runlock.acquire_profile():
+                self.assertTrue((scratch_state / 'betasuite-uninstall/profile.lock').is_file())
+                self.assertFalse(registration.exists())
+                with self.assertRaises(catalog.CatalogError):
+                    admission.acquire(exclusive=True)
+            self.assertFalse(registration.exists())
+
 
 class NativeChoice(unittest.TestCase):
     def test_choice_requires_current_package_kind_identity_and_time(self):
