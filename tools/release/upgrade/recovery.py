@@ -18,6 +18,7 @@ import tempfile
 
 import betautils_catalog_backup as backup
 import betautils_catalog_store as catalog
+import betautils_models as models
 import betautils_paths as paths
 import betautils_runlock as runlock
 import betautils_upgrade_state as state
@@ -349,6 +350,15 @@ def pins(engine):
     }
 
 
+def installed_model_pins(engine, logger):
+    try:
+        previous = models.load(engine / 'assets/models/catalog.json')
+    except (models.CatalogError, OSError, ValueError, TypeError, AttributeError) as error:
+        logger.warning('Cannot resolve previous model catalog pins: %s', error)
+        return None
+    return {row['file']: row['sha256'] for row in models.entries(previous)}
+
+
 def affected(before, after, setup):
     if before == after:
         return set()
@@ -605,7 +615,7 @@ def model_path(name):
 
 
 def make_bundle(directory, identity, files, selection, artifact, helper, lock, *,
-                install=None, working=None, publish=None, model_names=()):
+                install=None, working=None, publish=None, model_names=(), prior_model_pins=None):
     kind = identity['kind']
     runtime = files['setup-state'].parent
     sources = {name: path for name, path in files.items()
@@ -654,6 +664,8 @@ def make_bundle(directory, identity, files, selection, artifact, helper, lock, *
             )
         manifest_data = {'identity': identity, 'runtime': str(runtime),
                          'paths': {name: str(path) for name, path in files.items()}, 'entries': entries}
+        if prior_model_pins is not None:
+            manifest_data['prior_model_pins'] = prior_model_pins
         if python_junctions:
             # Keep the backup tree link-free so the previous installer can
             # verify its existing entries when it runs during offline rollback.
@@ -733,6 +745,7 @@ def prepare(directory, kind, engine, old, target, target_pins, install_bytes, he
                     executable = windows_python(files['python'].parent)
                     logger.debug('Selected direct managed Python for native recovery: %s', executable)
                 keys_before = installed_keys(engine, files['venv'], logger)
+                prior_model_pins = installed_model_pins(engine, logger)
 
                 def working(bundle):
                     nonlocal record
@@ -748,7 +761,7 @@ def prepare(directory, kind, engine, old, target, target_pins, install_bytes, he
 
                 bundle = make_bundle(directory, identity, files, selection, artifact, helper,
                                      lock, install=(engine.parent, install_bytes),
-                                     working=working, publish=publish)
+                                     working=working, publish=publish, prior_model_pins=prior_model_pins)
             if previous_bundle != bundle.name:
                 remove_bundle(directory, previous_bundle)
         except BaseException:

@@ -16,6 +16,7 @@ import venv
 
 from tools.release.upgrade import recovery as upgrade
 import betautils_catalog_store as catalog
+import betautils_models as models
 import betautils_runlock as runlock
 import betautils_upgrade_state as state
 
@@ -181,6 +182,45 @@ class UpgradeTest(unittest.TestCase):
         self.installed()
         self.assertEqual(state.read(self.directory)['phase'], 'installed')
 
+    def test_preflight_snapshots_previous_model_pins_through_install_and_rollback(self):
+        previous = models.load(models.CATALOG_PATH)
+        catalog_path = self.engine / 'assets/models/catalog.json'
+        catalog_path.parent.mkdir()
+        catalog_path.write_text(json.dumps(previous), encoding='utf-8')
+        expected = {row['file']: row['sha256'] for row in previous['models']}
+        self.prepare()
+        # The target can ship a different hash at the same filename.
+        previous['models'][0]['sha256'] = 'a' * 64
+        catalog_path.write_text(json.dumps(previous), encoding='utf-8')
+        self.prepare()
+        for phase in ('prepared', 'installed', 'restoring', 'restored'):
+            with self.subTest(phase=phase):
+                record = state.read(self.directory)
+                self.assertEqual(record['phase'], phase)
+                manifest = state.activation_manifest(self.directory, record)
+                self.assertEqual(manifest['prior_model_pins'], expected)
+            if phase == 'prepared':
+                self.installed()
+                self.installed()
+            elif phase == 'installed':
+                with self.assertRaisesRegex(upgrade.Refused, 'awaiting installation'):
+                    self.restore()
+            elif phase == 'restoring':
+                self.previous_reinstalled()
+                self.restore()
+        self.restore()
+        self.assertEqual(state.read(self.directory), record)
+
+    def test_preflight_can_prepare_without_a_valid_previous_model_catalog(self):
+        catalog_path = self.engine / 'assets/models/catalog.json'
+        catalog_path.parent.mkdir()
+        catalog_path.write_text('{"format":1,"models":[null]}', encoding='utf-8')
+        record = self.prepare()
+        manifest = state.activation_manifest(self.directory, record)
+        self.assertNotIn('prior_model_pins', manifest)
+        self.assertTrue(any('previous model catalog' in args[0]
+                            for args, _ in self.logger.warning.call_args_list))
+
     def test_offline_staging_verifies_the_selected_file_and_reuses_the_copy(self):
         source = self.engine.parent / 'download.deb'
         source.write_bytes(b'synthetic package')
@@ -207,6 +247,9 @@ class UpgradeTest(unittest.TestCase):
 
     def test_missing_previous_keys_warn_through_the_recovery_logger(self):
         venv.create(self.files['venv'], with_pip=False)
+        catalog_path = self.engine / 'assets/models/catalog.json'
+        catalog_path.parent.mkdir()
+        shutil.copyfile(models.CATALOG_PATH, catalog_path)
         transaction = self.prepare()
         self.assertIsNone(transaction['keys_before'])
         self.assertEqual(transaction['phase'], 'prepared')

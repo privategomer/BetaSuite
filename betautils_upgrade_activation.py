@@ -48,19 +48,34 @@ def check_settings(logger):
     logger.info('Settings passed registry validation with the target defaults')
 
 
-def required_models(models):
+def required_models(models, prior_pins, logger):
+    from betautils_hash import sha256_for_file
+    from betautils_paths import resolve
+    from betautils_reverse import person_windows_enabled
+
     pinned = models.load()
     selected = models.in_use(pinned)
-    for kind, path in selected['custom'].items():
-        from betautils_paths import resolve
-        if not Path(resolve(path)).is_file():
-            raise ValueError(f'Configured custom {kind} model is missing: {path}')
+    active_kinds = models.KINDS if person_windows_enabled() else ('detector',)
     required = []
-    for kind in models.KINDS:
-        if selected[kind] is not None:
-            row = models.entry(selected[kind], pinned)
-            if models.status(row)['state'] != 'installed':
-                required.append(row)
+    for kind in active_kinds:
+        custom = selected['custom'].get(kind)
+        if custom is not None and not Path(resolve(custom)).is_file():
+            raise ValueError(f'Configured custom {kind} model is missing: {custom}')
+        if selected[kind] is None:
+            continue
+        row = models.entry(selected[kind], pinned)
+        path = Path(models.install_path(row))
+        prior_pin = prior_pins.get(row['file'])
+        if not path.is_file():
+            logger.info('Offering configured model %s because its file is missing', row['id'])
+        # A catalog change only replaces bytes verified against the old pin.
+        elif (prior_pin is not None and prior_pin != row['sha256']
+              and sha256_for_file(path, use_memo=False) == prior_pin):
+            logger.info('Offering configured model %s because its verified previous pin changed from %s to %s',
+                        row['id'], prior_pin, row['sha256'])
+        else:
+            continue
+        required.append(row)
     return required
 
 
@@ -193,10 +208,10 @@ def activate(shell_version, protocol, package_set, consent, logger):
                 check_runtime(package_set, logger)
                 check_settings(logger)
                 source_version = backup.describe(path)['version'] if Path(path).exists() else None
-                missing = required_models(models)
-                if missing and not {f"{row['id']}:{row['sha256']}" for row in missing} <= set(consent):
-                    return {**reply, 'models': [model_offer(row) for row in missing]}
-                for row in missing:
+                needed = required_models(models, manifest.get('prior_model_pins', {}), logger)
+                if needed and not {f"{row['id']}:{row['sha256']}" for row in needed} <= set(consent):
+                    return {**reply, 'models': [model_offer(row) for row in needed]}
+                for row in needed:
                     preserve_model(directory, record, row, Path(models.install_path(row)))
                     logger.info('Downloading configured model %s after consent', row['id'])
                     models.install(row['id'])
