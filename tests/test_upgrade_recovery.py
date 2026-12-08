@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import sqlite3
+import sys
 import tempfile
 from types import SimpleNamespace
 import unittest
@@ -15,6 +16,17 @@ from tools.release.upgrade import recovery as upgrade
 import betautils_catalog_store as catalog
 import betautils_runlock as runlock
 import betautils_upgrade_state as state
+
+
+class WindowsLocationTest(unittest.TestCase):
+    def test_native_engine_unquotes_registered_install_location(self):
+        with tempfile.TemporaryDirectory(prefix='install folder ') as scratch:
+            registry = Mock()
+            registry.QueryValueEx.return_value = (f'"{scratch}"', 1)
+            registry.OpenKey.return_value.__enter__ = Mock()
+            registry.OpenKey.return_value.__exit__ = Mock()
+            with patch.dict(sys.modules, winreg=registry):
+                self.assertEqual(upgrade.native_engine('nsis'), Path(scratch) / 'engine')
 
 
 class UpgradeTest(unittest.TestCase):

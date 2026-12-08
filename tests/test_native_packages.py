@@ -126,6 +126,20 @@ class InstalledLayoutTest(unittest.TestCase):
         self.assertLess(section.index('WriteUninstaller'), section.index('BETASUITE_AFTER_PAYLOAD'))
         self.assertNotIn('PageLeaveReinstall', template)
 
+    def test_nsis_hook_uses_native_build_paths_and_tauri_install_directory(self):
+        with tempfile.TemporaryDirectory(prefix='package with spaces ') as scratch:
+            root = Path(scratch)
+            engine = root / 'engine'
+            packages.stage_engine(engine)
+            (engine / 'licenses').mkdir()
+            nsis = {}
+            bundles = {'windows': {'nsis': nsis}}
+            packages.stage_upgrade(root, engine, {'version': '2.0.3', 'bundle': bundles}, 'Windows')
+            hooks = Path(nsis['installerHooks']).read_text(encoding='utf-8')
+            self.assertIn(f'File "/oname=upgrade.pyz" "{engine / "upgrade.pyz"}"', hooks)
+            self.assertIn(f'File "/oname=upgrade.json" "{root / "upgrade.json"}"', hooks)
+            self.assertIn('ReadRegStr $0 SHCTX "${MANUPRODUCTKEY}" ""', hooks)
+
 
 if __name__ == '__main__':
     unittest.main()

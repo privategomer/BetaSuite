@@ -76,9 +76,10 @@ def stage_upgrade(scratch, engine, config, system):
     bundle = config['bundle']
     if system == 'Windows':
         hooks = scratch / 'upgrade.nsh'
+        # makensis consumes these paths directly, without Tauri's path handling.
         hooks.write_text((UPGRADE / 'windows-hooks.in').read_text(encoding='utf-8')
-                         .replace('@HELPER@', helper.as_posix())
-                         .replace('@METADATA@', metadata.as_posix()), encoding='utf-8')
+                         .replace('@HELPER@', str(helper))
+                         .replace('@METADATA@', str(metadata)), encoding='utf-8')
         bundle['windows']['nsis'].update(
             template=(UPGRADE / 'windows-installer.nsi').as_posix(),
             installerHooks=hooks.as_posix(),

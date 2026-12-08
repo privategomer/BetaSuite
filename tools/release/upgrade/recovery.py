@@ -189,7 +189,7 @@ def native_engine(kind):
         key = r'Software\Microsoft\Windows\CurrentVersion\Uninstall\BetaSuite'
         with winreg.OpenKey(winreg.HKEY_CURRENT_USER, key) as handle:
             directory = winreg.QueryValueEx(handle, 'InstallLocation')[0]
-        return Path(directory) / 'engine'
+        return Path(directory.strip('"')) / 'engine'
     return SYSTEM_ENGINE
 
 

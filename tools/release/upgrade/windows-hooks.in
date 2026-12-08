@@ -19,7 +19,8 @@ Var BetaSuitePrevious
       !insertmacro BETASUITE_ABORT "BetaSuite has files at this location without a registered version. Repair that installation first."
     ${EndIf}
   ${Else}
-    ReadRegStr $0 HKCU "${UNINSTKEY}" "InstallLocation"
+    ; Match the unquoted path used by RestorePreviousInstallLocation.
+    ReadRegStr $0 SHCTX "${MANUPRODUCTKEY}" ""
     ${If} $0 != "$INSTDIR"
       !insertmacro BETASUITE_ABORT "Select the existing BetaSuite installation folder before upgrading."
     ${EndIf}

@@ -124,6 +124,8 @@ jobs:
           Copy-Item tools/release/upgrade/native_fixture.py, tools/release/upgrade/native_windows.ps1 $transfer.FullName
           python -m unittest discover -s tests -p test_upgrade_recovery.py
           if ($LASTEXITCODE -ne 0) { throw 'upgrade preflight contract tests failed' }
+          python -m unittest discover -s tests -p test_native_packages.py
+          if ($LASTEXITCODE -ne 0) { throw 'native packaging contract tests failed' }
           $previousDir = New-Item -ItemType Directory (Join-Path $transfer.FullName 'previous')
           Remove-Item -LiteralPath $packages[0].FullName
           Set-Content -Path VERSION -Value '0.0.1' -Encoding ascii
