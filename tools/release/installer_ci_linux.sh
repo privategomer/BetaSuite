@@ -33,9 +33,11 @@ build() {
     CARGO_TARGET_DIR=/tmp/installer-target python3 tools/release/native_packages.py --bundle "$1"
     local packages=(/tmp/installer-target/x86_64-unknown-linux-gnu/release/bundle/"$1"/*."$1")
     test "${#packages[@]}" -eq 1
-    cp "${packages[0]}" /transfer/
+    local archives=(build/native-packages/downloads/*-linux64-gpl-*.tar.xz)
+    test "${#archives[@]}" -eq 1
+    python3 tools/release/release_artifacts.py stage "$1" "${packages[0]}" /transfer/release \
+        --ffmpeg-archive "${archives[0]}"
     cp VERSION tools/release/installer_smoke.py tools/release/upgrade/native_fixture.py /transfer/
-    (cd /transfer && sha256sum -- *."$1" > SHA256SUMS)
     # Reuse the release build's dependency cache and keep the actual release
     # package as the upgrade target.
     mkdir /transfer/previous
@@ -46,9 +48,9 @@ build() {
 }
 
 smoke() {
-    local packages=(/transfer/*."$1")
+    local packages=(/transfer/release/*."$1")
     test "${#packages[@]}" -eq 1
-    (cd /transfer && sha256sum --check SHA256SUMS && cat SHA256SUMS)
+    (cd /transfer/release && sha256sum --check SHA256SUMS && cat SHA256SUMS)
     local package="${packages[0]}"
     local version
     version="$(cat /transfer/VERSION)"

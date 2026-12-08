@@ -1,0 +1,8 @@
+{
+  "win64": {
+    "blocked": "matching Windows recipe and staged source revisions identified; linked runtime and rav1e build-dependency evidence and reviewed source delivery are incomplete"
+  },
+  "linux64": {
+    "blocked": "matching Linux recipe identified; historical Implib.so wrapper inputs, linked runtime and rav1e dependency evidence and reviewed source delivery are incomplete"
+  }
+}
