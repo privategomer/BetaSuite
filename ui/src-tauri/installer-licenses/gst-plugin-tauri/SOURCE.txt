@@ -1,0 +1,1 @@
+https://github.com/tauri-apps/tauri-gstreamer-plugin/tree/17eb91d8402ed0286ed0be6a086acad8e10e6c15

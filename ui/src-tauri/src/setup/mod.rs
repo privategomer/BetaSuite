@@ -890,6 +890,38 @@ impl Runner<'_> {
         let pin = self.package_pin()?.clone();
         self.check_space()?;
         let venv_python = self.layout.venv_python();
+        // Both wheels write cv2. Clear the shared module before installing
+        // the headless wheel, including when both distributions are present.
+        let mut probe = Command::new(&venv_python);
+        probe.args([
+            "-I",
+            "-c",
+            "from importlib.metadata import distributions; print(any(d.metadata['Name'] == 'opencv-python' for d in distributions()))",
+        ]);
+        no_window(&mut probe);
+        let output = probe
+            .output()
+            .map_err(|error| Failure::io("packages", &error))?;
+        if !output.status.success() {
+            log::error!(
+                "cannot inspect the existing OpenCV wheel: {}",
+                String::from_utf8_lossy(&output.stderr).trim()
+            );
+            return Err(Failure::Tool {
+                step: "packages".to_owned(),
+                exit_code: output.status.code(),
+            });
+        }
+        if output.stdout.starts_with(b"True") {
+            for wheel in ["opencv-python-headless", "opencv-python"] {
+                let mut command = uv_command(self.layout, std::env::vars_os());
+                command
+                    .args(["pip", "uninstall", "--python"])
+                    .arg(&venv_python)
+                    .args(["--no-config", wheel]);
+                self.run_child("packages", command, None)?;
+            }
+        }
         if previous_set.is_some_and(|set| set != self.set) {
             // The CPU and GPU builds of onnxruntime install the same
             // module; the other one has to go first (as setup.sh does).

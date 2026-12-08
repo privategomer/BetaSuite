@@ -115,7 +115,7 @@ class TestOpenCvIsPinnedExactly( unittest.TestCase ):
         with open( os.path.join( REPO, 'requirements.txt' ), encoding='utf-8' ) as handle:
             lines = [ line.strip() for line in handle if line.strip().startswith( 'opencv' ) ]
         self.assertEqual( len( lines ), 1 )
-        self.assertRegex( lines[0], r'^opencv-python==\d+(\.\d+)+$' )
+        self.assertRegex( lines[0], r'^opencv-python-headless==\d+(\.\d+)+$' )
 
 
 if __name__ == '__main__':

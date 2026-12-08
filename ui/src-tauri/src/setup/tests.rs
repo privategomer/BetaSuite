@@ -235,13 +235,25 @@ venv)
   block venv; fail venv
   for last; do :; done
   mkdir -p "$last/bin"
-  printf '#!/bin/sh\n[ -e "%s/broken-imports" ] && exit 1\nexit 0\n' "$control" > "$last/bin/python"
+  cat > "$last/bin/python" <<EOF
+#!/bin/sh
+case "\$*" in
+  *importlib.metadata*)
+    if [ -e "$control/legacy-opencv" ]; then echo True; else echo False; fi
+    exit 0 ;;
+esac
+[ -e "$control/broken-imports" ] && exit 1
+exit 0
+EOF
   chmod +x "$last/bin/python" ;;
 pip)
   if [ "$2" = install ]; then
     mkdir -p "$UV_CACHE_DIR/wheels"
     head -c 5000 /dev/zero > "$UV_CACHE_DIR/wheels/w-$$"
     block packages; fail packages
+  elif [ "$2" = uninstall ]; then
+    for last; do :; done
+    if [ "$last" = opencv-python ]; then rm -f "$control/legacy-opencv"; fi
   fi ;;
 esac
 exit 0
@@ -702,6 +714,33 @@ fn switching_the_package_set_removes_the_other_onnxruntime_first() {
     );
     let log = fs::read_to_string(&world.log).unwrap();
     assert!(log.contains("requirements-gpu.txt"));
+}
+
+#[test]
+fn a_headless_upgrade_clears_the_shared_cv2_module_before_installing() {
+    let world = World::new("opencv-upgrade");
+    world.run().unwrap();
+    fs::write(world.control("legacy-opencv"), "").unwrap();
+    fs::write(
+        world.layout.engine.join("requirements.txt"),
+        "opencv-python-headless\n",
+    )
+    .unwrap();
+    world.run().unwrap();
+    assert_eq!(
+        &world.calls()[3..],
+        ["pip uninstall", "pip uninstall", "pip install"]
+    );
+    let log = fs::read_to_string(&world.log).unwrap();
+    let uninstall: Vec<_> = log
+        .lines()
+        .filter(|line| line.contains("pip uninstall"))
+        .collect();
+    assert!(uninstall[0].ends_with("opencv-python-headless"));
+    assert!(uninstall[1].ends_with("opencv-python"));
+    assert!(!world.control("legacy-opencv").exists());
+    world.run().unwrap();
+    assert_eq!(world.calls().len(), 6);
 }
 
 // ---------------------------------------------------------------------------

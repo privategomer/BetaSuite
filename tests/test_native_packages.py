@@ -1,0 +1,79 @@
+"""Installed engine payload and media contracts without a native toolchain."""
+
+import hashlib
+import json
+from pathlib import Path
+import sys
+import tempfile
+import unittest
+from unittest.mock import Mock, patch
+from zipfile import ZipFile
+
+REPO = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(REPO / 'tools' / 'release'))
+import native_packages as packages  # noqa: E402
+
+
+class InstalledLayoutTest(unittest.TestCase):
+    def test_staged_engine_keeps_paths_and_release_version(self):
+        with tempfile.TemporaryDirectory() as scratch:
+            engine = Path(scratch) / 'engine'
+            packages.stage_engine(engine)
+            for name in (
+                'VERSION', 'betaengine.py', 'betaconfig.py', 'protocol/v1/envelope.schema.json',
+                'requirements-cpu.txt', 'requirements-gpu.txt', 'requirements.txt',
+                'gpu-requirements.txt', 'assets/setup/runtime.json', 'assets/models/catalog.json',
+                'assets/icons/censored_play/icon-32.png', 'i18n/en-US/settings.json',
+                'tools/bench/tune_machine.py', 'LICENSE', 'NOTICE', 'THIRD_PARTY_NOTICES.md',
+            ):
+                with self.subTest(name=name):
+                    self.assertEqual((engine / name).read_bytes(), (REPO / name).read_bytes())
+            self.assertEqual(packages.read_version_file(engine / 'VERSION'),
+                             packages.read_version_file(REPO / 'VERSION'))
+            for forbidden in ('.git', '.venv', 'betaconfig_local.py', 'tests'):
+                self.assertFalse((engine / forbidden).exists())
+
+    def test_staging_checks_the_archive_and_requires_both_tools_and_license(self):
+        with tempfile.TemporaryDirectory() as scratch:
+            root = Path(scratch)
+            archive = root / 'pinned.zip'
+            destination = root / 'engine' / 'ffmpeg'
+            license_text = b'complete license text'
+            with ZipFile(archive, 'w') as bundle:
+                bundle.writestr('pinned/bin/ffmpeg.exe', b'encode')
+                bundle.writestr('pinned/bin/ffprobe.exe', b'probe')
+                bundle.writestr('pinned/bin/ffplay.exe', b'play')
+                bundle.writestr('pinned/LICENSE.txt', license_text)
+            pin = packages.ffmpeg_pin.load_pin()
+            entry = pin['builds']['win64']
+            with patch.object(packages.ffmpeg_pin, 'load_pin', return_value=pin):
+                with self.assertRaisesRegex(ValueError, 'checksum mismatch'):
+                    packages.stage_media(destination, 'win64', archive, Mock())
+                self.assertFalse(destination.exists())
+                entry['sha256'] = hashlib.sha256(archive.read_bytes()).hexdigest()
+                packages.stage_media(destination, 'win64', archive, Mock())
+                self.assertEqual(sorted(path.name for path in (destination / 'bin').iterdir()),
+                                 ['ffmpeg.exe', 'ffprobe.exe'])
+                self.assertEqual((destination / 'LICENSE.txt').read_bytes(), license_text)
+                source = (destination / 'SOURCE.txt').read_text(encoding='utf-8')
+                for value in (entry['sha256'], entry['url'], pin['source_url'], pin['build_recipe_url']):
+                    self.assertIn(value, source)
+                with ZipFile(archive, 'w') as bundle:
+                    bundle.writestr('pinned/bin/ffmpeg.exe', b'encode')
+                entry['sha256'] = hashlib.sha256(archive.read_bytes()).hexdigest()
+                with self.assertRaisesRegex(ValueError, 'must contain ffmpeg, ffprobe'):
+                    packages.stage_media(root / 'incomplete', 'win64', archive, Mock())
+
+    def test_installers_use_the_default_icon_and_linux_decoder_dependencies(self):
+        tauri = REPO / 'ui' / 'src-tauri'
+        bundle = json.loads((tauri / 'installer.conf.json').read_text(encoding='utf-8'))['bundle']
+        nsis = bundle['windows']['nsis']
+        self.assertEqual(nsis['installMode'], 'currentUser')
+        self.assertEqual((tauri / nsis['installerIcon']).read_bytes(),
+                         (REPO / 'assets/icons/censored_play/icon.ico').read_bytes())
+        self.assertIn('gstreamer1.0-libav', bundle['linux']['deb']['depends'])
+        self.assertIn('gstreamer1(decoder-video/x-h264)()(64bit)', bundle['linux']['rpm']['depends'])
+
+
+if __name__ == '__main__':
+    unittest.main()
