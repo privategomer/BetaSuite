@@ -2,6 +2,7 @@
 //! the selected runtime and the engine's activation handshake both pass.
 
 use std::fs::{self, OpenOptions};
+use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::AtomicBool;
@@ -70,6 +71,24 @@ pub fn read(directory: &Path) -> Result<Option<Value>, String> {
         return Err("Unsupported native upgrade transaction".to_owned());
     }
     Ok(Some(record))
+}
+
+fn append_activation_failure(path: &Path, error: &str) -> std::io::Result<()> {
+    let mut file = OpenOptions::new()
+        .create(true)
+        .read(true)
+        .append(true)
+        .open(path)?;
+    let end = file.seek(SeekFrom::End(0))?;
+    if end > 0 {
+        file.seek(SeekFrom::End(-1))?;
+        let mut last = [0];
+        file.read_exact(&mut last)?;
+        if last[0] != b'\n' {
+            file.write_all(b"\n")?;
+        }
+    }
+    writeln!(file, "upgrade activation failed: {error}")
 }
 
 impl Upgrade {
@@ -344,9 +363,48 @@ pub async fn upgrade_step(
             .run(&app, runtime, &models);
         if let Err(err) = &result {
             log::error!("upgrade activation: {err}");
+            let recovery_log = app
+                .try_state::<Upgrade>()
+                .map(|upgrade| upgrade.directory.join("recovery.log"));
+            if let Some(path) = recovery_log {
+                if let Err(log_error) = append_activation_failure(&path, err) {
+                    log::warn!(
+                        "cannot append upgrade activation failure to recovery log: {log_error}"
+                    );
+                }
+            }
         }
         result
     })
     .await
     .map_err(|err| err.to_string())?
+}
+
+#[cfg(test)]
+mod tests {
+    use super::append_activation_failure;
+    use std::fs;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    #[test]
+    fn activation_failure_appends_without_overwriting_or_joining_prior_content() {
+        static COUNT: AtomicU64 = AtomicU64::new(0);
+        let directory = std::env::temp_dir().join(format!(
+            "betasuite-upgrade-log-test-{}-{}",
+            std::process::id(),
+            COUNT.fetch_add(1, Ordering::SeqCst)
+        ));
+        fs::create_dir_all(&directory).unwrap();
+        let path = directory.join("recovery.log");
+        fs::write(&path, "existing recovery detail").unwrap();
+
+        append_activation_failure(&path, "OS error 13: permission denied at example path").unwrap();
+        append_activation_failure(&path, "second failure").unwrap();
+
+        assert_eq!(
+            fs::read_to_string(&path).unwrap(),
+            "existing recovery detail\nupgrade activation failed: OS error 13: permission denied at example path\nupgrade activation failed: second failure\n"
+        );
+        fs::remove_dir_all(directory).unwrap();
+    }
 }

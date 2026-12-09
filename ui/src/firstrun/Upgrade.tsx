@@ -13,18 +13,18 @@ type Plan =
 
 export function Upgrade( { recoveryLog, onDone }: { recoveryLog: string; onDone: ( result: Regeneration | null ) => void } ) {
   const [ plan, setPlan ] = useState<Plan | null>( null );
-  const [ error, setError ] = useState<string | null>( null );
+  const [ failed, setFailed ] = useState( false );
   const [ busy, setBusy ] = useState( true );
   const [ runtimeStep, setRuntimeStep ] = useState<string | null>( null );
   const started = useRef( false );
   const advance = useCallback( async ( runtime: boolean, models: readonly string[] ) => {
     setBusy( true );
-    setError( null );
+    setFailed( false );
     setRuntimeStep( null );
     try {
       setPlan( await invoke<Plan>( 'upgrade_step', { runtime, models } ) );
-    } catch ( failure ) {
-      setError( String( failure ) );
+    } catch {
+      setFailed( true );
     } finally {
       setBusy( false );
     }
@@ -58,10 +58,9 @@ export function Upgrade( { recoveryLog, onDone }: { recoveryLog: string; onDone:
       <main className="app-main firstrun-main">
         {busy ? <p role="status">{runtimeStep === null
           ? t( 'upgrade.working' )
-          : t( 'upgrade.runtime_step', { step: t( msgKey( 'firstrun.step.', runtimeStep ) ) } )}</p> : error !== null ? (
+          : t( 'upgrade.runtime_step', { step: t( msgKey( 'firstrun.step.', runtimeStep ) ) } )}</p> : failed ? (
           <>
             <p role="alert">{t( 'upgrade.failed' )}</p>
-            <pre className="firstrun-error" style={{ whiteSpace: 'pre-wrap' }}>{error}</pre>
             <button type="button" onClick={() => { void advance( false, [] ); }}>{t( 'firstrun.model.retry' )}</button>
           </>
         ) : plan?.stage === 'runtime' ? (
