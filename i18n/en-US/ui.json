@@ -907,7 +907,7 @@
  "updates.versions": "Installed version {installed} · Available version {offered}",
  "upgrade.download_models": "Download models and continue",
  "upgrade.download_runtime": "Download runtime changes and continue",
- "upgrade.failed": "BetaSuite could not finish the update.",
+ "upgrade.failed": "BetaSuite could not finish the update. Try again, or close BetaSuite to use offline recovery.",
  "upgrade.later": "Later",
  "upgrade.model_size": "{name} ({size})",
  "upgrade.models": "The update needs these models for your current settings.",
