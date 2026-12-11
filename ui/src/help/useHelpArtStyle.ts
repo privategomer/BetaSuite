@@ -14,6 +14,8 @@ export function useHelpArtStyle(): string {
     if ( pid === null ) {
       return;
     }
+    // An applied change can start a new read before the previous one finishes.
+    // A stale reply must never switch the illustration back to an older style.
     let generation = 0;
     const refresh = () => {
       const request = ++generation;

@@ -1,3 +1,7 @@
+// Renders bundled Markdown and illustrations for offline Help. A localized
+// file under i18n/<locale>/help/ takes precedence for each page, with the
+// English source as its fallback. Repository-relative paths let the same
+// Markdown links work on GitHub and inside Help.
 import markdownIt, { type MarkdownIt } from 'markdown-it';
 import { anchorHeadings } from './anchors.js';
 import { HELP_HOME, type HelpLocation, type HelpRequest } from './location.js';
@@ -11,6 +15,7 @@ export interface HelpBundle {
 const LEGACY_PAGE = 'CONFIG_REFERENCE.md';
 const BASE_LOCALE = 'en-US';
 const PIXELATION_FALLBACK = 'docs/images/pixelation/flat.png';
+// A synthetic origin lets URL normalize paths independently of the app's scheme.
 const ORIGIN = 'https://help.invalid';
 
 export function helpSource( bundle: HelpBundle, locale: string, page: string ): { source: string; language: string } {
@@ -45,6 +50,7 @@ export function helpStart( bundle: HelpBundle, { topic, legacyAnchor }: HelpRequ
   if ( Object.hasOwn( bundle.settings, topic ) ) {
     return { page: bundle.settings[ topic ] ?? HELP_HOME };
   }
+  // Older Help topics can still name a heading in CONFIG_REFERENCE.md.
   return legacyAnchor === undefined
     ? helpLink( bundle, LEGACY_PAGE, topic ) ?? { page: LEGACY_PAGE, anchor: topic }
     : { page: LEGACY_PAGE, anchor: legacyAnchor };
@@ -56,7 +62,11 @@ export function helpArt( bundle: HelpBundle, style: unknown ): string {
 }
 
 export function helpParser(): MarkdownIt {
+  // The panel inserts the renderer's output directly, so keep raw HTML in
+  // the Markdown disabled.
   const parser = markdownIt( { html: false, linkify: false, typographer: false } );
+  // Share the reach check's GitHub-style IDs so legacy reference anchors
+  // and relative heading links keep pointing to the intended headings.
   parser.core.ruler.push( 'heading_anchors', ( state ) => { anchorHeadings( state.tokens ); } );
   return parser;
 }

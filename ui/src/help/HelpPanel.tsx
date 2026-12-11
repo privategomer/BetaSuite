@@ -1,3 +1,6 @@
+// Offline Help beside the current app view. Learn more opens the matching
+// settings page. Relative links and heading jumps stay in the panel, and
+// Back restores the previous scroll position and link focus.
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent } from 'react';
 import prepared from '../../build/help-bundle.json?raw';
 import { activeLocale, t } from '../i18n/format';
@@ -40,6 +43,8 @@ export function HelpPanel( { request, onClose }: HelpPanelProps ) {
   const markup = useMemo( () => ( { __html: helpHtml( bundle, page, source ) } ), [ page, source ] );
   const art = helpArt( bundle, useHelpArtStyle() );
 
+  // Focus Close when Help opens so keyboard users can leave it immediately.
+  // Return focus to the element they were using when the panel closes.
   useEffect( () => {
     const before = document.activeElement;
     close.current?.focus();
@@ -133,6 +138,7 @@ export function HelpPanel( { request, onClose }: HelpPanelProps ) {
           <button ref={close} type="button" onClick={onClose}>{t( 'help.close' )}</button>
         </div>
       </div>
+      {/* helpHtml is the only markup source here. Its parser disables raw HTML in the Markdown. */}
       {/* eslint-disable-next-line jsx-a11y-x/no-static-element-interactions, jsx-a11y-x/click-events-have-key-events -- links handle the keyboard, and Back can return focus to the document */}
       <div ref={body} className="help-body" lang={language} tabIndex={-1} onClick={onClick} dangerouslySetInnerHTML={markup} />
     </aside>
