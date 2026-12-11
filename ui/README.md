@@ -5,6 +5,7 @@ The desktop UI: a Tauri 2 shell (Rust, `src-tauri/`) around a React and TypeScri
 ## Prerequisites
 
 - Node 22.13 or later with npm. The Tauri CLI comes with the npm packages.
+- Python 3.12 or later for building Help. The build uses `PYTHON_BIN` if set, `python` on Windows, and `python3` elsewhere.
 - Rust 1.94 or later. `src-tauri/rust-toolchain.toml` pins the version CI uses; rustup installs it on its own, and a distro toolchain of the same version works too. `clippy` and `rustfmt` for the checks.
 - Linux: the WebKitGTK 4.1 and GTK 3 development packages (`libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev libxdo-dev libssl-dev` on Ubuntu), plus GStreamer with an H.264 decoder (`gstreamer1.0-plugins-bad` for hardware decoding, `gstreamer1.0-libav` for software) to play video, and `libayatana-appindicator3-1` for the tray icon while a job runs in the background (without it the app keeps its window open during a job).
 - Windows: the WebView2 runtime (part of Windows 11) and, to build, the MSVC toolchain.
@@ -22,10 +23,12 @@ App options go after three `--` in dev (npm, the Tauri CLI and cargo each take o
 
 There is no development server. Both commands build the page into `dist/` first, and the app always loads it through its own scheme, so no port is ever opened and video behaves the same in debug and release builds.
 
+The frontend build checks `docs/settings/` and packs the English docs, any translations, and the illustrations into the desktop app. After editing the settings registry or its examples, run `tools/maintenance/generate_settings_reference.py` from the repository root to refresh the checked-in pages. To add a translation, mirror the repository-relative page path under `i18n/<locale>/help/`. Pages without a translation open in English.
+
 ## Checks
 
 ```
-npm run check                                                    # eslint, tsc, catalog check and its self-test
+npm run check                                                    # lint, types, catalogs, settings, contrast and Help
 cd src-tauri && cargo fmt --check && cargo clippy --all-targets -- -D warnings
 ```
 

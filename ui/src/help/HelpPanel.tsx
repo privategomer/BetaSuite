@@ -1,23 +1,45 @@
-// The help panel: the reference document beside the page, opened at the
-// section a setting's "Learn more" points to. Everything is bundled, so it
-// works offline. Links inside the document move within the panel; links
-// out of it are not followed (the app opens no web pages).
-import { useEffect, useMemo, useRef, type MouseEvent } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent } from 'react';
+import prepared from '../../build/help-bundle.json?raw';
 import { activeLocale, t } from '../i18n/format';
 import { log } from '../log';
-import { helpHtml } from './render';
+import { HELP_HOME, type HelpLocation, type HelpRequest } from './location';
+import { helpArt, helpHtml, helpLink, helpSource, helpStart, type HelpBundle } from './render';
+import { useHelpArtStyle } from './useHelpArtStyle';
+
+const bundle = JSON.parse( prepared ) as HelpBundle;
 
 interface HelpPanelProps {
-  readonly anchor: string;
+  readonly request: HelpRequest;
   readonly onClose: () => void;
 }
 
-export function HelpPanel( { anchor, onClose }: HelpPanelProps ) {
+interface Place {
+  readonly location: HelpLocation;
+  readonly scrollTop: number;
+  readonly linkIndex: number;
+}
+
+interface Navigation {
+  readonly request: HelpRequest;
+  readonly location: HelpLocation;
+  readonly history: readonly Place[];
+  readonly restore?: Place;
+}
+
+const LINKS = 'a[data-help-link]';
+
+export function HelpPanel( { request, onClose }: HelpPanelProps ) {
   const body = useRef<HTMLDivElement>( null );
   const close = useRef<HTMLButtonElement>( null );
-  const html = useMemo( () => helpHtml( activeLocale() ), [] );
+  const [ moved, setMoved ] = useState<Navigation | null>( null );
+  const start = useMemo( () => helpStart( bundle, request ), [ request ] );
+  const current = moved?.request === request ? moved : null;
+  const location = current?.location ?? start;
+  const { page, anchor } = location;
+  const { language, source } = helpSource( bundle, activeLocale(), page );
+  const markup = useMemo( () => ( { __html: helpHtml( bundle, page, source ) } ), [ page, source ] );
+  const art = helpArt( bundle, useHelpArtStyle() );
 
-  // Focus comes to the panel when it opens and goes back where it was.
   useEffect( () => {
     const before = document.activeElement;
     close.current?.focus();
@@ -28,15 +50,42 @@ export function HelpPanel( { anchor, onClose }: HelpPanelProps ) {
     };
   }, [] );
 
-  useEffect( () => {
-    const target = body.current?.querySelector( `#${CSS.escape( anchor )}` );
-    if ( target === null || target === undefined ) {
-      log.warn( `help has no section ${anchor}` );
-      body.current?.scrollTo( { top: 0 } );
+  // Swap only the image so a style change leaves the reader's place and focus intact.
+  useLayoutEffect( () => {
+    body.current?.querySelectorAll<HTMLImageElement>( 'img[data-help-art]' ).forEach( ( image ) => {
+      if ( image.src !== art ) {
+        image.src = art;
+      }
+    } );
+  }, [ art, markup ] );
+
+  useLayoutEffect( () => {
+    const content = body.current;
+    if ( content === null ) {
       return;
     }
-    target.scrollIntoView( { block: 'start' } );
-  }, [ anchor ] );
+    if ( current?.restore !== undefined ) {
+      const { linkIndex, scrollTop } = current.restore;
+      const link = content.querySelectorAll<HTMLAnchorElement>( LINKS )[ linkIndex ];
+      ( link ?? content ).focus( { preventScroll: true } );
+      content.scrollTop = scrollTop;
+      return;
+    }
+    const target = anchor === undefined ? null : content.querySelector<HTMLElement>( `#${CSS.escape( anchor )}` );
+    if ( current !== null ) {
+      const heading = target ?? content.querySelector<HTMLElement>( 'h1' ) ?? content;
+      heading.setAttribute( 'tabindex', '-1' );
+      heading.focus( { preventScroll: true } );
+    }
+    if ( target !== null ) {
+      target.scrollIntoView( { block: 'start' } );
+    } else {
+      content.scrollTop = 0;
+      if ( anchor !== undefined ) {
+        log.warn( `help has no section ${page}#${anchor}` );
+      }
+    }
+  }, [ anchor, current, page, request ] );
 
   useEffect( () => {
     const onKey = ( event: KeyboardEvent ) => {
@@ -48,29 +97,42 @@ export function HelpPanel( { anchor, onClose }: HelpPanelProps ) {
     return () => { window.removeEventListener( 'keydown', onKey ); };
   }, [ onClose ] );
 
-  const onClick = ( event: MouseEvent ) => {
-    const link = event.target instanceof Element ? event.target.closest( 'a' ) : null;
-    if ( link === null ) {
-      return;
+  const visit = ( next: HelpLocation, linkIndex = -1 ) => {
+    const place = { location, scrollTop: body.current?.scrollTop ?? 0, linkIndex };
+    setMoved( { request, location: next, history: [ ...( current?.history ?? [] ), place ] } );
+  };
+
+  const back = () => {
+    const restore = current?.history.at( -1 );
+    if ( current !== null && restore !== undefined ) {
+      setMoved( { request, location: restore.location, history: current.history.slice( 0, -1 ), restore } );
     }
-    event.preventDefault();
-    const href = link.getAttribute( 'href' ) ?? '';
-    if ( href.startsWith( '#' ) ) {
-      body.current?.querySelector( `#${CSS.escape( decodeURIComponent( href.slice( 1 ) ) )}` )?.scrollIntoView( { block: 'start' } );
-    } else {
-      log.info( `help link not followed: ${href}` );
+  };
+
+  const onClick = ( event: MouseEvent ) => {
+    const link = event.target instanceof Element ? event.target.closest( LINKS ) : null;
+    if ( link !== null ) {
+      event.preventDefault();
+      const next = helpLink( bundle, page, link.getAttribute( 'data-help-link' ) ?? '' );
+      if ( next !== null ) {
+        const links = body.current?.querySelectorAll( LINKS ) ?? [];
+        visit( next, Array.from( links ).indexOf( link ) );
+      }
     }
   };
 
   return (
-    <aside className="help-panel" aria-labelledby="help-title">
+    <aside id="desktop-help" className="help-panel" aria-labelledby="help-title">
       <div className="help-head">
         <h2 id="help-title">{t( 'help.title' )}</h2>
-        <button ref={close} type="button" onClick={onClose}>{t( 'help.close' )}</button>
+        <div className="help-actions">
+          <button type="button" disabled={!current?.history.length} onClick={back}>{t( 'help.back' )}</button>
+          <button type="button" disabled={page === HELP_HOME && anchor === undefined} onClick={() => { visit( { page: HELP_HOME } ); }}>{t( 'help.contents' )}</button>
+          <button ref={close} type="button" onClick={onClose}>{t( 'help.close' )}</button>
+        </div>
       </div>
-      {/* The document's own markdown, rendered with raw HTML off (render.ts). */}
-      {/* eslint-disable-next-line jsx-a11y-x/no-static-element-interactions, jsx-a11y-x/click-events-have-key-events -- links inside handle the keyboard themselves; this only catches their clicks */}
-      <div ref={body} className="help-body" onClick={onClick} dangerouslySetInnerHTML={{ __html: html }} />
+      {/* eslint-disable-next-line jsx-a11y-x/no-static-element-interactions, jsx-a11y-x/click-events-have-key-events -- links handle the keyboard, and Back can return focus to the document */}
+      <div ref={body} className="help-body" lang={language} tabIndex={-1} onClick={onClick} dangerouslySetInnerHTML={markup} />
     </aside>
   );
 }

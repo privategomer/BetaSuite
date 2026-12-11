@@ -1,6 +1,7 @@
 // All Settings: every setting in the registry, searchable, filtered by
 // tab, by what a change costs, or to the ones changed from their default.
 import { useDeferredValue, useId, useMemo, useState } from 'react';
+import type { OpenHelp } from '../help/location';
 import { errorText } from '../i18n/errors';
 import { t } from '../i18n/format';
 import { byScreen, COST_ORDER, filterRows, NO_FILTERS, SCREENS, searchText, type Cost, type Filters, type Row, type Screen } from './model';
@@ -10,7 +11,7 @@ import { useSettings } from './useSettings';
 
 interface AllSettingsProps {
   readonly initialQuery?: string;
-  readonly onHelp: ( anchor: string ) => void;
+  readonly onHelp: OpenHelp;
 }
 
 export function AllSettings( { initialQuery = '', onHelp }: AllSettingsProps ) {

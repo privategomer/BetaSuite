@@ -655,6 +655,7 @@ button.link {
 
 .help-head {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 1rem;
@@ -666,6 +667,12 @@ button.link {
 .help-head h2 {
   margin: 0;
   font-size: 1rem;
+}
+
+.help-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
 }
 
 .help-body {
@@ -687,6 +694,11 @@ button.link {
 
 .help-body a {
   color: var(--color-accent);
+}
+
+.help-body img {
+  max-inline-size: 100%;
+  block-size: auto;
 }
 
 .help-body pre {

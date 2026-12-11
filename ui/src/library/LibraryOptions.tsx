@@ -3,12 +3,13 @@
 // for: each shows its cost before it applies, as everywhere else. While a
 // job holds the queue the engine refuses changes (config.busy), and each
 // row says so.
+import type { OpenHelp } from '../help/location';
 import { errorText } from '../i18n/errors';
 import { t } from '../i18n/format';
 import { SettingsFold } from '../settings/SettingsFold';
 import { useSettings } from '../settings/useSettings';
 
-export function LibraryOptions( { onHelp }: { onHelp: ( anchor: string ) => void } ) {
+export function LibraryOptions( { onHelp }: { onHelp: OpenHelp } ) {
   const { settings, reload } = useSettings();
   const data = settings.state === 'ready' ? settings.data : settings.state === 'loading' ? settings.last : null;
   if ( data === null ) {

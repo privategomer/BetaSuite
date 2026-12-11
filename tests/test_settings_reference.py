@@ -1,5 +1,6 @@
 """Contract checks for the generated settings reference and its drift check."""
 
+import base64
 import json
 import os
 from pathlib import Path
@@ -111,3 +112,36 @@ class TestSettingsReference( unittest.TestCase ):
                 reference.sync_pages( output, reference.render_reference(), False, Mock() )
             self.assertEqual( '# Notes\n', existing.read_text( encoding='utf-8' ) )
             self.assertEqual( [existing], list( output.iterdir() ) )
+
+    def test_help_bundle_uses_the_reference_render_and_preserves_image_bytes( self ):
+        pages = reference.render_reference()
+        bundle = reference.build_help_bundle( pages )
+        key = 'item_overrides.<label>.censor_style'
+        path = bundle['settings'][key]
+        self.assertEqual( 'docs/settings/item_overrides.by-label.censor_style.md', path )
+        self.assertEqual( pages[Path( path ).name].removesuffix( reference.GENERATED + '\n' ), bundle['pages']['en-US'][path] )
+        authored = 'docs/guides/looks.md'
+        self.assertEqual( ( reference.REPO / authored ).read_text( encoding='utf-8' ), bundle['pages']['en-US'][authored] )
+        for asset in ('docs/images/pixelation/ink.png', 'docs/images/regeneration.svg'):
+            with self.subTest( asset=asset ):
+                image = bundle['images'][asset]
+                self.assertEqual( ( reference.REPO / asset ).read_bytes(), base64.b64decode( image['url'].split( ',', 1 )[1] ) )
+                self.assertEqual( '360', image['width'] )
+
+    def test_help_bundle_collects_partial_translations_and_is_repeatable( self ):
+        with tempfile.TemporaryDirectory() as directory:
+            repo = Path( directory )
+            for page in (reference.LEGACY, 'docs/quick-start.md', 'i18n/fr/help/CONFIG_REFERENCE.md',
+                         'i18n/fr/help/docs/quick-start.md'):
+                path = repo / page
+                path.parent.mkdir( parents=True, exist_ok=True )
+                path.write_text( f'# {page}\n', encoding='utf-8' )
+            with patch.object( reference, 'SUPPORTING_PAGES', (reference.LEGACY,) ):
+                bundle = reference.build_help_bundle( {'art_style.md': '# Art style\n'}, repo )
+                output = repo / 'build' / 'help.json'
+                reference.write_help_bundle( output, bundle )
+                first_write = output.stat().st_mtime_ns
+                reference.write_help_bundle( output, reference.build_help_bundle( {'art_style.md': '# Art style\n'}, repo ) )
+            self.assertEqual( {'CONFIG_REFERENCE.md', 'docs/quick-start.md'}, bundle['pages']['fr'].keys() )
+            self.assertEqual( bundle, json.loads( output.read_bytes() ) )
+            self.assertEqual( first_write, output.stat().st_mtime_ns )

@@ -14,6 +14,7 @@
 // dry run), as every setting does before it is written. The art style is
 // applied straight away, since it costs nothing.
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from 'react';
+import type { OpenHelp } from '../help/location';
 import { t, hasMessage, msgKey } from '../i18n/format';
 import { errorText } from '../i18n/errors';
 import { labelName, unavailableText } from '../i18n/labels';
@@ -243,7 +244,7 @@ function Tile( { label, index, active, drawn, missing, on, role, style, presets,
 
 interface ScreenProps {
   readonly data: Loaded;
-  readonly onHelp: ( anchor: string ) => void;
+  readonly onHelp: OpenHelp;
   readonly reload: () => void;
   // The first run's version: no unsaved-changes guard, no mode switch, no
   // "More" fold, and Done and Skip instead of Apply. onDone runs once the
@@ -609,7 +610,7 @@ function Screen( { data, onHelp, reload, firstRun }: ScreenProps ) {
   );
 }
 
-export function WhatToHide( { onHelp }: { onHelp: ( anchor: string ) => void } ) {
+export function WhatToHide( { onHelp }: { onHelp: OpenHelp } ) {
   const { settings, reload } = useSettings();
   const data = settings.state === 'ready' ? settings.data : settings.state === 'loading' ? settings.last : null;
   return (
