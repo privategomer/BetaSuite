@@ -4,6 +4,8 @@ Choose a setting by its configuration key to see its effect and the work it can 
 A path segment in angle brackets stands for a named entry, such as a detector, label, video type or folder.
 Regeneration applies when you next process affected media and need a new result.
 
+[Desktop docs](../README.md)
+
 [Configuration reference and background](../../CONFIG_REFERENCE.md)
 
 - [`app_icon`](app_icon.md)

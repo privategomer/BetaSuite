@@ -246,7 +246,8 @@
       "effect": "Changes the icon used for the desktop app window, taskbar and tray."
     },
     "art_style": {
-      "effect": "Changes how the figures on What to hide are drawn."
+      "effect": "Changes how the figures on What to hide are drawn.",
+      "example_detail": "The same clothed pose, crop, and face box in every style. Each uses square pixelation at strength 8 with fixed pixel scaling.\n\nTop row, left to right: **Flat**, **Ink**. Bottom row, left to right: **Cel**, **Angular**.\n\n![Four portraits with the same fine square face pixelation. Flat uses teal and muted orange fills, Ink uses thick black outlines and a light background, Cel uses purple tones and soft shading, and Angular uses sharp outlines and deep reds and greens.](../images/art-styles.png)"
     },
     "cache_dir": {
       "cost_note": "Switching to a folder without matching cached detections can require fresh ones. The setting applies after restart."
@@ -294,6 +295,9 @@
     },
     "encode_preset": {
       "effect": "Controls how much time the encoder spends compressing full videos."
+    },
+    "item_overrides.<label>.censor_style": {
+      "example_detail": "In the [pixelation example](../guides/looks.md#compare-pixelation-strength), changing only strength keeps the face box in the same place. See [what regenerates when a look changes](../explanations/regeneration.md#when-betasuite-redraws-or-re-encodes)."
     },
     "items_to_censor": {
       "effect": "Selects which detected parts are censored in normal mode.",

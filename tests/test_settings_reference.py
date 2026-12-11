@@ -1,11 +1,14 @@
 """Contract checks for the generated settings reference and its drift check."""
 
 import json
+import os
 from pathlib import Path
 import re
 import tempfile
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
+
+import betautils_local
 
 from tools.maintenance import generate_settings_reference as reference
 
@@ -19,8 +22,6 @@ class TestSettingsReference( unittest.TestCase ):
         self.assertEqual( entries, {key for key, _name in index_links} )
         self.assertEqual( len( entries ), len( index_links ) )
         self.assertEqual( pages.keys() - {'README.md'}, {name for _key, name in index_links} )
-        legacy = ( reference.REPO / reference.LEGACY ).read_text( encoding='utf-8' )
-        anchors = set( reference.settings.heading_anchors( legacy ) )
         for key, name in index_links:
             with self.subTest( key=key ):
                 page = pages[name]
@@ -29,16 +30,44 @@ class TestSettingsReference( unittest.TestCase ):
                 self.assertTrue( lead[1].endswith( '.' ) )
                 self.assertTrue( lead[2].startswith( '**Regeneration cost.** ' ) )
                 self.assertTrue( lead[3].startswith( '**Example.** ' ) )
-                for link in re.findall( r'\]\(([^)]+)\)', page ):
-                    if link.startswith( '../../CONFIG_REFERENCE.md#' ):
-                        self.assertIn( link.split( '#', 1 )[1], anchors )
+
+        headings = {}
+        for name, page in pages.items():
+            for image, label, link in re.findall( r'(!?)\[([^\]]*)\]\(([^)]+)\)', page ):
+                with self.subTest( page=name, link=link ):
+                    path, _, anchor = link.partition( '#' )
+                    if '/' in path:
+                        target = ( reference.DEFAULT_OUT / path ).resolve()
+                        self.assertTrue( target.is_relative_to( reference.REPO ) )
+                        self.assertTrue( target.is_file() )
                     else:
-                        self.assertIn( link, pages )
+                        self.assertIn( path, pages )
+                        target = reference.DEFAULT_OUT / path
+                    if image:
+                        self.assertTrue( label.strip() )
+                    if anchor:
+                        if target not in headings:
+                            body = pages[path] if path in pages else target.read_text( encoding='utf-8' )
+                            headings[target] = set( reference.settings.heading_anchors( body ) )
+                        self.assertIn( anchor, headings[target] )
 
     def test_checked_in_pages_match_the_inputs( self ):
         logger = Mock()
         current = reference.sync_pages( reference.DEFAULT_OUT, reference.render_reference(), True, logger )
         self.assertTrue( current, logger.error.call_args_list )
+
+    def test_local_config_cannot_change_published_defaults( self ):
+        loaded = betautils_local.LOADED
+        expected = reference.render_reference()
+        with tempfile.TemporaryDirectory() as directory:
+            local = Path( directory ) / 'betaconfig_local.py'
+            local.write_text( "encode_crf = 38\nart_style = 'cel'\n", encoding='utf-8' )
+            with patch.dict( os.environ, {betautils_local.ENV_VAR: str( local )} ):
+                pages = reference.render_reference()
+                self.assertEqual( str( local ), os.environ[betautils_local.ENV_VAR] )
+        self.assertEqual( expected['encode_crf.md'], pages['encode_crf.md'] )
+        self.assertEqual( expected['art_style.md'], pages['art_style.md'] )
+        self.assertIs( loaded, betautils_local.LOADED )
 
     def test_missing_example_fails_before_rendering_can_write_anything( self ):
         prose = reference.read_json( reference.PROSE )

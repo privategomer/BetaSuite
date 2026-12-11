@@ -8,6 +8,7 @@ Other documentation builders can import render_reference() for the same pages.
 
 import argparse
 import json
+import os
 from pathlib import Path
 import re
 import runpy
@@ -16,7 +17,7 @@ import sys
 REPO = Path( __file__ ).resolve().parents[2]
 sys.path.insert( 0, str( REPO ) )
 
-import betautils_log as bu_log  # noqa: E402
+import betautils_local as bu_local  # noqa: E402
 import betautils_settings as settings  # noqa: E402
 
 PROSE = Path( __file__ ).with_name( 'settings_reference_en_us.json' )
@@ -58,6 +59,21 @@ REQUIRES = {'on': 'is on', 'off': 'is off', 'above_zero': 'is above zero'}
 
 def read_json( path ):
     return json.loads( path.read_text( encoding='utf-8' ) )
+
+
+def shipped_config():
+    # betaconfig.py applies local settings even when loaded outside the live engine.
+    previous = os.environ.get( bu_local.ENV_VAR )
+    loaded = bu_local.LOADED
+    os.environ[bu_local.ENV_VAR] = 'off'
+    try:
+        return runpy.run_path( str( REPO / 'betaconfig.py' ) )
+    finally:
+        bu_local.LOADED = loaded
+        if previous is None:
+            os.environ.pop( bu_local.ENV_VAR )
+        else:
+            os.environ[bu_local.ENV_VAR] = previous
 
 
 def page_name( path ):
@@ -159,7 +175,7 @@ def render_reference( prose_path=PROSE ):
     legacy_anchors = set( settings.heading_anchors( ( REPO / LEGACY ).read_text( encoding='utf-8' ) ) )
     shipped = {}
     # A caller can have a live config loaded. The reference always uses the file exactly as shipped.
-    for path, value, entry in settings.concrete_leaves( runpy.run_path( str( REPO / 'betaconfig.py' ) ) ):
+    for path, value, entry in settings.concrete_leaves( shipped_config() ):
         if entry is None:
             raise ValueError( f'Shipped setting {path!r} has no registry entry' )
         shipped['.'.join( map( str, path ) )] = value
@@ -169,6 +185,7 @@ def render_reference( prose_path=PROSE ):
         'Choose a setting by its configuration key to see its effect and the work it can trigger.',
         'A path segment in angle brackets stands for a named entry, such as a detector, label, video type or folder.',
         'Regeneration applies when you next process affected media and need a new result.', '',
+        '[Desktop docs](../README.md)', '',
         '[Configuration reference and background](../../CONFIG_REFERENCE.md)', '',
     ]
     pages = {}
@@ -214,12 +231,16 @@ def render_reference( prose_path=PROSE ):
             effect, '',
             f'**Regeneration cost.** {cost}', '',
             f'**Example.** {example}', '',
+        ]
+        if 'example_detail' in local:
+            page.extend( (local['example_detail'], '') )
+        page.extend( [
             f'Configuration key: `{path}`', '',
             setting_details( entry, shipped ), '',
             f'[More about this setting in the configuration reference](../../{LEGACY}#{entry.help})', '',
             '[All settings](README.md)', '',
             GENERATED, '',
-        ]
+        ] )
         pages[name] = '\n'.join( page )
         index.append( f'- [`{path}`]({name})' )
 
@@ -258,6 +279,8 @@ def sync_pages( out, pages, check, logger ):
 
 
 def main():
+    import betautils_log as bu_log
+
     parser = argparse.ArgumentParser( description=__doc__ )
     parser.add_argument( '--check', action='store_true', help='fail if pages differ from the shipped inputs' )
     parser.add_argument( '--out', type=Path, default=DEFAULT_OUT, help='output directory (default: docs/settings)' )

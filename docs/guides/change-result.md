@@ -1,0 +1,28 @@
+# Change an existing result
+
+1. In **Library**, select the file's name and open the existing copy under
+   **Results**. In **Player**, pause and move the position slider to the
+   part you want to check. For a photo, use
+   [Show original and Show censored](photos.md) if the source is available
+2. If useful, choose **Missed something** or **Censored too much** on the
+   result. A video mark records the position, and selecting it jumps back
+   there. [Feedback](../glossary.md#feedback) records what you saw for later review
+3. Choose the change that fits the problem. For a stronger or different effect,
+   [change the look](looks.md#choose-parts-and-a-look). For a part the current
+   detector cannot find, [check Models](looks.md#change-models). For the
+   wrong type of video, pin a different [video type](../glossary.md#video-type)
+   in the item's Library details
+4. Apply the change. In **Library**, check the original file's row again and
+   choose **Censor**. For video, you can run **Preview 20 s** first. A relevant
+   change can make a new result beside the earlier one. See
+   [what regenerates](../explanations/regeneration.md) for the cost
+5. Open the new result under **Results**, review the relevant area or
+   time, and use **Save as...** if you need a separate copy
+
+## Apply settings during a job
+
+If **Keep this change?** appears, choose **Apply when the jobs finish** to keep
+the current jobs on their existing settings, or **Pause, apply and carry on**
+to use the new settings and reuse compatible work. **Cancel the jobs and start
+again with it** queues unfinished files with the change. To revisit a file
+that already finished, select it again in the Library after applying.
