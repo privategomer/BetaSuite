@@ -4,6 +4,7 @@
 import { useEffect, useId, useMemo, useState } from 'react';
 import { BusyChoices, type BusyOutcome } from '../components/BusyChoices';
 import { isEngineError } from '../engine/client';
+import type { OpenHelp } from '../help/location';
 import type { SettingsChange } from '../resources/api';
 import { t } from '../i18n/format';
 import { instanceName, unavailableText } from '../i18n/labels';
@@ -28,7 +29,7 @@ type Pending = { readonly action: 'set'; readonly value: unknown } | { readonly 
 interface SettingRowProps {
   readonly row: Row;
   readonly data: Loaded;
-  readonly onHelp: ( anchor: string ) => void;
+  readonly onHelp: OpenHelp;
   readonly onChanged: () => void;
 }
 
@@ -150,7 +151,7 @@ export function SettingRow( { row, data, onHelp, onChanged }: SettingRowProps ) 
       <p className="setting-tip">
         {settingTip( entry )}
         {' '}
-        <button type="button" className="link" onClick={() => { onHelp( entry.help ); }}>{t( 'settings.learn_more' )}</button>
+        <button type="button" className="link" onClick={() => { onHelp( entry.path, entry.help ); }}>{t( 'settings.learn_more' )}</button>
       </p>
       {missing.map( ( requirement ) => (
         <p key={requirement.path} className="setting-note">{requirementText( requirement, parentLabel( requirement.path ) )}</p>

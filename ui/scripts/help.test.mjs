@@ -1,0 +1,81 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { test } from 'node:test';
+import { HELP_HOME } from '../build/help-test/location.js';
+import { helpArt, helpHtml, helpLink, helpSource, helpStart } from '../build/help-test/render.js';
+
+const bundle = JSON.parse( readFileSync( new URL( '../build/help-bundle.json', import.meta.url ), 'utf8' ) );
+const looks = 'docs/guides/looks.md';
+const lookKey = 'item_overrides.<label>.censor_style';
+const lookPage = 'docs/settings/item_overrides.by-label.censor_style.md';
+const legacy = 'CONFIG_REFERENCE.md';
+
+function render( page ) {
+  return helpHtml( bundle, page, helpSource( bundle, 'en-US', page ).source );
+}
+
+function follow( page, href ) {
+  assert.ok( render( page ).includes( `data-help-link="${href}"` ), `${page} links to ${href}` );
+  const location = helpLink( bundle, page, href );
+  assert.ok( location, `${href} is bundled` );
+  if ( location.anchor ) {
+    assert.ok( render( location.page ).includes( `id="${location.anchor}"` ), `${href} has a heading` );
+  }
+  return location;
+}
+
+test( 'the built tutorial links into the look example, setting and regeneration explanation', () => {
+  const quick = follow( HELP_HOME, 'quick-start.md' );
+  const example = follow( quick.page, 'guides/looks.md#compare-pixelation-strength' );
+  assert.deepEqual( example, { page: looks, anchor: 'compare-pixelation-strength' } );
+  const setting = follow( example.page, '../settings/item_overrides.by-label.censor_style.md' );
+  assert.equal( setting.page, lookPage );
+  const explanation = follow( setting.page, '../explanations/regeneration.md#when-betasuite-redraws-or-re-encodes' );
+  assert.equal( explanation.page, 'docs/explanations/regeneration.md' );
+  assert.deepEqual( follow( looks, '#change-models' ), { page: looks, anchor: 'change-models' } );
+} );
+
+test( 'registry keys select distinct pages and the legacy deep links still resolve', () => {
+  assert.deepEqual( helpStart( bundle, { topic: lookKey, legacyAnchor: 'censor-styles' } ), { page: lookPage } );
+  assert.deepEqual( helpStart( bundle, { topic: 'default_censor_style', legacyAnchor: 'censor-styles' } ), {
+    page: 'docs/settings/default_censor_style.md',
+  } );
+  assert.deepEqual( helpStart( bundle, { topic: 'censor-styles' } ), { page: legacy, anchor: 'censor-styles' } );
+  assert.deepEqual( helpStart( bundle, { topic: 'unknown_setting', legacyAnchor: 'censor-styles' } ), {
+    page: legacy, anchor: 'censor-styles',
+  } );
+  assert.deepEqual( follow( lookPage, '../../CONFIG_REFERENCE.md#censor-styles' ), { page: legacy, anchor: 'censor-styles' } );
+} );
+
+test( 'a missing translation falls back page by page', () => {
+  const fr = { ...bundle, pages: { ...bundle.pages, fr: { [ HELP_HOME ]: '# Aide' } } };
+  assert.deepEqual( helpSource( fr, 'fr', HELP_HOME ), { language: 'fr', source: '# Aide' } );
+  assert.deepEqual( helpSource( fr, 'fr', looks ), { language: 'en-US', source: bundle.pages['en-US'][looks] } );
+} );
+
+test( 'only the pixelation comparison has local art variants', () => {
+  assert.match( render( looks ), /<img .*alt="The same clothed figure.*data-help-art=""/u );
+  const choices = [ 'flat', 'ink', 'cel', 'angular' ];
+  const images = choices.map( ( style ) => helpArt( bundle, style ) );
+  assert.equal( new Set( images ).size, choices.length );
+  for ( const image of images ) {
+    assert.match( image, /^data:image\/png;base64,/u );
+  }
+  assert.equal( helpArt( bundle, 'unknown' ), images[0] );
+  assert.equal( helpArt( bundle, null ), images[0] );
+  for ( const page of [ 'docs/settings/art_style.md', 'docs/explanations/regeneration.md' ] ) {
+    const html = render( page );
+    assert.match( html, /<img src="data:image\//u );
+    assert.doesNotMatch( html, /data-help-art/u );
+  }
+} );
+
+test( 'Markdown cannot send the webview to a remote URL or load a remote image', () => {
+  const source = '[offsite](https://example.invalid/) [outside](../../absent.md)\n\n' +
+    '![&lt;img src=x&gt;](https://example.invalid/photo.png)\n\n<img src="https://example.invalid/raw.png">';
+  const html = helpHtml( bundle, looks, source );
+  assert.doesNotMatch( html, /(?:href=|<img)/u );
+  assert.match( html, /&lt;img src=x&gt;/u );
+  assert.equal( helpLink( bundle, looks, '#bad%zz' ), null );
+  assert.equal( helpLink( bundle, looks, '//example.invalid/page.md' ), null );
+} );

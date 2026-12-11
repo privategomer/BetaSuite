@@ -45,6 +45,13 @@ export interface Change {
   readonly dry_run: boolean;
 }
 
+const writeListeners = new Set<( paths: readonly string[] ) => void>();
+
+export function onSettingsWritten( listener: ( paths: readonly string[] ) => void ): () => void {
+  writeListeners.add( listener );
+  return () => { writeListeners.delete( listener ); };
+}
+
 export async function getSchema(): Promise<Schema> {
   return await engineRequest( 'config.schema' ) as Schema;
 }
@@ -60,9 +67,17 @@ export async function setValues( values: Readonly<Record<string, unknown>>, dryR
   if ( resets.length > 0 ) {
     data[ 'resets' ] = resets;
   }
-  return await engineRequest( 'config.set', data ) as Change;
+  const change = await engineRequest( 'config.set', data ) as Change;
+  if ( change.written ) {
+    writeListeners.forEach( ( listener ) => { listener( [ ...Object.keys( values ), ...resets ] ); } );
+  }
+  return change;
 }
 
 export async function resetValues( paths: readonly string[], dryRun: boolean ): Promise<Change> {
-  return await engineRequest( 'config.reset', { paths, dry_run: dryRun } ) as Change;
+  const change = await engineRequest( 'config.reset', { paths, dry_run: dryRun } ) as Change;
+  if ( change.written ) {
+    writeListeners.forEach( ( listener ) => { listener( paths ); } );
+  }
+  return change;
 }

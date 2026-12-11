@@ -494,6 +494,8 @@ VALID_PIXEL_PATTERNS = set( bu_settings.PIXEL_PATTERNS )
 # betautils_censor.py.
 VALID_MERGE_STRATEGIES = set( bu_settings.MERGE_STRATEGIES )
 VALID_ENCODE_PRESETS = { 'ultrafast', 'superfast', 'veryfast', 'faster', 'fast', 'medium', 'slow', 'slower', 'veryslow' }
+# The settings reference needs preset validation without loading the renderer.
+NVENC_CODECS = ( 'h264_nvenc', 'hevc_nvenc', 'av1_nvenc' )
 NVENC_PRESETS = frozenset( 'p%d'%( number, ) for number in range( 1, 8 ) )
 
 # keys every style dict may carry, plus keys specific to each 'type'
@@ -1830,8 +1832,7 @@ def valid_encode_presets( codec ):
     codec is an NVENC one. Checking only x264's names rejected the
     'p5' that `betabench encode` recommends for h264_nvenc.
     """
-    import betautils_render as bu_render   # deferred: bu_render's imports reach back here
-    if codec in bu_render.NVENC_CODECS:
+    if codec in NVENC_CODECS:
         return VALID_ENCODE_PRESETS | NVENC_PRESETS
     return VALID_ENCODE_PRESETS
 

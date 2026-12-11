@@ -52,6 +52,7 @@ import cv2
 import betaconfig
 import betautils_cache_paths as bu_cache
 import betautils_censor as bu_censor
+from betautils_config import NVENC_CODECS
 import betautils_governor_run as bu_gov_run
 import betautils_hash as bu_hash
 import betautils_log as bu_log
@@ -902,8 +903,6 @@ def _run_ffmpeg( command ):
     process.wait()
     return process.returncode, captured_stderr.finish()
 
-
-NVENC_CODECS = ( 'h264_nvenc', 'hevc_nvenc', 'av1_nvenc' )
 
 # x264 preset names mapped onto NVENC's p1 (fastest) to p7 (best), so a
 # preset written for x264, including preview's 'ultrafast', still means

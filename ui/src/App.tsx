@@ -3,6 +3,7 @@ import { UnsavedDialog } from './components/UnsavedDialog';
 import { Player } from './components/Player';
 import { StatusStrip } from './components/StatusStrip';
 import { t } from './i18n/format';
+import { HELP_HOME, type HelpRequest, type OpenHelp } from './help/location';
 import { describeError, log } from './log';
 import { StyleEditor } from './hide/StyleEditor';
 import { WhatToHide } from './hide/WhatToHide';
@@ -65,8 +66,10 @@ export function App( { startup }: AppProps ) {
     setPlaying( ( current ) => ( { path, nonce: ( current?.nonce ?? 0 ) + 1 } ) );
     setView( 'player' );
   }, [] );
-  const [ help, setHelp ] = useState<string | null>( startup?.help_topic ?? null );
-  const onHelp = useCallback( ( anchor: string ) => { setHelp( anchor ); }, [] );
+  const [ help, setHelp ] = useState<HelpRequest | null>( () => (
+    startup?.help_topic == null ? null : { topic: startup.help_topic }
+  ) );
+  const onHelp = useCallback<OpenHelp>( ( topic, legacyAnchor ) => { setHelp( { topic, legacyAnchor } ); }, [] );
   const closeHelp = useCallback( () => { setHelp( null ); }, [] );
   // Where to go once the user has answered about unapplied changes: a view,
   // or 'close' for the window.
@@ -134,6 +137,15 @@ export function App( { startup }: AppProps ) {
           {tab( 'settings', t( 'nav.settings' ) )}
           {tab( 'all_settings', t( 'nav.all_settings' ) )}
           {tab( 'about', t( 'nav.about' ) )}
+          <button type="button" className="nav-tab" aria-expanded={help !== null} aria-controls={help === null ? undefined : 'desktop-help'} onClick={() => {
+            if ( help === null ) {
+              onHelp( HELP_HOME );
+            } else {
+              closeHelp();
+            }
+          }}>
+            {t( 'help.title' )}
+          </button>
         </nav>
       </header>
       <div className="app-body">
@@ -156,7 +168,7 @@ export function App( { startup }: AppProps ) {
       </main>
       {help !== null && (
         <Suspense fallback={null}>
-          <HelpPanel anchor={help} onClose={closeHelp} />
+          <HelpPanel request={help} onClose={closeHelp} />
         </Suspense>
       )}
       </div>
