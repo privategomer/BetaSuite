@@ -235,13 +235,25 @@ venv)
   block venv; fail venv
   for last; do :; done
   mkdir -p "$last/bin"
-  printf '#!/bin/sh\n[ -e "%s/broken-imports" ] && exit 1\nexit 0\n' "$control" > "$last/bin/python"
+  cat > "$last/bin/python" <<EOF
+#!/bin/sh
+case "\$*" in
+  *importlib.metadata*)
+    if [ -e "$control/legacy-opencv" ]; then echo True; else echo False; fi
+    exit 0 ;;
+esac
+[ -e "$control/broken-imports" ] && exit 1
+exit 0
+EOF
   chmod +x "$last/bin/python" ;;
 pip)
   if [ "$2" = install ]; then
     mkdir -p "$UV_CACHE_DIR/wheels"
     head -c 5000 /dev/zero > "$UV_CACHE_DIR/wheels/w-$$"
     block packages; fail packages
+  elif [ "$2" = uninstall ]; then
+    for last; do :; done
+    if [ "$last" = opencv-python ]; then rm -f "$control/legacy-opencv"; fi
   fi ;;
 esac
 exit 0
@@ -640,6 +652,74 @@ fn a_new_python_pin_redoes_python_the_venv_and_the_packages() {
 }
 
 #[test]
+fn activation_plans_only_the_affected_runtime_steps_and_preserves_onboarding() {
+    let mut world = World::new("activation-pins");
+    world.run().unwrap();
+    let stop = AtomicBool::new(false);
+    finish(&world.runner(&stop, &|_| {}), "nudenet-320n", "chosen").unwrap();
+    let state_file = world.layout.state_file();
+    let state = State::load_for_upgrade(&state_file).unwrap();
+    let original = world.pins.clone();
+    let before = snapshot(&world.layout);
+    let requests = world.server.ranges().len();
+    let calls = world.calls();
+    assert_eq!(
+        world.runner(&stop, &|_| {}).upgrade_steps(&state).unwrap(),
+        Vec::<&str>::new()
+    );
+    assert_eq!(snapshot(&world.layout), before);
+    assert_eq!(world.server.ranges().len(), requests);
+    assert_eq!(world.calls(), calls);
+
+    world.pins.uv.version = "0.0.2".to_owned();
+    assert_eq!(
+        world.runner(&stop, &|_| {}).upgrade_steps(&state).unwrap(),
+        ["uv"]
+    );
+    assert_eq!(
+        world.server.ranges().len(),
+        requests,
+        "planning does not fetch"
+    );
+    world.pins = original.clone();
+    world.pins.python.request = "3.12.99".to_owned();
+    assert_eq!(
+        world.runner(&stop, &|_| {}).upgrade_steps(&state).unwrap(),
+        ["python", "venv", "packages"]
+    );
+    world.pins = original;
+    fs::write(world.layout.engine.join("requirements.txt"), "numpy==3\n").unwrap();
+    let progress = |_: &Progress| {};
+    let runner = world.runner(&stop, &progress);
+    assert_eq!(runner.upgrade_steps(&state).unwrap(), ["packages"]);
+    runner.run_upgrade(state.clone()).unwrap();
+    let finished = State::load_for_upgrade(&state_file).unwrap();
+    assert_eq!(finished.finished, state.finished);
+    assert_eq!(finished.package_set, state.package_set);
+    assert!(finished.completed_before);
+    assert!(runner.upgrade_steps(&finished).unwrap().is_empty());
+    assert_eq!(
+        world.calls(),
+        ["python install", "venv", "pip install", "pip install"]
+    );
+}
+
+#[test]
+fn activation_refuses_an_unknown_setup_format_without_rewriting_it() {
+    let world = World::new("activation-format");
+    let path = world.layout.state_file();
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let future = br#"{"format":2,"package_set":"gpu","completed_before":true,"future":[1]}"#;
+    fs::write(&path, future).unwrap();
+    assert!(State::load_for_upgrade(&path)
+        .unwrap_err()
+        .to_string()
+        .contains("format 2"));
+    assert_eq!(fs::read(&path).unwrap(), future);
+    assert!(world.calls().is_empty());
+}
+
+#[test]
 fn a_missing_result_redoes_its_step_and_the_ones_after() {
     let world = World::new("missing");
     world.run().unwrap();
@@ -702,6 +782,33 @@ fn switching_the_package_set_removes_the_other_onnxruntime_first() {
     );
     let log = fs::read_to_string(&world.log).unwrap();
     assert!(log.contains("requirements-gpu.txt"));
+}
+
+#[test]
+fn a_headless_upgrade_clears_the_shared_cv2_module_before_installing() {
+    let world = World::new("opencv-upgrade");
+    world.run().unwrap();
+    fs::write(world.control("legacy-opencv"), "").unwrap();
+    fs::write(
+        world.layout.engine.join("requirements.txt"),
+        "opencv-python-headless\n",
+    )
+    .unwrap();
+    world.run().unwrap();
+    assert_eq!(
+        &world.calls()[3..],
+        ["pip uninstall", "pip uninstall", "pip install"]
+    );
+    let log = fs::read_to_string(&world.log).unwrap();
+    let uninstall: Vec<_> = log
+        .lines()
+        .filter(|line| line.contains("pip uninstall"))
+        .collect();
+    assert!(uninstall[0].ends_with("opencv-python-headless"));
+    assert!(uninstall[1].ends_with("opencv-python"));
+    assert!(!world.control("legacy-opencv").exists());
+    world.run().unwrap();
+    assert_eq!(world.calls().len(), 6);
 }
 
 // ---------------------------------------------------------------------------

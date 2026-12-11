@@ -52,6 +52,28 @@ NEEDS_CONFIRM = ( COSTLY, RESUME )
 # point UV_CACHE_DIR here.
 DOWNLOAD_CACHE = 'setup-downloads'
 
+# Files in these cache namespaces have content-derived names. Uninstall uses
+# these recognizers when the folder is shared with unrelated user files.
+RELOCATED_CACHE_NAMES = {
+    'vid_hashes': (
+        r'[0-9a-f]{16}-.+-[0-9]+-[0-9]+-[0-9.e+]+-[0-9]+\.[0-9]{3}-d[0-9a-f]{6}(?:-preview[^/]*)?\.gz',
+        r'[0-9a-f]{16}-person-.+-[0-9.e+]+-p[0-9a-f]{6}(?:-preview[^/]*)?\.npz',
+    ),
+    'pic_hashes': (r'[0-9a-f]{16}-.+-[0-9]+-[0-9]+-[0-9]+\.[0-9]{3}-d[0-9a-f]{6}\.gz',),
+    'shot_cuts': (r'[0-9a-f]{16}-[0-9.e+]+-[0-9]+\.[0-9]{3}(?:-max[0-9.e+]+s)?(?:-preview[^/]*)?\.gz',),
+    'transcode_cache': (r'[0-9a-f]{16}(?:\.tmp)?\.mp4',),
+    'look_previews': (r'[0-9a-f]{64}\.png',),
+    'thumbnails': (r'[0-9a-f]{16}\.png', r'output-[0-9a-f]{16}\.jpg'),
+    'strips': (r'[0-9a-f]{32}\.(?:jpg|json)',),
+}
+
+
+def is_relocated_cache_file(folder, name):
+    import re
+    base = re.sub(r'(?:\.[0-9]+(?:\.[0-9]+)?)?\.tmp$', '', name)
+    return any(re.fullmatch(pattern, base.removesuffix('.checkpoint'))
+               for pattern in RELOCATED_CACHE_NAMES[folder])
+
 # Categories the running pipeline writes; refused while a job runs.
 WRITTEN_BY_RUNS = ( 'detections', 'shot_cuts', 'transcodes', 'unfinished_renders', 'thumbnails' )
 

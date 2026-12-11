@@ -537,6 +537,14 @@ class FlowTest( unittest.TestCase ):
         self.gh_logged_in = False
         self.refused( 'gh auth login' )
 
+    def test_desktop_version_refuses_legacy_tag_and_publication( self ):
+        self.write( 'VERSION', '2.0.0\n' )
+        self.write( 'CHANGELOG.md', '## 2.0.0 (2000-01-01)\n' )
+        self.refused( 'verified native assets' )
+        self.tags.add( 'v2.0.0' )
+        self.tag_commit['v2.0.0'] = self.head
+        self.refused( 'verified native assets' )
+
     def test_refuses_an_existing_tag_for_the_new_version( self ):
         self.tags.add( 'v1.5.0' )
         self.tag_commit['v1.5.0'] = 'elsewhere'
