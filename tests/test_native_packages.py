@@ -71,7 +71,11 @@ class InstalledLayoutTest(unittest.TestCase):
                 bundle.writestr('pinned/LICENSE.txt', license_text)
             pin = packages.ffmpeg_pin.load_pin()
             entry = pin['builds']['win64']
-            with patch.object(packages.ffmpeg_pin, 'load_pin', return_value=pin):
+            source_url = 'https://example.org/windows-source.zip'
+            with (
+                patch.object(packages.ffmpeg_pin, 'load_pin', return_value=pin),
+                patch.object(packages, 'source_review', return_value={'source_url': source_url}) as review,
+            ):
                 with self.assertRaisesRegex(ValueError, 'checksum mismatch'):
                     packages.stage_media(destination, 'win64', archive, Mock())
                 self.assertFalse(destination.exists())
@@ -81,7 +85,8 @@ class InstalledLayoutTest(unittest.TestCase):
                                  ['ffmpeg.exe', 'ffprobe.exe'])
                 self.assertEqual((destination / 'LICENSE.txt').read_bytes(), license_text)
                 source = (destination / 'SOURCE.txt').read_text(encoding='utf-8')
-                for value in (entry['sha256'], entry['url'], pin['source_url'], pin['build_recipe_url']):
+                review.assert_called_once_with('win64', entry['sha256'])
+                for value in (entry['sha256'], entry['url'], pin['source_url'], pin['build_recipe_url'], source_url):
                     self.assertIn(value, source)
                 with ZipFile(archive, 'w') as bundle:
                     bundle.writestr('pinned/bin/ffmpeg.exe', b'encode')

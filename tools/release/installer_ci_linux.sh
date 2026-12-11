@@ -33,10 +33,15 @@ build() {
     CARGO_TARGET_DIR=/tmp/installer-target python3 tools/release/native_packages.py --bundle "$1"
     local packages=(/tmp/installer-target/x86_64-unknown-linux-gnu/release/bundle/"$1"/*."$1")
     test "${#packages[@]}" -eq 1
-    local archives=(build/native-packages/downloads/*-linux64-gpl-*.tar.xz)
-    test "${#archives[@]}" -eq 1
+    local archive_name
+    archive_name="$(python3 - <<'PY'
+from tools.lib.ffmpeg_pin import load_pin
+
+print(load_pin()['builds']['linux64']['url'].rsplit('/', 1)[-1])
+PY
+    )"
     python3 tools/release/release_artifacts.py stage "$1" "${packages[0]}" /transfer/release \
-        --ffmpeg-archive "${archives[0]}"
+        --ffmpeg-archive "build/native-packages/downloads/$archive_name"
     cp VERSION tools/release/installer_smoke.py tools/release/upgrade/native_fixture.py /transfer/
     # Reuse the release build's dependency cache and keep the actual release
     # package as the upgrade target.

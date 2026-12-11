@@ -22,6 +22,7 @@ sys.path[:0] = [str(REPO), str(REPO / 'tools' / 'lib')]
 import betautils_log  # noqa: E402
 from betautils_version import read_version_file  # noqa: E402
 import ffmpeg_pin  # noqa: E402
+from release_artifacts import delivery_url, ffmpeg_provenance, source_review  # noqa: E402
 from third_party_notices import npm_runtime  # noqa: E402
 from upgrade.recovery import pins  # noqa: E402
 
@@ -140,12 +141,18 @@ def stage_media(destination, build, archive, log):
     suffix = '.exe' if build == 'win64' else ''
     if names != [f'ffmpeg{suffix}', f'ffprobe{suffix}'] or not license_path.is_file():
         raise ValueError(f'{archive} must contain ffmpeg, ffprobe and the full LICENSE.txt')
+    provenance = ffmpeg_provenance(pin, build, checksum)
+    corresponding_source = ''
+    if build in {target[2] for target in TARGETS.values()}:
+        source = source_review(build, checksum)
+        corresponding_source = f'Corresponding source: {delivery_url(source)}\n'
     (destination / 'SOURCE.txt').write_text(
         f"FFmpeg {pin['version']} ({build})\n\n"
         f"Binary archive: {entry['url']}\n"
         f"Archive SHA-256: {checksum}\n"
-        f"FFmpeg source: {pin['source_url']}\n"
-        f"Build scripts and dependency recipes: {pin['build_recipe_url']}\n",
+        f"FFmpeg source: {provenance['source']}\n"
+        f"Build scripts and dependency recipes: {provenance['recipe']}\n"
+        f"{corresponding_source}",
         encoding='utf-8',
     )
     log.info('staged pinned ffmpeg and ffprobe for %s from verified archive %s', build, checksum)

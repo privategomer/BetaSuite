@@ -531,7 +531,7 @@ Installed by setup from the requirement files, within their version ranges. The 
 
 ## Native installer components (2)
 
-The desktop packages ship ffmpeg and ffprobe as separate executables. Their exact build and source links accompany the full GPL text. The Linux packages also carry Tauri's GStreamer plugin.
+The desktop packages ship ffmpeg and ffprobe as separate executables. The installed FFmpeg SOURCE.txt links to the platform-specific corresponding source and accompanies the full GPL text. The Linux packages also carry Tauri's GStreamer plugin.
 
 | Name | Version | License | Source |
 |---|---|---|---|

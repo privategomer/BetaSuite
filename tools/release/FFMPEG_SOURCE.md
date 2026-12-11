@@ -1,5 +1,18 @@
 # Bundled FFmpeg source audit
 
+## Active installer and CI pins
+
+Native Linux x86-64 packages and Linux CI use the [BetaSuite rebuild](https://github.com/privategomer/BetaSuite/releases/download/ffmpeg-8.0.1-betasuite-1/ffmpeg-8.0.1-linux-x64-betasuite-1.tar.xz). The [rebuild guide](FFMPEG_LINUX_REBUILD.md) records the pinned generation and build inputs, including the Implib.so revision. Windows x64 retains the historical FFmpeg-Builds binary.
+
+| App package | Matching source | Source ZIP SHA-256 |
+| --- | --- | --- |
+| Ubuntu/Kubuntu amd64 DEB and Fedora x86_64 RPM | [Linux x86-64 corresponding source](https://github.com/privategomer/BetaSuite/releases/download/ffmpeg-8.0.1-betasuite-1/ffmpeg-8.0.1-linux-x64-betasuite-1-source.zip) | `0655faae967d39c4a25ef4da6dd59eef3d9cd11d930ea6bd6c3f8d4801a9bab3` |
+| Windows x64 NSIS | [Windows x64 corresponding source](https://github.com/privategomer/BetaSuite/releases/download/ffmpeg-8.0.1-betasuite-1/ffmpeg-8.0.1-windows-x64-corresponding-source.zip) | `66b0481c973cac0e2dc18befdd66e400a65cbc659249e0e3eb4253db219e954b` |
+
+The [review record](ffmpeg-source-review.json) binds each source ZIP to its binary archive SHA-256. The CI fetcher refreshes legacy `version.txt` stamps once, then reuses the installation when the recorded version, platform and archive SHA-256 match the pin.
+
+## Historical FFmpeg-Builds audit
+
 The pin packages separate FFmpeg and ffprobe executables with GPLv3 text. The exact FFmpeg source revision is `27b8d1a017de62b51c0f3a039327b5cc2d7ea13f`. The upstream recipe revision is `c482a075076c29edf6dd9c5a7c9d3113d0babed6`. The checked FFmpeg source archive SHA-256 is `87a695bc61e16f4aa8437c2ab6c0bbe1ca572ceccec4a2e86013e36f49899b1e`. The checked recipe archive SHA-256 is `11bede33d19409e80d042c140cba430f8b7e967a9a795f0f8dcf630d29d9df4a`. Upstream used mutable base images and cached layers, disabled OCI provenance and pruned untagged images. The historical run's artifact API returned no downloadable artifacts. The current registry's latest images do not establish historical input identity.
 
 | Input | Windows x64 | Linux x86-64 |
@@ -20,6 +33,6 @@ The source collections contain all 68 exact GitHub stage snapshots plus the GitL
 
 Linux links generated Implib.so wrappers from an unpinned cached clone in the base image. The plausible source range `ecf7bb51a92a0fb16834c5b698570ab25f9f1d21` through `ae294daac027700835e1fc17e675b4a21bf7d76d` has matching templates and generated identical C and assembly on representative copies of the 11 libraries named in the shipped binary. The exact generator inputs and generated files from the historical build remain unproven. Windows doesn't use this generator and can clear its own gate once its collection is complete.
 
-The Windows collection contains 411 verified inputs and is pinned for the private standalone candidate. Hosted artifact export requires an approved, reachable source location. The Linux collection contains 433 verified inputs and is pinned for private client verification. It still needs the wrapper correspondence review before public distribution. Matching archive inputs, scripts and preferred source can establish corresponding source without establishing a byte-identical historical build. If coverage cannot be established, use a controlled build from the pinned recipe and generated platform variants with immutable source caches, toolchain images and dependency inputs. Produce the binary archive and its source inventory in the same trusted run. Recheck encoder and hardware detection capabilities, render and playback, and both render goldens before changing either binary pin. Keep the target and feature set unchanged pending a separate decision.
+The historical Linux wrapper input uncertainty led to the controlled Linux rebuild described above. The Windows source bundle includes the build recipe and reviewed dependency inputs for the unchanged Windows binary. Matching archive inputs, scripts and preferred source can establish corresponding source without establishing a byte-identical historical build.
 
 [Exact upstream recipe](https://github.com/FFmpeg-Builds/FFmpeg-Builds/tree/c482a075076c29edf6dd9c5a7c9d3113d0babed6) · [Exact FFmpeg source](https://github.com/FFmpeg/FFmpeg/tree/27b8d1a017de62b51c0f3a039327b5cc2d7ea13f) · [Crosstool revision](https://github.com/crosstool-ng/crosstool-ng/tree/403899e544855d5afc1856a1b87ae5b4a50bf761)

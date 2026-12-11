@@ -120,18 +120,17 @@ jobs:
 
       - name: Prepare the protected Linux verification candidate
         if: needs.release-ref.outputs.mode == 'candidate'
-        id: candidate
         run: |
           python3 tools/release/release_artifacts.py hosted-candidate "$BUNDLE" \
             "$RUNNER_TEMP/installer-transfer/release" "$RUNNER_TEMP/candidate.cms" \
-            --commit "$GITHUB_SHA" --ref "$GITHUB_REF" --github-output "$GITHUB_OUTPUT"
+            --commit "$GITHUB_SHA" --ref "$GITHUB_REF"
       - name: Verify the tested package and corresponding-source review
         if: needs.release-ref.outputs.mode == 'release'
         run: |
           python3 tools/release/release_artifacts.py verify "$BUNDLE" "$RUNNER_TEMP/installer-transfer/release" \
             --commit "$GITHUB_SHA" --ref "$GITHUB_REF" --require-source --record-source
       - name: Stage tested Linux distribution files
-        if: needs.release-ref.outputs.mode == 'release' || steps.candidate.outputs.mode == 'public'
+        if: needs.release-ref.outputs.mode == 'release'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: ${{ needs.release-ref.outputs.mode }}-${{ matrix.bundle }}-${{ github.run_attempt }}
@@ -140,7 +139,7 @@ jobs:
           compression-level: 0
 
       - name: Stage only the sealed Linux verification candidate
-        if: steps.candidate.outputs.mode == 'sealed'
+        if: needs.release-ref.outputs.mode == 'candidate'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: sealed-${{ matrix.bundle }}-${{ github.run_attempt }}
@@ -190,19 +189,18 @@ jobs:
           persist-credentials: false
       - name: Prepare the protected Windows client candidate
         if: needs.release-ref.outputs.mode == 'candidate'
-        id: candidate
         shell: bash
         run: |
           python tools/release/release_artifacts.py hosted-candidate nsis \
             "$RUNNER_TEMP/installer-transfer/release" "$RUNNER_TEMP/windows-candidate.cms" \
-            --commit "$GITHUB_SHA" --ref "$GITHUB_REF" --github-output "$GITHUB_OUTPUT"
+            --commit "$GITHUB_SHA" --ref "$GITHUB_REF"
       - name: Verify the tested Windows release package and corresponding-source review
         if: needs.release-ref.outputs.mode == 'release'
         run: |
           python tools/release/release_artifacts.py verify nsis (Join-Path $env:RUNNER_TEMP 'installer-transfer/release') --commit $env:GITHUB_SHA --ref $env:GITHUB_REF --require-source --record-source
           if ($LASTEXITCODE -ne 0) { throw 'NSIS release gate failed' }
       - name: Stage tested Windows distribution files
-        if: needs.release-ref.outputs.mode == 'release' || steps.candidate.outputs.mode == 'public'
+        if: needs.release-ref.outputs.mode == 'release'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: ${{ needs.release-ref.outputs.mode }}-nsis-${{ github.run_attempt }}
@@ -210,7 +208,7 @@ jobs:
           if-no-files-found: error
           compression-level: 0
       - name: Stage only the sealed Windows client candidate
-        if: steps.candidate.outputs.mode == 'sealed'
+        if: needs.release-ref.outputs.mode == 'candidate'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: sealed-nsis-${{ github.run_attempt }}
