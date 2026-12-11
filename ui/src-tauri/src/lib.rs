@@ -6,6 +6,7 @@
 
 mod app_icon;
 mod cli;
+mod crash;
 mod engine;
 mod files;
 mod firstrun;
@@ -15,6 +16,7 @@ mod logging;
 mod look;
 mod models;
 mod paths;
+mod retention;
 mod setup;
 mod startup;
 mod tray;
@@ -65,8 +67,12 @@ struct StartupInfo {
     help_topic: Option<String>,
     /// The `--measure-scrub` option.
     measure_scrub: bool,
+    measure_scrub_once: bool,
+    measure_library_scroll: Option<f64>,
+    measure_job: Option<Value>,
     /// This start shows the first-run screens (`setup_status` has the detail).
     first_run: bool,
+    shell_crash_folder: Option<String>,
     /// The `--open` video, already allowed, so the page's first render can
     /// start it; or why it could not be opened.
     open: Option<video::PlayableVideo>,
@@ -214,6 +220,7 @@ fn close(app: &tauri::AppHandle) {
         // windowless process alive: it would hold the webview profile and
         // stall the next start.
         std::thread::sleep(EXIT_WATCHDOG);
+        crash::observe_watchdog();
         log::warn!(
             "the event loop did not exit within {} s; ending the process with code {EXIT_FORCED}",
             EXIT_WATCHDOG.as_secs()
@@ -233,10 +240,12 @@ const EXIT_FORCED: i32 = 2;
 fn create_engine(
     app: &tauri::AppHandle,
     transcript: Option<std::path::PathBuf>,
+    crash_reports: Option<crash::Store>,
     runtime_python: Option<std::path::PathBuf>,
 ) -> Engine {
     let mut config = engine::Config::new(VERSION);
     config.transcript = transcript;
+    config.crash_reports = crash_reports;
     config.runtime_python = runtime_python;
     let status_app = app.clone();
     let event_app = app.clone();
@@ -261,11 +270,19 @@ fn create_engine(
 fn setup(
     app: &mut tauri::App,
     transcript: Option<std::path::PathBuf>,
+    crash_reports: Option<crash::Store>,
     mut startup: StartupInfo,
     open: Option<std::path::PathBuf>,
 ) -> Result<(), Box<dyn std::error::Error>> {
+    // A secondary invocation exits in the single-instance plugin, before setup.
+    startup.shell_crash_folder = crash_reports.as_ref().and_then(crash::start_shell);
     let first_run = firstrun::FirstRun::new(engine::locate_engine_dir());
-    let engine = create_engine(app.handle(), transcript, first_run.runtime_python());
+    let engine = create_engine(
+        app.handle(),
+        transcript,
+        crash_reports,
+        first_run.runtime_python(),
+    );
     let status = first_run.status();
     startup.first_run = status.first_run;
     if status.first_run {
@@ -343,9 +360,6 @@ pub fn run() -> i32 {
         (None, Some(error)) => log::warn!("no log file: {error}"),
         (None, None) => {}
     }
-    if log_file.rotated {
-        log::info!("the previous log was over its size limit and was moved to .1");
-    }
     log::debug!(
         "log level {}, console level {}",
         options.log_level,
@@ -355,6 +369,17 @@ pub fn run() -> i32 {
         log::warn!("ignoring unknown argument {arg:?}");
     }
 
+    let measure_job = options.measure_job.as_ref().map(|path| {
+        std::fs::read(path)
+            .map_err(|error| error.to_string())
+            .and_then(|body| {
+                serde_json::from_slice::<Value>(&body).map_err(|error| error.to_string())
+            })
+            .unwrap_or_else(|error| {
+                log::error!("cannot read --measure-job {}: {error}", path.display());
+                std::process::exit(1);
+            })
+    });
     let startup = StartupInfo {
         version: VERSION,
         locale: options.locale.clone(),
@@ -363,7 +388,11 @@ pub fn run() -> i32 {
         search: options.search.clone(),
         help_topic: options.help_topic.clone(),
         measure_scrub: options.measure_scrub,
+        measure_scrub_once: options.measure_scrub_once,
+        measure_library_scroll: options.measure_library_scroll,
+        measure_job,
         first_run: false,
+        shell_crash_folder: None,
         open: None,
         open_error: None,
     };
@@ -374,6 +403,17 @@ pub fn run() -> i32 {
         .as_ref()
         .and_then(|path| path.parent())
         .map(|dir| dir.join("engine-transcript.jsonl"));
+    let crash_reports =
+        log_file
+            .path
+            .as_deref()
+            .and_then(|path| match crash::Store::beside(path) {
+                Ok(store) => Some(store),
+                Err(error) => {
+                    log::warn!("cannot locate crash report folder: {error}");
+                    None
+                }
+            });
     let app = tauri::Builder::default()
         .manage(Shown(AtomicBool::new(false)))
         .manage(Closing(AtomicBool::new(false)))
@@ -395,7 +435,7 @@ pub fn run() -> i32 {
         }))
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_notification::init())
-        .setup(move |app| setup(app, transcript, startup, open))
+        .setup(move |app| setup(app, transcript, crash_reports, startup, open))
         .on_window_event(|window, event| {
             if let WindowEvent::CloseRequested { api, .. } = event {
                 let app = window.app_handle();
@@ -450,6 +490,7 @@ pub fn run() -> i32 {
         Ok(app) => app,
         Err(error) => {
             log::error!("the app failed to start: {error}");
+            crash::finish_shell();
             return 1;
         }
     };
@@ -472,6 +513,7 @@ pub fn run() -> i32 {
             }
         }
     });
+    crash::finish_shell();
     log::info!("exiting with code {code}");
     log::logger().flush();
     code

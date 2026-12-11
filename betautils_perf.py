@@ -37,6 +37,8 @@ import statistics
 import threading
 import time
 
+from betautils_retention import retained_lines
+
 FILE_NAME = 'perf.sqlite'
 SCHEMA_VERSION = 1
 THROTTLED_SHARE = 0.05
@@ -217,18 +219,17 @@ class Index:
         imported = read = 0
         rows = []
         try:
-            with open( stats_path, 'r', encoding='utf-8', errors='replace' ) as handle:
-                for line in handle:
-                    line = line.strip()
-                    if not line:
-                        continue
-                    read += 1
-                    try:
-                        row = row_from_stats( json.loads( line ), 'import' )
-                    except ValueError:
-                        continue      # a truncated last line, as the analysis tools allow
-                    if row is not None:
-                        rows.append( row )
+            for line in retained_lines( stats_path ):
+                line = line.strip()
+                if not line:
+                    continue
+                read += 1
+                try:
+                    row = row_from_stats( json.loads( line ), 'import' )
+                except ValueError:
+                    continue      # a truncated last line, as the analysis tools allow
+                if row is not None:
+                    rows.append( row )
         except OSError:
             pass
         with self.lock:
