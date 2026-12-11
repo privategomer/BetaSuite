@@ -6,6 +6,12 @@ Changes how the figures on What to hide are drawn.
 
 **Example.** Select `'cel'` to use shaded figures on What to hide.
 
+The same clothed pose, crop, and face box in every style. Each uses square pixelation at strength 8 with fixed pixel scaling.
+
+Top row, left to right: **Flat**, **Ink**. Bottom row, left to right: **Cel**, **Angular**.
+
+![Four portraits with the same fine square face pixelation. Flat uses teal and muted orange fills, Ink uses thick black outlines and a light background, Cel uses purple tones and soft shading, and Angular uses sharp outlines and deep reds and greens.](../images/art-styles.png)
+
 Configuration key: `art_style`
 
 - Type: Choice

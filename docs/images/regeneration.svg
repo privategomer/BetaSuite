@@ -1,0 +1,39 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="360" height="429" viewBox="0 0 360 429" role="img" aria-labelledby="title desc">
+  <title id="title">What BetaSuite reuses when you process a file</title>
+  <desc id="desc">Reuse a matching result. Otherwise find parts again if detections are missing, reuse detections when rules change, or keep those rules when only encoding changes. Write a new result.</desc>
+  <rect width="360" height="429" rx="12" fill="#eef3f7"/>
+  <g fill="none" stroke="#37546b" stroke-width="2" stroke-linejoin="round">
+    <path d="M164 94v35m-5-5 5 5 5-5"/>
+    <path d="M180 199v27m-5-5 5 5 5-5"/>
+    <path d="M180 354v27m-5-5 5 5 5-5"/>
+    <path d="M215 64h35m-5-5 5 5-5 5"/>
+  </g>
+  <g fill="#fff" stroke="#607789">
+    <rect x="18" y="34" width="197" height="60" rx="8"/>
+    <rect x="253" y="34" width="89" height="60" rx="8"/>
+    <rect x="18" y="132" width="324" height="67" rx="8"/>
+    <rect x="18" y="229" width="324" height="125" rx="8"/>
+    <rect x="18" y="384" width="324" height="29" rx="8"/>
+  </g>
+  <g font-family="system-ui, sans-serif" text-anchor="middle" fill="#182b3c">
+    <g font-size="16" font-weight="700">
+      <text x="116" y="59">Usable result matches?</text>
+      <text x="298" y="60">Reuse</text>
+      <text x="298" y="78">the result</text>
+      <text x="180" y="159">Reuse matching detections</text>
+      <text x="180" y="257">Draw with the effective rules</text>
+      <text x="180" y="404">Write the new result</text>
+    </g>
+    <g font-size="14">
+      <text x="116" y="79">Source and settings</text>
+      <text x="180" y="181">Find parts again if they are missing</text>
+      <text x="180" y="283">Changed censor rules: draw the new look</text>
+      <text x="180" y="309">Changed encoding only: draw and encode</text>
+      <text x="180" y="331">needed chunks with the same rules</text>
+    </g>
+    <g font-size="13" font-weight="700" fill="#315d70">
+      <text x="232" y="55">Yes</text>
+      <text x="145" y="116">No</text>
+    </g>
+  </g>
+</svg>

@@ -6,6 +6,8 @@ Sets how a detected part is hidden, with optional weighted looks.
 
 **Example.** Use `{'type': 'pixel', 'pattern': 'square', 'strength': 25}` for square mosaic blocks.
 
+In the [pixelation example](../guides/looks.md#compare-pixelation-strength), changing only strength keeps the face box in the same place. See [what regenerates when a look changes](../explanations/regeneration.md#when-betasuite-redraws-or-re-encodes).
+
 Configuration key: `item_overrides.<label>.censor_style`
 
 - Type: Style dictionary or weighted list of styles
