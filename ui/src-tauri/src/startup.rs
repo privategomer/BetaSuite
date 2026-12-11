@@ -50,6 +50,10 @@ impl Startup {
         self.wait_for_setup.store(true, Ordering::SeqCst);
     }
 
+    pub fn measuring(&self) -> bool {
+        self.report.is_some()
+    }
+
     /// Records a step the first time it happens. Returns true when this
     /// step completed startup and the report was written, so the caller
     /// can close the app.

@@ -406,7 +406,12 @@ def _place( part, row ):
     if os.path.exists( install_path( row ) ):
         # A different file was there (status 'modified'): keep it beside,
         # never used, rather than lose a file the user put there.
-        os.replace( install_path( row ), install_path( row ) + '.bad' )
+        destination = install_path( row ) + '.bad'
+        suffix = 0
+        while os.path.lexists( destination ):
+            suffix += 1
+            destination = install_path( row ) + '.bad.%d'%( suffix )
+        os.replace( install_path( row ), destination )
     os.replace( part, install_path( row ) )
     _sha256( install_path( row ) )
     _flush_memo()

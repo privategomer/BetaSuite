@@ -234,6 +234,14 @@ def default_path():
     return os.path.join( bu_paths.kind_dir( 'data' ), FILE_NAME )
 
 
+def require_writer_admission( path ):
+    """Reject changes to the profile catalog while an upgrade owns its writes."""
+    if os.path.abspath( path ) == os.path.abspath( default_path() ):
+        import betautils_upgrade_state
+        if betautils_upgrade_state.blocks_writes():
+            raise CatalogError( 'catalog.unavailable', reason='in_use' )
+
+
 def step_checksum( sql ):
     return hashlib.sha256( sql.encode( 'utf-8' ) ).hexdigest()
 
@@ -310,6 +318,16 @@ class FileLock:
             finally:
                 os.close( self._fd )
                 self._fd = None
+
+    @property
+    def held( self ):
+        return self._fd is not None
+
+    def __enter__( self ):
+        return self
+
+    def __exit__( self, *exc ):
+        self.release()
 
 
 # ---------------------------------------------------------------------------
@@ -446,6 +464,7 @@ class Store:
             raise CatalogError( 'catalog.unavailable', reason='not_writable' ) from err
         self._mutex = threading.RLock()
         try:
+            require_writer_admission( self.path )
             self._db = _connect( self.path )
             try:
                 # Refused before anything writes: switching to WAL alone

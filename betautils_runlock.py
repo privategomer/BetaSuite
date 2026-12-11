@@ -285,8 +285,9 @@ def acquire( program, path=None, clock=time.time, logger=None ):
 class LibraryLock:
     """The locks of library_paths(), held together. release() gives them all up."""
 
-    def __init__( self, locks ):
+    def __init__( self, locks, admission=None ):
         self.locks = locks
+        self.admission = admission
         self.path = locks[0].path
         self.recovered = next( ( lock.recovered for lock in locks if lock.recovered is not None ), None )
 
@@ -295,8 +296,12 @@ class LibraryLock:
         return any( lock.held for lock in self.locks )
 
     def release( self ):
-        for lock in reversed( self.locks ):
-            lock.release()
+        try:
+            for lock in reversed( self.locks ):
+                lock.release()
+        finally:
+            if self.admission is not None:
+                self.admission.release()
 
     def __enter__( self ):
         return self
@@ -306,7 +311,7 @@ class LibraryLock:
         return False
 
 
-def acquire_library( program, paths=None, clock=time.time, logger=None ):
+def acquire_library( program, paths=None, clock=time.time, logger=None, *, allow_pending=False ):
     """
     Take every lock of this library (library_paths()) or none of them.
 
@@ -315,14 +320,55 @@ def acquire_library( program, paths=None, clock=time.time, logger=None ):
             given back first.
     """
     taken = []
+    admission = None
     try:
+        if paths is None:
+            admission = acquire_profile()
         for path in ( library_paths() if paths is None else paths ):
             taken.append( acquire( program, path=path, clock=clock, logger=logger ) )
+        if not allow_pending:
+            import betautils_upgrade_state
+            if betautils_upgrade_state.blocks_writes():
+                raise RunLocked( taken[0].path, {'program': 'installer or offline recovery'} )
     except BaseException:
         for lock in reversed( taken ):
             lock.release()
+        if admission is not None:
+            admission.release()
         raise
-    return LibraryLock( taken )
+    return LibraryLock( taken, admission )
+
+
+def acquire_profile():
+    import sys
+    import betautils_paths
+
+    if sys.platform not in ('linux', 'win32') or betautils_paths.data_root() is not None:
+        return None
+    import betautils_catalog_store
+    import betautils_profile_lock
+
+    try:
+        return betautils_profile_lock.acquire()
+    except betautils_catalog_store.CatalogError:
+        raise RunLocked(
+            betautils_profile_lock.writer_directory() / 'profile.lock', {'program': 'uninstall'}
+        ) from None
+
+
+def run_profile_writer( main, *, locked_exit=EXIT_LOCKED ):
+    """Enter before startup writes any logs or stats, and release on exit."""
+    import sys
+    from contextlib import nullcontext
+
+    try:
+        admission = acquire_profile()
+    except (OSError, RunLocked) as error:
+        message = error.message() if isinstance(error, RunLocked) else f'Cannot open the BetaSuite profile: {error}'
+        print(message, file=sys.stderr)
+        return locked_exit
+    with admission or nullcontext():
+        return main()
 
 
 def library_held():

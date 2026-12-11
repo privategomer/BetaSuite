@@ -1,0 +1,34 @@
+{
+  "bundle": {
+    "active": true,
+    "category": "Video",
+    "publisher": "BetaSuite",
+    "license": "AGPL-3.0-or-later",
+    "licenseFile": "../../LICENSE",
+    "linux": {
+      "deb": {
+        "desktopTemplate": "installer.desktop",
+        "depends": ["gstreamer1.0-plugins-good", "gstreamer1.0-plugins-bad", "gstreamer1.0-libav", "python3"]
+      },
+      "rpm": {
+        "desktopTemplate": "installer.desktop",
+        "depends": [
+          "webkit2gtk4.1",
+          "gtk3",
+          "gstreamer1-plugins-good",
+          "gstreamer1-plugins-bad-free",
+          "gstreamer1-plugin-openh264",
+          "gstreamer1(decoder-video/x-h264)()(64bit)",
+          "python3"
+        ]
+      }
+    },
+    "windows": {
+      "nsis": {
+        "installMode": "currentUser",
+        "installerIcon": "icons/icon.ico",
+        "uninstallerIcon": "icons/icon.ico"
+      }
+    }
+  }
+}

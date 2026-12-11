@@ -1,11 +1,17 @@
 {
  "downloads": [
   {
-   "home": "https://github.com/FFmpeg-Builds/FFmpeg-Builds",
-   "license": "GPL (x264 included)",
+   "home": "https://github.com/FFmpeg/FFmpeg/tree/27b8d1a017de62b51c0f3a039327b5cc2d7ea13f",
+   "license": "GPL-3.0-or-later",
    "name": "ffmpeg",
-   "note": "the FFmpeg-Builds project's GPL build (x264 included), month-end release autobuild-2026-02-28-12-59",
+   "note": "GPL builds with x264. BetaSuite rebuild on Linux x86-64 and FFmpeg-Builds on Windows x64 and Linux arm64.",
    "version": "n8.0.1-66-g27b8d1a017"
+  },
+  {
+   "home": "https://github.com/tauri-apps/tauri-gstreamer-plugin/tree/gst-plugin-tauri-v0.0.2",
+   "license": "MIT OR Apache-2.0",
+   "name": "gst-plugin-tauri",
+   "version": "0.0.2"
   }
  ],
  "format": 1,
@@ -254,12 +260,11 @@
    "version": "12.9.86"
   },
   {
-   "from": "pypi",
    "home": "https://onnxruntime.ai",
    "license": "MIT",
    "name": "onnxruntime",
    "requirement": "requirements-cpu.txt",
-   "version": "not installed here; latest 1.32.0"
+   "version": "1.26.0"
   },
   {
    "home": "https://onnxruntime.ai",
@@ -271,7 +276,7 @@
   {
    "home": "https://github.com/opencv/opencv-python",
    "license": "Apache-2.0",
-   "name": "opencv-python",
+   "name": "opencv-python-headless",
    "requirement": "requirements.txt",
    "version": "4.14.0.94"
   },

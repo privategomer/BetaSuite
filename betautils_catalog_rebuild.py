@@ -95,6 +95,7 @@ def rebuild( path=None, seed_folders=None, hasher=None, logger=None, clock=None,
     lock = bu_store.FileLock( os.path.join( os.path.dirname( os.path.abspath( path ) ), bu_store.LOCK_NAME ),
                               exclusive=True )
     try:
+        bu_store.require_writer_admission( path )
         carried = read_old( path, logger )
         new_path = path + NEW_SUFFIX
         for leftover in ( new_path, new_path + '-wal', new_path + '-shm' ):
