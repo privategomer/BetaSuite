@@ -124,7 +124,7 @@ jobs:
       - uses: actions/setup-python@v7
         with:
           python-version-file: .python-version
-      - name: Offline Help checks
+      - name: Documentation contract and offline Help tests
         run: npm run help:check
       - name: Build the page
         run: npm run build

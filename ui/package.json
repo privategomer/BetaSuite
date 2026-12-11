@@ -21,7 +21,7 @@
     "settings:reach:selftest": "node scripts/check-settings-reach.selftest.mjs",
     "contrast:check": "node scripts/check-contrast.mjs",
     "help:prepare": "node scripts/prepare-help.mjs",
-    "help:check": "npm run help:prepare && tsc --ignoreConfig --target ES2022 --module nodenext --outDir build/help-test src/help/render.ts && node --test scripts/help.test.mjs"
+    "help:check": "npm run help:prepare && tsc --ignoreConfig --target ES2022 --module nodenext --outDir build/help-test src/help/render.ts && node scripts/check-docs.mjs && node --test scripts/help.test.mjs scripts/check-docs.selftest.mjs"
   },
   "dependencies": {
     "@tauri-apps/api": "~2.13.0",

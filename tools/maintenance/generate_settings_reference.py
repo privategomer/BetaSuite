@@ -244,6 +244,9 @@ def render_reference( prose_path=PROSE ):
         else:
             effect = effects.get( effect_key, tips[entry.tip].partition( '. ' )[0] )
             used_effects.add( effect_key )
+        # A blank or multiline lead would hide the effect or move it out of the first paragraph.
+        if not isinstance( effect, str ) or not effect.strip() or effect.splitlines() != [effect]:
+            raise ValueError( f'{path} needs a nonempty, one-line English effect' )
         if not effect.endswith( '.' ):
             effect += '.'
         label = local.get( 'label', tips[entry.label_key] )
@@ -301,7 +304,10 @@ def sync_pages( out, pages, check, logger ):
 
 
 def build_help_bundle( reference, repo=REPO ):
-    """Keep repository-relative paths so the app can resolve Markdown links as written."""
+    """Pack pages and images for offline Help.
+
+    Keep repository-relative paths so the app can resolve Markdown links as written.
+    """
     docs = repo / 'docs'
     english = {name: ( repo / name ).read_text( encoding='utf-8' ) for name in SUPPORTING_PAGES}
     english.update( (path.relative_to( repo ).as_posix(), path.read_text( encoding='utf-8' ))
