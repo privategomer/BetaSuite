@@ -4,7 +4,7 @@
    "home": "https://github.com/FFmpeg/FFmpeg/tree/27b8d1a017de62b51c0f3a039327b5cc2d7ea13f",
    "license": "GPL-3.0-or-later",
    "name": "ffmpeg",
-   "note": "the FFmpeg-Builds project's GPL build (x264 included), month-end release autobuild-2026-02-28-12-59",
+   "note": "GPL builds with x264. BetaSuite rebuild on Linux x86-64 and FFmpeg-Builds on Windows x64 and Linux arm64.",
    "version": "n8.0.1-66-g27b8d1a017"
   },
   {

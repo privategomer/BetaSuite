@@ -67,8 +67,7 @@ def asset_name(kind, version):
     return f'BetaSuite-{version}-{target}.{extension}'
 
 
-def source_review(kind, archive_sha256):
-    platform = TARGETS[kind][2]
+def source_review(platform, archive_sha256):
     entry = read_json(SOURCE_REVIEW).get(platform, {})
     if (entry.get('binary_archive_sha256') != archive_sha256
             or not DIGEST.fullmatch(entry.get('source_sha256', ''))):
@@ -85,6 +84,17 @@ def delivery_url(entry):
         reason = entry.get('blocked', 'a stable, unauthenticated HTTPS source URL is required')
         raise ValueError(f"FFmpeg {entry['binary_archive_sha256']}: {reason}")
     return location
+
+
+def ffmpeg_provenance(pin, platform, archive_digest):
+    build = pin['builds'][platform]
+    return {
+        'platform': platform,
+        'archive': build['url'],
+        'archive_sha256': archive_digest,
+        'source': pin['source_url'],
+        'recipe': build.get('build_recipe_url', pin['build_recipe_url']),
+    }
 
 
 def stage(args):
@@ -107,13 +117,7 @@ def stage(args):
         'version': version,
         'asset': {'name': name, 'size': args.package.stat().st_size, 'sha256': checksum},
         'source': {'commit': revision, 'tree': tree},
-        'ffmpeg': {
-            'platform': media,
-            'archive': pin['builds'][media]['url'],
-            'archive_sha256': archive_digest,
-            'source': pin['source_url'],
-            'recipe': pin['build_recipe_url'],
-        },
+        'ffmpeg': ffmpeg_provenance(pin, media, archive_digest),
         'build': {
             'repository': os.getenv('GITHUB_REPOSITORY'),
             'ref': os.getenv('GITHUB_REF'),
@@ -178,7 +182,7 @@ def check_source(metadata):
     current = read_json(FFMPEG_PIN)['builds'][platform]['sha256']
     if metadata['ffmpeg']['archive_sha256'] != current or metadata['ffmpeg']['platform'] != platform:
         raise ValueError(f'{kind}: provenance FFmpeg input differs from the reviewed checkout')
-    return source_review(kind, current)
+    return source_review(platform, current)
 
 
 def members(inventory):
@@ -319,14 +323,11 @@ def stage_usb(args):
 
 def stage_hosted_candidate(args):
     metadata = verify(args.directory, args.kind, args.commit, args.ref)
-    entry = check_source(metadata)
-    if entry.get('source_url') and not entry.get('blocked'):
-        write_json(args.directory / SOURCE_RECORD, verify_distribution_source(metadata, None))
-        return 'public'
+    check_source(metadata)
 
     certificate_digest = read_json(SOURCE_REVIEW).get('sealed_candidate_recipient_sha256', '')
     if not DIGEST.fullmatch(certificate_digest) or not CANDIDATE_CERT.is_file():
-        raise ValueError('Candidate needs a reviewed HTTPS source URL or a pinned public recipient certificate')
+        raise ValueError('Candidate needs a pinned public recipient certificate')
     certificate_der = subprocess.check_output(
         ['openssl', 'x509', '-in', str(CANDIDATE_CERT), '-outform', 'DER'], timeout=30,
     )
@@ -351,7 +352,6 @@ def stage_hosted_candidate(args):
             check=True, timeout=120,
         )
         ciphertext.rename(args.output)
-    return 'sealed'
 
 
 def prepare_publication(args):
@@ -428,7 +428,6 @@ def main():
     candidate.add_argument('output', type=Path)
     candidate.add_argument('--commit', required=True)
     candidate.add_argument('--ref', required=True)
-    candidate.add_argument('--github-output', type=Path, required=True)
     usb = commands.add_parser('usb')
     usb.add_argument('directory', type=Path)
     usb.add_argument('output', type=Path)
@@ -465,10 +464,8 @@ def main():
             log.info('prepared release body in %s', args.output)
             return 0
         if args.command == 'hosted-candidate':
-            mode = stage_hosted_candidate(args)
-            with args.github_output.open('a', encoding='utf-8') as outputs:
-                outputs.write(f'mode={mode}\n')
-            log.info('protected %s candidate staging mode: %s', args.kind, mode)
+            stage_hosted_candidate(args)
+            log.info('sealed protected %s candidate for the pinned recipient', args.kind)
             return 0
         if args.command == 'prepare':
             prepare_publication(args)

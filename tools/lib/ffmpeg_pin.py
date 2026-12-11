@@ -11,8 +11,8 @@ the same file, so the app and CI never use different ffmpeg builds.
 Downloads the build's archive, checks its SHA-256 against the pin (a
 mismatch stops with exit 1 and nothing installed), unpacks ffmpeg and
 ffprobe into <target folder>/bin, writes <target folder>/version.txt,
-and prints the bin folder. A target that already holds this version is
-left as it is.
+and prints the bin folder. A target stamped with this version, platform
+and archive SHA-256 is reused. Older version-only stamps refresh once.
 """
 
 import argparse
@@ -108,10 +108,13 @@ def install( target, build, logger, pin=None ):
     entry = pin['builds'][build]
     bin_dir = os.path.join( target, 'bin' )
     version_path = os.path.join( target, 'version.txt' )
-    stamp = '%s %s\n'%( pin['version'], build )
-    if os.path.exists( version_path ) and open( version_path, encoding='utf-8' ).read() == stamp:
-        logger.info( "ffmpeg %s (%s) already in %s", pin['version'], build, bin_dir )
-        return bin_dir
+    stamp = f"{pin['version']} {build} {entry['sha256']}\n"
+    if os.path.exists( version_path ):
+        with open( version_path, encoding='utf-8' ) as handle:
+            installed = handle.read()
+        if installed == stamp:
+            logger.info( "ffmpeg %s (%s) already in %s", pin['version'], build, bin_dir )
+            return bin_dir
     os.makedirs( target, exist_ok=True )
     with tempfile.TemporaryDirectory( dir=target ) as scratch:
         archive = os.path.join( scratch, os.path.basename( entry['url'] ) )

@@ -1,8 +1,10 @@
 """Native release identities, source gates and hash-only scan contracts."""
 
 from io import BytesIO
+import hashlib
 import json
 from pathlib import Path
+import subprocess
 import sys
 import tempfile
 from types import SimpleNamespace
@@ -66,15 +68,39 @@ class ArtifactTests(unittest.TestCase):
         review = self.directory / 'review.json'
         releases.write_json(review, {'win64': {'blocked': 'missing Windows source'}})
         with patch.object(releases, 'SOURCE_REVIEW', review):
-            for kind, asset in (('nsis', 'win64'), ('deb', 'linux64'), ('rpm', 'linux64')):
-                with self.subTest(kind=kind), self.assertRaisesRegex(ValueError, asset):
-                    releases.source_review(kind, pinned[asset]['sha256'])
+            for platform in ('win64', 'linux64'):
+                with self.subTest(platform=platform), self.assertRaisesRegex(ValueError, platform):
+                    releases.source_review(platform, pinned[platform]['sha256'])
+
+    def test_platform_provenance_and_review_match_the_binary_pin(self):
+        pin = releases.read_json(releases.FFMPEG_PIN)
+        for platform, build in pin['builds'].items():
+            with self.subTest(platform=platform):
+                provenance = releases.ffmpeg_provenance(pin, platform, build['sha256'])
+                self.assertEqual(provenance['archive'], build['url'])
+                self.assertEqual(provenance['source'], pin['source_url'])
+                if platform == 'linux64':
+                    self.assertTrue(provenance['recipe'].endswith('/tools/release/FFMPEG_LINUX_REBUILD.md'))
+                else:
+                    self.assertEqual(provenance['recipe'], pin['build_recipe_url'])
+                if platform in ('linux64', 'win64'):
+                    reviewed = releases.source_review(platform, build['sha256'])
+                    url = releases.delivery_url(reviewed)
+                    self.assertIn('/releases/download/ffmpeg-8.0.1-betasuite-1/', url)
+                    self.assertIn('linux-x64' if platform == 'linux64' else 'windows-x64', url)
 
     def test_public_source_refuses_an_unresolved_blocker_even_with_https(self):
         entry = {'binary_archive_sha256': DIGEST, 'source_url': 'https://example.org/source.zip',
                  'blocked': 'wrapper audit required'}
         with self.assertRaisesRegex(ValueError, 'wrapper audit required'):
             releases.delivery_url(entry)
+
+    def test_source_delivery_requires_stable_unauthenticated_https(self):
+        for url in ('', 'http://example.org/source.zip', 'https:///source.zip',
+                    'https://token@example.org/source.zip', 'https://example.org/source.zip?token=1',
+                    'https://example.org/source.zip#fragment'):
+            with self.subTest(url=url), self.assertRaisesRegex(ValueError, 'HTTPS source URL'):
+                releases.delivery_url({'binary_archive_sha256': DIGEST, 'source_url': url})
 
     def test_hosted_candidate_refuses_a_different_recipient_before_sealing(self):
         archive_digest = releases.read_json(releases.FFMPEG_PIN)['builds']['win64']['sha256']
@@ -94,6 +120,46 @@ class ArtifactTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'certificate differs'):
                 releases.stage_hosted_candidate(args)
         self.assertFalse(output.exists())
+
+    def test_reachable_source_still_seals_milestone_candidate(self):
+        archive_digest = releases.read_json(releases.FFMPEG_PIN)['builds']['win64']['sha256']
+        self.provenance['ffmpeg'] = {'platform': 'win64', 'archive_sha256': archive_digest}
+        releases.write_json(self.directory / releases.PROVENANCE, self.provenance)
+        signatures = self.directory / 'windows-signatures.json'
+        signatures.write_bytes(b'unsigned signature report')
+        cert = self.directory / 'recipient.pem'
+        cert.write_bytes(b'synthetic certificate')
+        certificate_der = b'pinned DER'
+        review = self.directory / 'review.json'
+        source = {
+            'binary_archive_sha256': archive_digest, 'source_sha256': DIGEST,
+            'source_url': 'https://example.org/source.zip',
+        }
+        releases.write_json(review, {
+            'win64': source, 'sealed_candidate_recipient_sha256': hashlib.sha256(certificate_der).hexdigest(),
+        })
+        output = self.directory / 'candidate.cms'
+        args = SimpleNamespace(kind='nsis', directory=self.directory, commit=COMMIT, ref=REF, output=output)
+
+        def openssl(command, **options):
+            self.assertEqual(command[0], 'openssl')
+            if command[1] == 'cms':
+                self.assertIn('-aes-256-gcm', command)
+                self.assertEqual(command[command.index('-recip') + 1], str(cert))
+                with zipfile.ZipFile(command[command.index('-in') + 1]) as archive:
+                    self.assertEqual(set(archive.namelist()),
+                                     {self.name, releases.PROVENANCE, releases.SUMS, signatures.name})
+                    self.assertEqual(archive.read(self.name), self.package.read_bytes())
+                Path(command[command.index('-out') + 1]).write_bytes(b'sealed candidate')
+
+        with patch.object(releases, 'SOURCE_REVIEW', review), patch.object(releases, 'CANDIDATE_CERT', cert), \
+                patch.object(releases, 'verify_distribution_source', return_value=source) as public_source, \
+                patch.object(releases.subprocess, 'check_output', return_value=certificate_der), \
+                patch.object(releases.subprocess, 'run', side_effect=openssl):
+            releases.stage_hosted_candidate(args)
+        self.assertTrue(output.is_file())
+        self.assertFalse((self.directory / releases.SOURCE_RECORD).exists())
+        public_source.assert_not_called()
 
     def test_source_bundle_pack_repeat_and_verify(self):
         item = self.directory / 'source.tar.gz'
@@ -151,11 +217,32 @@ class ArtifactTests(unittest.TestCase):
             self.assertEqual(releases.read_json(usb / releases.SOURCE_RECORD), dict(entry, source_url=None))
             with self.assertRaisesRegex(ValueError, 'HTTPS source URL'):
                 releases.verify_distribution_source(self.provenance, None)
+            entry['source_url'] = 'https://example.org/source.zip'
+            releases.write_json(review, {'win64': entry})
+
+            def download(command, *, check):
+                self.assertTrue(check)
+                self.assertEqual(command[-1], entry['source_url'])
+                self.assertIn('--disable', command)
+                self.assertEqual(command[command.index('--proto') + 1], '=https')
+                self.assertEqual(command[command.index('--proto-redir') + 1], '=https')
+                Path(command[command.index('--output') + 1]).write_bytes(bundle.read_bytes())
+
+            with patch.object(releases.subprocess, 'run', side_effect=download) as fetch:
+                self.assertEqual(releases.verify_distribution_source(self.provenance, None), entry)
+                self.assertEqual(releases.stage_usb(args), self.provenance)
+                fetch.assert_called_once()
+            with patch.object(releases.subprocess, 'run', side_effect=subprocess.CalledProcessError(22, 'curl')):
+                with self.assertRaises(subprocess.CalledProcessError):
+                    releases.verify_distribution_source(self.provenance, None)
             with zipfile.ZipFile(bundle, 'a') as rewrapped:
                 rewrapped.comment = b'changed ZIP metadata with the same valid source inputs'
             self.assertNotEqual(releases.verify_bundle(bundle, archive_digest), entry['source_sha256'])
             with self.assertRaisesRegex(ValueError, 'reviewed digest'):
                 releases.stage_usb(args)
+            with patch.object(releases.subprocess, 'run', side_effect=download):
+                with self.assertRaisesRegex(ValueError, 'reviewed digest'):
+                    releases.verify_distribution_source(self.provenance, None)
 
     def test_update_impact_preserves_zero_and_null(self):
         target = 'windows-x86_64-nsis'
