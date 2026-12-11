@@ -54,12 +54,12 @@ The command verifies the complete NSIS file, the smoke report's two unsigned bin
 For the clean Windows client walkthrough:
 
 1. Start a clean Windows 10 or 11 x64 VM or clean account with default Defender real-time protection and SmartScreen settings. Use PowerShell 7 to run `windows_candidate_check.ps1` from the kit
-2. Open the script's local, Internet-zone-marked installer in Explorer. Record the publisher and exact SmartScreen or Defender observation. Keep the original installer bytes for every subsequent check
+2. Open the script's local, Internet-zone-marked installer in Explorer. Record the exact dialog title and publisher text, or record that no dialog appeared. Record SmartScreen warnings and Defender detections or quarantines separately. Keep the original installer bytes for every subsequent check
 3. Complete ordinary first run and render and play a short synthetic H.264 clip. A local FFmpeg can generate the clip with `ffmpeg -f lavfi -i testsrc2=size=320x240:rate=24 -frames:v 24 -c:v libx264 -pix_fmt yuv420p sample.mp4`. Check normal shutdown and the absence of a watchdog action
 4. Record the installed shell, uv and managed Python digests and any blocks or quarantines. The script records Authenticode using `Get-AuthenticodeSignature`. `NotSigned` is the expected state for the first candidate; a Defender or SmartScreen decision is a separate observation
 5. Return the transcript via the private evidence route. Run the offline recovery walkthrough using the preserved matching previous package and checksum when exercising an update. The synthetic prior-version package is a fixture for CI and makes no public compatibility promise
 
-SignPath evaluation remains open. Any later approved Windows signing route must use an isolated, trusted workflow with verified inputs and separate signing authorization. Sign and timestamp the shell before bundling, then sign and timestamp the installer. Run the full checks on those final signed bytes and verify both signatures and certificate identity before hashing, attesting and scanning. The current workflow asserts unsigned shell and installer and has no signing integration.
+The approved Windows distribution route is unsigned. The current workflow asserts that both the installer and the installed shell are unsigned.
 
 ## Scan reporting and network inventory
 
@@ -84,6 +84,24 @@ Compare with the saved M0c result of 3 malicious / 71 verdicts. Count malicious,
 Build-time tooling also uses GitHub Actions and upstream installer tools, the npm and Cargo registries, the pinned Rust distribution, package image registries and the pinned FFmpeg archive release. Container base digest, application dependency lock digests and observed tool versions are recorded in provenance. OS package repositories, the hosted image/tool cache and some installer tools can change between runs. The workflow preserves the exact tested output and does not claim a bit-for-bit app rebuild.
 
 ## Preparing publication
+
+For each desktop app release, complete the Windows checklist before publication.
+
+- [ ] Run the [clean Windows walkthrough](#windows-usb-acceptance) on the exact NSIS `.exe` intended for the release. Record its SHA-256, the installed shell's SHA-256 and Authenticode status for both. Verify that Defender real-time protection is on and record any detections, quarantines or SmartScreen warnings or blocks. Stop and investigate a detection, a block or any unexpected security warning
+- [ ] Add a Windows callout to `NOTES_FILE`. State the signing status and report the exact dialog title and publisher text observed on the clean client, or say that no prompt appeared. Use only observations tied to the release installer's SHA-256. Link to the desktop setup guide for the release tag
+- [ ] Review the generated release notes and make sure `SHA256SUMS` lists the installer under its exact public asset name with the same SHA-256 recorded in the clean-client check. Include both the notes and `SHA256SUMS` on the official app release page
+
+Suggested release-page callout for an unsigned installer. Replace the
+bracketed text with the exact-candidate result and link before publication.
+
+> **Windows installer.** This installer is unsigned. In a clean Windows
+> test of this exact installer, [give the dialog title and publisher text,
+> or state that no prompt appeared]. Prompts can vary by Windows version
+> and policy. An unknown publisher means Windows could not verify the
+> publisher. Antivirus detections are separate. Verify the installer
+> against `SHA256SUMS` on this page using [link to the desktop setup guide].
+> Stop on a hash mismatch, security block, or antivirus detection. Keep
+> Defender enabled.
 
 Download the three `release-*-ATTEMPT` artifacts from the successful stable tag run, including their directories, and use a current GitHub CLI authenticated for attestation verification:
 
