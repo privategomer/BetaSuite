@@ -24,8 +24,8 @@ Three entry points, one configuration file, one engine:
   settings catalogue, and how to test and measure.
 
 This assumes BetaSuite is already installed and runnable. For
-installation, see **[SETUP.md](SETUP.md)** (setup script or manual steps,
-Linux and Windows).
+installation, see **[SETUP.md](SETUP.md)** for desktop installers and
+source setup on Linux and Windows.
 
 **Original project by [solarorb93](https://github.com/solarorb93/BetaSuite).** This fork is optimized for performance and efficacy.
 
@@ -965,6 +965,13 @@ themselves if ffmpeg is unavailable. No test needs a model file.
 
 ## Versions and releases
 
+Download desktop installers when available from the [official BetaSuite releases page](https://github.com/privategomer/BetaSuite/releases).
+The Windows installer is unsigned and may show **Open File - Security Warning**
+with **Publisher: Unknown Publisher**. This means Windows could
+not verify the publisher. Antivirus detections are separate. Check the
+release notes for the prompt observed with that installer and follow the
+[download verification and Windows warning steps](SETUP.md#desktop-installer).
+
 The release version lives in `VERSION` and follows
 [semantic versioning](https://semver.org/). `--version` on any entry
 point prints the version of the code you are running:
@@ -980,7 +987,9 @@ The same string is in BetaTV's startup log line and in every stats row
 (`betasuite_version`), so a timing can always be traced to the code that
 produced it.
 
-To cut a release, note your changes under a `## Unreleased` heading in
+For desktop publication, follow the [native release checklist](tools/release/RELEASE_ARTIFACTS.md#preparing-publication).
+
+To cut a CLI release, note your changes under a `## Unreleased` heading in
 `CHANGELOG.md` as you go (optional) and merge them to `main` through pull
 requests. Then, from an up-to-date, clean `main`, run:
 
