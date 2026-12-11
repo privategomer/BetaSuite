@@ -21,6 +21,7 @@ REPO = Path( __file__ ).resolve().parents[2]
 sys.path.insert( 0, str( REPO ) )
 
 import betautils_local as bu_local  # noqa: E402
+import betautils_models as bu_models  # noqa: E402
 import betautils_settings as settings  # noqa: E402
 
 PROSE = Path( __file__ ).with_name( 'settings_reference_en_us.json' )
@@ -120,6 +121,17 @@ def regeneration( entry, prose ):
     return '. '.join( descriptions ) + '.' + ( f' {note}' if note else '' )
 
 
+def catalog_variants( kind ):
+    # The catalog contract checks parity with the adapters. Reading it here
+    # keeps frontend builds from importing OpenCV just to list model names.
+    backends = {}
+    for model in bu_models.entries( kind=kind ):
+        variants = backends.setdefault( model['backend'], [] )
+        if model.get( 'variant' ) is not None:
+            variants.append( model['variant'] )
+    return {backend: sorted( variants ) for backend, variants in backends.items()}
+
+
 def setting_details( entry, shipped ):
     details = [f'- Type: {KINDS[entry.kind]}']
     bounds = {name: getattr( entry, name ) for name in ('minimum', 'maximum', 'min_open', 'max_open')}
@@ -134,9 +146,13 @@ def setting_details( entry, shipped ):
         choice_sets.append( ('Additional choices with NVENC',
                               sorted( set( settings.encode_presets( 'h264_nvenc' ) ) -
                                       set( settings.encode_presets( 'libx264' ) ) )) )
+    elif entry.choices is settings.model_variant_names:
+        choice_sets = [('Choices', catalog_variants( 'detector' )['nudenet_v3'])]
+    elif entry.choices is settings.person_backend_names:
+        choice_sets = [('Choices', sorted( catalog_variants( 'person' ) ))]
     elif entry.family == 'person_model_variant':
-        choice_sets = [(f'Choices for `{backend}`', settings.person_model_variant_names( backend ))
-                       for backend in settings.person_backend_names()]
+        choice_sets = [(f'Choices for `{backend}`', variants)
+                       for backend, variants in sorted( catalog_variants( 'person' ).items() )]
     else:
         choice_sets = [('Choices', entry.choice_list())]
     for label, values in choice_sets:
@@ -364,7 +380,7 @@ def main():
             logger.info( 'Prepared Help with %d English pages and %d images',
                          len( bundle['pages']['en-US'] ), len( bundle['images'] ) )
         return 0
-    except (OSError, ValueError, KeyError, ElementTree.ParseError) as error:
+    except (OSError, ValueError, KeyError, bu_models.CatalogError, ElementTree.ParseError) as error:
         logger.error( 'Could not generate the settings reference: %s', error )
         return 1
     finally:

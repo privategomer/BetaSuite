@@ -78,7 +78,9 @@ export function HelpPanel( { request, onClose }: HelpPanelProps ) {
       heading.focus( { preventScroll: true } );
     }
     if ( target !== null ) {
-      target.scrollIntoView( { block: 'start' } );
+      // Scrolling the heading into view can also scroll the app body and hide Back.
+      const margin = Number.parseFloat( getComputedStyle( target ).scrollMarginBlockStart ) || 0;
+      content.scrollTop += target.getBoundingClientRect().top - content.getBoundingClientRect().top - content.clientTop - margin;
     } else {
       content.scrollTop = 0;
       if ( anchor !== undefined ) {

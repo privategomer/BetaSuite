@@ -5,6 +5,8 @@ import json
 import os
 from pathlib import Path
 import re
+import subprocess
+import sys
 import tempfile
 import unittest
 from unittest.mock import Mock, patch
@@ -15,6 +17,28 @@ from tools.maintenance import generate_settings_reference as reference
 
 
 class TestSettingsReference( unittest.TestCase ):
+
+    def test_help_model_metadata_matches_the_registry_choices( self ):
+        settings = reference.settings
+        self.assertEqual( settings.model_variant_names(), reference.catalog_variants( 'detector' )['nudenet_v3'] )
+        person_variants = reference.catalog_variants( 'person' )
+        self.assertEqual( settings.person_backend_names(), sorted( person_variants ) )
+        for backend, variants in person_variants.items():
+            with self.subTest( backend=backend ):
+                self.assertEqual( settings.person_model_variant_names( backend ), variants )
+
+    def test_help_build_works_with_standard_library_python( self ):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path( directory )
+            bundle = root / 'help.json'
+            result = subprocess.run( [sys.executable, '-I', '-S', str( Path( reference.__file__ ) ),
+                                      '--check', '--bundle', str( bundle ), '--log-file', str( root / 'build.log' )],
+                                     env={**os.environ, betautils_local.ENV_VAR: 'off'},
+                                     capture_output=True, text=True, timeout=20 )
+            self.assertEqual( 0, result.returncode, result.stdout + result.stderr )
+            pages = json.loads( bundle.read_bytes() )['pages']['en-US']
+            self.assertIn( 'docs/settings/detector_backend.nudenet_v3.model_variant.md', pages )
+            self.assertIn( 'docs/settings/person_backend.by-person_backend.model_variant.md', pages )
 
     def test_every_registry_key_has_one_indexed_page_with_working_links( self ):
         pages = reference.render_reference()
