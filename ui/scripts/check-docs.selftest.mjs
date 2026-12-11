@@ -62,6 +62,18 @@ for ( const [ name, page, addition, finding ] of [
   } );
 }
 
+for ( const [ name, before, after, hasRawHtml ] of [
+  [ 'ignores commented links and images in an HTML block', '', '', false ],
+  [ 'rejects a raw link before a comment', '<a href="../README.md">Read more</a>\n', '', true ],
+  [ 'rejects a raw image after a comment', '', '<img src="images/example.png" alt="A detailed result">\n', true ],
+] ) {
+  test( name, () => {
+    const { edit, check } = fixture();
+    edit( guide, `<div>\n${before}<!--\n<a href="../README.md">Draft link</a>\n<img src="images/example.png">\n-->\n${after}</div>` );
+    assert.deepEqual( check().findings, hasRawHtml ? [ `${guide}: docs.html: use Markdown syntax for links and images` ] : [] );
+  } );
+}
+
 test( 'rejects an absent self-sourced SVG diagram', () => {
   const { sources, check } = fixture();
   sources.delete( svg );
@@ -75,6 +87,22 @@ test( 'rejects an SVG group containing only an embedded raster', () => {
   bundle.images[svg].url = `data:image/svg+xml;base64,${Buffer.from( vector ).toString( 'base64' )}`;
   assert.match( check().findings.join( '\n' ), /pipeline\.svg: docs\.diagram:/u );
 } );
+
+for ( const [ name, vector, editable ] of [
+  [ 'rejects a diagram with an editable element only in a comment',
+    '<svg><!-- <path d="M0 0L1 1"/> --><image href="data:image/png;base64,AA=="/></svg>\n', false ],
+  [ 'rejects a diagram with an SVG tag only in a comment',
+    '<!-- <svg></svg> --><g><path d="M0 0L1 1"/></g>\n', false ],
+  [ 'accepts an SVG with a real editable element after a comment',
+    '<svg><!-- Diagram outline --><path d="M0 0L1 1"/></svg>\n', true ],
+] ) {
+  test( name, () => {
+    const { sources, bundle, check } = fixture();
+    sources.set( svg, vector );
+    bundle.images[svg].url = `data:image/svg+xml;base64,${Buffer.from( vector ).toString( 'base64' )}`;
+    assert.deepEqual( check().findings, editable ? [] : [ `${svg}: docs.diagram: missing editable SVG or Mermaid source` ] );
+  } );
+}
 
 test( 'a raster diagram needs a tracked editable sibling', () => {
   const { sources, bundle, edit, check } = fixture();

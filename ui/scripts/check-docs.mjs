@@ -39,6 +39,11 @@ function meaningfulAlt( alt ) {
     !/^\S+\.(?:png|svg|jpe?g|gif|webp|avif)$/iu.test( alt );
 }
 
+function nonCommentSpans( source ) {
+  // Deleting a comment can join adjacent text into a tag absent from the source.
+  return source.split( /<!--[\s\S]*?-->/u );
+}
+
 export function checkDocs( files, read, bundle, registry ) {
   const findings = [];
   const report = ( rule, source, detail ) => findings.push( `${source}: ${rule}: ${detail}` );
@@ -70,7 +75,7 @@ export function checkDocs( files, read, bundle, registry ) {
     }
     for ( const token of tokens ) {
       if ( token.type === 'html_block' || token.type === 'html_inline' ) {
-        if ( /<(?:a|img)\b/iu.test( token.content.replace( /<!--[\s\S]*?-->/gu, '' ) ) ) {
+        if ( nonCommentSpans( token.content ).some( span => /<(?:a|img)\b/iu.test( span ) ) ) {
           report( 'docs.html', source, 'use Markdown syntax for links and images' );
         }
       }
@@ -126,8 +131,9 @@ export function checkDocs( files, read, bundle, registry ) {
     // Each SVG is its own source. Raster diagrams under docs/images/diagrams/
     // need a sibling SVG or Mermaid source. An SVG wrapping pixels alone is
     // insufficient because its diagram cannot be edited as vectors.
-    const vector = tracked.has( svg ) ? read( svg ).toString( 'utf8' ).replace( /<!--[\s\S]*?-->/gu, '' ) : '';
-    const editableSvg = /<svg[\s>]/u.test( vector ) && /<(?:path|text|rect|circle|ellipse|line|polyline|polygon)[\s>]/u.test( vector );
+    const vectorSpans = tracked.has( svg ) ? nonCommentSpans( read( svg ).toString( 'utf8' ) ) : [];
+    const editableSvg = vectorSpans.some( span => /<svg[\s>]/u.test( span ) ) &&
+      vectorSpans.some( span => /<(?:path|text|rect|circle|ellipse|line|polyline|polygon)[\s>]/u.test( span ) );
     const editableMermaid = !file.endsWith( '.svg' ) && [ '.mmd', '.mermaid' ].some( extension => {
       const mermaid = `${stem}${extension}`;
       return tracked.has( mermaid ) && read( mermaid ).toString( 'utf8' ).trim() !== '';
