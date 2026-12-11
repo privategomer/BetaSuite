@@ -1,0 +1,41 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+graphroot=${BETASUITE_PODMAN_GRAPHROOT:-}
+runroot=${BETASUITE_PODMAN_RUNROOT:-}
+if [[ -z $graphroot || $graphroot == /* || $graphroot == *..* ]]; then
+    printf 'BETASUITE_PODMAN_GRAPHROOT received %q; expected a repository-relative graphroot without traversal\n' "${graphroot:-unset}" >&2
+    exit 2
+fi
+if [[ -z $runroot || $runroot != /* ]]; then
+    printf 'BETASUITE_PODMAN_RUNROOT received %q; expected an absolute Podman runroot\n' "${runroot:-unset}" >&2
+    exit 2
+fi
+script_path=$(readlink -f -- "${BASH_SOURCE[0]}")
+repo_root=$(cd -- "$(dirname -- "$script_path")/../.." && pwd)
+cd "$repo_root"
+
+case "${1:-}" in
+    info)
+        rootless=$(podman --root "$graphroot" --runroot "$runroot" --events-backend=file info --format '{{.Host.Security.Rootless}}')
+        if [[ $rootless != true ]]; then
+            printf 'Podman rootless mode received %q; expected true\n' "$rootless" >&2
+            exit 2
+        fi
+        printf 'rootless\n'
+        ;;
+    run)
+        shift
+        for arg in "$@"; do
+            if [[ $arg == --network || $arg == --network=* ]]; then
+                printf 'docker run network option received %q; expected offline execution\n' "$arg" >&2
+                exit 2
+            fi
+        done
+        exec podman --root "$graphroot" --runroot "$runroot" --events-backend=file run --network=none "$@"
+        ;;
+    *)
+        printf 'unsupported docker compatibility command: %s\n' "${1:-unset}" >&2
+        exit 2
+        ;;
+esac
