@@ -74,6 +74,13 @@ for ( const [ name, before, after, hasRawHtml ] of [
   } );
 }
 
+test( 'does not assemble tag text across a comment in an HTML block', () => {
+  const { edit, check } = fixture();
+  // End the block with plain text so the example has no complete image tag.
+  edit( guide, '<div>\nSketch label: <<!-- Draft note -->img' );
+  assert.deepEqual( check().findings, [] );
+} );
+
 test( 'rejects an absent self-sourced SVG diagram', () => {
   const { sources, check } = fixture();
   sources.delete( svg );
