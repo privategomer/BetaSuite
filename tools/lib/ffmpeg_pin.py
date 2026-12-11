@@ -11,8 +11,8 @@ the same file, so the app and CI never use different ffmpeg builds.
 Downloads the build's archive, checks its SHA-256 against the pin (a
 mismatch stops with exit 1 and nothing installed), unpacks ffmpeg and
 ffprobe into <target folder>/bin, writes <target folder>/version.txt,
-and prints the bin folder. A target that already holds this version is
-left as it is.
+and prints the bin folder. A target stamped with this version, platform
+and archive SHA-256 is reused. Older version-only stamps refresh once.
 """
 
 import argparse
@@ -46,6 +46,20 @@ def sha256_of( path ):
     return digest.hexdigest()
 
 
+def check_archive( archive, entry ):
+    found = sha256_of( archive )
+    if found != entry['sha256']:
+        raise ValueError( "checksum mismatch for %s: got %s, pinned %s"%( archive, found, entry['sha256'] ) )
+    return found
+
+
+def download_archive( archive, entry, logger ):
+    logger.info( "downloading %s", entry['url'] )
+    with urllib.request.urlopen( entry['url'], timeout=120 ) as response, open( archive, 'wb' ) as out:
+        shutil.copyfileobj( response, out )
+    logger.debug( "verified archive SHA-256 %s", check_archive( archive, entry ) )
+
+
 def _members( names ):
     """ffmpeg and ffprobe inside an archive's bin folder: name in archive -> name on disk."""
     wanted = {}
@@ -56,24 +70,36 @@ def _members( names ):
     return wanted
 
 
-def unpack( archive, bin_dir ):
+def unpack( archive, bin_dir, license_path=None ):
+    """Extract only the tools and, when requested, the publisher's full license."""
     os.makedirs( bin_dir, exist_ok=True )
-    if archive.endswith( '.zip' ):
+    copied = set()
+
+    def copy( member, source ):
+        names = _members( [member] )
+        if member in names:
+            name = names[member]
+            target = os.path.join( bin_dir, name )
+            copied.add( name )
+        elif license_path and member.count( '/' ) == 1 and member.endswith( '/LICENSE.txt' ):
+            target = license_path
+        else:
+            return
+        with source() as data, open( target, 'wb' ) as out:
+            shutil.copyfileobj( data, out )
+
+    if str( archive ).endswith( '.zip' ):
         with zipfile.ZipFile( archive ) as bundle:
-            members = _members( bundle.namelist() )
-            for member, name in members.items():
-                with bundle.open( member ) as source, open( os.path.join( bin_dir, name ), 'wb' ) as target:
-                    shutil.copyfileobj( source, target )
+            for member in bundle.namelist():
+                copy( member, lambda: bundle.open( member ) )
     else:
-        with tarfile.open( archive ) as bundle:
-            members = _members( bundle.getnames() )
-            for member, name in members.items():
-                source = bundle.extractfile( member )
-                with source, open( os.path.join( bin_dir, name ), 'wb' ) as target:
-                    shutil.copyfileobj( source, target )
-    for name in os.listdir( bin_dir ):
+        with tarfile.open( archive, 'r|*' ) as bundle:
+            for member in bundle:
+                if member.isfile():
+                    copy( member.name, lambda: bundle.extractfile( member ) )
+    for name in copied:
         os.chmod( os.path.join( bin_dir, name ), 0o755 )
-    return sorted( set( members.values() ) )
+    return sorted( copied )
 
 
 def install( target, build, logger, pin=None ):
@@ -82,20 +108,17 @@ def install( target, build, logger, pin=None ):
     entry = pin['builds'][build]
     bin_dir = os.path.join( target, 'bin' )
     version_path = os.path.join( target, 'version.txt' )
-    stamp = '%s %s\n'%( pin['version'], build )
-    if os.path.exists( version_path ) and open( version_path, encoding='utf-8' ).read() == stamp:
-        logger.info( "ffmpeg %s (%s) already in %s", pin['version'], build, bin_dir )
-        return bin_dir
+    stamp = f"{pin['version']} {build} {entry['sha256']}\n"
+    if os.path.exists( version_path ):
+        with open( version_path, encoding='utf-8' ) as handle:
+            installed = handle.read()
+        if installed == stamp:
+            logger.info( "ffmpeg %s (%s) already in %s", pin['version'], build, bin_dir )
+            return bin_dir
     os.makedirs( target, exist_ok=True )
     with tempfile.TemporaryDirectory( dir=target ) as scratch:
         archive = os.path.join( scratch, os.path.basename( entry['url'] ) )
-        logger.info( "downloading %s", entry['url'] )
-        with urllib.request.urlopen( entry['url'], timeout=120 ) as response, open( archive, 'wb' ) as out:
-            shutil.copyfileobj( response, out )
-        found = sha256_of( archive )
-        logger.debug( "sha256 %s, pinned %s", found, entry['sha256'] )
-        if found != entry['sha256']:
-            raise ValueError( "checksum mismatch for %s: got %s, pinned %s"%( entry['url'], found, entry['sha256'] ) )
+        download_archive( archive, entry, logger )
         shutil.rmtree( bin_dir, ignore_errors=True )
         names = unpack( archive, bin_dir )
         logger.info( "unpacked %s into %s", ', '.join( names ), bin_dir )

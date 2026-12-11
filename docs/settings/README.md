@@ -17,6 +17,7 @@ Regeneration applies when you next process affected media and need a new result.
 - [`catalog_scan_interval_seconds`](catalog_scan_interval_seconds.md)
 - [`censor_overlap_strategy.<style_type>`](censor_overlap_strategy.by-style_type.md)
 - [`censor_scale_strategy`](censor_scale_strategy.md)
+- [`check_updates_on_launch`](check_updates_on_launch.md)
 - [`console_color`](console_color.md)
 - [`console_level`](console_level.md)
 - [`console_palette`](console_palette.md)

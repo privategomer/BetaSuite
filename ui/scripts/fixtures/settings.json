@@ -115,6 +115,7 @@
   "art_style",
   "app_icon",
   "tray_icon_shown",
+  "check_updates_on_launch",
   "the-settings-registry",
   "why-the-shipped-values-are-what-they-are",
   "retinanet_v2-class_suppressionexposed_breast",
@@ -145,6 +146,7 @@
   "censor_overlap_strategy.pixel",
   "censor_overlap_strategy.sticker",
   "censor_scale_strategy",
+  "check_updates_on_launch",
   "console_color",
   "console_level",
   "console_palette",
@@ -3649,6 +3651,22 @@
     "scope": "global",
     "screen": "other",
     "tip": "setting.tray_icon_shown.tip",
+    "when": []
+   },
+   {
+    "app_only": true,
+    "help": "check_updates_on_launch",
+    "kind": "bool",
+    "label": "setting.check_updates_on_launch.label",
+    "level": "advanced",
+    "may_move": [],
+    "moves": [],
+    "path": "check_updates_on_launch",
+    "per_run": false,
+    "requires": [],
+    "scope": "global",
+    "screen": "other",
+    "tip": "setting.check_updates_on_launch.tip",
     "when": []
    },
    {

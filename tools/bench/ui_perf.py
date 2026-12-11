@@ -166,8 +166,8 @@ def environment(root, models):
 
 
 def seed_library(root):
-    # Seed real catalog rows with valid, unique images without measuring the scanner.
     import betautils_catalog_index as index
+    import betautils_catalog_scan as scan
     import betautils_catalog_store as store
     import cv2
     import numpy as np
@@ -183,6 +183,8 @@ def seed_library(root):
             if not cv2.imwrite(str(path), image):
                 raise RuntimeError(f"could not write {path}")
             library.record_hash(str(path), index.Stat.of(path.stat()), digest(path, "md5")[:16], kind="photo")
+        # Finish pixel facts here so scanner batches do not refresh the Library during timing.
+        scan.Scanner(library).decode_all()
     finally:
         catalog.close()
 

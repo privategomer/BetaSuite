@@ -65,6 +65,15 @@ def _matching( path ):
 
 class TestEverySettingIsRegistered( unittest.TestCase ):
 
+    def test_update_check_requires_an_explicit_boolean_opt_in( self ):
+        entry = bu_settings.find( ('check_updates_on_launch',) )
+        with harness.shipped():
+            self.assertIs( betaconfig.check_updates_on_launch, False )
+        self.assertTrue( entry.app_only )
+        self.assertFalse( entry.moves )
+        self.assertEqual( [], bu_settings.check_value( entry.dotted, True, entry ) )
+        self.assertTrue( bu_settings.check_value( entry.dotted, 'true', entry ) )
+
     def test_every_shipped_leaf_has_an_entry( self ):
         missing = [ _dotted( path ) for path, _value, entry in _shipped_leaves() if entry is None ]
         self.assertEqual( [], missing )

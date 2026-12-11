@@ -283,6 +283,16 @@ if ($LASTEXITCODE -eq 0) {
     Invoke-Logged 'uninstall onnxruntime packages' $Uv @('pip','uninstall','--python',$VenvPy,'onnxruntime','onnxruntime-gpu') | Out-Null
 }
 
+# Both OpenCV wheels write the cv2 module.
+& $VenvPy -c "import importlib.metadata as m; m.version('opencv-python')" 2>$null | Out-Null
+if ($LASTEXITCODE -eq 0) {
+    foreach ($Wheel in @('opencv-python-headless', 'opencv-python')) {
+        if (-not (Invoke-Logged "uninstall $Wheel" $Uv @('pip','uninstall','--python',$VenvPy,$Wheel))) {
+            Stop-Setup "could not remove $Wheel"
+        }
+    }
+}
+
 if (-not (Invoke-Logged "install requirements-$Mode.txt" $Uv @('pip','install','--python',$VenvPy,'-r',"requirements-$Mode.txt"))) {
     Stop-Setup 'package install failed'
 }

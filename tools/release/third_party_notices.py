@@ -13,8 +13,8 @@ Stdlib only. Reads, without the network unless --pypi:
                    files' ranges, so versions are those of this interpreter.
                    A package not installed here is looked up on PyPI's JSON
                    API with --pypi, else reported and the run fails
-  Downloads        ffmpeg (tools/lib/ffmpeg_pin.json) and NVIDIA's CUDA
-                   packages, fetched by the user's machine, never bundled
+  Native tools     ffmpeg (tools/lib/ffmpeg_pin.json) and the Tauri
+                   GStreamer plugin bundled by the Linux packager
   Models           assets/models/catalog.json
 
 Writes assets/notices/third_party.json (the data; the test suite checks it
@@ -278,8 +278,12 @@ def python(python_bin, use_pypi):
 def downloads():
     with open(os.path.join(REPO, 'tools', 'lib', 'ffmpeg_pin.json'), encoding='utf-8') as f:
         pin = json.load(f)
-    return [{'name': 'ffmpeg', 'version': pin['version'], 'license': 'GPL (x264 included)',
-             'home': 'https://github.com/FFmpeg-Builds/FFmpeg-Builds', 'note': pin['source']}]
+    return [
+        {'name': 'ffmpeg', 'version': pin['version'], 'license': 'GPL-3.0-or-later',
+         'home': pin['source_url'], 'note': pin['source']},
+        {'name': 'gst-plugin-tauri', 'version': '0.0.2', 'license': 'MIT OR Apache-2.0',
+         'home': 'https://github.com/tauri-apps/tauri-gstreamer-plugin/tree/gst-plugin-tauri-v0.0.2'},
+    ]
 
 
 def models():
@@ -322,9 +326,10 @@ TITLES = {
     'npm': ('The app window: JavaScript packages', 'From ui/package-lock.json: the packages the window ships, not build tools.'),
     'python': ('The engine: Python packages', 'Installed by setup from the requirement files, within their version ranges. '
                'The versions shown are those this list was made from.'),
-    'downloads': ('Downloaded by setup', 'Fetched by your computer from their publishers when setup runs; '
-                  'never stored in this repository. The NVIDIA CUDA packages, under NVIDIA\'s own terms, '
-                  'are listed with the Python packages and are fetched only on computers with an NVIDIA GPU.'),
+    'downloads': ('Native installer components', 'The desktop packages ship ffmpeg and ffprobe as separate '
+                  'executables. The installed FFmpeg SOURCE.txt links to the platform-specific corresponding source '
+                  'and accompanies the full GPL text. '
+                  'The Linux packages also carry Tauri\'s GStreamer plugin.'),
     'models': ('Detection and segmentation models', 'From assets/models/catalog.json, each with its license '
                'text in the models release.'),
 }

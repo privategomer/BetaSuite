@@ -7,6 +7,7 @@
     "censor_scale_strategy": "Controls whether blur and pixel strength scale with the box, scale with the frame or use a fixed size in pixels.",
     "censor_shape": "Sets the outline of the censored area for this label.",
     "censor_style": "Sets how a detected part is hidden, with optional weighted looks.",
+    "check_updates_on_launch": "Controls whether an installed app checks for updates once when it opens.",
     "class_suppression": "Drops a detection when a configured, overlapping label beats it by the rule's confidence margin.",
     "console_color": "Controls when terminal output uses color.",
     "console_level": "Sets the least important message shown in the terminal.",
@@ -104,6 +105,7 @@
     "width_area_safety": "Adds horizontal padding around the box, or trims it when the value is negative."
   },
   "examples": {
+    "check_updates_on_launch": "Leave this off to check manually from About, or turn it on to check at launch. The check reads release information. You choose whether to download an installer.",
     "app_icon": "Choose `'bars_shield'` to use the shield with bars on the taskbar and in the tray.",
     "area_safety": "Use `0.2` to grow both dimensions by 20 percent when no more specific padding is set.",
     "art_style": "Select `'cel'` to use shaded figures on What to hide.",

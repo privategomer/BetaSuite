@@ -1,0 +1,27 @@
+# Called before the package-owned helper is removed.
+set -eu
+PATH=/usr/sbin:/usr/bin:/sbin:/bin
+export PATH
+umask 077
+cd /
+case "@KIND@:${1:-}" in
+    deb:remove|rpm:0) ;;
+    *) exit 0 ;;
+esac
+
+# A graphical package manager may have no initiating sudo identity.
+# Only an account that recorded its own current choice can remove its data.
+accounts=$(getent passwd)
+while IFS=: read -r name password uid gid gecos home shell; do
+    if [ "$uid" -eq 0 ] || [ "$uid" -eq 65534 ] || [ ! -d "$home" ]; then
+        continue
+    fi
+    if runuser -u "$name" -- /usr/bin/env --ignore-environment "HOME=$home" PATH=/usr/bin:/bin /bin/sh -c '
+        test -f "$HOME/.local/state/betasuite-uninstall/transaction.json"
+    '; then
+        runuser -u "$name" -- /usr/bin/env --ignore-environment "HOME=$home" PATH=/usr/bin:/bin \
+            /usr/bin/python3 -I -B /usr/lib/betasuite/engine/uninstall.pyz erase @KIND@
+    fi
+done <<BETASUITE_ACCOUNTS
+$accounts
+BETASUITE_ACCOUNTS
