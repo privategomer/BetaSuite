@@ -150,9 +150,10 @@ yet. The script's first step fetches the release tags and offers to
 switch the checkout to the newest release (`vX.Y.Z`), then carries on
 from that release's own copy of the script. Answer no, or pass
 `--no-release-check` (`-NoReleaseCheck` on Windows), to install `main`
-as it is. If you prefer no git at all, download the source zip from the
-[latest release](https://github.com/privategomer/BetaSuite/releases/latest)
-instead of cloning; setup works the same from it.
+as it is. If you prefer no git at all, open the
+[official BetaSuite releases page](https://github.com/privategomer/BetaSuite/releases),
+choose a BetaSuite app release tagged `vX.Y.Z`, and download **Source code (zip)**
+under **Assets**. Setup works the same from the archive.
 
 ### Linux
 

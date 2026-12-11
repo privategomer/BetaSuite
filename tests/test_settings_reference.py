@@ -40,11 +40,11 @@ class TestSettingsReference( unittest.TestCase ):
             self.assertIn( 'docs/settings/detector_backend.nudenet_v3.model_variant.md', pages )
             self.assertIn( 'docs/settings/person_backend.by-person_backend.model_variant.md', pages )
 
-    def test_every_registry_key_has_one_indexed_page_with_working_links( self ):
+    def test_every_registry_key_has_one_indexed_page_with_its_effect_and_cost( self ):
         pages = reference.render_reference()
-        entries = {entry.dotted for entry in reference.settings.REGISTRY}
+        entries = {entry.dotted: entry for entry in reference.settings.REGISTRY}
         index_links = re.findall( r'^- \[`([^`]+)`\]\(([^)]+)\)$', pages['README.md'], re.MULTILINE )
-        self.assertEqual( entries, {key for key, _name in index_links} )
+        self.assertEqual( entries.keys(), {key for key, _name in index_links} )
         self.assertEqual( len( entries ), len( index_links ) )
         self.assertEqual( pages.keys() - {'README.md'}, {name for _key, name in index_links} )
         for key, name in index_links:
@@ -52,29 +52,12 @@ class TestSettingsReference( unittest.TestCase ):
                 page = pages[name]
                 self.assertIn( f'Configuration key: `{key}`', page )
                 lead = page.split( '\n\n' )
+                self.assertEqual( [lead[1]], lead[1].splitlines() )
                 self.assertTrue( lead[1].endswith( '.' ) )
                 self.assertTrue( lead[2].startswith( '**Regeneration cost.** ' ) )
                 self.assertTrue( lead[3].startswith( '**Example.** ' ) )
-
-        headings = {}
-        for name, page in pages.items():
-            for image, label, link in re.findall( r'(!?)\[([^\]]*)\]\(([^)]+)\)', page ):
-                with self.subTest( page=name, link=link ):
-                    path, _, anchor = link.partition( '#' )
-                    if '/' in path:
-                        target = ( reference.DEFAULT_OUT / path ).resolve()
-                        self.assertTrue( target.is_relative_to( reference.REPO ) )
-                        self.assertTrue( target.is_file() )
-                    else:
-                        self.assertIn( path, pages )
-                        target = reference.DEFAULT_OUT / path
-                    if image:
-                        self.assertTrue( label.strip() )
-                    if anchor:
-                        if target not in headings:
-                            body = pages[path] if path in pages else target.read_text( encoding='utf-8' )
-                            headings[target] = set( reference.settings.heading_anchors( body ) )
-                        self.assertIn( anchor, headings[target] )
+                keys = re.findall( r'^- Cache keys changed: (.+)$', page, re.MULTILINE )
+                self.assertEqual( sorted( entries[key].moves ), sorted( ', '.join( keys ).split( ', ' ) if keys else () ) )
 
     def test_checked_in_pages_match_the_inputs( self ):
         logger = Mock()
@@ -104,8 +87,18 @@ class TestSettingsReference( unittest.TestCase ):
                 reference.render_reference( source )
             self.assertEqual( [source], list( Path( directory ).iterdir() ) )
 
-    def test_drift_is_reported_without_writing_and_generation_is_repeatable( self ):
-        pages = reference.render_reference()
+    def test_invalid_effect_fails_before_generation( self ):
+        prose = reference.read_json( reference.PROSE )
+        catalog = reference.read_json( reference.REPO / 'i18n/en-US/settings.json' )
+        for effect in ('', '   ', 'First line\nSecond line'):
+            with self.subTest( effect=effect ):
+                prose['settings'].setdefault( 'app_icon', {} )['effect'] = effect
+                with patch.object( reference, 'read_json', side_effect=[prose, catalog] ):
+                    with self.assertRaisesRegex( ValueError, 'app_icon needs a nonempty, one-line English effect' ):
+                        reference.render_reference()
+
+    def test_generation_is_repeatable( self ):
+        pages = {'setting.md': f'# Setting\n\n{reference.GENERATED}\n'}
         with tempfile.TemporaryDirectory() as directory:
             output = Path( directory )
             logger = Mock()
@@ -114,18 +107,26 @@ class TestSettingsReference( unittest.TestCase ):
             self.assertTrue( reference.sync_pages( output, pages, False, logger ) )
             self.assertEqual( times, {page.name: page.stat().st_mtime_ns for page in output.iterdir()} )
 
-            stale = output / 'app_icon.md'
-            stale.write_bytes( stale.read_bytes() + b'Stale text\n' )
-            missing = output / 'art_style.md'
-            missing.unlink()
-            obsolete = output / 'obsolete.md'
-            obsolete.write_text( reference.GENERATED + '\n', encoding='utf-8' )
-            self.assertFalse( reference.sync_pages( output, pages, True, logger ) )
-            self.assertTrue( stale.read_bytes().endswith( b'Stale text\n' ) )
-            self.assertFalse( missing.exists() )
-            self.assertTrue( obsolete.exists() )
-            self.assertTrue( reference.sync_pages( output, pages, False, logger ) )
-            self.assertTrue( reference.sync_pages( output, pages, True, logger ) )
+    def test_check_reports_each_kind_of_page_drift_without_writing( self ):
+        source = f'# Setting\n\n{reference.GENERATED}\n'
+        pages = {'setting.md': source}
+        for problem, files, name in (
+            ('Stale page', {'setting.md': source + 'Stale text\n'}, 'setting.md'),
+            ('Missing page', {}, 'setting.md'),
+            ('Unexpected page', {**pages, 'obsolete.md': source}, 'obsolete.md'),
+        ):
+            with self.subTest( problem=problem ), tempfile.TemporaryDirectory() as directory:
+                output = Path( directory )
+                for filename, content in files.items():
+                    ( output / filename ).write_bytes( content.encode() )
+                logger = Mock()
+                self.assertFalse( reference.sync_pages( output, pages, True, logger ) )
+                logger.error.assert_called_once()
+                pattern, *values = logger.error.call_args.args
+                self.assertEqual( f'{problem}: {name}', pattern % tuple( values ) )
+                self.assertEqual( files, {page.name: page.read_text( encoding='utf-8' ) for page in output.iterdir()} )
+                self.assertTrue( reference.sync_pages( output, pages, False, logger ) )
+                self.assertTrue( reference.sync_pages( output, pages, True, logger ) )
 
     def test_generator_preserves_unmarked_markdown( self ):
         with tempfile.TemporaryDirectory() as directory:

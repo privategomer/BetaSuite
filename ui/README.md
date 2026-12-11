@@ -25,6 +25,8 @@ There is no development server. Both commands build the page into `dist/` first,
 
 The frontend build checks `docs/settings/` and packs the English docs, any translations, and the illustrations into the desktop app. After editing the settings registry or its examples, run `tools/maintenance/generate_settings_reference.py` from the repository root to refresh the checked-in pages. To add a translation, mirror the repository-relative page path under `i18n/<locale>/help/`. Pages without a translation open in English.
 
+Run `npm run help:check` to check tracked Markdown links, heading fragments, image descriptions and the generated Help bundle. CI skips external URLs. Keep editable diagram SVGs in the repository. Put raster diagrams in `docs/images/diagrams/` with a sibling SVG or Mermaid source of the same base name.
+
 ## Native packages
 
 After `npm ci` in `ui/`, run `python tools/release/native_packages.py` from the repository root with Python and Git on PATH. An x64 Windows build uses the MSVC toolchain and produces the per-user NSIS installer. An x64 Linux build produces the DEB and RPM and requires the AppIndicator development files (`libayatana-appindicator3-dev` on Ubuntu, `libayatana-appindicator-gtk3-devel` on Fedora). The bundles are under `ui/src-tauri/target/<target>/release/bundle/`, or the equivalent directory under `CARGO_TARGET_DIR`. The build log is in `build/native-packages/build.log`.
