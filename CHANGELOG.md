@@ -5,6 +5,8 @@ This fork's releases. Versions follow [semantic versioning](https://semver.org/)
 ## Unreleased
 ### Added
 
+- A [settings reference](docs/settings/README.md) with one page per setting, generated from the registry. Each page explains what the setting changes, what work it can trigger and gives an example. Upgrade cost is none
+
 - BetaTV and BetaStare ask which labels to censor on first use. Default and Skip save `exposed_vulva` and `exposed_breast` in the same local config as the desktop. Unattended first use prints the command to set the defaults and exits. A saved empty selection is respected. Choosing labels can change the censor key
 
 - The `jav` folder selects a manual-only profile with a 6 s breast track gap, 1 s breast interpolation gap, and 3 s breast style dwell for both detector backends. The profile uses the user's label selection
