@@ -42,4 +42,4 @@ want to hide, such as a face.
 
 You now have a censored video. Review it before sharing it, since the
 [detector](glossary.md#detector) can miss a part or hide the wrong one.
-To try a different effect, [change what to hide and preview the look](guides/looks.md).
+To see how changing a look affects the result, [compare pixelation strengths](guides/looks.md#compare-pixelation-strength).

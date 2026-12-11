@@ -121,6 +121,11 @@ jobs:
         run: npm run settings:reach:selftest
       - name: Theme contrast check (WCAG AA, both themes)
         run: npm run contrast:check
+      - uses: actions/setup-python@v7
+        with:
+          python-version-file: .python-version
+      - name: Offline Help checks
+        run: npm run help:check
       - name: Build the page
         run: npm run build
       # The package lists and downloaded packages are cached together, so
@@ -168,9 +173,6 @@ jobs:
         run: cargo clippy --all-targets --locked -- -D warnings
       # The supervisor tests drive the real betaengine.py serve, which needs
       # only the standard library.
-      - uses: actions/setup-python@v7
-        with:
-          python-version-file: .python-version
       - name: Engine supervisor tests
         working-directory: ui/src-tauri
         run: cargo test --locked
@@ -223,6 +225,9 @@ jobs:
           cache-dependency-path: ui/package-lock.json
       - name: Install npm packages
         run: npm ci
+      - uses: actions/setup-python@v7
+        with:
+          python-version-file: .python-version
       - name: Install the Rust toolchain (src-tauri/rust-toolchain.toml)
         working-directory: ui/src-tauri
         run: rustup toolchain install

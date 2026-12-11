@@ -10,6 +10,7 @@ import { abortBenchmark, measureLibraryScroll } from '../benchmark';
 import { isEngineError, type EngineError } from '../engine/client';
 import { onEvent } from '../engine/events';
 import { useEngineStatus } from '../engine/status';
+import type { OpenHelp } from '../help/location';
 import { errorText } from '../i18n/errors';
 import { msgKey, t } from '../i18n/format';
 import { labelName } from '../i18n/labels';
@@ -34,7 +35,7 @@ const KINDS: readonly Kind[] = [ 'video', 'photo' ];
 interface LibraryViewProps {
   readonly refreshMs: number | null;
   readonly onPlay: ( path: string ) => void;
-  readonly onHelp: ( anchor: string ) => void;
+  readonly onHelp: OpenHelp;
 }
 
 function dateText( seconds: number ): string {

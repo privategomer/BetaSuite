@@ -2,6 +2,7 @@
 // stand-in host until the library, run and what-to-hide screens carry
 // their own folds; Other is a tab of its own.
 import { useId, useRef, useState, type KeyboardEvent } from 'react';
+import type { OpenHelp } from '../help/location';
 import { errorText } from '../i18n/errors';
 import { t } from '../i18n/format';
 import { SCREENS, type Screen } from './model';
@@ -10,7 +11,7 @@ import { screenName } from './text';
 import { useSettings } from './useSettings';
 
 interface SettingsViewProps {
-  readonly onHelp: ( anchor: string ) => void;
+  readonly onHelp: OpenHelp;
 }
 
 export function SettingsView( { onHelp }: SettingsViewProps ) {

@@ -7,6 +7,8 @@ This fork's releases. Versions follow [semantic versioning](https://semver.org/)
 
 - A [settings reference](docs/settings/README.md) with one page per setting, generated from the registry. Each page explains what the setting changes, what work it can trigger and gives an example. Upgrade cost is none
 
+- Desktop Help includes the guides, settings reference and illustrations offline. Learn more opens the exact setting, Back returns to the previous reading position, and the pixelation example follows the applied art style. Upgrade cost is none
+
 - Installed desktop apps can check for stable updates from About or opt into one check on launch. The preview lists the matching native package and links to official instructions. About can stage a verified local installer for offline recovery. After activation, BetaSuite shows how changed cache keys affect the next run
 
 - Native desktop packaging builds a Windows x64 NSIS installer, an Ubuntu and Kubuntu amd64 DEB, and a Fedora x86_64 RPM. They include the desktop app, its matching engine and pinned ffmpeg and ffprobe. The first run provisions Python, engine packages and models in the user's data locations

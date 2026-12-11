@@ -5,6 +5,7 @@
 // everything with no fold. A host that shows some of the screen's settings
 // its own way leaves them out (omit), and can put the rest behind the fold.
 import { useId, useState } from 'react';
+import type { OpenHelp } from '../help/location';
 import { t } from '../i18n/format';
 import { nestByParent, type Row, type Screen } from './model';
 import { SettingRow } from './SettingRow';
@@ -13,7 +14,7 @@ import type { Loaded } from './useSettings';
 interface SettingsFoldProps {
   readonly screen: Screen;
   readonly data: Loaded;
-  readonly onHelp: ( anchor: string ) => void;
+  readonly onHelp: OpenHelp;
   readonly onChanged: () => void;
   // Paths the host screen shows itself.
   readonly omit?: readonly string[];
