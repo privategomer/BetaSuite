@@ -26,7 +26,10 @@ takes the schema steps since (with their usual copy beforehand).
 Stdlib only.
 """
 
+from contextlib import nullcontext
 import os
+from pathlib import Path
+import shutil
 import sqlite3
 import time
 
@@ -85,7 +88,7 @@ def describe( path ):
     if not os.path.isfile( path ):
         raise BackupError( 'backup.no_such_file', path=path )
     try:
-        db = sqlite3.connect( 'file:%s?mode=ro'%( path, ), uri=True )
+        db = sqlite3.connect( Path( path ).absolute().as_uri() + '?mode=ro', uri=True )
         try:
             if db.execute( 'PRAGMA quick_check' ).fetchone()[0] != 'ok':
                 raise BackupError( 'backup.not_a_catalog', path=path, reason='damaged' )
@@ -105,7 +108,16 @@ def describe( path ):
         raise BackupError( 'backup.not_a_catalog', path=path, reason='damaged' ) from err
 
 
-def backup( target, path=None, overwrite=False, logger=None ):
+def _snapshot_lock( path, held_lock, exclusive ):
+    lock_path = _lock_path( path )
+    if held_lock is None:
+        return bu_store.FileLock( lock_path, exclusive )
+    if not held_lock.held or not held_lock.exclusive or os.path.abspath( held_lock.path ) != lock_path:
+        raise ValueError( 'an exclusive lock on this catalog is required' )
+    return nullcontext()
+
+
+def backup( target, path=None, overwrite=False, logger=None, *, held_lock=None ):
     """
     Copy the catalog to target: a .sqlite file, or a folder (made if
     need be) to name one in.
@@ -125,11 +137,10 @@ def backup( target, path=None, overwrite=False, logger=None ):
         raise BackupError( 'backup.exists', path=target )
     os.makedirs( os.path.dirname( target ), exist_ok=True )
     partial = target + PARTIAL_SUFFIX
-    lock = bu_store.FileLock( _lock_path( path ), exclusive=False )
-    try:
+    with _snapshot_lock( path, held_lock, exclusive=False ):
         _remove( partial )
         try:
-            source = sqlite3.connect( 'file:%s?mode=ro'%( path, ), uri=True )
+            source = sqlite3.connect( Path( path ).absolute().as_uri() + '?mode=ro', uri=True )
             try:
                 copy = sqlite3.connect( partial )
                 try:
@@ -143,8 +154,6 @@ def backup( target, path=None, overwrite=False, logger=None ):
         except sqlite3.DatabaseError as err:
             _remove( partial )
             raise BackupError( 'backup.not_a_catalog', path=path, reason='damaged' ) from err
-    finally:
-        lock.release()
     try:
         summary = describe( partial )
     except Exception:
@@ -173,11 +182,12 @@ def restore( source, path=None, logger=None, clock=time.time ):
     lock = bu_store.FileLock( _lock_path( path ), exclusive=True )
     kept = None
     try:
+        bu_store.require_writer_admission( path )
         restored = describe( source )
         staged = path + RESTORE_SUFFIX
         _remove( staged, staged + '-wal', staged + '-shm' )
         try:
-            origin = sqlite3.connect( 'file:%s?mode=ro'%( source, ), uri=True )
+            origin = sqlite3.connect( Path( source ).absolute().as_uri() + '?mode=ro', uri=True )
             try:
                 copy = sqlite3.connect( staged )
                 try:
@@ -208,3 +218,18 @@ def restore( source, path=None, logger=None, clock=time.time ):
             source, restored['items'], restored['runs'], restored['feedback'], restored['version'], version,
             '; the replaced file is %s'%( kept, ) if kept else '' ) )
     return { 'restored': restored, 'version': version, 'kept': kept }
+
+
+def restore_upgrade_snapshot( source, path, held_lock ):
+    """Restore a pre-activation backup exactly, without opening it for migration."""
+    with _snapshot_lock( path, held_lock, exclusive=True ):
+        describe( source )
+        staged = path + RESTORE_SUFFIX
+        _remove( staged, staged + '-wal', staged + '-shm' )
+        # The source is already a complete, validated SQLite backup.
+        with open( source, 'rb' ) as origin, open( staged, 'xb' ) as target:
+            shutil.copyfileobj( origin, target )
+            target.flush()
+            os.fsync( target.fileno() )
+        _remove( path + '-wal', path + '-shm' )
+        os.replace( staged, path )

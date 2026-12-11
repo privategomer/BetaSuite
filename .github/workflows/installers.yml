@@ -1,0 +1,251 @@
+name: installers
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/installers.yml'
+      - '.python-version'
+      - 'VERSION'
+      - 'LICENSE'
+      - 'NOTICE'
+      - 'THIRD_PARTY_NOTICES.md'
+      - 'beta*.py'
+      - 'detectors/**'
+      - 'segmenters/**'
+      - 'protocol/**'
+      - 'i18n/**'
+      - 'assets/**'
+      - '*requirements*.txt'
+      - 'tools/bench/betabench.py'
+      - 'tools/bench/tune_machine.py'
+      - 'tools/setup/local_config.py'
+      - 'tools/lib/ffmpeg_pin.*'
+      - 'tools/release/**'
+      - 'ui/**'
+      - '!ui/README.md'
+  workflow_dispatch:
+    inputs:
+      stage_release:
+        description: Stage distribution assets from the protected default branch after the source and installer checks
+        type: boolean
+        default: false
+  push:
+    branches: ['worktree-m16b-installer-release']
+    tags: ['v[0-9]+.[0-9]+.[0-9]+*']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: installers-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref_type != 'tag' && !inputs.stage_release }}
+
+jobs:
+  release-ref:
+    name: Verify release source ref
+    if: github.event_name == 'push' || inputs.stage_release
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      mode: ${{ steps.ref.outputs.mode }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Require a protected ref and approved source history
+        id: ref
+        env:
+          PROTECTED: ${{ github.ref_protected }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: bash tools/release/installer_release_ref.sh
+
+  linux:
+    needs: release-ref
+    if: "!cancelled() && (needs.release-ref.result == 'success' || needs.release-ref.result == 'skipped')"
+    name: installer (${{ matrix.target }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 85
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: Ubuntu amd64 DEB
+            image: ubuntu:24.04
+            bundle: deb
+            smoke-runner: docker
+          - target: Fedora x86_64 RPM
+            image: docker.io/library/fedora:44
+            bundle: rpm
+            smoke-runner: podman
+    env:
+      IMAGE: ${{ matrix.image }}
+      BUNDLE: ${{ matrix.bundle }}
+      SMOKE_RUNNER: ${{ matrix.smoke-runner }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: 22
+          package-manager-cache: false
+      - name: Build and stage the native package locally
+        run: |
+          mkdir "$RUNNER_TEMP/installer-transfer"
+          cp tools/release/installer_ci_linux.sh "$RUNNER_TEMP/installer-transfer/"
+          node_root="$(dirname "$(dirname "$(command -v node)")")"
+          docker pull --platform linux/amd64 "$IMAGE"
+          repo_digest="$(docker image inspect --format '{{index .RepoDigests 0}}' "$IMAGE")"
+          INSTALLER_BUILD_IMAGE="${IMAGE%:*}@${repo_digest##*@}"
+          echo "IMAGE=$INSTALLER_BUILD_IMAGE" >> "$GITHUB_ENV"
+          export INSTALLER_BUILD_IMAGE ImageVersion
+          docker run --rm \
+            --env INSTALLER_BUILD_IMAGE --env ImageVersion \
+            --env GITHUB_REPOSITORY --env GITHUB_REF --env GITHUB_EVENT_NAME --env GITHUB_RUN_ID --env GITHUB_RUN_ATTEMPT \
+            --volume "$GITHUB_WORKSPACE:/checkout:ro" \
+            --volume "$RUNNER_TEMP/installer-transfer:/transfer" \
+            --volume "$node_root:/node:ro" \
+            --volume "$(command -v rustup):/rustup:ro" \
+            "$INSTALLER_BUILD_IMAGE" bash /transfer/installer_ci_linux.sh build "$BUNDLE"
+      - name: Install and exercise the staged package in a fresh container
+        timeout-minutes: 28
+        run: |
+          # Rootless Podman lets Fedora's GTK image loader create its nested
+          # bubblewrap sandbox. WebKit also needs user namespaces.
+          "$SMOKE_RUNNER" run --rm --shm-size=512m \
+            --security-opt seccomp=unconfined --security-opt apparmor=unconfined \
+            --volume "$RUNNER_TEMP/installer-transfer:/transfer:ro" \
+            "$IMAGE" bash /transfer/installer_ci_linux.sh smoke "$BUNDLE"
+
+      - name: Prepare the protected Linux verification candidate
+        if: needs.release-ref.outputs.mode == 'candidate'
+        run: |
+          python3 tools/release/release_artifacts.py hosted-candidate "$BUNDLE" \
+            "$RUNNER_TEMP/installer-transfer/release" "$RUNNER_TEMP/candidate.cms" \
+            --commit "$GITHUB_SHA" --ref "$GITHUB_REF"
+      - name: Verify the tested package and corresponding-source review
+        if: needs.release-ref.outputs.mode == 'release'
+        run: |
+          python3 tools/release/release_artifacts.py verify "$BUNDLE" "$RUNNER_TEMP/installer-transfer/release" \
+            --commit "$GITHUB_SHA" --ref "$GITHUB_REF" --require-source --record-source
+      - name: Stage tested Linux distribution files
+        if: needs.release-ref.outputs.mode == 'release'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: ${{ needs.release-ref.outputs.mode }}-${{ matrix.bundle }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/installer-transfer/release/
+          if-no-files-found: error
+          compression-level: 0
+
+      - name: Stage only the sealed Linux verification candidate
+        if: needs.release-ref.outputs.mode == 'candidate'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: sealed-${{ matrix.bundle }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/candidate.cms
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 3
+
+  windows:
+    needs: release-ref
+    if: "!cancelled() && (needs.release-ref.result == 'success' || needs.release-ref.result == 'skipped')"
+    name: installer (Windows x64 NSIS)
+    runs-on: windows-2025
+    timeout-minutes: 85
+    env:
+      PYTHONUTF8: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          path: installer-build
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: 22
+          package-manager-cache: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with:
+          python-version-file: installer-build/.python-version
+      - name: Build and stage the NSIS package locally
+        working-directory: installer-build
+        run: |
+          ./tools/release/installer_ci_windows_build.ps1 (Join-Path $env:RUNNER_TEMP 'installer-transfer')
+      - name: Isolate the Windows install from the build checkout
+        run: |
+          # A fresh hosted VM starts each job. Remove this job's build tree
+          # before installing so the app cannot discover the uninstalled code.
+          Remove-Item -LiteralPath (Join-Path $env:GITHUB_WORKSPACE 'installer-build') -Recurse -Force
+      - name: Install and exercise the staged NSIS package
+        timeout-minutes: 28
+        run: |
+          $transfer = Join-Path $env:RUNNER_TEMP 'installer-transfer'
+          & (Join-Path $transfer 'installer_ci_windows_smoke.ps1') $transfer
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        if: needs.release-ref.result == 'success'
+        with:
+          persist-credentials: false
+      - name: Prepare the protected Windows client candidate
+        if: needs.release-ref.outputs.mode == 'candidate'
+        shell: bash
+        run: |
+          python tools/release/release_artifacts.py hosted-candidate nsis \
+            "$RUNNER_TEMP/installer-transfer/release" "$RUNNER_TEMP/windows-candidate.cms" \
+            --commit "$GITHUB_SHA" --ref "$GITHUB_REF"
+      - name: Verify the tested Windows release package and corresponding-source review
+        if: needs.release-ref.outputs.mode == 'release'
+        run: |
+          python tools/release/release_artifacts.py verify nsis (Join-Path $env:RUNNER_TEMP 'installer-transfer/release') --commit $env:GITHUB_SHA --ref $env:GITHUB_REF --require-source --record-source
+          if ($LASTEXITCODE -ne 0) { throw 'NSIS release gate failed' }
+      - name: Stage tested Windows distribution files
+        if: needs.release-ref.outputs.mode == 'release'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: ${{ needs.release-ref.outputs.mode }}-nsis-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/installer-transfer/release/
+          if-no-files-found: error
+          compression-level: 0
+      - name: Stage only the sealed Windows client candidate
+        if: needs.release-ref.outputs.mode == 'candidate'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: sealed-nsis-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/windows-candidate.cms
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 3
+
+  attest:
+    name: Attest tested release assets
+    needs: [release-ref, linux, windows]
+    if: needs.release-ref.outputs.mode == 'release'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          pattern: release-*-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/release
+      - name: Verify all three packages before attesting
+        run: |
+          for kind in nsis deb rpm; do
+            python3 tools/release/release_artifacts.py verify "$kind" "$RUNNER_TEMP/release/release-$kind-$GITHUB_RUN_ATTEMPT" \
+              --commit "$GITHUB_SHA" --ref "$GITHUB_REF"
+            test -s "$RUNNER_TEMP/release/release-$kind-$GITHUB_RUN_ATTEMPT/ffmpeg-source.json"
+          done
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4
+        with:
+          subject-path: |
+            ${{ runner.temp }}/release/release-*-${{ github.run_attempt }}/BetaSuite-*
+            ${{ runner.temp }}/release/release-*-${{ github.run_attempt }}/provenance.json
+            ${{ runner.temp }}/release/release-*-${{ github.run_attempt }}/ffmpeg-source.json
+            ${{ runner.temp }}/release/release-nsis-${{ github.run_attempt }}/windows-signatures.json

@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=BetaSuite
+Comment={{comment}}
+Exec={{exec}}
+Icon={{icon}}
+Categories={{categories}}
+StartupWMClass=betasuite
+Terminal=false

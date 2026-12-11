@@ -15,6 +15,7 @@ here and are unchanged by it.
 """
 
 import argparse
+import sys
 
 LEVELS = ( 'trace', 'debug', 'info', 'warn', 'error' )
 
@@ -31,13 +32,33 @@ def build_parser():
                         help="log file level (default: betaconfig's log_level)" )
     serve.add_argument( '--console-level', choices=LEVELS,
                         help="stderr level (default: betaconfig's console_level)" )
+    serve.add_argument( '--desktop-version' )
+    serve.add_argument( '--desktop-protocol', type=int )
+    activate = commands.add_parser( 'activate', help='validate and activate an installed desktop update' )
+    activate.add_argument( '--shell-version', required=True )
+    activate.add_argument( '--protocol', required=True, type=int )
+    activate.add_argument( '--package-set', required=True, choices=('cpu', 'gpu') )
+    activate.add_argument( '--model', action='append', default=[] )
     return parser
 
 
 def main( argv=None ):
     args = build_parser().parse_args( argv )
+    if args.command == 'activate':
+        import betautils_upgrade_activation
+        return betautils_upgrade_activation.run( args )
     if args.command == 'serve':
+        import betautils_upgrade_state
+        if betautils_upgrade_state.blocks_writes():
+            sys.stderr.write( 'BetaSuite has a pending upgrade. Finish installation or run offline recovery.\n' )
+            return 2
         import betautils_serve
+        if args.desktop_version is not None or args.desktop_protocol is not None:
+            try:
+                betautils_serve.require_matching_hello( args.desktop_version, args.desktop_protocol )
+            except ( ValueError, betautils_serve.bu_proto.ProtocolError ) as error:
+                sys.stderr.write( f'BetaSuite desktop and engine are incompatible: {error}\n' )
+                return 2
         return betautils_serve.run( log_path=args.log_file, log_level=args.log_level,
                                     console_level=args.console_level )
     return 2

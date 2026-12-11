@@ -6,14 +6,15 @@
 // every other word comes from the catalog. Markdown is rendered with raw
 // HTML off, so the notices can only produce markdown's own elements.
 import markdownIt from 'markdown-it';
-import { useMemo } from 'react';
+import { useMemo, type ReactNode } from 'react';
 import license from '../../../LICENSE?raw';
 import notice from '../../../NOTICE?raw';
 import thirdParty from '../../../THIRD_PARTY_NOTICES.md?raw';
 import { useEngineStatus } from '../engine/status';
 import { t } from '../i18n/format';
+import { UninstallChoice } from './UninstallChoice';
 
-export function AboutView() {
+export function AboutView( { updates, uninstall }: { updates: ReactNode, uninstall: boolean } ) {
   const engine = useEngineStatus();
   const notices = useMemo( () => markdownIt( { html: false, linkify: false, typographer: false } ).render( thirdParty ), [] );
   return (
@@ -22,6 +23,9 @@ export function AboutView() {
       <p className="view-intro">
         {engine.state === 'ready' ? t( 'about.version', { version: engine.version } ) : t( 'about.version_unknown' )}
       </p>
+
+      {updates}
+      {uninstall && <UninstallChoice />}
 
       <section className="about-notice" aria-labelledby="about-adults">
         <h3 id="about-adults">{t( 'about.adults.title' )}</h3>

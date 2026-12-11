@@ -37,6 +37,8 @@ chance to edit it before anything is committed. Every step that changes
 the repository or anything remote asks first. All output goes to
 tools/release/release.log at every level; --log-level filters the console.
 
+For desktop releases starting with 2.0.0, see tools/release/RELEASE_ARTIFACTS.md.
+
 Needs the semver package (requirements-dev.txt; offers to install it) and
 the GitHub CLI (gh), logged in.
 """
@@ -363,6 +365,8 @@ def release( args ):
     log.info( 'VERSION is %s (%s); stage: %s'%(
         current, 'tagged' if version_is_tagged else 'not tagged yet', stage ) )
 
+    if stage in ('publish', 'tag'):
+        require_legacy_release( current )
     if stage == 'publish':
         log.info( 'v%s is already tagged on this commit; checking whether it still needs publishing'%(current) )
         _, notes = date_changelog( changelog, current, None, [] )
@@ -395,6 +399,7 @@ def new_release( args, gh, semver, current, tags, version_is_tagged, changelog )
     if bump not in ( 'major', 'minor', 'patch', 'none' ):
         raise Abort( 'unknown bump %r'%(bump) )
     new = bump_version( semver, current, bump )
+    require_legacy_release( new )
     if ( 'v' + new ) in tags:
         raise Abort( 'tag v%s already exists. Pick a bigger bump'%(new) )
     rel = release_branch( new )
@@ -529,6 +534,11 @@ def wait_for_checks( gh, number, timeout_minutes, sleep=None, clock=None ):
             raise Abort( 'checks on PR #%d did not finish in %d minutes. The PR stays open; re-run '
                          'to resume'%( number, timeout_minutes ) )
         sleep( CHECKS_POLL_SECONDS )
+
+
+def require_legacy_release( version ):
+    if int( version.split( '.', 1 )[0] ) >= 2:
+        raise Abort( 'desktop v%s requires verified native assets. Follow tools/release/RELEASE_ARTIFACTS.md'%(version) )
 
 
 def tag_and_publish( args, gh, version, notes ):

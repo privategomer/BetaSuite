@@ -52,6 +52,28 @@ impl State {
         }
     }
 
+    pub fn load_for_upgrade(path: &Path) -> io::Result<Self> {
+        let state: Self = serde_json::from_slice(&fs::read(path)?)?;
+        if state.format != FORMAT {
+            return Err(io::Error::other(format!(
+                "setup-state format {} is unsupported; expected {FORMAT}",
+                state.format
+            )));
+        }
+        if !matches!(state.package_set.as_deref(), Some("cpu" | "gpu")) {
+            return Err(io::Error::other(format!(
+                "setup-state package_set {:?} is unsupported; expected cpu or gpu",
+                state.package_set
+            )));
+        }
+        if state.finished.is_none() && !state.completed_before {
+            return Err(io::Error::other(
+                "Finish first-run setup on the previous release before updating",
+            ));
+        }
+        Ok(state)
+    }
+
     /// The state in `path`; a missing, unreadable or other-format file is
     /// a fresh start (each step's own check then finds what is there).
     pub fn load(path: &Path) -> Self {

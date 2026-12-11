@@ -124,7 +124,7 @@ def check_python( c ):
 
 
 def check_packages( c ):
-    for module, dist in ( ( 'numpy', 'numpy' ), ( 'cv2', 'opencv-python' ) ):
+    for module, dist in ( ( 'numpy', 'numpy' ), ( 'cv2', 'opencv-python-headless' ) ):
         try:
             importlib.import_module( module )
             c.ok( '%s %s'%( dist, installed_version( dist ) or '(version unknown)' ) )

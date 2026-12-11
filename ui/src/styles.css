@@ -1256,6 +1256,27 @@ button.link {
   font-size: 1.1rem;
 }
 
+.update-dialog {
+  max-inline-size: min(40rem, 90vw);
+  max-block-size: 85vh;
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+
+.update-dialog pre {
+  white-space: pre-wrap;
+}
+
+.update-checksum {
+  display: block;
+  margin-block: 0.75rem;
+}
+
+.update-checksum input {
+  display: block;
+  inline-size: 100%;
+}
+
 .unsaved-actions {
   display: flex;
   flex-wrap: wrap;

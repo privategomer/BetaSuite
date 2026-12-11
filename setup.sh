@@ -278,6 +278,14 @@ if "$VENV_PY" -c "import importlib.metadata as m, sys; m.version(sys.argv[1])" "
     run_logged "uninstall onnxruntime packages" pip_uninstall onnxruntime onnxruntime-gpu
 fi
 
+# Both OpenCV wheels write the cv2 module. Remove the old wheel before installing.
+if "$VENV_PY" -c "import importlib.metadata as m; m.version('opencv-python')" >/dev/null 2>&1; then
+    run_logged "uninstall opencv-python-headless" pip_uninstall opencv-python-headless \
+        || die "could not reset the shared cv2 module"
+    run_logged "uninstall opencv-python" pip_uninstall opencv-python \
+        || die "could not remove the GUI OpenCV package"
+fi
+
 run_logged "install requirements-$MODE.txt" pip_install -r "requirements-$MODE.txt" \
     || die "package install failed"
 

@@ -1,9 +1,10 @@
 # Setting up BetaSuite
 
-This covers getting a working BetaSuite environment on Linux or Windows,
-either with the setup script or by hand. Once it's done, the
-[README](README.md) covers running and tuning.
+Use the desktop installer for a packaged app release. For a source
+checkout or source archive, use the setup script or manual steps below.
+The [README](README.md) covers running and tuning from source.
 
+- [Desktop installer](#desktop-installer)
 - [What you end up with](#what-you-end-up-with)
 - [Requirements](#requirements)
 - [Quick setup (script)](#quick-setup-script)
@@ -14,7 +15,53 @@ either with the setup script or by hand. Once it's done, the
 
 ---
 
+## Desktop installer
+
+Find the app version you want on the [official BetaSuite releases page](https://github.com/privategomer/BetaSuite/releases).
+Use the matching asset under **Assets** when desktop packages are available.
+The Windows x64 installer is an `.exe`. Ubuntu and Kubuntu use the amd64
+`.deb`, and Fedora uses the x86_64 `.rpm`.
+
+### Verify the Windows installer before opening it
+
+Download the installer and `SHA256SUMS` from the same official app release.
+In Windows PowerShell, run the following and enter the full path to the
+downloaded `.exe` without surrounding quotes when asked:
+
+```powershell
+$installer = Read-Host 'Full path to the downloaded installer'
+(Get-FileHash -LiteralPath $installer -Algorithm SHA256 -ErrorAction Stop).Hash
+```
+
+Open `SHA256SUMS` in a text editor and compare the full SHA-256 value on
+the line for that exact installer name. Uppercase and lowercase letters
+are equivalent. Stop if you cannot compute the hash, cannot find the
+published value for that file, or the hashes differ. A match confirms
+the download has the same bytes as the file listed on the release page.
+It cannot authenticate a Windows publisher or tell you whether the file
+is safe to run.
+
+### Respond to the Windows warning
+
+The Windows installer is unsigned. In an earlier clean Windows test,
+the **Open File - Security Warning** dialog showed
+**Publisher: Unknown Publisher** and offered **Run** and **Cancel**.
+That dialog means Windows could not verify the publisher. SmartScreen
+checks app reputation and may show a warning such as **Windows protected
+your PC**. Microsoft Defender Antivirus can detect or quarantine a
+threat. Prompts can vary with Windows version and security policy. Check
+the release notes for what appeared with the exact installer offered there.
+
+If you see only the documented unknown-publisher dialog, choose **Run**
+only after verifying the file against the official release and deciding
+you trust it. Choose **Cancel** if you are unsure. Stop if you see a
+SmartScreen warning or block, an antivirus detection, or an unexpected
+security warning. Never disable Defender or proceed after a hash mismatch
+or detection.
+
 ## What you end up with
+
+The remaining sections cover source-checkout and source-archive setup.
 
 BetaSuite resolves its data folders relative to the folder you run it
 from, so the repository sits **beside** a `resources/` and an `output/`
@@ -322,7 +369,7 @@ pip install -r requirements-cpu.txt
 
 | File | Contents |
 |---|---|
-| `requirements.txt` | numpy, opencv-python (shared) |
+| `requirements.txt` | numpy, opencv-python-headless (shared) |
 | `requirements-cpu.txt` | shared + `onnxruntime` |
 | `requirements-gpu.txt` | shared + `onnxruntime-gpu` (CUDA 12 build) + `gpu-requirements.txt` |
 | `gpu-requirements.txt` | CUDA 12.9 / cuDNN 9.10 runtime libraries as pip wheels |
