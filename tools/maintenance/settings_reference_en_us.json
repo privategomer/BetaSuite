@@ -1,0 +1,364 @@
+{
+  "effects": {
+    "blur_fast_approximation": "Uses reduced resolution for heavy blurs when blur edge margin is off.",
+    "cache_dir": "Sets where the app looks for cached detections, transcodes and thumbnails.",
+    "catalog_scan_interval_seconds": "Sets how often the library checks watched folders for changes.",
+    "censor_overlap_strategy": "Controls whether same-label, same-style rectangular boxes are drawn separately, merged where they overlap or joined in one span.",
+    "censor_scale_strategy": "Controls whether blur and pixel strength scale with the box, scale with the frame or use a fixed size in pixels.",
+    "censor_shape": "Sets the outline of the censored area for this label.",
+    "censor_style": "Sets how a detected part is hidden, with optional weighted looks.",
+    "class_suppression": "Drops a detection when a configured, overlapping label beats it by the rule's confidence margin.",
+    "console_color": "Controls when terminal output uses color.",
+    "console_level": "Sets the least important message shown in the terminal.",
+    "console_palette": "Selects the palette used for colored terminal output.",
+    "cross_size_dedup_enabled": "Merges detections of the same object found at different detection sizes.",
+    "cross_size_dedup_iou": "Sets how much same-label boxes from different detection sizes must overlap before they can merge.",
+    "cuda_device_id": "Selects which GPU to use, counting from zero.",
+    "detection_checkpoint_frames": "Sets how many sampled frames pass between saves of detection progress.",
+    "detection_prefetch_frames": "Sets how many sampled frames can be decoded in advance of detection.",
+    "detector_backend": "Selects which detector finds body parts in each frame.",
+    "enable_betasuite_watermark": "Adds a small BetaSuite mark to the output when enabled.",
+    "encode_video_codec": "Selects the FFmpeg video encoder.",
+    "ffmpeg_max_retries": "Sets how many times the app retries a failed render step.",
+    "ffmpeg_retry_backoff_seconds": "Sets the base wait before retrying a failed render step.",
+    "force_structure_profile": "Applies one video type to every file instead of choosing per file.",
+    "geometry_action": "Controls whether a box outside the geometry limits is dropped, clamped or flagged.",
+    "governor_battery_low_pct": "Sets the battery charge threshold below which the governor limits rendering to one worker.",
+    "governor_busy_cpu_pct": "Sets how much CPU other programs can use before sustained load causes the governor to yield.",
+    "governor_detection_pace_max": "Caps the extra detection time the governor can spend yielding to other programs.",
+    "governor_enabled": "Controls whether the resource governor slows processing when the computer is busy, short on memory or running on battery.",
+    "governor_memory_pressure_pct": "On Linux, sets the share of time spent waiting for memory that can cause the governor to cut render workers.",
+    "governor_memory_severe_pct": "On Linux, sets the share of time spent waiting for memory that can trigger a one-worker render limit.",
+    "governor_user_idle_seconds": "On Windows, sets how long recent keyboard or mouse input counts toward the governor's busy decision.",
+    "gpu_enabled": "Selects GPU or CPU detection.",
+    "height_area_safety": "Adds vertical padding around the box, or trims it when the value is negative.",
+    "interpolation_enabled": "Fills short gaps between detections when enabled.",
+    "interpolation_max_gap": "Sets the longest gap a continuing track can fill with interpolated boxes.",
+    "log_level": "Sets the least important message written to the log file.",
+    "log_path": "Sets the destination of the run log.",
+    "logging_enabled": "Controls whether runs write a log file.",
+    "match_distance_multiplier": "Sets how far a detection may move and still match the same track.",
+    "max_area_fraction": "Sets the largest share of the frame a box can cover before the geometry action applies.",
+    "max_aspect_ratio": "Sets the highest width-to-height ratio a box can have before the geometry action applies.",
+    "min_area_fraction": "Sets the smallest share of the frame a box can cover before the geometry action applies.",
+    "min_aspect_ratio": "Sets the lowest width-to-height ratio a box can have before the geometry action applies.",
+    "min_prob_continue": "Sets a lower confidence threshold for keeping an existing track alive.",
+    "min_track_hits": "Sets the number of matching detections normally needed before the app shows a new track.",
+    "model_path": "Sets the ONNX file used by the NudeNet detector.",
+    "model_variant": "Selects the size of the NudeNet model.",
+    "move_completed_sources": "Moves source videos into the completed folder after a successful full run when enabled.",
+    "native_size": "Tells the detector the native input size of a custom NudeNet model.",
+    "nms_iou": "Sets the overlap threshold at which one detection can suppress a weaker candidate.",
+    "nms_mode": "Controls whether NudeNet's overlap removal compares only detections of the same label or compares across labels.",
+    "nn_batch_size": "Sets how many frames the detector processes in one inference call.",
+    "paired_style": "Lets two nearby tracks of the same label share a look when enabled.",
+    "paired_style_max_age": "Sets how long a missing track can still lend its look to its partner.",
+    "paired_style_max_distance": "Sets the farthest apart two tracks can be and still share a look.",
+    "paired_style_tiebreak_margin": "Sets how much closer one partner must be to win when several tracks could share a look.",
+    "person_batch_size": "Sets how many frames the person model processes in one inference call.",
+    "person_nms_iou": "Sets how much two YOLO11-seg person candidates must overlap before the weaker one is suppressed.",
+    "person_picture_size": "Sets the length in pixels of the longer side of the image sent to YOLO11-seg.",
+    "person_windows_enabled": "Reveals whole-person outlines in reverse mode when the male evidence qualifies and the female evidence does not veto it.",
+    "person_windows_female_labels": "Selects which labels count as female evidence against opening a whole-person window.",
+    "person_windows_male_labels": "Selects which labels count as male evidence for opening a whole-person window.",
+    "person_windows_shrink": "Trims the edge of the whole-person window inward.",
+    "person_windows_track_iou": "Sets how much consecutive person boxes must overlap to count as the same track.",
+    "person_windows_track_max_gap_seconds": "Sets how long a person may go undetected while still keeping their track.",
+    "picture_sizes": "Sets the image sizes the detector uses for inference.",
+    "position_smoothing": "Sets how closely the box follows new positions, with lower values smoothing more.",
+    "preview_max_seconds": "Sets the maximum duration of a video preview.",
+    "preview_mode_enabled": "Processes a short preview slice instead of a full video when enabled.",
+    "preview_random_slice": "Chooses a random preview start when an explicit start is unset.",
+    "preview_start_seconds": "Sets the requested preview start time in seconds from the beginning of the video.",
+    "profile_by_path_pattern": "Selects video types using file patterns that are checked before source-folder rules.",
+    "profile_default": "Selects the video type used when no other rule or measurement matches.",
+    "profile_enabled": "Lets the app choose sampling and tracking settings by video type.",
+    "profile_match_on": "Selects which measurement the app uses to choose a video type automatically.",
+    "profile_video_censor_fps": "Sets how many frames per second the detector checks in videos of this type.",
+    "render_chunk_container": "Selects the container for intermediate render chunks.",
+    "render_chunk_seconds": "Sets the target duration of each intermediate render chunk.",
+    "render_decode_threads": "Sets how many decoding threads each render worker uses.",
+    "render_memory_reserve_mb": "Sets how much memory to leave free when choosing how many workers can render in parallel.",
+    "render_motion_collapse_max_growth": "Limits the growth allowed when neighboring motion samples are merged.",
+    "render_motion_max_span_seconds": "Sets the longest sample gap across which a box can slide.",
+    "render_motion_size_window_seconds": "Keeps each box at its largest size within the configured time window.",
+    "render_verify_frame_counts": "Checks that each finished render chunk contains the expected number of frames when enabled.",
+    "render_worker_mb_per_megapixel": "Sets the memory budget per megapixel for each render worker.",
+    "render_workers": "Sets the upper limit on the number of parallel render workers.",
+    "reverse_frame_style": "Sets the style used to obscure the frame behind reverse-mode windows and censored parts.",
+    "reverse_window_style": "Sets how the original image shows through a reverse-mode window, including its feathered edge.",
+    "shot_cut_burst_keep": "Selects which cut to keep when a burst is merged into one cut.",
+    "shot_cut_burst_window": "Sets how close measured cuts must be to group into a burst.",
+    "shot_cut_detection_enabled": "Finds shot cuts so tracks can stop at them when enabled.",
+    "shot_cut_threshold": "Sets how different two adjacent sampled frames must be to mark a shot cut.",
+    "size_smoothing": "Controls how quickly the box resizes, with lower values smoothing more.",
+    "stats_enabled": "Writes a structured record of each processed file when enabled.",
+    "stats_path": "Sets the destination of the run statistics file.",
+    "structure_scan_workers": "Sets how many videos the structure analysis tool scans in parallel.",
+    "style_min_dwell_seconds": "Sets how long the current look is held before a cut may change it.",
+    "time_safety": "Sets how long each detection sample covers, centered on the time of the sample.",
+    "track_max_gap": "Sets the longest time a track can wait for a matching detection without resetting.",
+    "tray_icon_shown": "Controls whether the tray icon stays visible while the app window is open.",
+    "type_default_shapes": "Sets the fallback shape for a type of censor style when no explicit shape takes precedence.",
+    "video_censor_fps": "Sets how many frames per second are sampled for detection when the video type leaves the rate unchanged.",
+    "width_area_safety": "Adds horizontal padding around the box, or trims it when the value is negative."
+  },
+  "examples": {
+    "app_icon": "Choose `'bars_shield'` to use the shield with bars on the taskbar and in the tray.",
+    "area_safety": "Use `0.2` to grow both dimensions by 20 percent when no more specific padding is set.",
+    "art_style": "Select `'cel'` to use shaded figures on What to hide.",
+    "blur_approximation_min_kernel": "At `31`, a 29-pixel blur stays full resolution while a 31-pixel blur can use the faster path.",
+    "blur_edge_margin": "Turn it on if the blur border appears to shimmer as a tracked box changes size.",
+    "blur_fast_approximation": "Enable it to process large blurs at reduced resolution when blur edge margin is off.",
+    "cache_dir": "Choose a directory on a drive with room for detections and intermediate files, then restart the app.",
+    "candidate_floor": "At `0.18`, a candidate scoring 0.17 is discarded before overlap removal.",
+    "catalog_scan_interval_seconds": "Set `600` to look for changes in watched folders every ten minutes.",
+    "censor_overlap_strategy": "Set the blur entry to `'single-pass'` for a box-shaped look to avoid blurring overlap regions twice while leaving separate boxes alone.",
+    "censor_scale_strategy": "Use `'image'` to keep blur or pixel strength relative to frame size as a subject moves closer to the camera.",
+    "censor_shape": "Choose `'ellipse'` for a rounded outline that follows a tall detection box.",
+    "censor_style": "Use `{'type': 'pixel', 'pattern': 'square', 'strength': 25}` for square mosaic blocks.",
+    "class_promotion": "Use a rule under `exposed_vulva` with `from: covered_vulva` to promote a covered detection only when the rule's required evidence is present.",
+    "class_suppression": "Under `exposed_breast`, use `{'suppressed_by': 'covered_breast', 'margin': 0.09, 'min_iou': 0.4}` to drop a weaker exposed detection when a stronger covered detection sufficiently overlaps it.",
+    "class_suppression_refused": "Add `'exposed_breast<-face_femme'` to keep the tuning tool from suggesting that a face should suppress an exposed-breast detection.",
+    "confirm_score": "At `0.6`, a detection scoring 0.65 can confirm a new track before it reaches the minimum hits.",
+    "console_color": "Set `'never'` for terminal output without color codes.",
+    "console_level": "Set `'warn'` to show warnings and errors while hiding routine terminal messages.",
+    "console_palette": "Choose `'monochrome'` for a palette that does not distinguish messages by hue.",
+    "cross_size_dedup_enabled": "Enable it when scanning at two image sizes can yield duplicate boxes around the same object.",
+    "cross_size_dedup_iou": "At `0.5`, same-label boxes from different sizes with 0.6 intersection-over-union are eligible to merge.",
+    "cuda_device_id": "Set `1` to use the second CUDA device when GPU detection is enabled.",
+    "debug_mode": "Use `1` to check the labels and locations of the boxes drawn by a debug run.",
+    "detection_checkpoint_frames": "Set `250` to save incremental detections after every 250 sampled frames.",
+    "detection_prefetch_frames": "Set `8` to allow up to eight sampled frames to be decoded ahead of inference.",
+    "detector_backend": "Pick `'retinanet_v2'` to use the RetinaNet detector instead of NudeNet.",
+    "enable_betasuite_watermark": "Turn it on to add a small BetaSuite mark to the output.",
+    "encode_crf": "With the same codec, lowering the value from `21` to `17` generally preserves more detail and makes larger files.",
+    "encode_preset": "Choose `'medium'` to spend more time compressing a full video than with `'fast'`.",
+    "encode_video_codec": "Choose `'libx264'` for software H.264 encoding in a build of FFmpeg that includes it.",
+    "ffmpeg_max_retries": "Set `4` to allow four retries after the initial failed attempt.",
+    "ffmpeg_retry_backoff_seconds": "Set `2` to use two seconds as the base delay before retrying.",
+    "force_structure_profile": "Set `'scene'` to use that video type for every file in the run, overriding automatic and folder choices.",
+    "geometry_action": "Use `'flag'` to record a shape or size violation while keeping the box.",
+    "global_min_prob": "At `0.1`, a score of 0.09 is discarded before per-label tracking can use it.",
+    "governor_battery_low_pct": "With a threshold of `20`, a machine on 15 percent charge can be limited to one render worker.",
+    "governor_busy_cpu_pct": "At `50`, sustained CPU use above half of total capacity by other programs can lower the run's priority.",
+    "governor_detection_pace_max": "Set `0.05` to let yielded time add up to 5 percent of detection time.",
+    "governor_enabled": "Turn it off to keep full speed while plugged in or on battery, subject to the severe-memory guard.",
+    "governor_memory_pressure_pct": "On Linux, at `20`, sustained memory stalls taking more than 20 percent of the measured interval can reduce the render worker count.",
+    "governor_memory_severe_pct": "On Linux, at `60`, severe measured memory stalls can bring rendering down to one worker.",
+    "governor_user_idle_seconds": "On Windows, set `120` to keep recent input relevant for two minutes.",
+    "gpu_enabled": "Use `0` for CPU detection on a machine without a supported CUDA GPU.",
+    "height_area_safety": "Use `0.2` to grow the detection box by 10 percent at the top and 10 percent at the bottom.",
+    "interpolation_enabled": "Enable it to fill a short missed detection between two hits in the same track.",
+    "interpolation_max_gap": "Set `0.35` to allow interpolation over a 0.3-second gap if the track continues and interpolation is on.",
+    "log_level": "Select `'debug'` to include diagnostic details in the log file.",
+    "log_path": "Use `'../output/logs/review.log'` to write to a separate file in the app's logs folder.",
+    "logging_enabled": "Turn it off when you only want terminal messages for a run.",
+    "match_distance_multiplier": "Try `1.5` if a fast move splits one subject into two tracks, and check that nearby subjects stay separate.",
+    "max_area_fraction": "Set `0.5` to flag or handle boxes taking up more than half the frame, according to the geometry action.",
+    "max_aspect_ratio": "Set `4.0` to treat boxes more than four times as wide as they are tall as violations.",
+    "min_area_fraction": "Set `0.001` to treat boxes smaller than one-tenth of one percent of the frame as violations.",
+    "min_aspect_ratio": "Set `0.25` to treat boxes narrower than one-quarter of their height as violations.",
+    "min_prob": "At `0.4`, a score of 0.35 cannot start a track even if the detection survived the earlier detector floor.",
+    "min_prob_continue": "With a start cutoff of `0.4` and a continuation cutoff of `0.2`, a score of 0.3 can extend an existing track.",
+    "min_track_hits": "Use `2` to require a second matching detection in the usual case, with an earlier start if the confirm score is met.",
+    "model_path": "Use an existing ONNX path such as `'../resources/model/custom.onnx'` to select a compatible custom NudeNet export.",
+    "model_variant": "Select `'640m'` to try the larger NudeNet model in a preview.",
+    "move_completed_sources": "Turn it on to move a source video into the completed folder after a successful full run.",
+    "native_size": "For a compatible custom model exported at 416 pixels, use `416` to describe its native input size.",
+    "nms_iou": "At `0.5`, highly overlapping boxes can compete while distant ones are kept separately.",
+    "nms_mode": "Use `'per_class'` to let overlapping boxes of different labels survive this step.",
+    "nn_batch_size": "Use `2` to send two frames per inference call if larger batches are running into memory limits.",
+    "paired_style": "Enable it when you want two nearby tracks of a label to use the same choice from a weighted look list.",
+    "paired_style_max_age": "Set `0.5` to keep the pairing available through a half-second missed detection.",
+    "paired_style_max_distance": "A value of `1.3` lets the potential partners be farther apart than a value of `1.0`.",
+    "paired_style_tiebreak_margin": "When two possible partners are almost equally close, increasing the margin can leave the track unpaired.",
+    "person_backend": "Choose `'yolo11_seg'` to use YOLO11-seg to outline people when person windows are on.",
+    "person_batch_size": "Set `2` to use two frames per call if you want smaller batches for the person model.",
+    "person_min_prob": "At `0.4`, an outline with a score of 0.36 does not qualify.",
+    "person_model_path": "Point to an existing compatible segmentation export to use it for that backend.",
+    "person_model_variant": "For RF-DETR-Seg, select `'small'` to try a higher-resolution outline than `'nano'`.",
+    "person_nms_iou": "At `0.6`, overlapping YOLO person candidates need more overlap to compete than at `0.5`.",
+    "person_picture_size": "Set `480` to give the longer side of the YOLO11-seg input 480 pixels.",
+    "person_windows_enabled": "Turn it on to open a whole-person window when the person outline has the configured male evidence.",
+    "person_windows_evidence_min_prob": "At `0.5`, a qualifying label scoring 0.45 does not count as person evidence.",
+    "person_windows_female_labels": "Include `'face_femme'` so that label can count as evidence against showing an outline.",
+    "person_windows_male_labels": "Include `'face_masc'` so that label can count as evidence for showing an outline.",
+    "person_windows_shrink": "Set `0.05` to trim five percent of the shorter side from the outline edge.",
+    "person_windows_track_iou": "At `0.4`, two person boxes with 0.5 overlap can be matched across samples.",
+    "person_windows_track_max_gap_seconds": "Set `1.5` to let an outline reconnect after one second without a match.",
+    "picture_sizes": "Use `[0]` to run at the selected detector model's native size.",
+    "position_smoothing": "Try `0.5` instead of `0.8` when the box visibly jumps on small detection movements.",
+    "preview_encode_preset": "Choose `'ultrafast'` for a quick check of how the censoring looks.",
+    "preview_max_seconds": "Set `30` to inspect half a minute of a long video.",
+    "preview_mode_enabled": "Turn it on to check a short section of a long video before running the full source.",
+    "preview_random_slice": "Enable it with no explicit start to check a section other than the opening.",
+    "preview_start_seconds": "Set `5` to request a preview starting five seconds into the source, if the full slice still fits.",
+    "profile_by_path_pattern": "Use `{'*compilation*': 'compilation'}` to select the compilation type for paths containing that word.",
+    "profile_by_source_dir": "Map the source folder `'compilations'` to `'compilation'` so matching videos receive that type.",
+    "profile_default": "Set `'scene'` to use the scene type on videos for which no other rule selects a type.",
+    "profile_enabled": "Turn it on to let a fast-cut video use different sampling and tracking from a long scene.",
+    "profile_manual_only": "Set `True` for a type you want to select explicitly or by a path or folder rule.",
+    "profile_match_on": "Choose `'cuts_per_min'` if you want to match on the number of cuts per minute rather than time spent in short shots.",
+    "profile_min_cuts_per_min": "Set `12` to make this a candidate for videos with twelve or more measured cuts per minute.",
+    "profile_min_short_shot_fraction": "Set `0.2` to make this a candidate when at least one-fifth of the runtime is in short shots.",
+    "profile_video_censor_fps": "Set `14` to sample fourteen frames per second when this video type is selected.",
+    "render_chunk_container": "Choose `'mkv'` for the intermediate render chunks. The final video is still MP4.",
+    "render_chunk_seconds": "Use `0` to render a video in one piece instead of splitting it into parallel chunks.",
+    "render_decode_threads": "Set `2` to assign two decoding threads to each render worker.",
+    "render_memory_reserve_mb": "Set `1024` to reserve roughly 1 GiB for the system and other programs during rendering.",
+    "render_motion_collapse_max_growth": "Use `1.3` to allow a merge when the combined footprint stays within the permitted growth.",
+    "render_motion_interpolation": "Enable it to make a box slide between usable detection samples on intervening output frames.",
+    "render_motion_max_span_seconds": "Set `0.5` to stop the renderer interpolating motion across a gap longer than half a second.",
+    "render_motion_size_window_seconds": "Try `0.5` to hold box size over a half-second window and reduce visible pulsing.",
+    "render_verify_frame_counts": "Enable it to catch an incomplete render chunk before it is joined into the video.",
+    "render_worker_mb_per_megapixel": "Use `150` to budget about 1.2 GiB per worker for a 4K UHD video.",
+    "render_workers": "Use `3` to allow up to three render workers, subject to memory and the number of chunks.",
+    "reverse_censor_labels": "Use `['exposed_breast']` to censor that label over the frame style and any overlapping windows.",
+    "reverse_empty_frame": "Use `'obscure'` to apply the frame style even when there is no active trigger.",
+    "reverse_enabled": "Enable it to blur the frame during a trigger and reveal configured windows such as faces.",
+    "reverse_fade_seconds": "Use `0` to switch immediately when a trigger starts or ends.",
+    "reverse_frame_style": "Use `{'type': 'blur', 'method': 'box', 'strength': 9, 'dim': 0.3}` for a blurred frame layer at 70 percent brightness.",
+    "reverse_trigger_hold_seconds": "Use `1.0` to keep the frame style active for a second after the last trigger detection.",
+    "reverse_trigger_labels": "Use `['exposed_breast']` to turn on the frame style when that label qualifies.",
+    "reverse_trigger_min_prob": "At `0.45`, a trigger detection scoring 0.40 is ignored.",
+    "reverse_window_style": "Give a face window `{'type': 'show', 'feather': 0.2}` to soften the transition to the frame layer.",
+    "shot_cut_burst_keep": "Use `'last'` to keep the last detected cut from a short burst of cuts.",
+    "shot_cut_burst_max_span": "With `1.5`, a chain of close cuts spanning two seconds is kept as separate cuts.",
+    "shot_cut_burst_window": "Use `0.5` to group nearby cuts from a rapid transition so tracking handles it as one cut.",
+    "shot_cut_detection_enabled": "Turn it on to prevent a track from carrying a box from one shot into the next.",
+    "shot_cut_threshold": "Raise the threshold if motion within a single shot is being mistaken for a cut.",
+    "size_smoothing": "Try `0.3` to damp changes in size while still letting the box grow as a subject approaches.",
+    "stats_enabled": "Turn it on to keep structured records of timing and results for later review.",
+    "stats_path": "Use `'../output/stats/review.jsonl'` to collect run statistics in a separate file.",
+    "storage_delete_permanently": "Leave it off if you want the option to restore items from the system trash after clearing them.",
+    "structure_scan_workers": "Set `2` to scan up to two videos in parallel during a structure scan.",
+    "style_min_dwell_seconds": "Set `1.0` to keep the current look across a cut that occurs less than a second after the track first appears.",
+    "time_safety": "A value of `0.2` gives a sample a window extending 0.1 seconds to either side.",
+    "track_max_gap": "With `0.5`, a match half a second after the last detection can continue the track if it also meets the distance limit.",
+    "tray_icon_shown": "Turn it off to hide the icon while the window is open. A background job can still show the tray icon.",
+    "type_default_shapes": "Set the blur entry to `'ellipse'` when you want a rounded default for blur styles.",
+    "video_censor_fps": "Set `12` to check a frame roughly every 83 milliseconds when the video type leaves the rate unchanged.",
+    "width_area_safety": "Use `0.2` to grow the detection box by 10 percent on the left and 10 percent on the right."
+  },
+  "settings": {
+    "app_icon": {
+      "effect": "Changes the icon used for the desktop app window, taskbar and tray."
+    },
+    "art_style": {
+      "effect": "Changes how the figures on What to hide are drawn."
+    },
+    "cache_dir": {
+      "cost_note": "Switching to a folder without matching cached detections can require fresh ones. The setting applies after restart."
+    },
+    "debug_mode": {
+      "cost_condition": "the overlay switches on or off",
+      "effect": "Controls whether output shows labeled detection boxes and whether the run writes additional debug information."
+    },
+    "default_area_safety": {
+      "effect": "Sets the default padding on both axes of a detection box."
+    },
+    "default_censor_shape": {
+      "effect": "Sets the default shape of a censor or reverse-mode window when a more specific shape is unset."
+    },
+    "default_censor_style": {
+      "effect": "Sets the look used for censored parts that have no more specific look."
+    },
+    "default_min_prob": {
+      "effect": "Sets the starting confidence cutoff for labels without a higher-priority cutoff."
+    },
+    "detector_backend.<backend>.class_promotion": {
+      "effect": "Relabels a detection when the evidence in the selected detector's promotion rule is present."
+    },
+    "detector_backend.<backend>.class_suppression_refused": {
+      "effect": "Excludes label pairs from suggestions made by the suppression tuning tool."
+    },
+    "detector_backend.<backend>.profiles.variants.<profile>.min_cuts_per_min": {
+      "effect": "Sets the minimum cut rate for this video type to qualify when the match signal is cuts per minute."
+    },
+    "detector_backend.<backend>.profiles.variants.<profile>.min_short_shot_fraction": {
+      "effect": "Sets the minimum share of the video's runtime that must be in short shots to match this video type."
+    },
+    "detector_backend.defaults.model_variant": {
+      "effect": "Sets the model variant inherited by a detector with no variant of its own.",
+      "example": "A detector using the shared fallback can inherit `'640m'` where that variant is supported."
+    },
+    "detector_backend.defaults.nn_batch_size": {
+      "effect": "Sets the batch size inherited by a detector with no batch size of its own."
+    },
+    "detector_backend.defaults.picture_sizes": {
+      "effect": "Sets the detection sizes inherited by a backend with no sizes of its own."
+    },
+    "encode_crf": {
+      "effect": "Sets the video encoder's quality target as CRF for software encoding or CQ for NVENC."
+    },
+    "encode_preset": {
+      "effect": "Controls how much time the encoder spends compressing full videos."
+    },
+    "items_to_censor": {
+      "effect": "Selects which detected parts are censored in normal mode.",
+      "example": "Select `['exposed_breast', 'exposed_vulva']` to censor those two labels in normal mode. First-use setup can save a selection even though the shipped list is empty."
+    },
+    "person_backend.<person_backend>.min_prob": {
+      "cost_note": "The app may also need to recompute the person outlines."
+    },
+    "person_backend.<person_backend>.model_path": {
+      "cost_note": "The app may also need to recompute the person outlines.",
+      "effect": "Selects a custom model file for the named person segmentation backend."
+    },
+    "person_backend.<person_backend>.model_variant": {
+      "cost_note": "The app may also need to recompute the person outlines.",
+      "effect": "Selects the segmentation model variant used to outline people for this backend."
+    },
+    "person_backend.selected": {
+      "cost_note": "Changing person models can require a new pass to make person outlines.",
+      "effect": "Selects the model family that outlines people for reverse-mode person windows."
+    },
+    "person_backend.yolo11_seg.nms_iou": {
+      "cost_note": "The app may also need to recompute the person outlines."
+    },
+    "person_backend.yolo11_seg.picture_size": {
+      "cost_note": "The app may also need to recompute the person outlines."
+    },
+    "preview_encode_preset": {
+      "effect": "Controls how much time the encoder spends compressing video previews."
+    },
+    "preview_mode_enabled": {
+      "cost_condition": "switching modes changes the effective encoder preset"
+    },
+    "profile_by_source_dir.<folder>": {
+      "effect": "Assigns a video type to files from a named source folder."
+    },
+    "render_chunk_seconds": {
+      "cost_note": "An unfinished render may need new chunks if their boundaries change."
+    },
+    "reverse.censor.labels": {
+      "effect": "Selects which labels remain censored while the reverse-mode frame style is active."
+    },
+    "reverse.empty_frame": {
+      "effect": "Controls whether reverse mode obscures frames without an active trigger."
+    },
+    "reverse.enabled": {
+      "effect": "Applies a whole-frame censor during a trigger and reveals only the areas configured as windows."
+    },
+    "reverse.fade_seconds": {
+      "effect": "Sets how long reverse mode takes to fade the frame style in or out."
+    },
+    "reverse.trigger.hold_seconds": {
+      "effect": "Sets how long the reverse-mode frame style stays active after the last trigger."
+    },
+    "reverse.trigger.labels": {
+      "effect": "Selects the labels whose detections switch on the reverse-mode frame style."
+    },
+    "reverse.windows.<label>.censor_shape": {
+      "effect": "Sets the outline of the area that stays visible around this label in reverse mode.",
+      "label": "Window shape"
+    },
+    "shot_cut_detection_enabled": {
+      "cost_note": "A new shot-cut scan may also be needed."
+    },
+    "shot_cut_threshold": {
+      "cost_note": "A new shot-cut scan may also be needed."
+    }
+  }
+}
