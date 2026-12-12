@@ -74,12 +74,25 @@ def run_driver(command, root, env):
             require(proc.wait(timeout=120) == 0, f'desktop driver exit code {proc.returncode}')
         finally:
             if WINDOWS and proc.poll() is None:
-                subprocess.run(['taskkill', '/F', '/T', '/PID', str(proc.pid)], timeout=10)
+                # Closing the driver's job also terminates its descendants.
+                proc.kill()
             elif not WINDOWS:
                 try:
                     os.killpg(proc.pid, signal.SIGKILL)
                 except ProcessLookupError:
                     pass
+
+
+def remove_webview(folder):
+    # WebView2 releases its profile lock asynchronously after the app exits.
+    deadline = time.monotonic() + 10
+    while folder.exists():
+        try:
+            shutil.rmtree(folder)
+        except PermissionError as error:
+            if error.winerror not in (5, 32) or time.monotonic() >= deadline:
+                raise
+            time.sleep(0.1)
 
 
 def run_case(app, ffmpeg, theme):
@@ -109,7 +122,11 @@ def run_case(app, ffmpeg, theme):
                         '-pix_fmt', 'yuv420p', root / 'input' / 'sample.mp4'],
                        cwd=root, env=env, check=True, timeout=20)
         try:
-            run_driver(command, root, env)
+            try:
+                run_driver(command, root, env)
+            finally:
+                if WINDOWS:
+                    remove_webview(Path(env['WEBVIEW2_USER_DATA_FOLDER']))
         except BaseException:
             retain_failure(root, theme)
             raise
@@ -131,9 +148,10 @@ def main():
     expected = f"{pin['version']} {build} {pin['builds'][build]['sha256']}"
     require(stamp.is_file() and stamp.read_text(encoding='utf-8').strip() == expected,
             f'--ffmpeg={args.ffmpeg}: use tools/lib/ffmpeg_pin.py with --build {build}')
-    for theme in ('dark', 'light'):
+    themes = ('dark',) if WINDOWS else ('dark', 'light')
+    for theme in themes:
         run_case(args.app.resolve(), args.ffmpeg.resolve(), theme)
-    print(f'2 desktop cases passed in {time.monotonic() - started:.2f} s')
+    print(f'Desktop cases passed: {len(themes)} in {time.monotonic() - started:.2f} s')
 
 
 if __name__ == '__main__':

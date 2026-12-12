@@ -16,6 +16,9 @@ sys.path.insert(0, str(HERE.parents[2]))
 from tools.release import installer_smoke as smoke
 from tools.release.installer_smoke import WINDOWS, require
 
+if WINDOWS:
+    from win32 import close_window, contain_driver
+
 LOG = Path('ui.log')
 CATALOG = json.loads((HERE.parents[2] / 'i18n/en-US/ui.json').read_text(encoding='utf-8'))
 
@@ -30,9 +33,15 @@ def wait(app, description, probe, seconds=20):
     raise RuntimeError(f'waiting for {description} failed, app exit={app.poll()}')
 
 
-def windows_status(app, label, *options):
-    subprocess.run(['powershell.exe', '-NoProfile', '-NonInteractive', '-File',
-                    HERE / 'visible.ps1', str(app.pid), label, *options], check=True, timeout=30)
+def windows_automation(app, stack):
+    # Cold Windows PowerShell startup can exceed 25 s. Keep one provider
+    # connected for the whole case and overlap startup with the desktop.
+    command = ['powershell.exe', '-NoProfile', '-NonInteractive', '-File', HERE / 'visible.ps1',
+               str(app.pid), CATALOG['status.engine.ready'], CATALOG['status.engine.exited'],
+               CATALOG['status.engine.restart']]
+    helper = stack.enter_context(subprocess.Popen(command, stdin=subprocess.PIPE, text=True))
+    stack.callback(helper.kill)
+    return helper
 
 
 def visible_linux(app, label):
@@ -111,22 +120,14 @@ def ready(app, child):
     # The page reads the icon settings once per ready PID. Wait until
     # React has processed that status before querying the accessibility tree.
     wait(app, 'the page to observe the ready PID', Path(f'stub/ready-{child.pid}').exists)
-    if WINDOWS:
-        windows_status(app, CATALOG['status.engine.ready'], '-VersionLabel',
-                       CATALOG['status.engine.version'].format(version=version))
-    else:
+    if not WINDOWS:
         # WebKitGTK can flatten the text inside the status bar.
         visible_linux(app, CATALOG['status.strip_label'])
+    return CATALOG['status.engine.version'].format(version=version)
 
 
-def close(app):
-    if WINDOWS:
-        subprocess.run(['powershell.exe', '-NoProfile', '-NonInteractive', '-Command',
-                        f'if (-not (Get-Process -Id {app.pid}).CloseMainWindow()) {{ exit 1 }}'],
-                       check=True, timeout=10)
-    else:
-        subprocess.run(['./close', str(app.pid)], check=True, timeout=5)
-    require(app.wait(timeout=15) == 0, f'desktop exit code {app.returncode}')
+def check_helper(helper):
+    require(helper.poll() is None, f'Windows UI Automation exited early with code {helper.returncode}')
 
 
 def verify_logs(theme, first, second):
@@ -154,25 +155,44 @@ def verify_logs(theme, first, second):
 
 def exercise(app, theme):
     with ExitStack() as stack:
+        if WINDOWS:
+            helper = windows_automation(app, stack)
         first = Child(app, None, stack)
-        ready(app, first)
+        version = ready(app, first)
+        if WINDOWS:
+            helper.stdin.write(version + '\n')
+            helper.stdin.flush()
+
+            def visible():
+                check_helper(helper)
+                return Path('ready-visible').exists()
+
+            wait(app, 'Windows UI Automation to confirm the first version', visible, seconds=60)
         # Only requestVideoFrameCallback produces this mark. Loading metadata
         # or opening the synthetic file alone must never satisfy playback.
         wait(app, 'a presented video frame', lambda: 'first_frame at ' in smoke.tail(LOG))
         require(not first.exited(), 'first child died before the forced crash')
         first.kill()
         wait(app, 'the killed child to exit', first.exited)
-        if WINDOWS:
-            windows_status(app, CATALOG['status.engine.exited'], '-Button', CATALOG['status.engine.restart'])
-        else:
+        if not WINDOWS:
             smoke.click_linux(app, CATALOG['status.engine.restart'], 20, radio=False)
         second = Child(app, first.pid, stack)
-        ready(app, second)
-        close(app)
+        version = ready(app, second)
+        if WINDOWS:
+            check_helper(helper)
+            helper.communicate(version + '\n', timeout=30)
+            require(helper.returncode == 0, f'Windows UI Automation exit code {helper.returncode}')
+            require(app.poll() is None, 'app exited before native close')
+            close_window(app.pid, int(Path('window-handle').read_text(encoding='ascii')))
+        else:
+            subprocess.run(['./close', str(app.pid)], check=True, timeout=5)
+        require(app.wait(timeout=15) == 0, f'desktop exit code {app.returncode}')
         verify_logs(theme, first, second)
 
 
 def main(binary, theme):
+    if WINDOWS:
+        contain_driver()
     command = [binary, '--locale', 'en-US', '--theme', theme, '--open',
                str(Path('input/sample.mp4').resolve()), '--log-file', str(LOG.resolve()),
                '--console-level', 'error', '--unknown-option']
