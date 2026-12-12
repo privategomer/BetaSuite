@@ -52,7 +52,7 @@ def profile(root):
             '--disable-background-networking --disable-component-update --disable-sync '
             '--no-proxy-server --host-resolver-rules="MAP * ~NOTFOUND"'))
     else:
-        env.update(LANG='C.UTF-8')
+        env.update(LANG='C.UTF-8', GIO_USE_VFS='local', GSETTINGS_BACKEND='memory')
     return env
 
 
@@ -60,7 +60,7 @@ def retain_failure(root, theme):
     # Save only this synthetic case's diagnostics, never the WebView profile.
     destination = UI / 'build' / 'desktop-failures' / root.name
     destination.mkdir(parents=True)
-    for name in ('ui.log', 'console.log', 'engine-transcript.jsonl'):
+    for name in ('ui.log', 'console.log', 'engine-transcript.jsonl', 'engine.log'):
         source = root / name
         if source.is_file() and not source.is_symlink():
             shutil.copyfile(source, destination / name)
@@ -117,12 +117,22 @@ def run_case(app, ffmpeg, theme):
                 require(result.returncode == 0, f'missing GStreamer plugin: {plugin}')
             subprocess.run(['cc', HERE / 'close.c', '-lX11', '-o', root / 'close'],
                            env=env, check=True, timeout=15)
+            driver = ['driver.py', str(app), theme]
+            if theme == 'library':
+                driver = ['library.py', str(app)]
+                shutil.copyfile(HERE / 'pipeline_engine.py', root / 'stub' / 'betaengine.py')
+                env.update(BETASUITE_TEST_REPO=str(UI.parent),
+                           PATH=str(ffmpeg.parent) + os.pathsep + env['PATH'])
             command = ['xvfb-run', '-a', '-s', '-screen 0 1440x900x24 -nolisten tcp', 'dbus-run-session', '--',
-                       '/usr/bin/python3', str(HERE / 'driver.py'), str(app), theme]
-        subprocess.run([ffmpeg, '-nostdin', '-v', 'error', '-f', 'lavfi', '-i',
-                        'testsrc2=size=320x240:rate=24', '-frames:v', '24', '-c:v', 'libx264',
-                        '-pix_fmt', 'yuv420p', root / 'input' / 'sample.mp4'],
-                       cwd=root, env=env, check=True, timeout=20)
+                       '/usr/bin/python3', str(HERE / driver[0]), *driver[1:]]
+        clips = [('sample.mp4', 320, 24, 24)]
+        if theme == 'library':
+            clips = [('full.mp4', 320, 12, 48), ('waiting.mp4', 160, 12, 12), ('slice.mp4', 192, 8, 176)]
+        for name, width, rate, frames in clips:
+            subprocess.run([ffmpeg, '-nostdin', '-v', 'error', '-f', 'lavfi', '-i',
+                            f'testsrc2=size={width}x{240 if name == "sample.mp4" else 144}:rate={rate}', '-frames:v', str(frames),
+                            '-c:v', 'libx264', '-pix_fmt', 'yuv420p', root / 'input' / name],
+                           cwd=root, env=env, check=True, timeout=20)
         try:
             try:
                 run_driver(command, root, env)
@@ -150,7 +160,7 @@ def main():
     expected = f"{pin['version']} {build} {pin['builds'][build]['sha256']}"
     require(stamp.is_file() and stamp.read_text(encoding='utf-8').strip() == expected,
             f'--ffmpeg={args.ffmpeg}: use tools/lib/ffmpeg_pin.py with --build {build}')
-    themes = ('dark',) if WINDOWS else ('dark', 'light')
+    themes = ('dark',) if WINDOWS else ('dark', 'light', 'library')
     for theme in themes:
         run_case(args.app.resolve(), args.ffmpeg.resolve(), theme)
     print(f'Desktop cases passed: {len(themes)} in {time.monotonic() - started:.2f} s')
