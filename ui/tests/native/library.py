@@ -175,6 +175,18 @@ class Desktop:
         return wait(self.app, pattern, lambda: re.search(pattern, LOG.read_text(encoding='utf-8')[since:]))
 
 
+def app_session(stack, command, console, pointer):
+    app = subprocess.Popen(command, stdout=console, stderr=subprocess.STDOUT)
+    stack.callback(app.wait, 5)
+    stack.callback(lambda: app.kill() if app.poll() is None else None)
+    return Desktop(app, pointer), Child(app, None, stack)
+
+
+def close_session(ui, child):
+    ui.close()
+    require(ui.app.wait(timeout=15) == 0 and child.exited(1000), 'desktop or engine failed to close cleanly')
+
+
 def check_thumbnail(ui, item):
     name = CATALOG['library.thumb_label'].format(name='full.mp4')
     thumb = ui.named(name)
