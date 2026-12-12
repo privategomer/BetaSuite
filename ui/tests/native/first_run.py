@@ -210,7 +210,8 @@ def run(binary):
             print(f'First run: {ready.group()}, {finished.group()}', flush=True)
             close_session(ui, child)
 
-        before = STATE.read_bytes(), LOCAL.read_bytes()
+        # A startup rewrite can leave identical bytes behind.
+        before = {path: (path.read_bytes(), path.stat().st_mtime_ns) for path in (STATE, LOCAL)}
         start = len(messages())
         log_start = len(LOG.read_text(encoding='utf-8'))
         with ExitStack() as session:
@@ -227,7 +228,10 @@ def run(binary):
             print(f'Relaunch: {ready.group()}', flush=True)
             close_session(ui, restarted)
         require('setup_finished at ' not in LOG.read_text(encoding='utf-8')[log_start:], 'wizard ran twice')
-        require(before == (STATE.read_bytes(), LOCAL.read_bytes()) and not CACHE.exists(), 'relaunch repeated setup')
+        for path, (content, mtime_ns) in before.items():
+            require(path.read_bytes() == content, f'relaunch changed {path.name}')
+            require(path.stat().st_mtime_ns == mtime_ns, f'relaunch rewrote {path.name}')
+        require(not CACHE.exists(), 'relaunch recreated the download cache')
         require(CALLS.read_text().splitlines() == ['python', 'venv', 'pip'], 'unexpected uv calls')
         expected = [('/' + ARCHIVE, None), ('/' + ARCHIVE, f'bytes={SPLIT}-')]
         expected.extend(('/' + name, None) for name, _ in FIRST_RUN.values())
