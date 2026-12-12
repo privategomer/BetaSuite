@@ -8,6 +8,8 @@ Sets the minimum share of the video's runtime that must be in short shots to mat
 
 **Example.** Set `0.2` to make this a candidate when at least one-fifth of the runtime is in short shots.
 
+See [how Auto chooses a video type](../guides/video-types.md#how-auto-chooses).
+
 Configuration key: `detector_backend.<backend>.profiles.variants.<profile>.min_short_shot_fraction`
 
 - Type: Number

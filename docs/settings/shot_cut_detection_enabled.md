@@ -8,6 +8,8 @@ Finds shot cuts so tracks can stop at them when enabled.
 
 **Example.** Turn it on to prevent a track from carrying a box from one shot into the next.
 
+See [the one-track and shot-cut examples](../guides/short-gaps.md#what-counts-as-a-gap).
+
 Configuration key: `shot_cut_detection_enabled`
 
 - Type: Boolean

@@ -8,6 +8,8 @@ Adds horizontal padding around the box, or trims it when the value is negative.
 
 **Example.** Use `0.2` to grow the detection box by 10 percent on the left and 10 percent on the right.
 
+See [the shape and padding comparisons](../guides/mask-coverage.md#change-the-outline-or-add-room-at-the-edges).
+
 Configuration key: `detector_backend.<backend>.item_overrides.<label>.width_area_safety`
 
 - Type: Number

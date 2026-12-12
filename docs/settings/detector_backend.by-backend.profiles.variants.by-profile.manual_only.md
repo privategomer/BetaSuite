@@ -8,6 +8,8 @@ This video type is never chosen automatically.
 
 **Example.** Set `True` for a type you want to select explicitly or by a path or folder rule.
 
+See [how Auto chooses a video type](../guides/video-types.md#how-auto-chooses).
+
 Configuration key: `detector_backend.<backend>.profiles.variants.<profile>.manual_only`
 
 - Type: Boolean

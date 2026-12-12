@@ -8,6 +8,8 @@ Applies one video type to every file instead of choosing per file.
 
 **Example.** Set `'scene'` to use that video type for every file in the run, overriding automatic and folder choices.
 
+See [how Auto chooses a video type](../guides/video-types.md#how-auto-chooses).
+
 Configuration key: `force_structure_profile`
 
 - Type: Nonempty text

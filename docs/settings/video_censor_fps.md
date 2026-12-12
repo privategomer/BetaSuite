@@ -8,6 +8,8 @@ Sets how many frames per second are sampled for detection when the video type le
 
 **Example.** Set `12` to check a frame roughly every 83 milliseconds when the video type leaves the rate unchanged.
 
+See [what regenerates after changing video type](../guides/video-types.md#what-regenerates).
+
 Configuration key: `video_censor_fps`
 
 - Type: Number

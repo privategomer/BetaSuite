@@ -8,6 +8,8 @@ Sets how many frames per second the detector checks in videos of this type.
 
 **Example.** Set `14` to sample fourteen frames per second when this video type is selected.
 
+See [what regenerates after changing video type](../guides/video-types.md#what-regenerates).
+
 Configuration key: `detector_backend.<backend>.profiles.variants.<profile>.video_censor_fps`
 
 - Type: Number

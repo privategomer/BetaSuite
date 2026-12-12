@@ -8,6 +8,8 @@ Fills short gaps between detections when enabled.
 
 **Example.** Enable it to fill a short missed detection between two hits in the same track.
 
+See [the one-track and shot-cut examples](../guides/short-gaps.md#what-counts-as-a-gap).
+
 Configuration key: `default_interpolation_enabled`
 
 - Type: Boolean

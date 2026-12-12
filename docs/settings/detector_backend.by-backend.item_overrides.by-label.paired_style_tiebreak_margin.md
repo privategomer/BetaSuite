@@ -8,6 +8,8 @@ Sets how much closer one partner must be to win when several tracks could share 
 
 **Example.** When two possible partners are almost equally close, increasing the margin can leave the track unpaired.
 
+See [when tracks share a look](../guides/matching-pairs.md#when-tracks-share-a-look).
+
 Configuration key: `detector_backend.<backend>.item_overrides.<label>.paired_style_tiebreak_margin`
 
 - Type: Number

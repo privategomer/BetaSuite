@@ -8,6 +8,8 @@ Sets the longest time a track can wait for a matching detection without resettin
 
 **Example.** With `0.5`, a match half a second after the last detection can continue the track if it also meets the distance limit.
 
+See [the one-track and shot-cut examples](../guides/short-gaps.md#what-counts-as-a-gap).
+
 Configuration key: `detector_backend.<backend>.profiles.variants.<profile>.item_overrides.<label>.track_max_gap`
 
 - Type: Number

@@ -8,6 +8,8 @@ Selects the video type used when no other rule or measurement matches.
 
 **Example.** Set `'scene'` to use the scene type on videos for which no other rule selects a type.
 
+See [how Auto chooses a video type](../guides/video-types.md#how-auto-chooses).
+
 Configuration key: `detector_backend.<backend>.profiles.default`
 
 - Type: Nonempty text

@@ -8,6 +8,8 @@ Controls how quickly the box resizes, with lower values smoothing more.
 
 **Example.** Try `0.3` to damp changes in size while still letting the box grow as a subject approaches.
 
+See [the position and size comparisons](../guides/smoothing.md).
+
 Configuration key: `detector_backend.<backend>.item_overrides.<label>.size_smoothing`
 
 - Type: Number

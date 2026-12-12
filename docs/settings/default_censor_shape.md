@@ -8,6 +8,8 @@ Sets the default shape of a censor or reverse-mode window when a more specific s
 
 **Example.** Choose `'ellipse'` for a rounded outline that follows a tall detection box.
 
+See [the shape and padding comparisons](../guides/mask-coverage.md#change-the-outline-or-add-room-at-the-edges).
+
 Configuration key: `default_censor_shape`
 
 - Type: Choice

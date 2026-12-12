@@ -8,6 +8,8 @@ Sets how far a detection may move and still match the same track.
 
 **Example.** Try `1.5` if a fast move splits one subject into two tracks, and check that nearby subjects stay separate.
 
+See [the one-track and shot-cut examples](../guides/short-gaps.md#what-counts-as-a-gap).
+
 Configuration key: `detector_backend.<backend>.item_overrides.<label>.match_distance_multiplier`
 
 - Type: Number

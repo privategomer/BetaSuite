@@ -8,6 +8,8 @@ Controls how much time the encoder spends compressing video previews.
 
 **Example.** Choose `'ultrafast'` for a quick check of how the censoring looks.
 
+See [what regenerates for a preview](../guides/video-preview.md#what-regenerates).
+
 Configuration key: `preview_encode_preset`
 
 - Type: Choice

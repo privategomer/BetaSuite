@@ -10,6 +10,12 @@
 
 - [Censor and compare photos](guides/photos.md)
 - [Change what to hide and preview the look](guides/looks.md)
+- [Preview a video before censoring the full file](guides/video-preview.md)
+- [Fill short gaps in video coverage](guides/short-gaps.md)
+- [Give matching parts the same look](guides/matching-pairs.md)
+- [Steady a jumping or pulsing mask](guides/smoothing.md)
+- [Adjust mask coverage and strength](guides/mask-coverage.md)
+- [Choose the video type](guides/video-types.md)
 - [Process a watched folder](guides/watched-folder.md)
 - [Change an existing result](guides/change-result.md)
 - [Optimize for this computer](troubleshooting.md#runs-are-slower-than-expected)

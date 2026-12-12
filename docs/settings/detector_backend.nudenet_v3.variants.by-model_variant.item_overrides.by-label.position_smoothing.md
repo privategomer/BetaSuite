@@ -8,6 +8,8 @@ Sets how closely the box follows new positions, with lower values smoothing more
 
 **Example.** Try `0.5` instead of `0.8` when the box visibly jumps on small detection movements.
 
+See [the position and size comparisons](../guides/smoothing.md).
+
 Configuration key: `detector_backend.nudenet_v3.variants.<model_variant>.item_overrides.<label>.position_smoothing`
 
 - Type: Number

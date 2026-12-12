@@ -8,6 +8,8 @@ Sets the look used for censored parts that have no more specific look.
 
 **Example.** Use `{'type': 'pixel', 'pattern': 'square', 'strength': 25}` for square mosaic blocks.
 
+See [the blur strength and frame dimming comparisons](../guides/mask-coverage.md#change-how-much-detail-shows-through).
+
 Configuration key: `default_censor_style`
 
 - Type: Style dictionary or weighted list of styles

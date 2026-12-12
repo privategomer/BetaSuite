@@ -8,9 +8,9 @@
    figure or use its tile under **Body parts**. With the keyboard, arrow keys
    move between tiles, Space changes a part, and Tab reaches its look
 2. Choose a **Look**, such as **Blur**, **Pixelate**, **Bars**, or **Mixed**.
-   Choose **Custom** to edit the effect, including shape and strength where
-   available. A [look](../glossary.md#look) can also contain several effects
-   with different weights
+   **Custom** appears when the current look differs from the presets.
+   Use [All settings to adjust shape or strength](mask-coverage.md) or
+   [edit the weighted effects in a look](matching-pairs.md)
 3. Review the figure and tile previews while editing. Use **Clothing** and
    **Figure** to switch the examples. If a tile says the selected
    [detector](../glossary.md#detector) cannot find that part, go to
