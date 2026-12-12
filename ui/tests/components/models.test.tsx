@@ -7,33 +7,35 @@ import { ipc, render, send } from './harness';
 const small = 'nudenet-320n';
 const large = 'nudenet-640m';
 const older = 'nudenet-retinanet';
+const defaultPerson = 'rf-detr-seg-nano';
 const finished = { dry_run: false, written: true, moves: [ 'detection' ], may_move: [] };
 
-function modelsFixture( hasGpu = false, selected = small ) {
+function modelsFixture( hasGpu = false, detector = small, person = defaultPerson ) {
   let rows: ModelRow[] = catalog.models.map( row => ( {
     id: row.id, kind: row.kind as ModelKind, variant: row.variant, backend: row.backend,
     size: row.size, bytes: 0, state: 'absent', license: catalog.licenses[ row.license as keyof typeof catalog.licenses ],
   } ) );
-  let inUse = selected;
+  const inUse = { detector, person };
   let gpu = { usable: hasGpu, enabled: false, name: hasGpu ? 'Fixture GPU' : null };
   const setRow = ( id: string, state: ModelRow['state'], bytes = 0 ) => {
     rows = rows.map( row => row.id === id ? { ...row, state, bytes: state === 'installed' ? row.size : bytes } : row );
   };
   const list = vi.fn( (): ModelsList => ( {
     models: rows,
-    in_use: { detector: inUse, person: 'rf-detr-seg-nano' },
+    in_use: { ...inUse },
     custom: {},
     recommended: hasGpu ? { detector: large, reason: 'gpu' } : { detector: small, reason: 'cpu' },
     gpu,
   } ) );
   const use = vi.fn( ( { data } ) => {
     const request = data as { id: string; gpu: boolean };
-    inUse = request.id;
+    const selected = rows.find( row => row.id === request.id )!;
+    inUse[ selected.kind ] = selected.id;
     if ( request.gpu ) { gpu = { ...gpu, enabled: true }; }
     return finished;
   } );
   return {
-    setRow, list, use, handlers: {
+    setRow, use, handlers: {
       engine_status: () => ( { state: 'ready', pid: 42, version: '2.0.0', protocol: 1 } ),
       'engine_request/models.list': list,
       'engine_request/models.use': use,
@@ -92,6 +94,48 @@ test( 'all catalog rows show their settings names and a selected missing model i
   expect( row( older ).textContent ).toContain( 'Switch to another model to remove this one.' );
   expect( names( row( older ) ) ).toEqual( [] );
   expect( row( small ).querySelector( '.badge.missing' ) ).toBeNull();
+} );
+
+test.each( catalog.models )( '$id installs, takes its own selection slot and can be removed after switching away', async ( { id, kind } ) => {
+  const detector = id === small ? older : small;
+  const person = id === defaultPerson ? 'yolo11n-seg' : defaultPerson;
+  const [ previous, otherSlot ] = kind === 'detector' ? [ detector, person ] : [ person, detector ];
+  const fixture = modelsFixture( false, detector, person );
+  fixture.setRow( detector, 'installed' );
+  fixture.setRow( person, 'installed' );
+  const install = vi.fn( () => ( { id, queued: true } ) );
+  const remove = vi.fn( () => { fixture.setRow( id, 'absent' ); return { id }; } );
+  const { row } = await models( {
+    ...fixture.handlers, 'engine_request/models.install': install, 'engine_request/models.remove': remove,
+  } );
+  const inUse = ( model: string ) => row( model ).querySelector( '.badge.in-use' )?.textContent;
+  expect( inUse( previous ) ).toBe( 'In use' );
+  expect( inUse( otherSlot ) ).toBe( 'In use' );
+  await click( button( row( id ), 'Install' ) );
+  expect( install ).toHaveBeenCalledExactlyOnceWith( expect.objectContaining( { data: { id } } ) );
+  fixture.setRow( id, 'installed' );
+  await state( id, 'installed' );
+
+  await click( button( row( id ), 'Use' ) );
+  expect( fixture.use ).toHaveBeenCalledExactlyOnceWith( expect.objectContaining( {
+    data: { id, gpu: false, dry_run: false },
+  } ) );
+  expect( inUse( id ) ).toBe( 'In use' );
+  expect( inUse( previous ) ).toBeUndefined();
+  expect( inUse( otherSlot ) ).toBe( 'In use' );
+  expect( names( row( id ) ) ).toEqual( [] );
+  expect( remove ).not.toHaveBeenCalled();
+
+  await click( button( row( previous ), 'Use' ) );
+  expect( fixture.use ).toHaveBeenNthCalledWith( 2, expect.objectContaining( {
+    data: { id: previous, gpu: false, dry_run: false },
+  } ) );
+  expect( inUse( previous ) ).toBe( 'In use' );
+  expect( inUse( id ) ).toBeUndefined();
+  await click( button( row( id ), 'Remove' ) );
+  expect( remove ).toHaveBeenCalledExactlyOnceWith( expect.objectContaining( { data: { id } } ) );
+  expect( row( id ).querySelector( '.model-state' )?.textContent ).toBe( 'Not installed' );
+  expect( inUse( otherSlot ) ).toBe( 'In use' );
 } );
 
 test.each( [ false, true ] )( 'install and use waits for verified installation and follows through with GPU usable=%s', async hasGpu => {
@@ -173,14 +217,14 @@ test( 'queued and running downloads expose cancel, progress and retry from the r
   expect( row( large ).querySelector( '.model-state' )?.textContent ).toBe( 'Waiting to download' );
 } );
 
-test( 'the local picker can cancel or import, and a refusal leaves the installed row available', async () => {
+test( 'the local picker can cancel, refuse an unknown file or import a known file, and removal can be refused', async () => {
   const fixture = modelsFixture();
+  const unknown = '/scratch/unknown.onnx';
   const path = '/scratch/local.onnx';
-  const pick = vi.fn().mockResolvedValueOnce( null ).mockResolvedValueOnce( path );
-  const importModel = vi.fn( () => {
-    fixture.setRow( older, 'installed' );
-    return { id: older };
-  } );
+  const pick = vi.fn().mockResolvedValueOnce( null ).mockResolvedValueOnce( unknown ).mockResolvedValueOnce( path );
+  const importModel = vi.fn()
+    .mockRejectedValueOnce( { code: 'model.unknown_file', params: {} } )
+    .mockImplementationOnce( () => { fixture.setRow( older, 'installed' ); return { id: older }; } );
   const remove = vi.fn()
     .mockRejectedValueOnce( { code: 'model.in_use', params: { model: older } } )
     .mockImplementationOnce( () => { fixture.setRow( older, 'absent' ); return { id: older }; } );
@@ -193,7 +237,14 @@ test( 'the local picker can cancel or import, and a refusal leaves the installed
   expect( pick ).toHaveBeenCalledExactlyOnceWith( { title: 'Choose a model file', filterName: 'Model files' } );
   expect( importModel ).not.toHaveBeenCalled();
   await click( choose );
-  expect( importModel ).toHaveBeenCalledExactlyOnceWith( expect.objectContaining( { data: { path } } ) );
+  expect( importModel ).toHaveBeenCalledExactlyOnceWith( expect.objectContaining( { data: { path: unknown } } ) );
+  expect( host.querySelector( '.models-result[role="alert"]' )?.textContent ).toBe(
+    'This file is not one of the models the app can use. Pick the original model file.',
+  );
+  expect( host.querySelector( '.state-installed' ) ).toBeNull();
+  expect( row( older ).querySelector( '.model-state' )?.textContent ).toBe( 'Not installed' );
+  await click( choose );
+  expect( importModel ).toHaveBeenNthCalledWith( 2, expect.objectContaining( { data: { path } } ) );
   expect( host.querySelector( '.models-result' )?.textContent ).toBe(
     'NudeNet RetinaNet was installed from your file. Your copy is still where it was.',
   );

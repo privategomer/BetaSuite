@@ -133,6 +133,34 @@ test( 'an ordinary override keeps the severe memory guard until the separate war
   expect( section( 'speed' ).textContent ).toContain( '4 render parts running, 4 allowed, 4 planned' );
 } );
 
+test( 'the governor switch changes the live state and explains a deferred save', async () => {
+  let governor: GovernorState = { ...idle, active: true };
+  const enable = vi.fn( ( { data } ) => {
+    governor = { ...governor, enabled: ( data as { on: boolean } ).on };
+    return { ...governor, saved: governor.active ? 'after_jobs' : 'now' };
+  } );
+  const { section } = await performance( () => governor, { 'engine_request/governor.enable': enable } );
+  const controls = section( 'governor' );
+  const toggle = controls.querySelector<HTMLInputElement>( 'input[type="checkbox"]' )!;
+  expect( toggle.labels?.[ 0 ]?.textContent ).toBe( 'Slow down when the computer needs it' );
+  expect( toggle.checked ).toBe( true );
+  await click( toggle );
+  expect( enable ).toHaveBeenCalledExactlyOnceWith( expect.objectContaining( { data: { on: false } } ) );
+  expect( toggle.checked ).toBe( false );
+  expect( controls.querySelector( '.perf-state' )?.textContent ).toBe( 'Running at full speed: slowing down is off' );
+  expect( controls.querySelector( '.models-result[role="status"]' )?.textContent ).toBe(
+    'Changed now. The setting is saved when your jobs finish.',
+  );
+
+  governor = { ...governor, active: false, time: 2 };
+  await event( 'governor.change', governor );
+  await click( toggle );
+  expect( enable ).toHaveBeenNthCalledWith( 2, expect.objectContaining( { data: { on: true } } ) );
+  expect( toggle.checked ).toBe( true );
+  expect( controls.querySelector( '.perf-state' )?.textContent ).toBe( 'Nothing is running. A run would start at full speed.' );
+  expect( controls.querySelector( '.models-result' ) ).toBeNull();
+} );
+
 test( 'a memory cap at render start explains the narrower plan without offering a cap override', async () => {
   const { footer, section } = await performance();
   const capped: GovernorState = {
