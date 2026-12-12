@@ -194,6 +194,11 @@ def render_reference( prose_path=PROSE ):
     prose = read_json( prose_path )
     examples, effects, overrides = prose['examples'], prose['effects'], prose['settings']
     tips = read_json( REPO / 'i18n' / 'en-US' / 'settings.json' )
+    ui = read_json( REPO / 'i18n' / 'en-US' / 'ui.json' )
+    screen_labels = {screen: ui[f'settings.screen.{screen}'] for screen in settings.SCREENS}
+    headings = {screen: f'## {label}' for screen, label in screen_labels.items()}
+    anchors = dict( zip( headings, settings.heading_anchors( '\n'.join( headings.values() ) ), strict=True ) )
+    groups = {screen: [] for screen in headings}
     legacy_anchors = set( settings.heading_anchors( ( REPO / LEGACY ).read_text( encoding='utf-8' ) ) )
     shipped = {}
     # A caller can have a live config loaded. The reference always uses the file exactly as shipped.
@@ -203,20 +208,23 @@ def render_reference( prose_path=PROSE ):
         shipped['.'.join( map( str, path ) )] = value
 
     index = [
+        '[Desktop docs](../README.md) › [Reference](../README.md#reference)', '',
         '# Settings reference', '',
-        'Choose a setting by its configuration key to see its effect and the work it can trigger.',
+        'Choose the screen where the setting appears in the app, then find its configuration key.',
         'A path segment in angle brackets stands for a named entry, such as a detector, label, video type or folder.',
         'Regeneration applies when you next process affected media and need a new result.', '',
-        '[Desktop docs](../README.md)', '',
+        ' · '.join( f'[{label}](#{anchors[screen]})' for screen, label in screen_labels.items() ), '',
         '[Configuration reference and background](../../CONFIG_REFERENCE.md)', '',
     ]
     pages = {}
     used_examples = set()
     used_effects = set()
     used_overrides = set()
-    for entry in sorted( settings.REGISTRY, key=lambda item: item.dotted ):
+    # Match All Settings: simple before advanced, keeping registry order within each tier.
+    for entry in sorted( settings.REGISTRY, key=lambda item: item.level == settings.ADVANCED ):
         path = entry.dotted
         name = page_name( path )
+        screen = entry.screen
         if name in pages:
             raise ValueError( f'Duplicate settings page for {path}: {name}' )
         if entry.help not in legacy_anchors:
@@ -252,6 +260,8 @@ def render_reference( prose_path=PROSE ):
         label = local.get( 'label', tips[entry.label_key] )
         cost = regeneration( entry, local )
         page = [
+            '[Desktop docs](../README.md) › [Settings reference](README.md) › '
+            f'[{screen_labels[screen]}](README.md#{anchors[screen]})', '',
             f'# {label}', '',
             effect, '',
             f'**Regeneration cost.** {cost}', '',
@@ -263,17 +273,18 @@ def render_reference( prose_path=PROSE ):
             f'Configuration key: `{path}`', '',
             setting_details( entry, shipped ), '',
             f'[More about this setting in the configuration reference](../../{LEGACY}#{entry.help})', '',
-            '[All settings](README.md)', '',
             GENERATED, '',
         ] )
         pages[name] = '\n'.join( page )
-        index.append( f'- [`{path}`]({name})' )
+        groups[screen].append( f'- [`{path}`]({name})' )
 
     unused = sorted( (examples.keys() - used_examples) | (effects.keys() - used_effects) |
                      (overrides.keys() - used_overrides) )
     if unused:
         raise ValueError( 'Unused English reference entries: ' + ', '.join( unused ) )
-    pages['README.md'] = '\n'.join( [*index, '', GENERATED, ''] )
+    for screen, heading in headings.items():
+        index.extend( (heading, '', *groups[screen], '') )
+    pages['README.md'] = '\n'.join( [*index, GENERATED, ''] )
     return pages
 
 

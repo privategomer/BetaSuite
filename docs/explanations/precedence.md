@@ -1,3 +1,5 @@
+[Desktop docs](../README.md) › [Explanations](../README.md#explanations)
+
 # Which setting wins?
 
 BetaSuite first decides which value is set at each configuration key. Then it

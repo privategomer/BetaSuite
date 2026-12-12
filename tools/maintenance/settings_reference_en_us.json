@@ -192,8 +192,8 @@
     "picture_sizes": "Use `[0]` to run at the selected detector model's native size.",
     "position_smoothing": "Try `0.5` instead of `0.8` when the box visibly jumps on small detection movements.",
     "preview_encode_preset": "Choose `'ultrafast'` for a quick check of how the censoring looks.",
-    "preview_max_seconds": "Set `30` to inspect half a minute of a long video.",
-    "preview_mode_enabled": "Turn it on to check a short section of a long video before running the full source.",
+    "preview_max_seconds": "Set `30` for a source-install preview that honors the saved length. The desktop **Preview 20 s** button sets its own length.",
+    "preview_mode_enabled": "Enable it for a source-install run that should use preview mode by default. In the desktop Library, **Preview 20 s** and **Censor** each set the mode for their job.",
     "preview_random_slice": "Enable it with no explicit start to check a section other than the opening.",
     "preview_start_seconds": "Set `5` to request a preview starting five seconds into the source, if the full slice still fits.",
     "profile_by_path_pattern": "Use `{'*compilation*': 'compilation'}` to select the compilation type for paths containing that word.",
@@ -254,21 +254,54 @@
     "cache_dir": {
       "cost_note": "Switching to a folder without matching cached detections can require fresh ones. The setting applies after restart."
     },
+    "censor_scale_strategy": {
+      "example_detail": "See [the blur strength and frame dimming comparisons](../guides/mask-coverage.md#change-how-much-detail-shows-through)."
+    },
     "debug_mode": {
       "cost_condition": "the overlay switches on or off",
       "effect": "Controls whether output shows labeled detection boxes and whether the run writes additional debug information."
     },
     "default_area_safety": {
-      "effect": "Sets the default padding on both axes of a detection box."
+      "effect": "Sets the default padding on both axes of a detection box.",
+      "example_detail": "See [the shape and padding comparisons](../guides/mask-coverage.md#change-the-outline-or-add-room-at-the-edges)."
     },
     "default_censor_shape": {
-      "effect": "Sets the default shape of a censor or reverse-mode window when a more specific shape is unset."
+      "effect": "Sets the default shape of a censor or reverse-mode window when a more specific shape is unset.",
+      "example_detail": "See [the shape and padding comparisons](../guides/mask-coverage.md#change-the-outline-or-add-room-at-the-edges)."
     },
     "default_censor_style": {
-      "effect": "Sets the look used for censored parts that have no more specific look."
+      "effect": "Sets the look used for censored parts that have no more specific look.",
+      "example_detail": "See [the blur strength and frame dimming comparisons](../guides/mask-coverage.md#change-how-much-detail-shows-through)."
+    },
+    "default_interpolation_enabled": {
+      "example_detail": "See [the one-track and shot-cut examples](../guides/short-gaps.md#what-counts-as-a-gap)."
+    },
+    "default_interpolation_max_gap": {
+      "example_detail": "See [the one-track and shot-cut examples](../guides/short-gaps.md#what-counts-as-a-gap)."
     },
     "default_min_prob": {
       "effect": "Sets the starting confidence cutoff for labels without a higher-priority cutoff."
+    },
+    "default_paired_style_max_age": {
+      "example_detail": "See [when tracks share a look](../guides/matching-pairs.md#when-tracks-share-a-look)."
+    },
+    "default_paired_style_max_distance": {
+      "example_detail": "See [when tracks share a look](../guides/matching-pairs.md#when-tracks-share-a-look)."
+    },
+    "default_paired_style_tiebreak_margin": {
+      "example_detail": "See [when tracks share a look](../guides/matching-pairs.md#when-tracks-share-a-look)."
+    },
+    "default_position_smoothing": {
+      "example_detail": "See [the position and size comparisons](../guides/smoothing.md)."
+    },
+    "default_profile_enabled": {
+      "example_detail": "See [how Auto chooses a video type](../guides/video-types.md#how-auto-chooses)."
+    },
+    "default_size_smoothing": {
+      "example_detail": "See [the position and size comparisons](../guides/smoothing.md)."
+    },
+    "default_time_safety": {
+      "example_detail": "See [the one-track and shot-cut examples](../guides/short-gaps.md#what-counts-as-a-gap)."
     },
     "detector_backend.<backend>.class_promotion": {
       "effect": "Relabels a detection when the evidence in the selected detector's promotion rule is present."
@@ -276,11 +309,79 @@
     "detector_backend.<backend>.class_suppression_refused": {
       "effect": "Excludes label pairs from suggestions made by the suppression tuning tool."
     },
+    "detector_backend.<backend>.item_overrides.<label>.height_area_safety": {
+      "example_detail": "See [the shape and padding comparisons](../guides/mask-coverage.md#change-the-outline-or-add-room-at-the-edges)."
+    },
+    "detector_backend.<backend>.item_overrides.<label>.interpolation_enabled": {
+      "example_detail": "See [the one-track and shot-cut examples](../guides/short-gaps.md#what-counts-as-a-gap)."
+    },
+    "detector_backend.<backend>.item_overrides.<label>.interpolation_max_gap": {
+      "example_detail": "See [the one-track and shot-cut examples](../guides/short-gaps.md#what-counts-as-a-gap)."
+    },
+    "detector_backend.<backend>.item_overrides.<label>.match_distance_multiplier": {
+      "example_detail": "See [the one-track and shot-cut examples](../guides/short-gaps.md#what-counts-as-a-gap)."
+    },
+    "detector_backend.<backend>.item_overrides.<label>.paired_style": {
+      "example_detail": "See [when tracks share a look](../guides/matching-pairs.md#when-tracks-share-a-look)."
+    },
+    "detector_backend.<backend>.item_overrides.<label>.paired_style_max_age": {
+      "example_detail": "See [when tracks share a look](../guides/matching-pairs.md#when-tracks-share-a-look)."
+    },
+    "detector_backend.<backend>.item_overrides.<label>.paired_style_max_distance": {
+      "example_detail": "See [when tracks share a look](../guides/matching-pairs.md#when-tracks-share-a-look)."
+    },
+    "detector_backend.<backend>.item_overrides.<label>.paired_style_tiebreak_margin": {
+      "example_detail": "See [when tracks share a look](../guides/matching-pairs.md#when-tracks-share-a-look)."
+    },
+    "detector_backend.<backend>.item_overrides.<label>.position_smoothing": {
+      "example_detail": "See [the position and size comparisons](../guides/smoothing.md)."
+    },
+    "detector_backend.<backend>.item_overrides.<label>.size_smoothing": {
+      "example_detail": "See [the position and size comparisons](../guides/smoothing.md)."
+    },
+    "detector_backend.<backend>.item_overrides.<label>.track_max_gap": {
+      "example_detail": "See [the one-track and shot-cut examples](../guides/short-gaps.md#what-counts-as-a-gap)."
+    },
+    "detector_backend.<backend>.item_overrides.<label>.width_area_safety": {
+      "example_detail": "See [the shape and padding comparisons](../guides/mask-coverage.md#change-the-outline-or-add-room-at-the-edges)."
+    },
+    "detector_backend.<backend>.profiles.default": {
+      "example_detail": "See [how Auto chooses a video type](../guides/video-types.md#how-auto-chooses)."
+    },
+    "detector_backend.<backend>.profiles.match_on": {
+      "example_detail": "See [how Auto chooses a video type](../guides/video-types.md#how-auto-chooses)."
+    },
+    "detector_backend.<backend>.profiles.variants.<profile>.item_overrides.<label>.interpolation_enabled": {
+      "example_detail": "See [the one-track and shot-cut examples](../guides/short-gaps.md#what-counts-as-a-gap)."
+    },
+    "detector_backend.<backend>.profiles.variants.<profile>.item_overrides.<label>.interpolation_max_gap": {
+      "example_detail": "See [the one-track and shot-cut examples](../guides/short-gaps.md#what-counts-as-a-gap)."
+    },
+    "detector_backend.<backend>.profiles.variants.<profile>.item_overrides.<label>.paired_style": {
+      "example_detail": "See [when tracks share a look](../guides/matching-pairs.md#when-tracks-share-a-look)."
+    },
+    "detector_backend.<backend>.profiles.variants.<profile>.item_overrides.<label>.position_smoothing": {
+      "example_detail": "See [the position and size comparisons](../guides/smoothing.md)."
+    },
+    "detector_backend.<backend>.profiles.variants.<profile>.item_overrides.<label>.size_smoothing": {
+      "example_detail": "See [the position and size comparisons](../guides/smoothing.md)."
+    },
+    "detector_backend.<backend>.profiles.variants.<profile>.item_overrides.<label>.track_max_gap": {
+      "example_detail": "See [the one-track and shot-cut examples](../guides/short-gaps.md#what-counts-as-a-gap)."
+    },
+    "detector_backend.<backend>.profiles.variants.<profile>.manual_only": {
+      "example_detail": "See [how Auto chooses a video type](../guides/video-types.md#how-auto-chooses)."
+    },
     "detector_backend.<backend>.profiles.variants.<profile>.min_cuts_per_min": {
-      "effect": "Sets the minimum cut rate for this video type to qualify when the match signal is cuts per minute."
+      "effect": "Sets the minimum cut rate for this video type to qualify when the match signal is cuts per minute.",
+      "example_detail": "See [how Auto chooses a video type](../guides/video-types.md#how-auto-chooses)."
     },
     "detector_backend.<backend>.profiles.variants.<profile>.min_short_shot_fraction": {
-      "effect": "Sets the minimum share of the video's runtime that must be in short shots to match this video type."
+      "effect": "Sets the minimum share of the video's runtime that must be in short shots to match this video type.",
+      "example_detail": "See [how Auto chooses a video type](../guides/video-types.md#how-auto-chooses)."
+    },
+    "detector_backend.<backend>.profiles.variants.<profile>.video_censor_fps": {
+      "example_detail": "See [what regenerates after changing video type](../guides/video-types.md#what-regenerates)."
     },
     "detector_backend.defaults.model_variant": {
       "effect": "Sets the model variant inherited by a detector with no variant of its own.",
@@ -292,14 +393,35 @@
     "detector_backend.defaults.picture_sizes": {
       "effect": "Sets the detection sizes inherited by a backend with no sizes of its own."
     },
+    "detector_backend.nudenet_v3.variants.<model_variant>.item_overrides.<label>.interpolation_enabled": {
+      "example_detail": "See [the one-track and shot-cut examples](../guides/short-gaps.md#what-counts-as-a-gap)."
+    },
+    "detector_backend.nudenet_v3.variants.<model_variant>.item_overrides.<label>.interpolation_max_gap": {
+      "example_detail": "See [the one-track and shot-cut examples](../guides/short-gaps.md#what-counts-as-a-gap)."
+    },
+    "detector_backend.nudenet_v3.variants.<model_variant>.item_overrides.<label>.paired_style": {
+      "example_detail": "See [when tracks share a look](../guides/matching-pairs.md#when-tracks-share-a-look)."
+    },
+    "detector_backend.nudenet_v3.variants.<model_variant>.item_overrides.<label>.position_smoothing": {
+      "example_detail": "See [the position and size comparisons](../guides/smoothing.md)."
+    },
+    "detector_backend.nudenet_v3.variants.<model_variant>.item_overrides.<label>.size_smoothing": {
+      "example_detail": "See [the position and size comparisons](../guides/smoothing.md)."
+    },
     "encode_crf": {
       "effect": "Sets the video encoder's quality target as CRF for software encoding or CQ for NVENC."
     },
     "encode_preset": {
       "effect": "Controls how much time the encoder spends compressing full videos."
     },
+    "force_structure_profile": {
+      "example_detail": "See [how Auto chooses a video type](../guides/video-types.md#how-auto-chooses)."
+    },
+    "item_overrides.<label>.censor_shape": {
+      "example_detail": "See [the shape and padding comparisons](../guides/mask-coverage.md#change-the-outline-or-add-room-at-the-edges)."
+    },
     "item_overrides.<label>.censor_style": {
-      "example_detail": "In the [pixelation example](../guides/looks.md#compare-pixelation-strength), changing only strength keeps the face box in the same place. See [what regenerates when a look changes](../explanations/regeneration.md#when-betasuite-redraws-or-re-encodes)."
+      "example_detail": "In the [pixelation example](../guides/looks.md#compare-pixelation-strength), changing only strength keeps the face box in the same place. See [what regenerates when a look changes](../explanations/regeneration.md#when-betasuite-redraws-or-re-encodes).\n\nSee [the blur strength and frame dimming comparisons](../guides/mask-coverage.md#change-how-much-detail-shows-through)."
     },
     "items_to_censor": {
       "effect": "Selects which detected parts are censored in normal mode.",
@@ -327,16 +449,34 @@
       "cost_note": "The app may also need to recompute the person outlines."
     },
     "preview_encode_preset": {
-      "effect": "Controls how much time the encoder spends compressing video previews."
+      "effect": "Controls how much time the encoder spends compressing video previews.",
+      "example_detail": "See [what regenerates for a preview](../guides/video-preview.md#what-regenerates)."
+    },
+    "preview_max_seconds": {
+      "example_detail": "See [how the desktop submits previews and full runs](../guides/video-preview.md)."
     },
     "preview_mode_enabled": {
-      "cost_condition": "switching modes changes the effective encoder preset"
+      "cost_condition": "switching modes changes the effective encoder preset",
+      "example_detail": "See [how the desktop submits previews and full runs](../guides/video-preview.md)."
+    },
+    "preview_random_slice": {
+      "example_detail": "See [how to preview a specific moment](../guides/video-preview.md#preview-a-specific-moment)."
+    },
+    "preview_start_seconds": {
+      "example_detail": "See [how to preview a specific moment](../guides/video-preview.md#preview-a-specific-moment)."
+    },
+    "profile_by_path_pattern": {
+      "example_detail": "See [how Auto chooses a video type](../guides/video-types.md#how-auto-chooses)."
     },
     "profile_by_source_dir.<folder>": {
-      "effect": "Assigns a video type to files from a named source folder."
+      "effect": "Assigns a video type to files from a named source folder.",
+      "example_detail": "See [how Auto chooses a video type](../guides/video-types.md#how-auto-chooses)."
     },
     "render_chunk_seconds": {
       "cost_note": "An unfinished render may need new chunks if their boundaries change."
+    },
+    "render_motion_interpolation": {
+      "example_detail": "See [the position and size comparisons](../guides/smoothing.md)."
     },
     "reverse.censor.labels": {
       "effect": "Selects which labels remain censored while the reverse-mode frame style is active."
@@ -350,6 +490,9 @@
     "reverse.fade_seconds": {
       "effect": "Sets how long reverse mode takes to fade the frame style in or out."
     },
+    "reverse.frame_style": {
+      "example_detail": "See [the blur strength and frame dimming comparisons](../guides/mask-coverage.md#change-how-much-detail-shows-through)."
+    },
     "reverse.trigger.hold_seconds": {
       "effect": "Sets how long the reverse-mode frame style stays active after the last trigger."
     },
@@ -361,10 +504,17 @@
       "label": "Window shape"
     },
     "shot_cut_detection_enabled": {
-      "cost_note": "A new shot-cut scan may also be needed."
+      "cost_note": "A new shot-cut scan may also be needed.",
+      "example_detail": "See [the one-track and shot-cut examples](../guides/short-gaps.md#what-counts-as-a-gap)."
     },
     "shot_cut_threshold": {
       "cost_note": "A new shot-cut scan may also be needed."
+    },
+    "type_default_shapes.<style_type>": {
+      "example_detail": "See [the shape and padding comparisons](../guides/mask-coverage.md#change-the-outline-or-add-room-at-the-edges)."
+    },
+    "video_censor_fps": {
+      "example_detail": "See [what regenerates after changing video type](../guides/video-types.md#what-regenerates)."
     }
   }
 }

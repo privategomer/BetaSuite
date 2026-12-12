@@ -131,10 +131,11 @@ jobs:
           cache-dependency-path: requirements.txt
       - name: Install desktop fixture dependencies
         run: python -m pip install -r ../requirements.txt
-      - name: Documentation contract and offline Help tests
-        run: npm run help:check
+      # Exercise the standalone command before another step builds the Help bundle.
       - name: Component tests
         run: npm run test:components
+      - name: Documentation contract and offline Help tests
+        run: npm run help:check
       - name: Build the page
         run: npm run build
       # The package lists and downloaded packages are cached together, so

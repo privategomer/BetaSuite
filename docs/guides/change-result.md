@@ -1,4 +1,8 @@
+[Desktop docs](../README.md) › [How-to guides](../README.md#how-to-guides)
+
 # Change an existing result
+
+![Library details for a completed sample video. The censored copy is listed under Results with Play and Save as buttons.](../images/desktop-library-results.png)
 
 1. In **Library**, select the file's name and open the existing copy under
    **Results**. In **Player**, pause and move the position slider to the

@@ -1,3 +1,5 @@
+[Desktop docs](README.md) › [Reference](README.md#reference)
+
 # Glossary
 
 ## Cache

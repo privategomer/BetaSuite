@@ -1,3 +1,5 @@
+[Desktop docs](README.md) › [Reference](README.md#reference)
+
 # Command-line reference
 
 [Set up BetaSuite from source](../SETUP.md), then run commands from the
@@ -40,6 +42,10 @@ have no video preview slice. See the [settings reference](settings/README.md)
 for other overrides and their effects.
 
 ## Measure, tune, and verify
+
+Follow the [source checkout workflow](guides/measure-tune-verify-cli.md) to
+measure a baseline, review and apply a proposal, and compare a second run.
+For an installed app, see the [desktop workflow](guides/measure-tune-verify.md).
 
 | Entry point | Purpose |
 | --- | --- |

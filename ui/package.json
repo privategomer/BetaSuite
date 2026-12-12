@@ -10,7 +10,7 @@
   "scripts": {
     "build": "npm run help:prepare && vite build",
     "typecheck": "tsc --noEmit",
-    "test:components": "tsc -p tests/components && vitest run --config tests/components/vitest.config.ts",
+    "test:components": "npm run help:prepare && tsc -p tests/components && vitest run --config tests/components/vitest.config.ts",
     "lint": "eslint --max-warnings 0 .",
     "check": "npm run lint && npm run typecheck && npm run catalog:check && npm run catalog:selftest && npm run settings:reach && npm run settings:reach:selftest && npm run contrast:check && npm run help:check",
     "tauri": "tauri",

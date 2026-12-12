@@ -1,3 +1,5 @@
+[Desktop docs](README.md) › [Tutorial](README.md#tutorial)
+
 # Install BetaSuite and play your first censored video
 
 Use a short local MP4 you are comfortable opening and reviewing. For this

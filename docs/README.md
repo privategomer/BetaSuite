@@ -1,5 +1,7 @@
 # BetaSuite desktop docs
 
+[Censor your first video](#tutorial) · [Change a look or fix a problem](#how-to-guides) · [Understand settings and results](#explanations) · [Look up a setting or term](#reference)
+
 ## Tutorial
 
 - [Install BetaSuite and play your first censored video](quick-start.md)
@@ -8,14 +10,21 @@
 
 - [Censor and compare photos](guides/photos.md)
 - [Change what to hide and preview the look](guides/looks.md)
+- [Preview a video before censoring the full file](guides/video-preview.md)
+- [Fill short gaps in video coverage](guides/short-gaps.md)
+- [Give matching parts the same look](guides/matching-pairs.md)
+- [Steady a jumping or pulsing mask](guides/smoothing.md)
+- [Adjust mask coverage and strength](guides/mask-coverage.md)
+- [Choose the video type](guides/video-types.md)
 - [Process a watched folder](guides/watched-folder.md)
 - [Change an existing result](guides/change-result.md)
+- [Measure, tune, and verify in the desktop app](guides/measure-tune-verify.md)
 - [Troubleshoot a problem](troubleshooting.md)
 
 ## Explanations
 
 - [Which setting wins?](explanations/precedence.md)
-- [What does BetaSuite regenerate?](explanations/regeneration.md)
+- [How video processing works and what BetaSuite regenerates](explanations/regeneration.md)
 
 ## Reference
 

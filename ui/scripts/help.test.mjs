@@ -9,6 +9,7 @@ const looks = 'docs/guides/looks.md';
 const lookKey = 'item_overrides.<label>.censor_style';
 const lookPage = 'docs/settings/item_overrides.by-label.censor_style.md';
 const legacy = 'CONFIG_REFERENCE.md';
+const index = 'docs/settings/README.md';
 
 function render( page ) {
   return helpHtml( bundle, page, helpSource( bundle, 'en-US', page ).source );
@@ -35,16 +36,78 @@ test( 'the built tutorial links into the look example, setting and regeneration 
   assert.deepEqual( follow( looks, '#change-models' ), { page: looks, anchor: 'change-models' } );
 } );
 
+test( 'desktop categories and settings breadcrumbs resolve in the rendered bundle', () => {
+  for ( const [ anchor, href, back ] of [
+    [ 'tutorial', 'quick-start.md', 'README.md' ],
+    [ 'how-to-guides', 'guides/looks.md', '../README.md' ],
+    [ 'explanations', 'explanations/precedence.md', '../README.md' ],
+    [ 'reference', 'settings/README.md', '../README.md' ],
+  ] ) {
+    const category = follow( HELP_HOME, `#${anchor}` );
+    const page = follow( category.page, href );
+    assert.deepEqual( follow( page.page, `${back}#${anchor}` ), category );
+  }
+  const group = follow( index, '#what-to-hide' );
+  const setting = follow( group.page, 'item_overrides.by-label.censor_style.md' );
+  assert.deepEqual( setting, { page: lookPage } );
+  assert.deepEqual( follow( setting.page, 'README.md#what-to-hide' ), group );
+  assert.deepEqual( follow( setting.page, 'README.md' ), { page: index } );
+  assert.deepEqual( follow( setting.page, '../README.md' ), { page: HELP_HOME } );
+} );
+
 test( 'registry keys select distinct pages and the legacy deep links still resolve', () => {
   assert.deepEqual( helpStart( bundle, { topic: lookKey, legacyAnchor: 'censor-styles' } ), { page: lookPage } );
   assert.deepEqual( helpStart( bundle, { topic: 'default_censor_style', legacyAnchor: 'censor-styles' } ), {
     page: 'docs/settings/default_censor_style.md',
   } );
   assert.deepEqual( helpStart( bundle, { topic: 'censor-styles' } ), { page: legacy, anchor: 'censor-styles' } );
+  assert.deepEqual( helpStart( bundle, { topic: 'CONFIG_REFERENCE.md#censor-styles' } ), {
+    page: legacy, anchor: 'censor-styles',
+  } );
   assert.deepEqual( helpStart( bundle, { topic: 'unknown_setting', legacyAnchor: 'censor-styles' } ), {
     page: legacy, anchor: 'censor-styles',
   } );
   assert.deepEqual( follow( lookPage, '../../CONFIG_REFERENCE.md#censor-styles' ), { page: legacy, anchor: 'censor-styles' } );
+} );
+
+test( 'the video guides and their registry examples link both ways in offline Help', () => {
+  const part = 'detector_backend.<backend>.item_overrides.<label>.';
+  for ( const [ name, key, heading ] of [
+    [ 'video-preview', 'preview_start_seconds', 'preview-a-specific-moment' ],
+    [ 'short-gaps', `${part}interpolation_enabled`, 'what-counts-as-a-gap' ],
+    [ 'matching-pairs', `${part}paired_style`, 'when-tracks-share-a-look' ],
+    [ 'smoothing', 'default_position_smoothing', undefined ],
+    [ 'mask-coverage', 'item_overrides.<label>.censor_shape', 'change-the-outline-or-add-room-at-the-edges' ],
+    [ 'video-types', 'force_structure_profile', 'how-auto-chooses' ],
+  ] ) {
+    const guide = follow( HELP_HOME, `guides/${name}.md` );
+    const setting = helpStart( bundle, { topic: key } );
+    assert.ok( setting.page.startsWith( 'docs/settings/' ), key );
+    assert.deepEqual( follow( guide.page, `../settings/${setting.page.split( '/' ).pop()}` ), setting );
+    const target = heading === undefined ? '' : `#${heading}`;
+    assert.deepEqual( follow( setting.page, `../guides/${name}.md${target}` ),
+      heading === undefined ? guide : { ...guide, anchor: heading } );
+    assert.deepEqual( follow( guide.page, '../README.md#how-to-guides' ),
+      { page: HELP_HOME, anchor: 'how-to-guides' } );
+  }
+} );
+
+test( 'offline Help reaches both tuning workflows from the existing entry points', () => {
+  const desktop = follow( HELP_HOME, 'guides/measure-tune-verify.md' );
+  const reference = follow( HELP_HOME, 'command-line.md' );
+  const cli = follow( reference.page, 'guides/measure-tune-verify-cli.md' );
+  assert.deepEqual( follow( desktop.page, '../README.md#how-to-guides' ),
+    { page: HELP_HOME, anchor: 'how-to-guides' } );
+  assert.deepEqual( follow( cli.page, '../command-line.md#measure-tune-and-verify' ),
+    { page: reference.page, anchor: 'measure-tune-and-verify' } );
+  assert.deepEqual( follow( reference.page, 'guides/measure-tune-verify.md' ), desktop );
+
+  const troubleshooting = follow( HELP_HOME, 'troubleshooting.md' );
+  assert.match( render( troubleshooting.page ), /id="runs-are-slower-than-expected"/u );
+  assert.deepEqual( follow( troubleshooting.page, 'guides/measure-tune-verify.md' ), desktop );
+  assert.deepEqual( follow( troubleshooting.page, 'guides/measure-tune-verify-cli.md' ), cli );
+  assert.deepEqual( follow( 'README.md', 'docs/guides/measure-tune-verify.md' ), desktop );
+  assert.deepEqual( follow( 'README.md', 'docs/guides/measure-tune-verify-cli.md' ), cli );
 } );
 
 test( 'a missing translation falls back page by page', () => {
