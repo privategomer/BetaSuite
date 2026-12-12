@@ -1,3 +1,5 @@
+[Desktop docs](../README.md) › [How-to guides](../README.md#how-to-guides)
+
 # Change an existing result
 
 1. In **Library**, select the file's name and open the existing copy under

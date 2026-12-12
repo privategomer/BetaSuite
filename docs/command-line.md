@@ -1,3 +1,5 @@
+[Desktop docs](README.md) › [Reference](README.md#reference)
+
 # Command-line reference
 
 [Set up BetaSuite from source](../SETUP.md), then run commands from the

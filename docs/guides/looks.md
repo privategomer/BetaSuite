@@ -1,3 +1,5 @@
+[Desktop docs](../README.md) › [How-to guides](../README.md#how-to-guides)
+
 # Change what to hide and preview the look
 
 ## Choose parts and a look

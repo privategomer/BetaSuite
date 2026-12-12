@@ -1,3 +1,5 @@
+[Desktop docs](../README.md) › [Explanations](../README.md#explanations)
+
 # What does BetaSuite regenerate?
 
 When you process a file, BetaSuite looks for a usable result that matches

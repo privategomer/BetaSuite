@@ -9,6 +9,7 @@ const looks = 'docs/guides/looks.md';
 const lookKey = 'item_overrides.<label>.censor_style';
 const lookPage = 'docs/settings/item_overrides.by-label.censor_style.md';
 const legacy = 'CONFIG_REFERENCE.md';
+const index = 'docs/settings/README.md';
 
 function render( page ) {
   return helpHtml( bundle, page, helpSource( bundle, 'en-US', page ).source );
@@ -35,12 +36,34 @@ test( 'the built tutorial links into the look example, setting and regeneration 
   assert.deepEqual( follow( looks, '#change-models' ), { page: looks, anchor: 'change-models' } );
 } );
 
+test( 'desktop categories and settings breadcrumbs resolve in the rendered bundle', () => {
+  for ( const [ anchor, href, back ] of [
+    [ 'tutorial', 'quick-start.md', 'README.md' ],
+    [ 'how-to-guides', 'guides/looks.md', '../README.md' ],
+    [ 'explanations', 'explanations/precedence.md', '../README.md' ],
+    [ 'reference', 'settings/README.md', '../README.md' ],
+  ] ) {
+    const category = follow( HELP_HOME, `#${anchor}` );
+    const page = follow( category.page, href );
+    assert.deepEqual( follow( page.page, `${back}#${anchor}` ), category );
+  }
+  const group = follow( index, '#what-to-hide' );
+  const setting = follow( group.page, 'item_overrides.by-label.censor_style.md' );
+  assert.deepEqual( setting, { page: lookPage } );
+  assert.deepEqual( follow( setting.page, 'README.md#what-to-hide' ), group );
+  assert.deepEqual( follow( setting.page, 'README.md' ), { page: index } );
+  assert.deepEqual( follow( setting.page, '../README.md' ), { page: HELP_HOME } );
+} );
+
 test( 'registry keys select distinct pages and the legacy deep links still resolve', () => {
   assert.deepEqual( helpStart( bundle, { topic: lookKey, legacyAnchor: 'censor-styles' } ), { page: lookPage } );
   assert.deepEqual( helpStart( bundle, { topic: 'default_censor_style', legacyAnchor: 'censor-styles' } ), {
     page: 'docs/settings/default_censor_style.md',
   } );
   assert.deepEqual( helpStart( bundle, { topic: 'censor-styles' } ), { page: legacy, anchor: 'censor-styles' } );
+  assert.deepEqual( helpStart( bundle, { topic: 'CONFIG_REFERENCE.md#censor-styles' } ), {
+    page: legacy, anchor: 'censor-styles',
+  } );
   assert.deepEqual( helpStart( bundle, { topic: 'unknown_setting', legacyAnchor: 'censor-styles' } ), {
     page: legacy, anchor: 'censor-styles',
   } );

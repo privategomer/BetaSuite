@@ -1,3 +1,5 @@
+[Desktop docs](README.md) › [How-to guides](README.md#how-to-guides)
+
 # Troubleshoot BetaSuite
 
 ## Setup could not finish

@@ -1,3 +1,5 @@
+[Desktop docs](../README.md) › [How-to guides](../README.md#how-to-guides)
+
 # Process a watched folder
 
 1. In **Library**, open **Watched folders**. Select **Watch a folder...** and
