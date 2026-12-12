@@ -124,14 +124,18 @@ def run_case(app, ffmpeg, theme):
                 shutil.copyfile(HERE / 'pipeline_engine.py', root / 'stub' / 'betaengine.py')
                 env.update(BETASUITE_TEST_REPO=str(UI.parent),
                            PATH=str(ffmpeg.parent) + os.pathsep + env['PATH'])
-            if theme == 'models':
-                driver = ['models.py', str(app)]
+            if theme in ('models', 'first_run'):
+                driver = [f'{theme}.py', str(app)]
                 shutil.copyfile(HERE / 'models_engine.py', root / 'stub' / 'betaengine.py')
                 shutil.copyfile(HERE / 'models_fixture.py', root / 'stub' / 'models_fixture.py')
-                env.update(BETASUITE_TEST_REPO=str(UI.parent),
-                           BETASUITE_LOCAL_CONFIG=str(root / 'local.py'))
-            if theme in ('editing', 'media_feedback'):
+                shutil.copyfile(HERE / 'media_fixture.py', root / 'stub' / 'media_fixture.py')
+                env['BETASUITE_TEST_REPO'] = str(UI.parent)
+            if theme == 'first_run':
+                env['BETASUITE_TEST_PYTHON'] = env.pop('PYTHON_BIN')
+                env['PATH'] = str(root / 'stub') + os.pathsep + env['PATH']
+            if theme in ('editing', 'media_feedback', 'models', 'first_run'):
                 env['BETASUITE_LOCAL_CONFIG'] = str(root / 'local.py')
+            if theme in ('editing', 'media_feedback', 'first_run'):
                 shutil.copytree(UI.parent / 'assets' / 'icons', root / 'stub' / 'assets' / 'icons')
             if theme == 'media_feedback':
                 env['BETASUITE_TEST_MEDIA'] = '1'
@@ -142,7 +146,7 @@ def run_case(app, ffmpeg, theme):
         clips = [('sample.mp4', 320, 24, 24)]
         if theme == 'library':
             clips = [('full.mp4', 320, 12, 48), ('waiting.mp4', 160, 12, 12), ('slice.mp4', 192, 8, 176)]
-        if theme in ('editing', 'models'):
+        if theme in ('editing', 'models', 'first_run'):
             clips = []
         if theme == 'media_feedback':
             clips = [('motion.mp4', 192, 4, 96)]
@@ -178,7 +182,7 @@ def main():
     expected = f"{pin['version']} {build} {pin['builds'][build]['sha256']}"
     require(stamp.is_file() and stamp.read_text(encoding='utf-8').strip() == expected,
             f'--ffmpeg={args.ffmpeg}: use tools/lib/ffmpeg_pin.py with --build {build}')
-    themes = ('dark',) if WINDOWS else ('dark', 'light', 'library', 'editing', 'media_feedback', 'models')
+    themes = ('dark',) if WINDOWS else ('dark', 'light', 'library', 'editing', 'media_feedback', 'models', 'first_run')
     for theme in themes:
         run_case(args.app.resolve(), args.ffmpeg.resolve(), theme)
     print(f'Desktop cases passed: {len(themes)} in {time.monotonic() - started:.2f} s')

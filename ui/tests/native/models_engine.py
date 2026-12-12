@@ -8,16 +8,15 @@ import socket
 import sys
 import urllib.request
 
-from models_fixture import DOWNLOAD, DOWNLOAD_ID, DOWNLOAD_NAME, IMPORT, IMPORT_ID, IMPORT_NAME, MIRROR, PORT
+from models_fixture import DOWNLOAD, DOWNLOAD_ID, DOWNLOAD_NAME, FIRST_RUN, IMPORT, IMPORT_ID, IMPORT_NAME, MIRROR, PORT
 
 sys.path.insert(0, os.environ['BETASUITE_TEST_REPO'])
 
 
-def configure_catalog(root, models):
+def configure_catalog(root, models, files):
     # The catalog still goes through the shipped HTTPS and pin validation.
     catalog = json.loads(Path(models.CATALOG_PATH).read_text(encoding='utf-8'))
     catalog['mirrors'] = [MIRROR]
-    files = {DOWNLOAD_ID: (DOWNLOAD_NAME, DOWNLOAD), IMPORT_ID: (IMPORT_NAME, IMPORT)}
     for row in catalog['models']:
         row['urls'] = []
         if row['id'] in files:
@@ -43,16 +42,22 @@ def main(root):
     import betautils_serve as serve
     import betautils_serve_models as commands
 
-    configure_catalog(root, models)
-    commands._hardware = lambda: {'cuda_usable': True, 'gpu': {'name': 'Fixture GPU'}}
+    if 'BETASUITE_TEST_PYTHON' in os.environ:
+        configure_catalog(root, models, FIRST_RUN)
+        commands._hardware = lambda: {'cuda_usable': False, 'gpu': None}
+        allowed = {MIRROR + name: name for name, _ in FIRST_RUN.values()}
+    else:
+        configure_catalog(root, models, {DOWNLOAD_ID: (DOWNLOAD_NAME, DOWNLOAD), IMPORT_ID: (IMPORT_NAME, IMPORT)})
+        commands._hardware = lambda: {'cuda_usable': True, 'gpu': {'name': 'Fixture GPU'}}
+        allowed = {MIRROR + DOWNLOAD_NAME: DOWNLOAD_NAME}
     transport = urllib.request.build_opener(urllib.request.ProxyHandler({}))
     install = models.install
 
     def opener(request, *, timeout):
-        if request.full_url != MIRROR + DOWNLOAD_NAME:
+        if request.full_url not in allowed:
             raise AssertionError(f'unexpected fixture request: {request.full_url}')
         # Translate only the checked fixture URL at the existing opener seam.
-        url = f'http://{loopback[0]}:{loopback[1]}/{DOWNLOAD_NAME}'
+        url = f'http://{loopback[0]}:{loopback[1]}/{allowed[request.full_url]}'
         return transport.open(urllib.request.Request(url, headers=dict(request.header_items())), timeout=timeout)
 
     def fixture_install(model_id, **kwargs):
