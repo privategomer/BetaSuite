@@ -8,6 +8,8 @@ Sets the default padding on both axes of a detection box.
 
 **Example.** Use `0.2` to grow both dimensions by 20 percent when no more specific padding is set.
 
+See [the shape and padding comparisons](../guides/mask-coverage.md#change-the-outline-or-add-room-at-the-edges).
+
 Configuration key: `default_area_safety`
 
 - Type: Number

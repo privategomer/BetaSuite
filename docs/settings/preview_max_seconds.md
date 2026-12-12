@@ -6,7 +6,9 @@ Sets the maximum duration of a video preview.
 
 **Regeneration cost.** A video may need re-detection and re-rendering if its preview slice changes.
 
-**Example.** Set `30` to inspect half a minute of a long video.
+**Example.** Set `30` for a source-install preview that honors the saved length. The desktop **Preview 20 s** button sets its own length.
+
+See [how the desktop submits previews and full runs](../guides/video-preview.md).
 
 Configuration key: `preview_max_seconds`
 

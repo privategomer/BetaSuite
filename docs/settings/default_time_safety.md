@@ -8,6 +8,8 @@ Sets how long each detection sample covers, centered on the time of the sample.
 
 **Example.** A value of `0.2` gives a sample a window extending 0.1 seconds to either side.
 
+See [the one-track and shot-cut examples](../guides/short-gaps.md#what-counts-as-a-gap).
+
 Configuration key: `default_time_safety`
 
 - Type: Number

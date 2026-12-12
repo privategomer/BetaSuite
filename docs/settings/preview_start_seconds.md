@@ -8,6 +8,8 @@ Sets the requested preview start time in seconds from the beginning of the video
 
 **Example.** Set `5` to request a preview starting five seconds into the source, if the full slice still fits.
 
+See [how to preview a specific moment](../guides/video-preview.md#preview-a-specific-moment).
+
 Configuration key: `preview_start_seconds`
 
 - Type: Number

@@ -8,6 +8,8 @@ Sets the minimum cut rate for this video type to qualify when the match signal i
 
 **Example.** Set `12` to make this a candidate for videos with twelve or more measured cuts per minute.
 
+See [how Auto chooses a video type](../guides/video-types.md#how-auto-chooses).
+
 Configuration key: `detector_backend.<backend>.profiles.variants.<profile>.min_cuts_per_min`
 
 - Type: Number

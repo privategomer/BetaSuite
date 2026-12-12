@@ -8,6 +8,8 @@ Selects which measurement the app uses to choose a video type automatically.
 
 **Example.** Choose `'cuts_per_min'` if you want to match on the number of cuts per minute rather than time spent in short shots.
 
+See [how Auto chooses a video type](../guides/video-types.md#how-auto-chooses).
+
 Configuration key: `detector_backend.<backend>.profiles.match_on`
 
 - Type: Choice

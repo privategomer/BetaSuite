@@ -8,6 +8,8 @@ Lets the app choose sampling and tracking settings by video type.
 
 **Example.** Turn it on to let a fast-cut video use different sampling and tracking from a long scene.
 
+See [how Auto chooses a video type](../guides/video-types.md#how-auto-chooses).
+
 Configuration key: `default_profile_enabled`
 
 - Type: Boolean

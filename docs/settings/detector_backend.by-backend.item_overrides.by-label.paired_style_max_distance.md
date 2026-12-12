@@ -8,6 +8,8 @@ Sets the farthest apart two tracks can be and still share a look.
 
 **Example.** A value of `1.3` lets the potential partners be farther apart than a value of `1.0`.
 
+See [when tracks share a look](../guides/matching-pairs.md#when-tracks-share-a-look).
+
 Configuration key: `detector_backend.<backend>.item_overrides.<label>.paired_style_max_distance`
 
 - Type: Number

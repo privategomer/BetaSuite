@@ -6,7 +6,9 @@ Processes a short preview slice instead of a full video when enabled.
 
 **Regeneration cost.** Re-encode affected videos using saved detections and the same censoring rules when switching modes changes the effective encoder preset. A video may need re-detection and re-rendering if its preview slice changes. Render chunks carry the encode settings, so new chunks are drawn and encoded when a matching result is unavailable.
 
-**Example.** Turn it on to check a short section of a long video before running the full source.
+**Example.** Enable it for a source-install run that should use preview mode by default. In the desktop Library, **Preview 20 s** and **Censor** each set the mode for their job.
+
+See [how the desktop submits previews and full runs](../guides/video-preview.md).
 
 Configuration key: `preview_mode_enabled`
 

@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 196" width="600" height="196"
+     role="img" aria-labelledby="title" font-family="sans-serif" font-size="15" fill="#193644">
+  <title id="title">Gap filling with and without a shot cut</title>
+  <rect x="0.5" y="0.5" width="599" height="195" rx="10" fill="#f3f7f8" stroke="#b4c8cf"/>
+  <text x="235" y="28" text-anchor="middle">1.0 s</text>
+  <text x="335" y="28" text-anchor="middle">1.1 s</text>
+  <text x="435" y="28" text-anchor="middle">1.2 s</text>
+  <text x="535" y="28" text-anchor="middle">1.3 s</text>
+  <text x="20" y="61">Off</text>
+  <path d="M235 56H535" stroke="#b4c8cf"/>
+  <circle cx="235" cy="56" r="8" fill="#15736d" stroke="#15736d" stroke-width="3"/>
+  <circle cx="535" cy="56" r="8" fill="#15736d" stroke="#15736d" stroke-width="3"/>
+  <text x="20" y="105">On</text>
+  <path d="M235 100H535" stroke="#b4c8cf"/>
+  <circle cx="235" cy="100" r="8" fill="#15736d" stroke="#15736d" stroke-width="3"/>
+  <circle cx="335" cy="100" r="8" fill="#f3f7f8" stroke="#15736d" stroke-width="3"/>
+  <circle cx="435" cy="100" r="8" fill="#f3f7f8" stroke="#15736d" stroke-width="3"/>
+  <circle cx="535" cy="100" r="8" fill="#15736d" stroke="#15736d" stroke-width="3"/>
+  <text x="20" y="149">On + shot cut</text>
+  <path d="M235 144H535" stroke="#b4c8cf"/>
+  <circle cx="235" cy="144" r="8" fill="#15736d" stroke="#15736d" stroke-width="3"/>
+  <circle cx="535" cy="144" r="8" fill="#15736d" stroke="#15736d" stroke-width="3"/>
+  <path d="M385 130v29" stroke="#a44330" stroke-width="3" stroke-dasharray="5 3"/>
+  <text x="385" y="180" text-anchor="middle">Cut at 1.15 s</text>
+</svg>

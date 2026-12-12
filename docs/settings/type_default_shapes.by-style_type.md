@@ -8,6 +8,8 @@ Sets the fallback shape for a type of censor style when no explicit shape takes 
 
 **Example.** Set the blur entry to `'ellipse'` when you want a rounded default for blur styles.
 
+See [the shape and padding comparisons](../guides/mask-coverage.md#change-the-outline-or-add-room-at-the-edges).
+
 Configuration key: `type_default_shapes.<style_type>`
 
 - Type: Choice

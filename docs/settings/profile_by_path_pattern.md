@@ -8,6 +8,8 @@ Selects video types using file patterns that are checked before source-folder ru
 
 **Example.** Use `{'*compilation*': 'compilation'}` to select the compilation type for paths containing that word.
 
+See [how Auto chooses a video type](../guides/video-types.md#how-auto-chooses).
+
 Configuration key: `profile_by_path_pattern`
 
 - Type: Dictionary of path patterns to video types

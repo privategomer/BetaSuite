@@ -70,6 +70,28 @@ test( 'registry keys select distinct pages and the legacy deep links still resol
   assert.deepEqual( follow( lookPage, '../../CONFIG_REFERENCE.md#censor-styles' ), { page: legacy, anchor: 'censor-styles' } );
 } );
 
+test( 'the video guides and their registry examples link both ways in offline Help', () => {
+  const part = 'detector_backend.<backend>.item_overrides.<label>.';
+  for ( const [ name, key, heading ] of [
+    [ 'video-preview', 'preview_start_seconds', 'preview-a-specific-moment' ],
+    [ 'short-gaps', `${part}interpolation_enabled`, 'what-counts-as-a-gap' ],
+    [ 'matching-pairs', `${part}paired_style`, 'when-tracks-share-a-look' ],
+    [ 'smoothing', 'default_position_smoothing', undefined ],
+    [ 'mask-coverage', 'item_overrides.<label>.censor_shape', 'change-the-outline-or-add-room-at-the-edges' ],
+    [ 'video-types', 'force_structure_profile', 'how-auto-chooses' ],
+  ] ) {
+    const guide = follow( HELP_HOME, `guides/${name}.md` );
+    const setting = helpStart( bundle, { topic: key } );
+    assert.ok( setting.page.startsWith( 'docs/settings/' ), key );
+    assert.deepEqual( follow( guide.page, `../settings/${setting.page.split( '/' ).pop()}` ), setting );
+    const target = heading === undefined ? '' : `#${heading}`;
+    assert.deepEqual( follow( setting.page, `../guides/${name}.md${target}` ),
+      heading === undefined ? guide : { ...guide, anchor: heading } );
+    assert.deepEqual( follow( guide.page, '../README.md#how-to-guides' ),
+      { page: HELP_HOME, anchor: 'how-to-guides' } );
+  }
+} );
+
 test( 'a missing translation falls back page by page', () => {
   const fr = { ...bundle, pages: { ...bundle.pages, fr: { [ HELP_HOME ]: '# Aide' } } };
   assert.deepEqual( helpSource( fr, 'fr', HELP_HOME ), { language: 'fr', source: '# Aide' } );

@@ -8,6 +8,8 @@ Boxes slide between samples at the output frame rate.
 
 **Example.** Enable it to make a box slide between usable detection samples on intervening output frames.
 
+See [the position and size comparisons](../guides/smoothing.md).
+
 Configuration key: `render_motion_interpolation`
 
 - Type: Boolean

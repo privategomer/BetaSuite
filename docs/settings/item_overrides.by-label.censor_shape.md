@@ -8,6 +8,8 @@ Sets the outline of the censored area for this label.
 
 **Example.** Choose `'ellipse'` for a rounded outline that follows a tall detection box.
 
+See [the shape and padding comparisons](../guides/mask-coverage.md#change-the-outline-or-add-room-at-the-edges).
+
 Configuration key: `item_overrides.<label>.censor_shape`
 
 - Type: Choice

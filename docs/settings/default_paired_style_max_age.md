@@ -8,6 +8,8 @@ Sets how long a missing track can still lend its look to its partner.
 
 **Example.** Set `0.5` to keep the pairing available through a half-second missed detection.
 
+See [when tracks share a look](../guides/matching-pairs.md#when-tracks-share-a-look).
+
 Configuration key: `default_paired_style_max_age`
 
 - Type: Number

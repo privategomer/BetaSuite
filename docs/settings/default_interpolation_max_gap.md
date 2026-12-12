@@ -8,6 +8,8 @@ Sets the longest gap a continuing track can fill with interpolated boxes.
 
 **Example.** Set `0.35` to allow interpolation over a 0.3-second gap if the track continues and interpolation is on.
 
+See [the one-track and shot-cut examples](../guides/short-gaps.md#what-counts-as-a-gap).
+
 Configuration key: `default_interpolation_max_gap`
 
 - Type: Number

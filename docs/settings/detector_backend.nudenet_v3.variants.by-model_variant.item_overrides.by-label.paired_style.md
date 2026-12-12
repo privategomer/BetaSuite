@@ -8,6 +8,8 @@ Lets two nearby tracks of the same label share a look when enabled.
 
 **Example.** Enable it when you want two nearby tracks of a label to use the same choice from a weighted look list.
 
+See [when tracks share a look](../guides/matching-pairs.md#when-tracks-share-a-look).
+
 Configuration key: `detector_backend.nudenet_v3.variants.<model_variant>.item_overrides.<label>.paired_style`
 
 - Type: Boolean

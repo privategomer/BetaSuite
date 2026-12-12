@@ -8,6 +8,8 @@ Sets the style used to obscure the frame behind reverse-mode windows and censore
 
 **Example.** Use `{'type': 'blur', 'method': 'box', 'strength': 9, 'dim': 0.3}` for a blurred frame layer at 70 percent brightness.
 
+See [the blur strength and frame dimming comparisons](../guides/mask-coverage.md#change-how-much-detail-shows-through).
+
 Configuration key: `reverse.frame_style`
 
 - Type: Frame style dictionary

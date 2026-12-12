@@ -8,6 +8,8 @@ Assigns a video type to files from a named source folder.
 
 **Example.** Map the source folder `'compilations'` to `'compilation'` so matching videos receive that type.
 
+See [how Auto chooses a video type](../guides/video-types.md#how-auto-chooses).
+
 Configuration key: `profile_by_source_dir.<folder>`
 
 - Type: Nonempty text
