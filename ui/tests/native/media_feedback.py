@@ -32,7 +32,7 @@ def import_media(ui, path):
 
 def render_job(ui, source, *, preview=False):
     ui.click(CATALOG['nav.library'])
-    job = submit(ui, source.name, preview=preview)
+    job = submit(ui, source.name, preview=preview, video=source.suffix == '.mp4')
     ui.state(job, 'completed')
     done = ui.wire('job.file', lambda data: data['job'] == job and data['state'] == 'processed', kind='event')
     path = Path(done['output'])
