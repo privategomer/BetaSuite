@@ -1,0 +1,140 @@
+"""Drive the editing guard, bundled Help and icon picker in the Linux desktop."""
+
+from contextlib import ExitStack
+from pathlib import Path
+import subprocess
+import sys
+
+from driver import CATALOG, Child, LOG, wait
+from library import Atspi, Desktop, Input, messages, nodes
+from tools.release.installer_smoke import require
+
+
+def checked(node):
+    return node.get_state_set().contains(Atspi.StateType.CHECKED)
+
+
+def text_of(node):
+    if 'Text' in node.get_interfaces():
+        return Atspi.Text.get_text(node, 0, -1)
+    return node.get_name()
+
+
+def focused(node):
+    return node.get_state_set().contains(Atspi.StateType.FOCUSED)
+
+
+def tile(ui, name):
+    # The grid extends below the viewport. AT-SPI can focus an offscreen tile.
+    root = ui.named(CATALOG['nav.what_to_hide'], Atspi.Role.PUSH_BUTTON)
+    while root.get_role() != Atspi.Role.APPLICATION:
+        root = root.get_parent()
+    return wait(ui.app, f'tile {name!r}', lambda: next((
+        node for node in nodes(root)
+        if node.get_name() == name and node.get_role() == Atspi.Role.CHECK_BOX), None))
+
+
+def exercise(ui):
+    labels = ['exposed_breast', 'exposed_vulva']
+    target = CATALOG['label.exposed_vulva.name']
+    hide = CATALOG['nav.what_to_hide']
+    settings = CATALOG['nav.all_settings']
+    guard = CATALOG['unsaved.title']
+    ui.wire('preview.look', lambda data: len(data['previews']) >= 18)
+    toggle = tile(ui, target)
+    require(not checked(toggle) and toggle.grab_focus(), 'the unsaved tile must be keyboard focusable')
+    ui.pointer.key('space')
+    wait(ui.app, 'Space toggles the focused tile', lambda: checked(toggle))
+    ui.wire('config.set', lambda data: data['dry_run'] and not data['written'])
+    require(not Path('local.py').exists(), 'a pending selection was written')
+
+    ui.close()
+    ui.named(guard)
+    ui.click(CATALOG['unsaved.stay'])
+    wait(ui.app, 'Stay keeps the selection', lambda: checked(tile(ui, target)))
+    require(not Path('local.py').exists(), 'Stay wrote pending changes')
+
+    ui.click(settings)
+    ui.named(guard)
+    ui.click(CATALOG['unsaved.discard'])
+    ui.named(CATALOG['settings.search_label'])
+    require(not Path('local.py').exists(), 'Discard wrote pending changes')
+
+    ui.click(hide)
+    toggle = tile(ui, target)
+    require(not checked(toggle), 'Discarded selection came back')
+    require(toggle.grab_focus(), 'could not refocus the tile after Discard')
+    ui.pointer.key('space')
+    wait(ui.app, 'Space restores the pending selection', lambda: checked(toggle))
+    ui.click(settings)
+    dialog = ui.named(guard, Atspi.Role.DIALOG)
+    apply = wait(ui.app, 'guard Apply after the dry run', lambda: next((
+        node for node in nodes(dialog) if node.get_name() == CATALOG['unsaved.apply']
+        and node.get_state_set().contains(Atspi.StateType.SENSITIVE)), None))
+    require(apply.do_action(0), 'could not activate guard Apply')
+    ui.named(CATALOG['settings.search_label'])
+    ui.wire('config.set', lambda data: data['written'] and not data['dry_run'])
+    require(Path('local.py').exists(), 'Apply did not write the scratch config')
+
+    quality_help = 'quality target as CRF for software encoding'
+    ui.click(CATALOG['settings.learn_more'])
+    ui.named(CATALOG['help.close'])
+    def quality_page():
+        return ui.find(lambda node: quality_help in text_of(node))
+    wait(ui.app, 'the matching bundled Quality Help page', quality_page)
+    ui.click(CATALOG['help.contents'])
+    ui.click(CATALOG['help.back'])
+    wait(ui.app, 'Back restores the Quality Help page', quality_page)
+    ui.click(CATALOG['help.close'])
+    search = wait(ui.app, 'the editable settings search after closing Help', lambda: ui.find(
+        lambda node: node.get_state_set().contains(Atspi.StateType.EDITABLE)
+        and (node.get_name() == CATALOG['settings.search_label'] or text_of(node) == 'encode_crf')))
+    require(search.grab_focus(), 'could not focus the icon search')
+    ui.pointer.key('End')
+    for _ in 'encode_crf':
+        ui.pointer.key('BackSpace')
+    for char in 'app icon':
+        ui.pointer.key('space' if char == ' ' else char)
+    since = len(messages())
+    current = ui.named(CATALOG['app_icon.censored_play'], Atspi.Role.RADIO_BUTTON)
+    require(checked(current) and current.grab_focus(), 'the current icon must be keyboard focusable')
+    ui.pointer.key('Right')
+    next_icon = ui.named(CATALOG['app_icon.bars_shield'], Atspi.Role.RADIO_BUTTON)
+    wait(ui.app, 'arrow selects the next icon', lambda: focused(next_icon) and checked(next_icon))
+    caption = CATALOG['settings.icon.tray_preview'].format(name=CATALOG['app_icon.bars_shield'])
+    wait(ui.app, 'tray preview for the selected icon', lambda: ui.find(lambda node: caption in text_of(node)))
+    ui.wire('config.set', lambda data: data['dry_run'] and not data['written'], since=since)
+    ui.pointer.key('Tab')
+    wait(ui.app, 'Tab goes to icon Apply', lambda: ui.find(
+        lambda node: node.get_name() == CATALOG['settings.apply'] and focused(node)))
+    since = len(messages())
+    ui.pointer.key('Return')
+    ui.wire('config.set', lambda data: data['written'], since=since)
+    ui.log(r'app icon: bars_shield')
+
+    ui.click(hide)
+    ui.wire('config.get', lambda data: any(
+        row['path'] == 'items_to_censor' and set(row['value']) == set(labels) and row['source'] == 'local'
+        for row in data['settings']), since=since)
+    require(checked(tile(ui, target)), 'navigation lost the saved selection')
+    ui.close()
+
+
+def run(binary):
+    command = [binary, '--locale', 'en-US', '--view', 'what-to-hide', '--search', 'encode_crf',
+               '--log-level', 'trace', '--log-file', str(LOG.resolve())]
+    with ExitStack() as stack:
+        pointer = Input()
+        stack.callback(pointer.close)
+        console = stack.enter_context(Path('console.log').open('wb'))
+        app = subprocess.Popen(command, stdout=console, stderr=subprocess.STDOUT)
+        stack.callback(app.wait, 5)
+        stack.callback(lambda: app.kill() if app.poll() is None else None)
+        child = Child(app, None, stack)
+        exercise(Desktop(app, pointer))
+        require(app.wait(timeout=15) == 0, 'desktop did not close cleanly')
+        require(child.exited(1000), 'engine survived window close')
+
+
+if __name__ == '__main__':
+    run(sys.argv[1])
