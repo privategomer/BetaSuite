@@ -22,6 +22,7 @@ on:
       - 'tools/lib/ffmpeg_pin.*'
       - 'tools/release/**'
       - 'ui/**'
+      - '!ui/tests/**'
       - '!ui/README.md'
   workflow_dispatch:
     inputs:

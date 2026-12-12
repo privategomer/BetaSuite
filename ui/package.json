@@ -10,6 +10,7 @@
   "scripts": {
     "build": "npm run help:prepare && vite build",
     "typecheck": "tsc --noEmit",
+    "test:components": "tsc -p tests/components && vitest run --config tests/components/vitest.config.ts",
     "lint": "eslint --max-warnings 0 .",
     "check": "npm run lint && npm run typecheck && npm run catalog:check && npm run catalog:selftest && npm run settings:reach && npm run settings:reach:selftest && npm run contrast:check && npm run help:check",
     "tauri": "tauri",
@@ -41,9 +42,11 @@
     "eslint-plugin-jsx-a11y-x": "~0.2.0",
     "eslint-plugin-react-hooks": "~7.1.1",
     "globals": "~17.14.0",
+    "jsdom": "29.1.1",
     "typescript": "~6.0.3",
     "typescript-eslint": "~8.74.0",
-    "vite": "~8.4.0"
+    "vite": "~8.4.0",
+    "vitest": "5.1.2"
   },
   "overrides": {
     "eslint-plugin-jsx-a11y-x": {
