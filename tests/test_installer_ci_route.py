@@ -1,7 +1,8 @@
 import os
+from pathlib import Path
 import subprocess
+import tempfile
 import unittest
-from unittest.mock import patch
 
 from tools.release import installer_ci_route as route
 
@@ -13,67 +14,88 @@ class InstallerRoutingDecisionTest(unittest.TestCase):
     def test_main_pr_runs_for_docs_only(self):
         self.assertTrue(route.should_run_matrix("pull_request", "main", "main", ["docs/README.md"]))
 
-    def test_milestone_docs_and_help_test_paths_skip_matrix(self):
+    def test_documentation_and_help_only_paths_skip_early_matrix(self):
         paths = [
-            "docs/guides/looks.md",
+            "docs/guides/example.md",
             "tools/release/upgrade/README.md",
             "ui/scripts/help.test.mjs",
             "ui/src/help/HelpPanel.tsx",
         ]
         self.assertFalse(self.route_child(paths))
 
-    def test_pr_273_actual_path_mix_skips_matrix(self):
-        # PR #273 changed documentation, generated art, a reference-data file,
-        # and the Help contract test. None changes the packaged runtime inputs.
+    def test_ordinary_engine_and_app_changes_skip_early_matrix_with_docs(self):
         paths = [
-            "docs/README.md",
-            "docs/guides/mask-coverage.md",
-            "docs/images/video/matching-pairs.svg",
-            "docs/settings/preview_max_seconds.md",
-            "tools/art/docs_examples.py",
-            "tools/art/docs_tracking.py",
-            "tools/maintenance/settings_reference_en_us.json",
-            "ui/scripts/help.test.mjs",
+            "docs/guides/example.md",
+            "betautils_track.py",
+            "ui/src/App.tsx",
+            "protocol/server.py",
+            "i18n/en.json",
         ]
         self.assertFalse(self.route_child(paths))
 
-    def test_mixed_docs_and_packaging_change_runs_matrix(self):
-        self.assertTrue(self.route_child(["docs/guides/looks.md", "ui/src/App.tsx"]))
+    def test_docs_mixed_with_installer_config_runs_matrix(self):
+        self.assertTrue(self.route_child(["docs/guides/example.md", "ui/src-tauri/installer.conf.json"]))
 
     def test_native_dependency_lock_runs_matrix(self):
         self.assertTrue(self.route_child(["ui/src-tauri/Cargo.lock"]))
 
-    def test_deleted_or_renamed_installer_input_runs_matrix(self):
-        deleted_paths = ["tools/release/installer_ci_linux.sh"]
-        renamed_paths = ["docs/old-installer-script.txt", "tools/release/installer_ci_linux.sh"]
-        self.assertTrue(self.route_child(deleted_paths))
-        self.assertTrue(self.route_child(renamed_paths))
+    def test_runtime_and_model_pins_run_matrix(self):
+        for path in (
+            ".python-version",
+            "requirements-cpu.txt",
+            "assets/setup/runtime.json",
+            "assets/models/catalog.json",
+            "tools/lib/ffmpeg_pin.json",
+        ):
+            with self.subTest(path=path):
+                self.assertTrue(self.route_child([path]))
 
-    @patch("tools.release.installer_ci_route.subprocess.run")
-    def test_git_diff_parser_keeps_deleted_and_both_renamed_paths(self, run):
-        run.return_value = subprocess.CompletedProcess(
-            args=[], returncode=0,
-            stdout=(b"D\0tools/release/installer_ci_linux.sh\0"
-                    b"R100\0docs/old-script.txt\0tools/release/installer_ci_windows_build.ps1\0"),
-            stderr=b"",
-        )
-        self.assertEqual(
-            route.changed_paths_from_git(),
-            ["tools/release/installer_ci_linux.sh", "docs/old-script.txt", "tools/release/installer_ci_windows_build.ps1"],
-        )
-        self.assertEqual(run.call_args.args[0][-2:], ["HEAD^1", "HEAD"])
+    def test_install_setup_upgrade_uninstall_and_release_tooling_run_matrix(self):
+        for path in (
+            "setup.ps1",
+            "tools/setup/migrate_1x.py",
+            "ui/src-tauri/src/setup/mod.rs",
+            "ui/src-tauri/src/upgrade.rs",
+            "ui/src-tauri/src/uninstall.rs",
+            "tools/release/installer_ci_windows_build.ps1",
+        ):
+            with self.subTest(path=path):
+                self.assertTrue(self.route_child([path]))
 
-    @patch("tools.release.installer_ci_route.subprocess.run")
-    def test_git_diff_parser_rejects_incomplete_change_list(self, run):
-        run.return_value = subprocess.CompletedProcess(args=[], returncode=0, stdout=b"R100\0old\0", stderr=b"")
-        with self.assertRaisesRegex(ValueError, "incomplete git status"):
-            route.changed_paths_from_git()
+    def test_real_merge_diff_reports_deleted_and_renamed_installer_inputs(self):
+        with tempfile.TemporaryDirectory(prefix="installer-route-git-") as folder:
+            repo = Path(folder)
 
-    @patch("tools.release.installer_ci_route.subprocess.run")
-    def test_git_diff_failure_names_undetermined_change_list(self, run):
-        run.return_value = subprocess.CompletedProcess(args=[], returncode=128, stdout=b"", stderr=b"missing parent")
-        with self.assertRaisesRegex(ValueError, "cannot determine changed paths: git diff failed: missing parent"):
-            route.changed_paths_from_git()
+            def git(*arguments):
+                subprocess.run(["git", *arguments], cwd=repo, check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+
+            git("init", "-b", "main", "-q")
+            git("config", "user.name", "Fixture")
+            git("config", "user.email", "fixture@example.invalid")
+            for name in ("tools/release/installer_ci_linux.sh", "ui/src-tauri/installer.conf.json"):
+                path = repo / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text("fixture\n", encoding="utf-8")
+            git("add", ".")
+            git("commit", "-m", "base")
+            git("checkout", "-b", "pull-request")
+            (repo / "docs").mkdir()
+            git("mv", "tools/release/installer_ci_linux.sh", "docs/installer-ci.md")
+            (repo / "ui/src-tauri/installer.conf.json").unlink()
+            git("commit", "-am", "rename and delete installer inputs")
+            git("checkout", "main")
+            git("merge", "--no-ff", "-m", "synthetic merge", "pull-request")
+
+            paths = route.changed_paths_from_git(repo)
+            self.assertEqual(
+                set(paths),
+                {
+                    "tools/release/installer_ci_linux.sh",
+                    "docs/installer-ci.md",
+                    "ui/src-tauri/installer.conf.json",
+                },
+            )
+            self.assertTrue(self.route_child(paths))
 
     def test_release_tag_runs_matrix(self):
         self.assertTrue(route.should_run_matrix("push", "", "main"))
@@ -88,7 +110,11 @@ class InstallerRoutingDecisionTest(unittest.TestCase):
         self.assertTrue(route.should_run_matrix("workflow_dispatch", "", "main"))
 
     def test_unknown_event_fails_closed(self):
-        with self.assertRaises(ValueError):
+        with self.assertRaisesRegex(ValueError, "unsupported event_name"):
+            route.should_run_matrix("schedule", "", "main", [])
+
+    def test_missing_pull_request_base_fails_closed(self):
+        with self.assertRaisesRegex(ValueError, "requires both base_ref and default_branch"):
             route.should_run_matrix("pull_request", "", "main", [])
 
 

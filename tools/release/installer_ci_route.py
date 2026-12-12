@@ -1,10 +1,9 @@
-"""Route installer CI without making docs and Help edits build packages.
+"""Route installer CI around actual packaging and install-lifecycle inputs.
 
 The decision uses explicit runtime and packaging inputs. For pull requests,
 the workflow supplies the synthetic merge checkout and this script compares
 its first parent with the merged tree, including both sides of renames.
 """
-import fnmatch
 import os
 import subprocess
 import sys
@@ -17,6 +16,10 @@ EXACT_PATHS = {
     "LICENSE",
     "NOTICE",
     "THIRD_PARTY_NOTICES.md",
+    "requirements.txt",
+    "requirements-cpu.txt",
+    "requirements-gpu.txt",
+    "gpu-requirements.txt",
     "setup.sh",
     "setup.cmd",
     "setup.ps1",
@@ -24,38 +27,39 @@ EXACT_PATHS = {
     "ui/package.json",
     "ui/package-lock.json",
     "ui/vite.config.ts",
+    "ui/src-tauri/build.rs",
+    "ui/src-tauri/tauri.conf.json",
     "ui/src-tauri/Cargo.toml",
     "ui/src-tauri/Cargo.lock",
     "ui/src-tauri/rust-toolchain.toml",
+    "ui/src-tauri/installer.conf.json",
+    "ui/src-tauri/installer.desktop",
+    "ui/src-tauri/capabilities/default.json",
+    "ui/src-tauri/src/upgrade.rs",
+    "ui/src-tauri/src/uninstall.rs",
+    "ui/src/about/UninstallChoice.tsx",
+    "ui/src/releases/Updates.tsx",
     "tools/lib/data_root.sh",
     "tools/lib/python_env.sh",
     "tools/lib/where.py",
+    "tools/lib/ffmpeg_pin.json",
+    "tools/lib/ffmpeg_pin.py",
 }
 
 PATH_PREFIXES = (
-    "detectors/",
-    "segmenters/",
-    "protocol/",
-    "i18n/",
-    "assets/",
+    "assets/art/",
+    "assets/icons/",
+    "assets/models/",
+    "assets/notices/",
+    "assets/setup/",
     "tools/setup/",
     "tools/release/",
     "ui/public/",
-    "ui/src-tauri/",
-    "ui/src/",
+    "ui/src-tauri/icons/",
+    "ui/src-tauri/installer-licenses/",
+    "ui/src-tauri/src/setup/",
+    "ui/src/firstrun/",
 )
-
-ROOT_FILE_PATTERNS = (
-    "beta*.py",
-    "betautils*.py",
-    "requirements*.txt",
-    "gpu-requirements.txt",
-)
-
-FILE_PATTERNS = (
-    "tools/lib/ffmpeg_pin.*",
-)
-
 
 def is_package_input(path):
     """Return whether one changed path can affect the packaged application."""
@@ -63,18 +67,16 @@ def is_package_input(path):
         return True
     if path.endswith(".md"):
         return False
-    if path.startswith("ui/src/help/"):
-        return False
     if path.startswith(PATH_PREFIXES):
         return True
-    if "/" not in path and any(fnmatch.fnmatchcase(path, pattern) for pattern in ROOT_FILE_PATTERNS):
-        return True
-    return any(fnmatch.fnmatchcase(path, pattern) for pattern in FILE_PATTERNS)
+    return False
 
 
 def should_run_matrix(event_name, base_ref, default_branch, changed_paths=()):
     """Decide the installer matrix for supported Actions events."""
-    if event_name != "pull_request":
+    if event_name not in {"pull_request", "push", "workflow_dispatch"}:
+        raise ValueError("unsupported event_name %r; expected pull_request, push or workflow_dispatch" % event_name)
+    if event_name in {"push", "workflow_dispatch"}:
         return True
     if not base_ref or not default_branch:
         raise ValueError("pull_request routing requires both base_ref and default_branch")
@@ -86,7 +88,7 @@ def should_run_matrix(event_name, base_ref, default_branch, changed_paths=()):
 def changed_paths_from_git(repository="."):
     """Read changed paths from the synthetic merge commit, failing on ambiguity."""
     result = subprocess.run(
-        ["git", "diff", "--name-status", "-z", "--find-renames", "HEAD^1", "HEAD"],
+        ["git", "diff", "--name-only", "-z", "--no-renames", "HEAD^1", "HEAD"],
         cwd=repository,
         check=False,
         stdout=subprocess.PIPE,
@@ -95,25 +97,10 @@ def changed_paths_from_git(repository="."):
     if result.returncode:
         detail = result.stderr.decode("utf-8", errors="replace").strip()
         raise ValueError("cannot determine changed paths: git diff failed%s" % (": " + detail if detail else ""))
-    fields = result.stdout.decode("utf-8", errors="strict").split("\0")
-    if fields and fields[-1] == "":
-        fields.pop()
-    paths = []
-    index = 0
-    while index < len(fields):
-        status = fields[index]
-        index += 1
-        if status.startswith(("R", "C")) and status[1:].isdigit():
-            needed = 2
-        elif status in {"A", "D", "M", "T", "U"}:
-            needed = 1
-        else:
-            raise ValueError("cannot determine changed paths: unexpected git status %r" % status)
-        if index + needed > len(fields):
-            raise ValueError("cannot determine changed paths: incomplete git status %r" % status)
-        paths.extend(fields[index:index + needed])
-        index += needed
-    return paths
+    output = result.stdout.decode("utf-8", errors="strict")
+    if output and not output.endswith("\0"):
+        raise ValueError("cannot determine changed paths: git diff returned an incomplete NUL-delimited list")
+    return [path for path in output.split("\0") if path]
 
 
 def main():
