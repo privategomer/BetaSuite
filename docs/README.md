@@ -12,12 +12,13 @@
 - [Change what to hide and preview the look](guides/looks.md)
 - [Process a watched folder](guides/watched-folder.md)
 - [Change an existing result](guides/change-result.md)
+- [Optimize for this computer](troubleshooting.md#runs-are-slower-than-expected)
 - [Troubleshoot a problem](troubleshooting.md)
 
 ## Explanations
 
 - [Which setting wins?](explanations/precedence.md)
-- [What does BetaSuite regenerate?](explanations/regeneration.md)
+- [How video processing works and what BetaSuite regenerates](explanations/regeneration.md)
 
 ## Reference
 
