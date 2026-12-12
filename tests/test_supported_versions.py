@@ -322,10 +322,11 @@ class SupportedVersionsTests(unittest.TestCase):
             (repository / "SECURITY.md").write_bytes(
                 (Path(__file__).resolve().parents[1] / "SECURITY.md").read_bytes()
             )
-            subprocess.run(["git", "-C", str(repository), "config", "user.name", "Fixture"], check=True)
-            subprocess.run(["git", "-C", str(repository), "config", "user.email", "fixture@example.invalid"], check=True)
             subprocess.run(["git", "-C", str(repository), "add", "SECURITY.md"], check=True)
-            subprocess.run(["git", "-C", str(repository), "commit", "-m", "fixture"], check=True, capture_output=True)
+            subprocess.run([
+                "git", "-C", str(repository), "-c", "user.name=Fixture",
+                "-c", "user.email=fixture@example.invalid", "commit", "-m", "fixture",
+            ], check=True, capture_output=True)
             subprocess.run(["git", "-C", str(repository), "remote", "add", "origin", str(remote)], check=True)
             subprocess.run(["git", "-C", str(repository), "push", "-u", "origin", "main"], check=True, capture_output=True)
 
@@ -335,13 +336,15 @@ class SupportedVersionsTests(unittest.TestCase):
             original_cwd = Path.cwd()
             try:
                 os.chdir(repository)
+                self.assertNotEqual(refresh.git("config", "--local", "--get", "user.name", check=False).returncode, 0)
+                self.assertNotEqual(refresh.git("config", "--local", "--get", "user.email", check=False).returncode, 0)
                 refresh.git("fetch", "origin", "refs/heads/main:refs/remotes/origin/main")
                 default_policy = refresh.git("show", "origin/main:SECURITY.md").stdout
                 version_200 = update_policy(default_policy, [app_release("v2.0.0")])
                 with patch.dict(os.environ, environment):
                     refresh.write_review_artifacts(default_policy, version_200)
                     self.assertTrue(refresh.update_automation_branch("main", version_200))
-                    refresh.push_automation_branch(version_200)
+                    refresh.push_automation_branch("main", version_200)
                     first_head = refresh.git("rev-parse", "HEAD").stdout.strip()
 
                     self.assertFalse(refresh.update_automation_branch("main", version_200))
@@ -377,7 +380,7 @@ class SupportedVersionsTests(unittest.TestCase):
                     version_201 = update_policy(latest_default, [app_release("v2.0.1")])
                     refresh.write_review_artifacts(latest_default, version_201)
                     self.assertTrue(refresh.update_automation_branch("main", version_201))
-                    refresh.push_automation_branch(version_201)
+                    refresh.push_automation_branch("main", version_201)
                     final_policy = refresh.git("show", "HEAD:SECURITY.md").stdout
                     pr_diff = refresh.git("diff", "origin/main...HEAD", "--", "SECURITY.md").stdout
             finally:
@@ -405,7 +408,25 @@ class SupportedVersionsTests(unittest.TestCase):
         self.assertIn("actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9", workflow)
         refresh_source = (Path(__file__).resolve().parents[1] / "tools/maintenance/refresh_supported_versions.py").read_text()
         self.assertIn("GITHUB_EVENT_PATH", refresh_source)
+        self.assertNotIn("GITHUB_EVENT_PATH:", workflow)
         self.assertIn("is_app_release_event(payload)", refresh_source)
+
+    def test_review_head_rejects_non_policy_changes_and_race_winners(self):
+        with patch.object(refresh, "git", return_value=subprocess.CompletedProcess(
+            ["git"], 0, "README.md\n", ""
+        )):
+            with self.assertRaisesRegex(RuntimeError, "outside SECURITY.md"):
+                refresh.verify_review_head("main")
+
+        responses = [
+            subprocess.CalledProcessError(1, ["git", "push"]),
+            subprocess.CompletedProcess(["git", "fetch"], 0, "", ""),
+            subprocess.CompletedProcess(["git", "show"], 0, "target policy", ""),
+            subprocess.CompletedProcess(["git", "diff"], 0, "README.md\n", ""),
+        ]
+        with patch.object(refresh, "git", side_effect=responses):
+            with self.assertRaisesRegex(RuntimeError, "outside SECURITY.md"):
+                refresh.push_automation_branch("main", "target policy")
 
     def test_child_pr_path_mix_skips_installer_matrix(self):
         changed_paths = [

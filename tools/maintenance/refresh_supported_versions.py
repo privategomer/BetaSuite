@@ -88,7 +88,10 @@ def update_automation_branch(default_branch: str, updated_policy: str) -> bool:
             "merge-base", "--is-ancestor", f"origin/{default_branch}", "HEAD", check=False
         ).returncode == 0
         if not default_is_ancestor:
-            merged = git("merge", "--no-commit", "--no-ff", f"origin/{default_branch}", check=False)
+            merged = git(
+                "-c", "user.name=Policy refresh automation", "-c", "user.email=noreply@github.com",
+                "merge", "--no-commit", "--no-ff", f"origin/{default_branch}", check=False,
+            )
             if merged.returncode:
                 conflicts = git("diff", "--name-only", "--diff-filter=U").stdout.splitlines()
                 if conflicts != ["SECURITY.md"]:
@@ -102,14 +105,22 @@ def update_automation_branch(default_branch: str, updated_policy: str) -> bool:
     git("add", "--", "SECURITY.md")
     merge_head = git("rev-parse", "--verify", "-q", "MERGE_HEAD", check=False).returncode == 0
     if merge_head:
-        git("commit", "--no-edit")
+        git("-c", "user.name=Policy refresh automation", "-c", "user.email=noreply@github.com",
+            "commit", "--no-edit")
     elif git("diff", "--cached", "--quiet", check=False).returncode != 0:
         git("-c", "user.name=Policy refresh automation", "-c", "user.email=noreply@github.com",
             "commit", "-m", "Refresh supported versions in security policy")
     return True
 
 
-def push_automation_branch(updated_policy: str) -> None:
+def verify_review_head(default_branch: str, head: str = "HEAD") -> None:
+    changed_paths = git("diff", "--name-only", f"origin/{default_branch}...{head}").stdout.splitlines()
+    unexpected = [path for path in changed_paths if path != "SECURITY.md"]
+    if unexpected:
+        raise RuntimeError("automation branch changes paths outside SECURITY.md: " + ", ".join(unexpected))
+
+
+def push_automation_branch(default_branch: str, updated_policy: str) -> None:
     try:
         git("push", "origin", f"HEAD:{BRANCH}")
     except subprocess.CalledProcessError:
@@ -118,6 +129,7 @@ def push_automation_branch(updated_policy: str) -> None:
         git("fetch", "origin", f"refs/heads/{BRANCH}:refs/remotes/origin/{BRANCH}")
         if git("show", f"origin/{BRANCH}:SECURITY.md").stdout != updated_policy:
             raise
+        verify_review_head(default_branch, f"origin/{BRANCH}")
 
 
 def write_summary(message: str) -> None:
@@ -255,8 +267,9 @@ def main() -> int:
     policy_output_path = Path(os.environ["POLICY_OUTPUT_PATH"])
     try:
         needs_push = update_automation_branch(default_branch, updated)
+        verify_review_head(default_branch)
         if needs_push:
-            push_automation_branch(updated)
+            push_automation_branch(default_branch, updated)
     except (subprocess.CalledProcessError, RuntimeError) as error:
         write_summary(summarize_branch_failure(error))
         return 0

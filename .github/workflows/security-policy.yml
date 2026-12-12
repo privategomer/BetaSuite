@@ -32,7 +32,6 @@ jobs:
           GITHUB_REF: ${{ github.ref }}
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
           RELEASE_ACTION: ${{ github.event.action }}
-          GITHUB_EVENT_PATH: ${{ github.event_path }}
           PATCH_PATH: ${{ runner.temp }}/security-policy.patch
           POLICY_OUTPUT_PATH: ${{ runner.temp }}/SECURITY.md
         run: python3 tools/maintenance/refresh_supported_versions.py
