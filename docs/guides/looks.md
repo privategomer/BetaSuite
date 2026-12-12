@@ -1,3 +1,5 @@
+[Desktop docs](../README.md) › [How-to guides](../README.md#how-to-guides)
+
 # Change what to hide and preview the look
 
 ## Choose parts and a look
@@ -6,15 +8,17 @@
    figure or use its tile under **Body parts**. With the keyboard, arrow keys
    move between tiles, Space changes a part, and Tab reaches its look
 2. Choose a **Look**, such as **Blur**, **Pixelate**, **Bars**, or **Mixed**.
-   Choose **Custom** to edit the effect, including shape and strength where
-   available. A [look](../glossary.md#look) can also contain several effects
-   with different weights
+   **Custom** appears when the current look differs from the presets.
+   Use [All settings to adjust shape or strength](mask-coverage.md) or
+   [edit the weighted effects in a look](matching-pairs.md)
 3. Review the figure and tile previews while editing. Use **Clothing** and
    **Figure** to switch the examples. If a tile says the selected
    [detector](../glossary.md#detector) cannot find that part, go to
    [Models](#change-models) to try a detector that supports it
 4. Read the cost next to the pending changes and choose **Apply** to save them,
    or **Discard** to return to the saved choices
+
+![What to hide with the clothed figure selected. The Male face tile is checked and previews custom pixelation. The unchecked Female face tile previews blur.](../images/desktop-what-to-hide.png)
 
 ## Compare pixelation strength
 

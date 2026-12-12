@@ -5,6 +5,8 @@ This fork's releases. Versions follow [semantic versioning](https://semver.org/)
 ## Unreleased
 ### Added
 
+- A private vulnerability reporting policy and a reviewable refresh of supported app versions after stable publication. The release checklist includes the owner retry and patch fallback
+
 - A [settings reference](docs/settings/README.md) with one page per setting, generated from the registry. Each page explains what the setting changes, what work it can trigger and gives an example. Upgrade cost is none
 
 - Desktop Help includes the guides, settings reference and illustrations offline. Learn more opens the exact setting, Back returns to the previous reading position, and the pixelation example follows the applied art style. Upgrade cost is none

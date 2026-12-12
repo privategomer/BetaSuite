@@ -1,3 +1,5 @@
+[Desktop docs](README.md) › [How-to guides](README.md#how-to-guides)
+
 # Troubleshoot BetaSuite
 
 ## Setup could not finish
@@ -81,7 +83,9 @@ can spare the resources. The memory guard has its own control.
 Check **This computer** to see whether detection can use the graphics card. For
 a processor-only setup, try a short preview before a long run. When the computer
 is idle, **Optimize for this computer** can measure and propose faster settings.
-Review the proposal and its cost before applying it.
+Follow the [desktop guide to measure, tune, and verify](guides/measure-tune-verify.md)
+to review the proposal and check a second run. For a source installation, use
+the [command-line workflow](guides/measure-tune-verify-cli.md).
 
 ## The disk is full or I want to remove local traces
 

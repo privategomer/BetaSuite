@@ -16,6 +16,9 @@ import betautils_local
 from tools.maintenance import generate_settings_reference as reference
 
 
+INDEX_LINK = re.compile( r'^- \[`([^`]+)`\]\(([^)]+)\)$', re.MULTILINE )
+
+
 class TestSettingsReference( unittest.TestCase ):
 
     def test_help_model_metadata_matches_the_registry_choices( self ):
@@ -43,7 +46,7 @@ class TestSettingsReference( unittest.TestCase ):
     def test_every_registry_key_has_one_indexed_page_with_its_effect_and_cost( self ):
         pages = reference.render_reference()
         entries = {entry.dotted: entry for entry in reference.settings.REGISTRY}
-        index_links = re.findall( r'^- \[`([^`]+)`\]\(([^)]+)\)$', pages['README.md'], re.MULTILINE )
+        index_links = INDEX_LINK.findall( pages['README.md'] )
         self.assertEqual( entries.keys(), {key for key, _name in index_links} )
         self.assertEqual( len( entries ), len( index_links ) )
         self.assertEqual( pages.keys() - {'README.md'}, {name for _key, name in index_links} )
@@ -51,13 +54,34 @@ class TestSettingsReference( unittest.TestCase ):
             with self.subTest( key=key ):
                 page = pages[name]
                 self.assertIn( f'Configuration key: `{key}`', page )
-                lead = page.split( '\n\n' )
-                self.assertEqual( [lead[1]], lead[1].splitlines() )
-                self.assertTrue( lead[1].endswith( '.' ) )
-                self.assertTrue( lead[2].startswith( '**Regeneration cost.** ' ) )
-                self.assertTrue( lead[3].startswith( '**Example.** ' ) )
+                _breadcrumb, title, effect, cost, example, *_ = page.split( '\n\n' )
+                self.assertTrue( title.startswith( '# ' ) )
+                self.assertEqual( [effect], effect.splitlines() )
+                self.assertTrue( effect.endswith( '.' ) )
+                self.assertTrue( cost.startswith( '**Regeneration cost.** ' ) )
+                self.assertTrue( example.startswith( '**Example.** ' ) )
                 keys = re.findall( r'^- Cache keys changed: (.+)$', page, re.MULTILINE )
                 self.assertEqual( sorted( entries[key].moves ), sorted( ', '.join( keys ).split( ', ' ) if keys else () ) )
+
+    def test_index_groups_match_the_app_screens( self ):
+        pages = reference.render_reference()
+        schema = reference.read_json( reference.REPO / 'ui/scripts/fixtures/settings.json' )['schema']
+        catalog = reference.read_json( reference.REPO / 'i18n/en-US/ui.json' )
+        labels = [catalog[f'settings.screen.{screen}'] for screen in schema['screens']]
+        intro, *sections = pages['README.md'].split( '\n## ' )
+        self.assertFalse( INDEX_LINK.search( intro ) )
+        self.assertEqual( labels, [section.splitlines()[0] for section in sections] )
+        for screen, label, section in zip( schema['screens'], labels, sections, strict=True ):
+            with self.subTest( screen=screen ):
+                entries = [entry for entry in schema['settings'] if entry['screen'] == screen]
+                expected = [entry['path'] for level in ('simple', 'advanced')
+                            for entry in entries if entry['level'] == level]
+                links = INDEX_LINK.findall( section )
+                self.assertEqual( expected, [key for key, _name in links] )
+                anchor, = reference.settings.heading_anchors( f'## {label}' )
+                group_link = f'[{label}](README.md#{anchor})'
+                for _key, filename in links:
+                    self.assertTrue( pages[filename].splitlines()[0].endswith( group_link ), filename )
 
     def test_checked_in_pages_match_the_inputs( self ):
         logger = Mock()
@@ -89,13 +113,14 @@ class TestSettingsReference( unittest.TestCase ):
 
     def test_invalid_effect_fails_before_generation( self ):
         prose = reference.read_json( reference.PROSE )
-        catalog = reference.read_json( reference.REPO / 'i18n/en-US/settings.json' )
-        for effect in ('', '   ', 'First line\nSecond line'):
-            with self.subTest( effect=effect ):
-                prose['settings'].setdefault( 'app_icon', {} )['effect'] = effect
-                with patch.object( reference, 'read_json', side_effect=[prose, catalog] ):
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path( directory ) / 'settings.json'
+            for effect in ('', '   ', 'First line\nSecond line'):
+                with self.subTest( effect=effect ):
+                    prose['settings'].setdefault( 'app_icon', {} )['effect'] = effect
+                    source.write_text( json.dumps( prose ), encoding='utf-8' )
                     with self.assertRaisesRegex( ValueError, 'app_icon needs a nonempty, one-line English effect' ):
-                        reference.render_reference()
+                        reference.render_reference( source )
 
     def test_generation_is_repeatable( self ):
         pages = {'setting.md': f'# Setting\n\n{reference.GENERATED}\n'}
