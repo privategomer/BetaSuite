@@ -3,17 +3,17 @@
 
 from __future__ import annotations
 
+import difflib
 import json
 import os
 from pathlib import Path
 import re
 import subprocess
-import sys
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode, urlparse
 from urllib.request import Request, urlopen
 
-from supported_versions import update_policy
+from supported_versions import APP_ASSET_PREFIX, ASSET_SUFFIXES, VERSION_TAG, update_policy
 
 
 BRANCH = "automation/security-policy-refresh"
@@ -57,6 +57,67 @@ def fetch_releases(api_url: str, repository: str, token: str) -> list[dict[str, 
 
 def git(*args: str, check: bool = True) -> subprocess.CompletedProcess[str]:
     return subprocess.run(["git", *args], check=check, text=True, capture_output=True)
+
+
+def write_review_artifacts(default_policy: str, updated_policy: str) -> None:
+    patch = "".join(difflib.unified_diff(
+        default_policy.splitlines(keepends=True),
+        updated_policy.splitlines(keepends=True),
+        fromfile="a/SECURITY.md",
+        tofile="b/SECURITY.md",
+    ))
+    Path(os.environ["PATCH_PATH"]).write_text(patch, encoding="utf-8")
+    Path(os.environ["POLICY_OUTPUT_PATH"]).write_text(updated_policy, encoding="utf-8")
+
+
+def update_automation_branch(default_branch: str, updated_policy: str) -> bool:
+    """Advance the automation branch without replacing its remote history."""
+    branch_ref = f"refs/heads/{BRANCH}"
+    branch_exists = git("ls-remote", "--exit-code", "--heads", "origin", branch_ref, check=False).returncode == 0
+    if not branch_exists:
+        git("checkout", "-b", BRANCH, f"origin/{default_branch}")
+    else:
+        git("fetch", "origin", f"{branch_ref}:refs/remotes/origin/{BRANCH}")
+        git("checkout", "-B", BRANCH, f"origin/{BRANCH}")
+
+    if git("show", "HEAD:SECURITY.md").stdout == updated_policy:
+        return False
+
+    if branch_exists:
+        default_is_ancestor = git(
+            "merge-base", "--is-ancestor", f"origin/{default_branch}", "HEAD", check=False
+        ).returncode == 0
+        if not default_is_ancestor:
+            merged = git("merge", "--no-commit", "--no-ff", f"origin/{default_branch}", check=False)
+            if merged.returncode:
+                conflicts = git("diff", "--name-only", "--diff-filter=U").stdout.splitlines()
+                if conflicts != ["SECURITY.md"]:
+                    git("merge", "--abort", check=False)
+                    raise RuntimeError("automation branch has conflicts beyond SECURITY.md")
+                # Reporting text always comes from the fetched protected branch.
+                git("checkout", f"origin/{default_branch}", "--", "SECURITY.md")
+                git("add", "--", "SECURITY.md")
+
+    Path("SECURITY.md").write_text(updated_policy, encoding="utf-8")
+    git("add", "--", "SECURITY.md")
+    merge_head = git("rev-parse", "--verify", "-q", "MERGE_HEAD", check=False).returncode == 0
+    if merge_head:
+        git("commit", "--no-edit")
+    elif git("diff", "--cached", "--quiet", check=False).returncode != 0:
+        git("-c", "user.name=Policy refresh automation", "-c", "user.email=noreply@github.com",
+            "commit", "-m", "Refresh supported versions in security policy")
+    return True
+
+
+def push_automation_branch(updated_policy: str) -> None:
+    try:
+        git("push", "origin", f"HEAD:{BRANCH}")
+    except subprocess.CalledProcessError:
+        # Concurrent identical refreshes can race to create the same branch.
+        # Accept the winner only when its full policy matches this output.
+        git("fetch", "origin", f"refs/heads/{BRANCH}:refs/remotes/origin/{BRANCH}")
+        if git("show", f"origin/{BRANCH}:SECURITY.md").stdout != updated_policy:
+            raise
 
 
 def write_summary(message: str) -> None:
@@ -116,6 +177,24 @@ def validate_event(event_name: str, ref: str, default_branch: str, release_actio
         raise ValueError(f"unsupported workflow event: {event_name}")
 
 
+def is_app_release_event(payload: object) -> bool:
+    if not isinstance(payload, dict) or not isinstance(payload.get("release"), dict):
+        return False
+    release = payload["release"]
+    tag = release.get("tag_name")
+    if not isinstance(tag, str) or VERSION_TAG.fullmatch(tag) is None:
+        return False
+    if release.get("draft") is not False or release.get("prerelease") is not False:
+        return False
+    version = tag[1:]
+    expected = {f"{APP_ASSET_PREFIX}{version}{suffix}" for suffix in ASSET_SUFFIXES}
+    assets = release.get("assets")
+    if not isinstance(assets, list) or any(not isinstance(asset, dict) for asset in assets):
+        return False
+    names = {asset.get("name") for asset in assets if isinstance(asset.get("name"), str)}
+    return expected.issubset(names)
+
+
 def submit_with_fallback(push, open_pr, patch_path: Path, policy_path: Path) -> str:
     try:
         push()
@@ -132,6 +211,17 @@ def submit_with_fallback(push, open_pr, patch_path: Path, policy_path: Path) -> 
         )
 
 
+def summarize_branch_failure(error: BaseException) -> str:
+    detail = f"{type(error).__name__}: {error}"
+    return (
+        "## Review PR needs owner action\n\n"
+        "The patch and updated SECURITY.md were generated from the fetched protected default branch "
+        "before automation branch operations. Apply the security-policy.patch artifact on a branch "
+        "from the protected default branch and open a normal PR. "
+        f"\n\nBranch automation result: `{detail}`"
+    )
+
+
 def main() -> int:
     repository = os.environ["GITHUB_REPOSITORY"]
     api_url = os.environ.get("GITHUB_API_URL", "https://api.github.com")
@@ -141,54 +231,38 @@ def main() -> int:
     ref = os.environ["GITHUB_REF"]
     validate_event(event_name, ref, default_branch, os.environ.get("RELEASE_ACTION", ""))
 
-    releases = fetch_releases(api_url, repository, token)
-    base_policy = Path("SECURITY.md").read_text(encoding="utf-8")
-    updated = update_policy(base_policy, releases)
-
-    git("fetch", "origin", f"refs/heads/{default_branch}:refs/remotes/origin/{default_branch}")
-    branch_ref = f"refs/heads/{BRANCH}"
-    branch_exists = git("ls-remote", "--exit-code", "--heads", "origin", branch_ref, check=False).returncode == 0
-    if branch_exists:
-        git("fetch", "origin", f"{branch_ref}:refs/remotes/origin/{BRANCH}")
-        git("checkout", "-B", BRANCH, f"origin/{BRANCH}")
-        merged = git("merge", "--no-edit", f"origin/{default_branch}", check=False)
-        if merged.returncode:
-            git("merge", "--abort", check=False)
-            raise RuntimeError("automation branch could not merge the latest default branch cleanly")
-    else:
-        git("checkout", "-b", BRANCH, f"origin/{default_branch}")
-
-    policy_path = Path("SECURITY.md")
-    current = policy_path.read_text(encoding="utf-8")
-    updated = update_policy(current, releases)
-    if current == updated:
-        pending_diff = git("diff", f"origin/{default_branch}", "--", "SECURITY.md").stdout
-        if not pending_diff:
-            Path(os.environ["PATCH_PATH"]).write_text("", encoding="utf-8")
-            write_summary("No supported-version table change is needed. No commit or pull request was created.")
+    if event_name == "release":
+        payload = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text(encoding="utf-8"))
+        if not is_app_release_event(payload):
+            write_summary(
+                "Skipped: this published event is not a complete stable BetaSuite app release. "
+                "Use Run workflow on the protected default branch for an inventory refresh."
+            )
             return 0
-        Path(os.environ["PATCH_PATH"]).write_text(pending_diff, encoding="utf-8")
-        Path(os.environ["POLICY_OUTPUT_PATH"]).write_text(current, encoding="utf-8")
-        message = submit_with_fallback(
-            lambda: None,
-            lambda: publish_review_pr(api_url, repository, default_branch, token),
-            Path(os.environ["PATCH_PATH"]),
-            Path(os.environ["POLICY_OUTPUT_PATH"]),
-        )
-        write_summary(message)
+
+    # Save the complete fallback from protected default before touching the
+    # automation branch, whose history can be stale or conflicted.
+    git("fetch", "origin", f"refs/heads/{default_branch}:refs/remotes/origin/{default_branch}")
+    default_policy = git("show", f"origin/{default_branch}:SECURITY.md").stdout
+    releases = fetch_releases(api_url, repository, token)
+    updated = update_policy(default_policy, releases)
+    write_review_artifacts(default_policy, updated)
+    if default_policy == updated:
+        write_summary("No supported-version table change is needed. No commit or pull request was created.")
         return 0
 
-    policy_path.write_text(updated, encoding="utf-8")
-    git("add", "--", "SECURITY.md")
-    git("-c", "user.name=Policy refresh automation", "-c", "user.email=noreply@github.com",
-        "commit", "-m", "Refresh supported versions in security policy")
     patch_path = Path(os.environ["PATCH_PATH"])
     policy_output_path = Path(os.environ["POLICY_OUTPUT_PATH"])
-    patch_path.write_text(git("diff", f"origin/{default_branch}", "--", "SECURITY.md").stdout, encoding="utf-8")
-    policy_output_path.write_text(updated, encoding="utf-8")
+    try:
+        needs_push = update_automation_branch(default_branch, updated)
+        if needs_push:
+            push_automation_branch(updated)
+    except (subprocess.CalledProcessError, RuntimeError) as error:
+        write_summary(summarize_branch_failure(error))
+        return 0
 
     message = submit_with_fallback(
-        lambda: git("push", "origin", f"HEAD:{branch_ref.removeprefix('refs/heads/')}") or None,
+        lambda: None,
         lambda: publish_review_pr(api_url, repository, default_branch, token),
         patch_path,
         policy_output_path,

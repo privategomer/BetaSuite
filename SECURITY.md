@@ -2,7 +2,7 @@
 
 ## Supported Versions
 
-Security fixes are provided for the latest stable release in the current minor line. Install the latest patch release in that line. New security fixes go to that line.
+Starting with 2.0 GA, security fixes are provided for the latest stable release in the newest minor line. Install the latest stable patch in that supported line. New security fixes go to that line. Before 2.0 GA, no app release line is supported.
 
 <!-- supported-versions:start -->
 

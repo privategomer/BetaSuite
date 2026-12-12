@@ -91,7 +91,13 @@ def render_table(
     """Render policy rows without changing reporting or other static text."""
     version = latest_app_release(releases)
     rows = [START, "", "| Version | Support status |", "| ------- | ------------- |"]
-    if version is None:
+    if version is not None and version[0] < 2:
+        rows.extend([
+            "| Stable BetaSuite app releases | None supported before 2.0 GA |",
+            "| 1.x | Unsupported before 2.0 GA; archival afterward |",
+            "| Prerelease builds and dependency releases | Unsupported as app releases |",
+        ])
+    elif version is None:
         rows.extend([
             "| Stable BetaSuite app releases | None published |",
             "| 1.x | Archival and unsupported after 2.0 GA |",

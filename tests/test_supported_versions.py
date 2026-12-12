@@ -11,9 +11,10 @@ from urllib.error import HTTPError
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools" / "maintenance"))
 
 import refresh_supported_versions as refresh
-from supported_versions import END, START, latest_app_release, render_table, update_policy
+from supported_versions import ASSET_SUFFIXES, END, START, latest_app_release, render_table, update_policy
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools" / "release"))
 import installer_ci_route
+import release_artifacts
 
 
 def app_release(tag, *, draft=False, prerelease=False, assets=None):
@@ -35,6 +36,18 @@ def app_release(tag, *, draft=False, prerelease=False, assets=None):
 
 
 class SupportedVersionsTests(unittest.TestCase):
+    def test_asset_names_match_release_helper_and_upgrade_contract(self):
+        version = "2.3.4"
+        canonical = {
+            release_artifacts.asset_name(kind, version)
+            for kind in ("nsis", "deb", "rpm")
+        }
+        generated = {f"BetaSuite-{version}{suffix}" for suffix in ASSET_SUFFIXES}
+        self.assertEqual(generated, canonical)
+        contract = (Path(__file__).resolve().parents[1] / "tools/release/upgrade/README.md").read_text()
+        for asset in canonical:
+            self.assertIn(asset, contract.replace("VERSION", version))
+
     def test_no_public_app_release_ignores_dependency_and_incomplete_non_app_releases(self):
         releases = [
             {"tag_name": "ffmpeg-8.0.1-betasuite-1", "draft": False, "prerelease": False, "assets": [{"name": "ffmpeg.zip"}]},
@@ -50,6 +63,12 @@ class SupportedVersionsTests(unittest.TestCase):
         table = render_table([app_release("v2.0.0"), app_release("v1.9.9")])
         self.assertIn("| 2.0.x (latest stable: 2.0.0) | Supported |", table)
         self.assertIn("| 1.x | Archival and unsupported |", table)
+
+    def test_historical_v1_release_does_not_activate_support_before_ga(self):
+        table = render_table([app_release("v1.9.9")])
+        self.assertIn("None supported before 2.0 GA", table)
+        self.assertIn("| 1.x | Unsupported before 2.0 GA; archival afterward |", table)
+        self.assertNotIn("| 1.9.x (latest stable: 1.9.9) | Supported |", table)
 
     def test_numeric_comparison_handles_out_of_order_and_two_digit_minor(self):
         releases = [app_release("v2.9.12"), app_release("v2.10.1"), app_release("v2.9.99")]
@@ -123,6 +142,23 @@ class SupportedVersionsTests(unittest.TestCase):
         refresh.validate_event("release", "refs/tags/v2.0.0", "main", "published")
         with self.assertRaisesRegex(ValueError, "published event action"):
             refresh.validate_event("release", "refs/tags/v2.0.0", "main", "created")
+
+    def test_release_event_gate_skips_prerelease_and_dependency_publications(self):
+        event_release = app_release("v2.0.0")
+        event_release["assets"] = [{"name": asset["name"]} for asset in event_release["assets"]]
+        self.assertTrue(refresh.is_app_release_event({"release": event_release}))
+        self.assertFalse(refresh.is_app_release_event({"release": app_release("v2.0.0", prerelease=True)}))
+        self.assertFalse(refresh.is_app_release_event({
+            "release": {
+                "tag_name": "ffmpeg-8.0.1-betasuite-1",
+                "draft": False,
+                "prerelease": False,
+                "assets": [{"name": "ffmpeg-source.zip"}],
+            }
+        }))
+        self.assertFalse(refresh.is_app_release_event({
+            "release": app_release("v2.0.0", assets=["BetaSuite-2.0.0-windows-x86_64-nsis.exe"])
+        }))
 
     def test_release_inventory_follows_all_next_pages(self):
         first = app_release("v2.0.0")
@@ -225,6 +261,136 @@ class SupportedVersionsTests(unittest.TestCase):
             self.assertNotEqual(remote_branch.returncode, 0)
             self.assertEqual(patch_file.read_text(encoding="utf-8"), "")
 
+    def test_branch_operation_failure_keeps_patch_based_on_fetched_default(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            repository = root / "repo"
+            remote = root / "remote.git"
+            repository.mkdir()
+            subprocess.run(["git", "init", "-b", "main", str(repository)], check=True, capture_output=True)
+            subprocess.run(["git", "init", "--bare", str(remote)], check=True, capture_output=True)
+            default_policy = (Path(__file__).resolve().parents[1] / "SECURITY.md").read_text()
+            (repository / "SECURITY.md").write_text(default_policy, encoding="utf-8")
+            subprocess.run(["git", "-C", str(repository), "config", "user.name", "Fixture"], check=True)
+            subprocess.run(["git", "-C", str(repository), "config", "user.email", "fixture@example.invalid"], check=True)
+            subprocess.run(["git", "-C", str(repository), "add", "SECURITY.md"], check=True)
+            subprocess.run(["git", "-C", str(repository), "commit", "-m", "fixture"], check=True, capture_output=True)
+            subprocess.run(["git", "-C", str(repository), "remote", "add", "origin", str(remote)], check=True)
+            subprocess.run(["git", "-C", str(repository), "push", "-u", "origin", "main"], check=True, capture_output=True)
+            root.mkdir(exist_ok=True)
+            patch_path = root / "security-policy.patch"
+            policy_path = root / "SECURITY-output.md"
+            summary = root / "summary.md"
+            environment = {
+                "GITHUB_REPOSITORY": "owner/repository",
+                "GITHUB_API_URL": "https://api.github.test",
+                "GITHUB_TOKEN": "fixture-token",
+                "DEFAULT_BRANCH": "main",
+                "GITHUB_EVENT_NAME": "workflow_dispatch",
+                "GITHUB_REF": "refs/heads/main",
+                "RELEASE_ACTION": "",
+                "PATCH_PATH": str(patch_path),
+                "POLICY_OUTPUT_PATH": str(policy_path),
+                "GITHUB_STEP_SUMMARY": str(summary),
+            }
+            releases = [app_release("v2.0.0")]
+            original_cwd = Path.cwd()
+            try:
+                os.chdir(repository)
+                with patch.dict(os.environ, environment), \
+                        patch.object(refresh, "fetch_releases", return_value=releases), \
+                        patch.object(refresh, "update_automation_branch", side_effect=subprocess.CalledProcessError(1, "git")) as branch_update, \
+                        patch.object(refresh, "publish_review_pr") as create_pr:
+                    self.assertEqual(refresh.main(), 0)
+                    branch_update.assert_called_once()
+                    create_pr.assert_not_called()
+            finally:
+                os.chdir(original_cwd)
+            expected = update_policy(default_policy, releases)
+            self.assertEqual(policy_path.read_text(encoding="utf-8"), expected)
+            self.assertIn("| 2.0.x (latest stable: 2.0.0) | Supported |", patch_path.read_text(encoding="utf-8"))
+            self.assertIn("generated from the fetched protected default branch", summary.read_text(encoding="utf-8"))
+
+    def test_refresh_branch_rerun_and_after_squash_conflict_preserve_default_text(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            repository = root / "repo"
+            remote = root / "remote.git"
+            repository.mkdir()
+            subprocess.run(["git", "init", "-b", "main", str(repository)], check=True, capture_output=True)
+            subprocess.run(["git", "init", "--bare", str(remote)], check=True, capture_output=True)
+            (repository / "SECURITY.md").write_bytes(
+                (Path(__file__).resolve().parents[1] / "SECURITY.md").read_bytes()
+            )
+            subprocess.run(["git", "-C", str(repository), "config", "user.name", "Fixture"], check=True)
+            subprocess.run(["git", "-C", str(repository), "config", "user.email", "fixture@example.invalid"], check=True)
+            subprocess.run(["git", "-C", str(repository), "add", "SECURITY.md"], check=True)
+            subprocess.run(["git", "-C", str(repository), "commit", "-m", "fixture"], check=True, capture_output=True)
+            subprocess.run(["git", "-C", str(repository), "remote", "add", "origin", str(remote)], check=True)
+            subprocess.run(["git", "-C", str(repository), "push", "-u", "origin", "main"], check=True, capture_output=True)
+
+            patch_path = root / "security-policy.patch"
+            policy_path = root / "SECURITY-output.md"
+            environment = {"PATCH_PATH": str(patch_path), "POLICY_OUTPUT_PATH": str(policy_path)}
+            original_cwd = Path.cwd()
+            try:
+                os.chdir(repository)
+                refresh.git("fetch", "origin", "refs/heads/main:refs/remotes/origin/main")
+                default_policy = refresh.git("show", "origin/main:SECURITY.md").stdout
+                version_200 = update_policy(default_policy, [app_release("v2.0.0")])
+                with patch.dict(os.environ, environment):
+                    refresh.write_review_artifacts(default_policy, version_200)
+                    self.assertTrue(refresh.update_automation_branch("main", version_200))
+                    refresh.push_automation_branch(version_200)
+                    first_head = refresh.git("rev-parse", "HEAD").stdout.strip()
+
+                    self.assertFalse(refresh.update_automation_branch("main", version_200))
+                    self.assertEqual(refresh.git("rev-parse", "HEAD").stdout.strip(), first_head)
+
+                    # Simulate a conflicting stale branch and a squash merge that
+                    # changed protected default reporting text independently.
+                    refresh.git("checkout", "automation/security-policy-refresh")
+                    stale_policy = version_200.replace(
+                        "We aim to acknowledge reports within five business days",
+                        "Stale branch wording replaces the acknowledgement target",
+                    )
+                    (repository / "SECURITY.md").write_text(stale_policy, encoding="utf-8")
+                    refresh.git("add", "SECURITY.md")
+                    refresh.git(
+                        "-c", "user.name=Policy refresh automation", "-c", "user.email=noreply@github.com",
+                        "commit", "-m", "Simulate stale policy branch",
+                    )
+
+                    refresh.git("checkout", "main")
+                    default_squash = version_200.replace(
+                        "We aim to acknowledge reports within five business days",
+                        "We aim to acknowledge reports within three business days",
+                    )
+                    (repository / "SECURITY.md").write_text(default_squash, encoding="utf-8")
+                    refresh.git("add", "SECURITY.md")
+                    refresh.git("-c", "user.name=Policy refresh automation", "-c", "user.email=noreply@github.com",
+                                "commit", "-m", "Squash generated policy update")
+                    refresh.git("push", "origin", "main")
+                    refresh.git("fetch", "origin", "refs/heads/main:refs/remotes/origin/main")
+
+                    latest_default = refresh.git("show", "origin/main:SECURITY.md").stdout
+                    version_201 = update_policy(latest_default, [app_release("v2.0.1")])
+                    refresh.write_review_artifacts(latest_default, version_201)
+                    self.assertTrue(refresh.update_automation_branch("main", version_201))
+                    refresh.push_automation_branch(version_201)
+                    final_policy = refresh.git("show", "HEAD:SECURITY.md").stdout
+                    pr_diff = refresh.git("diff", "origin/main...HEAD", "--", "SECURITY.md").stdout
+            finally:
+                os.chdir(original_cwd)
+
+            self.assertEqual(final_policy, version_201)
+            self.assertIn("within three business days", final_policy)
+            self.assertNotIn("Stale branch wording", final_policy)
+            self.assertIn("2.0.x (latest stable: 2.0.1)", final_policy)
+            self.assertNotIn("business days", pr_diff)
+            self.assertEqual(policy_path.read_text(encoding="utf-8"), version_201)
+            self.assertIn("| 2.0.x (latest stable: 2.0.1) | Supported |", patch_path.read_text(encoding="utf-8"))
+
     def test_workflow_has_review_only_scoped_permissions_and_serialized_triggers(self):
         workflow = (Path(__file__).resolve().parents[1] / ".github/workflows/security-policy.yml").read_text()
         self.assertIn("types: [published]", workflow)
@@ -237,6 +403,9 @@ class SupportedVersionsTests(unittest.TestCase):
         self.assertNotIn("--force", workflow)
         self.assertIn("actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1", workflow)
         self.assertIn("actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9", workflow)
+        refresh_source = (Path(__file__).resolve().parents[1] / "tools/maintenance/refresh_supported_versions.py").read_text()
+        self.assertIn("GITHUB_EVENT_PATH", refresh_source)
+        self.assertIn("is_app_release_event(payload)", refresh_source)
 
     def test_child_pr_path_mix_skips_installer_matrix(self):
         changed_paths = [
