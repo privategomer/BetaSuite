@@ -7,8 +7,8 @@ same part in the same shot. Start with a [video preview](video-preview.md#previe
 that includes the last good mask, the gap, and the first good mask after it.
 
 1. In **All settings**, search for **Fill short gaps**. Use the row's **For**
-   selector to choose the part and check that the setting applies to the
-   active detector. Check the [setting source and precedence](../explanations/precedence.md#where-to-see-the-effective-setting)
+   selector to choose the part and [identify the active detector choice](#identify-the-active-detector-choice).
+   Check the [setting source and precedence](../explanations/precedence.md#where-to-see-the-effective-setting)
    if a model variant or video type supplies its own override. The normal
    detector row is [`detector_backend.<backend>.item_overrides.<label>.interpolation_enabled`](../settings/detector_backend.by-backend.item_overrides.by-label.interpolation_enabled.md)
 2. Turn it on and apply it. Preview the same slice. Look for the mask to
@@ -22,6 +22,16 @@ that includes the last good mask, the gap, and the first good mask after it.
    check for masks joining unrelated parts
 4. Review the same section and any nearby shot cuts. Once the preview is
    correct, choose **Censor** and check the full result
+
+## Identify the active detector choice
+
+The **For** menu can list the same part more than once because each
+detector has its own entry. Select a matching name and read the status
+below the menu. If it says **Not used: this is for a detector that is not
+selected.**, try the other entry with that name. **In effect for …**
+identifies the value in use. If the row says **Not set here** or points to
+another override, compare the displayed source with the detector in use.
+Check the active video type as well when a per-type rule applies.
 
 ## What counts as a gap
 

@@ -12,8 +12,8 @@ may be no visible difference when the tracks share a choice.
    Run a [preview with a fixed start](video-preview.md#preview-a-specific-moment)
    that includes both parts and their entrances
 2. In **All settings**, search for **Matching pairs**. Use the row's **For**
-   selector to choose the part and check that the setting applies to the
-   active detector. The normal detector row is
+   selector to choose the part and [identify the active detector choice](short-gaps.md#identify-the-active-detector-choice).
+   The normal detector row is
    [`detector_backend.<backend>.item_overrides.<label>.paired_style`](../settings/detector_backend.by-backend.item_overrides.by-label.paired_style.md).
    Use the applicable [higher-priority row](../explanations/precedence.md#which-setting-wins)
    if one supplies the value for this run

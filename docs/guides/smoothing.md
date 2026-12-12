@@ -6,8 +6,9 @@
    shows the problem and a quick movement. Pause it and move through the
    area to see whether the mask moves sideways or changes size
 2. In **All settings**, find **Position smoothing** or **Size smoothing**.
-   Use the row's **For** selector to choose the part and check that the setting
-   applies to the active detector. Check the [setting source](../explanations/precedence.md#where-to-see-the-effective-setting)
+   Use the row's **For** selector to choose the part and
+   [identify the active detector choice](short-gaps.md#identify-the-active-detector-choice).
+   Check the [setting source](../explanations/precedence.md#where-to-see-the-effective-setting)
    and the active video type for overrides before editing. The defaults
    are [Position smoothing](../settings/default_position_smoothing.md)
    (`default_position_smoothing`) and [Size smoothing](../settings/default_size_smoothing.md)
