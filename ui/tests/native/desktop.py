@@ -15,6 +15,7 @@ UI = HERE.parents[1]
 sys.path.insert(0, str(UI.parent))
 from tools.release.installer_smoke import WINDOWS, profile_environment, require, tail
 from tools.lib.ffmpeg_pin import load_pin
+from media_fixture import prepare as prepare_media
 
 
 def profile(root):
@@ -118,14 +119,22 @@ def run_case(app, ffmpeg, theme):
             subprocess.run(['cc', HERE / 'close.c', '-lX11', '-o', root / 'close'],
                            env=env, check=True, timeout=15)
             driver = ['driver.py', str(app), theme]
-            if theme in ('library', 'editing'):
+            if theme in ('library', 'editing', 'media_feedback'):
                 driver = [f'{theme}.py', str(app)]
                 shutil.copyfile(HERE / 'pipeline_engine.py', root / 'stub' / 'betaengine.py')
                 env.update(BETASUITE_TEST_REPO=str(UI.parent),
                            PATH=str(ffmpeg.parent) + os.pathsep + env['PATH'])
-            if theme == 'editing':
+            if theme in ('editing', 'media_feedback'):
                 env['BETASUITE_LOCAL_CONFIG'] = str(root / 'local.py')
                 shutil.copytree(UI.parent / 'assets' / 'icons', root / 'stub' / 'assets' / 'icons')
+            if theme == 'media_feedback':
+                env['BETASUITE_TEST_MEDIA'] = '1'
+                shutil.copyfile(HERE / 'media_fixture.py', root / 'stub' / 'media_fixture.py')
+                prepare_media(root)
+                subprocess.run([ffmpeg, '-nostdin', '-v', 'error', '-f', 'lavfi', '-i',
+                                'testsrc2=size=192x144:rate=1', '-frames:v', '1',
+                                '-threads', '1', root / 'input' / 'still.png'],
+                               cwd=root, env=env, check=True, timeout=20)
             command = ['xvfb-run', '-a', '-s', '-screen 0 1440x900x24 -nolisten tcp', 'dbus-run-session', '--',
                        '/usr/bin/python3', str(HERE / driver[0]), *driver[1:]]
         clips = [('sample.mp4', 320, 24, 24)]
@@ -133,6 +142,8 @@ def run_case(app, ffmpeg, theme):
             clips = [('full.mp4', 320, 12, 48), ('waiting.mp4', 160, 12, 12), ('slice.mp4', 192, 8, 176)]
         if theme == 'editing':
             clips = []
+        if theme == 'media_feedback':
+            clips = [('motion.mp4', 192, 4, 96)]
         for name, width, rate, frames in clips:
             subprocess.run([ffmpeg, '-nostdin', '-v', 'error', '-f', 'lavfi', '-i',
                             f'testsrc2=size={width}x{240 if name == "sample.mp4" else 144}:rate={rate}', '-frames:v', str(frames),
@@ -165,7 +176,7 @@ def main():
     expected = f"{pin['version']} {build} {pin['builds'][build]['sha256']}"
     require(stamp.is_file() and stamp.read_text(encoding='utf-8').strip() == expected,
             f'--ffmpeg={args.ffmpeg}: use tools/lib/ffmpeg_pin.py with --build {build}')
-    themes = ('dark',) if WINDOWS else ('dark', 'light', 'library', 'editing')
+    themes = ('dark',) if WINDOWS else ('dark', 'light', 'library', 'editing', 'media_feedback')
     for theme in themes:
         run_case(args.app.resolve(), args.ffmpeg.resolve(), theme)
     print(f'Desktop cases passed: {len(themes)} in {time.monotonic() - started:.2f} s')
