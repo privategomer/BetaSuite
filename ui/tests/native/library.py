@@ -205,10 +205,8 @@ def play(ui, label, path, *, scrub=False):
     ui.click(label)
     ui.log(r'playing ' + re.escape(path.name), since)
     ui.log(r'video first frame at ', since)
-    # The first video frame can arrive even when the app has not started
-    # playback. Play explicitly when it is paused and wait for playing.
-    if not re.search(r'video playing at ', LOG.read_text(encoding='utf-8')[since:]):
-        ui.click(CATALOG['player.play'])
+    # Library Play and Play preview both request autoplay. A decoder may
+    # present its first frame before emitting the playing event.
     ui.log(r'video playing at ', since)
     if scrub:
         ui.click(CATALOG['player.pause'])
