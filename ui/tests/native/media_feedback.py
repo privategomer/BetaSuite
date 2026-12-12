@@ -81,6 +81,13 @@ def frame(ui, name):
     return ui.pointer.picture(ui.named(name, Atspi.Role.IMAGE).get_extents(Atspi.CoordType.SCREEN))
 
 
+def painted_photo(ui, name):
+    pixels = frame(ui, name)
+    # Both fixture photos have a patterned center. Ignore a solid
+    # background while WebKit is replacing the displayed image.
+    return pixels if len(set(pixels)) > 1 else None
+
+
 def mark(ui, verdict, label):
     index = len(messages())
     ui.click(CATALOG['feedback.missed' if verdict == 'missed' else 'feedback.too_much'])
@@ -97,15 +104,17 @@ def photo_flow(ui):
     listed = open_media(ui, result, CATALOG['library.view'])
     result_alt = CATALOG['photo.alt'].format(name=result.name)
     original_alt = CATALOG['photo.alt_original'].format(name=PHOTO.name)
-    censored = frame(ui, result_alt)
+    censored = wait(ui.app, 'rendered photo painted', lambda: painted_photo(ui, result_alt))
     log_at = LOG.stat().st_size
     ui.click(CATALOG['photo.show_original'], None)
     ui.log(r'photo shown at ', log_at)
-    require(frame(ui, original_alt) != censored, 'compare did not show different original pixels')
+    # Accessibility and image load can arrive before the X11 paint.
+    wait(ui.app, 'compare shows different original pixels', lambda: (
+        (original := painted_photo(ui, original_alt)) is not None and original != censored))
     log_at = LOG.stat().st_size
     ui.click(CATALOG['photo.show_result'], None)
     ui.log(r'photo shown at ', log_at)
-    require(frame(ui, result_alt) == censored, 'compare did not return to the rendered pixels')
+    wait(ui.app, 'compare returns to the rendered pixels', lambda: frame(ui, result_alt) == censored)
     row = mark(ui, 'missed', LABEL)
     visible_text(ui, CATALOG['feedback.saved_still'])
     require(row['time'] is None and row['at_seconds'] is None, 'photo feedback has a timestamp')
