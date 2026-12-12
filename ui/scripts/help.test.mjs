@@ -92,6 +92,24 @@ test( 'the video guides and their registry examples link both ways in offline He
   }
 } );
 
+test( 'offline Help reaches both tuning workflows from the existing entry points', () => {
+  const desktop = follow( HELP_HOME, 'guides/measure-tune-verify.md' );
+  const reference = follow( HELP_HOME, 'command-line.md' );
+  const cli = follow( reference.page, 'guides/measure-tune-verify-cli.md' );
+  assert.deepEqual( follow( desktop.page, '../README.md#how-to-guides' ),
+    { page: HELP_HOME, anchor: 'how-to-guides' } );
+  assert.deepEqual( follow( cli.page, '../command-line.md#measure-tune-and-verify' ),
+    { page: reference.page, anchor: 'measure-tune-and-verify' } );
+  assert.deepEqual( follow( reference.page, 'guides/measure-tune-verify.md' ), desktop );
+
+  const troubleshooting = follow( HELP_HOME, 'troubleshooting.md' );
+  assert.match( render( troubleshooting.page ), /id="runs-are-slower-than-expected"/u );
+  assert.deepEqual( follow( troubleshooting.page, 'guides/measure-tune-verify.md' ), desktop );
+  assert.deepEqual( follow( troubleshooting.page, 'guides/measure-tune-verify-cli.md' ), cli );
+  assert.deepEqual( follow( 'README.md', 'docs/guides/measure-tune-verify.md' ), desktop );
+  assert.deepEqual( follow( 'README.md', 'docs/guides/measure-tune-verify-cli.md' ), cli );
+} );
+
 test( 'a missing translation falls back page by page', () => {
   const fr = { ...bundle, pages: { ...bundle.pages, fr: { [ HELP_HOME ]: '# Aide' } } };
   assert.deepEqual( helpSource( fr, 'fr', HELP_HOME ), { language: 'fr', source: '# Aide' } );

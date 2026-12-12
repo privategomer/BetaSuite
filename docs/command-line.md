@@ -43,6 +43,10 @@ for other overrides and their effects.
 
 ## Measure, tune, and verify
 
+Follow the [source checkout workflow](guides/measure-tune-verify-cli.md) to
+measure a baseline, review and apply a proposal, and compare a second run.
+For an installed app, see the [desktop workflow](guides/measure-tune-verify.md).
+
 | Entry point | Purpose |
 | --- | --- |
 | [betabench](../tools/bench/betabench.py) | Benchmark and compare pipeline stages |

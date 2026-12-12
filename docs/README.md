@@ -18,7 +18,7 @@
 - [Choose the video type](guides/video-types.md)
 - [Process a watched folder](guides/watched-folder.md)
 - [Change an existing result](guides/change-result.md)
-- [Optimize for this computer](troubleshooting.md#runs-are-slower-than-expected)
+- [Measure, tune, and verify in the desktop app](guides/measure-tune-verify.md)
 - [Troubleshoot a problem](troubleshooting.md)
 
 ## Explanations

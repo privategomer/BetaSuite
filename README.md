@@ -24,8 +24,10 @@ later run. See [what is saved and what regenerates](docs/explanations/regenerati
 before changing a model, look, or encoding setting.
 
 Open **Help** for offline guidance, or browse the [desktop docs](docs/README.md)
-and [settings reference](docs/settings/README.md) on GitHub. If processing is
-slow, see [optional machine optimization](docs/troubleshooting.md#runs-are-slower-than-expected).
+and [settings reference](docs/settings/README.md) on GitHub. For optional
+machine optimization, follow Measure, Tune, and Verify for the
+[desktop app](docs/guides/measure-tune-verify.md) or a
+[source checkout](docs/guides/measure-tune-verify-cli.md).
 
 ## Project references
 
