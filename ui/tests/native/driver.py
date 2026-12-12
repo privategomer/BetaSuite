@@ -2,7 +2,6 @@
 
 from contextlib import ExitStack
 import json
-import logging
 import os
 from pathlib import Path
 import re
@@ -31,11 +30,12 @@ def wait(app, description, probe, seconds=20):
     raise RuntimeError(f'waiting for {description} failed, app exit={app.poll()}')
 
 
-def visible(app, label):
-    if WINDOWS:
-        subprocess.run(['powershell.exe', '-NoProfile', '-NonInteractive', '-File',
-                        HERE / 'visible.ps1', str(app.pid), label], check=True, timeout=25)
-        return
+def windows_status(app, label, *options):
+    subprocess.run(['powershell.exe', '-NoProfile', '-NonInteractive', '-File',
+                    HERE / 'visible.ps1', str(app.pid), label, *options], check=True, timeout=30)
+
+
+def visible_linux(app, label):
     import gi
     gi.require_version('Atspi', '2.0')
     from gi.repository import Atspi, GLib
@@ -108,14 +108,15 @@ class Child:
 def ready(app, child):
     version = f'stub-{child.pid}'
     wait(app, 'the handshake', lambda: f'engine {version} ready in ' in smoke.tail(LOG))
+    # The page reads the icon settings once per ready PID. Wait until
+    # React has processed that status before querying the accessibility tree.
+    wait(app, 'the page to observe the ready PID', Path(f'stub/ready-{child.pid}').exists)
     if WINDOWS:
-        visible(app, CATALOG['status.engine.ready'])
-        visible(app, CATALOG['status.engine.version'].format(version=version))
+        windows_status(app, CATALOG['status.engine.ready'], '-VersionLabel',
+                       CATALOG['status.engine.version'].format(version=version))
     else:
-        # WebKitGTK exposes the status bar and its button but can flatten
-        # its text. The page reads the icon settings once per ready PID.
-        visible(app, CATALOG['status.strip_label'])
-        wait(app, 'the page to observe the ready PID', Path(f'stub/ready-{child.pid}').exists)
+        # WebKitGTK can flatten the text inside the status bar.
+        visible_linux(app, CATALOG['status.strip_label'])
 
 
 def close(app):
@@ -162,8 +163,9 @@ def exercise(app, theme):
         first.kill()
         wait(app, 'the killed child to exit', first.exited)
         if WINDOWS:
-            visible(app, CATALOG['status.engine.exited'])
-        smoke.click(app, CATALOG['status.engine.restart'], 20)
+            windows_status(app, CATALOG['status.engine.exited'], '-Button', CATALOG['status.engine.restart'])
+        else:
+            smoke.click_linux(app, CATALOG['status.engine.restart'], 20, radio=False)
         second = Child(app, first.pid, stack)
         ready(app, second)
         close(app)
@@ -171,7 +173,6 @@ def exercise(app, theme):
 
 
 def main(binary, theme):
-    smoke.LOG = logging.getLogger('desktop')
     command = [binary, '--locale', 'en-US', '--theme', theme, '--open',
                str(Path('input/sample.mp4').resolve()), '--log-file', str(LOG.resolve()),
                '--console-level', 'error', '--unknown-option']
@@ -184,8 +185,6 @@ def main(binary, theme):
         except BaseException:
             if app.poll() is None:
                 app.kill()
-            print(smoke.tail(LOG), file=sys.stderr)
-            print(smoke.tail(Path('console.log')), file=sys.stderr)
             raise
 
 

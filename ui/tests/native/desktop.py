@@ -13,7 +13,7 @@ import time
 HERE = Path(__file__).resolve().parent
 UI = HERE.parents[1]
 sys.path.insert(0, str(UI.parent))
-from tools.release.installer_smoke import WINDOWS, profile_environment, require
+from tools.release.installer_smoke import WINDOWS, profile_environment, require, tail
 from tools.lib.ffmpeg_pin import load_pin
 
 
@@ -39,13 +39,47 @@ def profile(root):
                BETASUITE_ENGINE_DIR=str(root / 'stub'), BETASUITE_LOCAL_CONFIG='none',
                BETASUITE_CACHE_DIR=str(root / 'media-cache'))
     if WINDOWS:
+        # Known Folder lookup can expand paths relative to USERPROFILE and
+        # requires those directories to exist before WebView2 starts.
+        local = root / 'AppData' / 'Local'
+        roaming = root / 'AppData' / 'Roaming'
+        for path in (local, roaming, root / 'Documents', Path(env['WEBVIEW2_USER_DATA_FOLDER'])):
+            path.mkdir(parents=True)
         env['PATH'] += os.pathsep + str(Path(env['SYSTEMROOT']) / 'System32/WindowsPowerShell/v1.0')
-        env.update(USERPROFILE=str(root), WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=(
+        env.update(USERPROFILE=str(root), LOCALAPPDATA=str(local), APPDATA=str(roaming),
+                   WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=(
+            '--force-renderer-accessibility '
             '--disable-background-networking --disable-component-update --disable-sync '
             '--no-proxy-server --host-resolver-rules="MAP * ~NOTFOUND"'))
     else:
         env.update(LANG='C.UTF-8')
     return env
+
+
+def retain_failure(root, theme):
+    # Save only this synthetic case's diagnostics, never the WebView profile.
+    destination = UI / 'build' / 'desktop-failures' / root.name
+    destination.mkdir(parents=True)
+    for name in ('ui.log', 'console.log', 'engine-transcript.jsonl'):
+        source = root / name
+        if source.is_file() and not source.is_symlink():
+            shutil.copyfile(source, destination / name)
+            print(f'{theme} {name}\n{tail(source)}', file=sys.stderr)
+    print(f'Desktop failure diagnostics in {destination}', file=sys.stderr)
+
+
+def run_driver(command, root, env):
+    with subprocess.Popen(command, cwd=root, env=env, start_new_session=not WINDOWS) as proc:
+        try:
+            require(proc.wait(timeout=120) == 0, f'desktop driver exit code {proc.returncode}')
+        finally:
+            if WINDOWS and proc.poll() is None:
+                subprocess.run(['taskkill', '/F', '/T', '/PID', str(proc.pid)], timeout=10)
+            elif not WINDOWS:
+                try:
+                    os.killpg(proc.pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
 
 
 def run_case(app, ffmpeg, theme):
@@ -74,17 +108,11 @@ def run_case(app, ffmpeg, theme):
                         'testsrc2=size=320x240:rate=24', '-frames:v', '24', '-c:v', 'libx264',
                         '-pix_fmt', 'yuv420p', root / 'input' / 'sample.mp4'],
                        cwd=root, env=env, check=True, timeout=20)
-        with subprocess.Popen(command, cwd=root, env=env, start_new_session=not WINDOWS) as proc:
-            try:
-                require(proc.wait(timeout=120) == 0, f'{theme} desktop case failed')
-            finally:
-                if WINDOWS and proc.poll() is None:
-                    subprocess.run(['taskkill', '/F', '/T', '/PID', str(proc.pid)], timeout=10)
-                elif not WINDOWS:
-                    try:
-                        os.killpg(proc.pid, signal.SIGKILL)
-                    except ProcessLookupError:
-                        pass
+        try:
+            run_driver(command, root, env)
+        except BaseException:
+            retain_failure(root, theme)
+            raise
     print(f'PASS {theme} desktop in {time.monotonic() - started:.2f} s', flush=True)
 
 

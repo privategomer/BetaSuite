@@ -129,8 +129,7 @@ jobs:
           python-version-file: .python-version
       - name: Documentation contract and offline Help tests
         run: npm run help:check
-      - &components
-        name: Component tests
+      - name: Component tests
         run: npm run test:components
       - name: Build the page
         run: npm run build
@@ -192,7 +191,19 @@ jobs:
       - *restore-ffmpeg
       - *linux-ffmpeg
       - name: Linux desktop tests
+        id: desktop
         run: python tests/native/desktop.py --app src-tauri/target/debug/betasuite --ffmpeg ~/ffmpeg-pin/bin/ffmpeg
+      - &desktop-diagnostics
+        uses: actions/upload-artifact@v7
+        if: failure() && steps.desktop.outcome == 'failure'
+        with:
+          name: desktop-failures-${{ runner.os }}
+          path: |
+            ui/build/desktop-failures/*/ui.log
+            ui/build/desktop-failures/*/console.log
+            ui/build/desktop-failures/*/engine-transcript.jsonl
+          retention-days: 3
+          if-no-files-found: warn
       # Stale third-party notices (a Dependabot bump, say) fail the suite.
       # This job has the UI packages and the crates, so it regenerates the
       # pair and uploads it: the fix is to commit the two files from the
@@ -245,7 +256,6 @@ jobs:
       - uses: actions/setup-python@v7
         with:
           python-version-file: .python-version
-      - *components
       - name: Install the Rust toolchain (src-tauri/rust-toolchain.toml)
         working-directory: ui/src-tauri
         run: rustup toolchain install
@@ -265,7 +275,9 @@ jobs:
         timeout-minutes: 5
         run: python ../tools/lib/ffmpeg_pin.py "$env:USERPROFILE/ffmpeg-pin" --build win64
       - name: Windows desktop smoke
+        id: desktop
         run: python tests/native/desktop.py --ffmpeg "$env:USERPROFILE/ffmpeg-pin/bin/ffmpeg.exe"
+      - *desktop-diagnostics
       - uses: actions/upload-artifact@v7
         with:
           name: betasuite-windows
