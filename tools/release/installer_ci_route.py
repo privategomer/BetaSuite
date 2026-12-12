@@ -35,6 +35,8 @@ EXACT_PATHS = {
     "ui/src-tauri/installer.conf.json",
     "ui/src-tauri/installer.desktop",
     "ui/src-tauri/capabilities/default.json",
+    "ui/src-tauri/src/firstrun.rs",
+    "ui/src-tauri/src/releases.rs",
     "ui/src-tauri/src/upgrade.rs",
     "ui/src-tauri/src/uninstall.rs",
     "ui/src/about/UninstallChoice.tsx",
@@ -44,6 +46,8 @@ EXACT_PATHS = {
     "tools/lib/where.py",
     "tools/lib/ffmpeg_pin.json",
     "tools/lib/ffmpeg_pin.py",
+    "betautils_upgrade_activation.py",
+    "betautils_upgrade_state.py",
 }
 
 PATH_PREFIXES = (
@@ -72,17 +76,24 @@ def is_package_input(path):
     return False
 
 
-def should_run_matrix(event_name, base_ref, default_branch, changed_paths=()):
-    """Decide the installer matrix for supported Actions events."""
+def routing_decision(event_name, base_ref, default_branch, changed_paths=()):
+    """Return whether to run the matrix and the rule that decided it."""
     if event_name not in {"pull_request", "push", "workflow_dispatch"}:
         raise ValueError("unsupported event_name %r; expected pull_request, push or workflow_dispatch" % event_name)
     if event_name in {"push", "workflow_dispatch"}:
-        return True
+        return True, "release/manual event"
     if not base_ref or not default_branch:
         raise ValueError("pull_request routing requires both base_ref and default_branch")
     if base_ref == default_branch:
-        return True
-    return any(is_package_input(path) for path in changed_paths)
+        return True, "default branch"
+    if any(is_package_input(path) for path in changed_paths):
+        return True, "package input"
+    return False, "no package input"
+
+
+def should_run_matrix(event_name, base_ref, default_branch, changed_paths=()):
+    """Return whether supported Actions events need the installer matrix."""
+    return routing_decision(event_name, base_ref, default_branch, changed_paths)[0]
 
 
 def changed_paths_from_git(repository="."):
@@ -109,13 +120,13 @@ def main():
     default_branch = os.environ.get("DEFAULT_BRANCH", "")
     try:
         paths = changed_paths_from_git() if event_name == "pull_request" else ()
-        run_matrix = should_run_matrix(event_name, base_ref, default_branch, paths)
+        run_matrix, reason = routing_decision(event_name, base_ref, default_branch, paths)
     except (OSError, subprocess.CalledProcessError, UnicodeError, ValueError) as error:
         print("::error::Installer routing failed: %s" % error, file=sys.stderr)
         return 1
 
     decision = "true" if run_matrix else "false"
-    print("Installer matrix: %s" % ("run" if run_matrix else "skip"))
+    print("Installer matrix: %s (reason: %s)" % ("run" if run_matrix else "skip", reason))
     if event_name == "pull_request":
         print("Changed paths: %d" % len(paths))
     output_path = os.environ.get("GITHUB_OUTPUT")

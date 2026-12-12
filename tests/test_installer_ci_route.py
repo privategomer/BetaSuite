@@ -1,8 +1,11 @@
+from contextlib import redirect_stdout
+from io import StringIO
 import os
 from pathlib import Path
 import subprocess
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from tools.release import installer_ci_route as route
 
@@ -55,8 +58,12 @@ class InstallerRoutingDecisionTest(unittest.TestCase):
             "setup.ps1",
             "tools/setup/migrate_1x.py",
             "ui/src-tauri/src/setup/mod.rs",
+            "ui/src-tauri/src/firstrun.rs",
+            "ui/src-tauri/src/releases.rs",
             "ui/src-tauri/src/upgrade.rs",
             "ui/src-tauri/src/uninstall.rs",
+            "betautils_upgrade_activation.py",
+            "betautils_upgrade_state.py",
             "tools/release/installer_ci_windows_build.ps1",
         ):
             with self.subTest(path=path):
@@ -116,6 +123,28 @@ class InstallerRoutingDecisionTest(unittest.TestCase):
     def test_missing_pull_request_base_fails_closed(self):
         with self.assertRaisesRegex(ValueError, "requires both base_ref and default_branch"):
             route.should_run_matrix("pull_request", "", "main", [])
+
+    def test_main_logs_the_rule_for_every_routing_result(self):
+        cases = (
+            ("pull_request", "main", ["docs/example.md"], "default branch"),
+            ("pull_request", "worktree-md-docs-followup", ["ui/src-tauri/installer.conf.json"], "package input"),
+            ("pull_request", "worktree-md-docs-followup", ["docs/example.md"], "no package input"),
+            ("push", "", [], "release/manual event"),
+            ("workflow_dispatch", "", [], "release/manual event"),
+        )
+        for event_name, base_ref, paths, expected_reason in cases:
+            with self.subTest(event=event_name, reason=expected_reason), tempfile.TemporaryDirectory(prefix="installer-route-output-") as folder:
+                output_path = os.path.join(folder, "github-output")
+                env = {
+                    "EVENT_NAME": event_name,
+                    "PR_BASE_REF": base_ref,
+                    "DEFAULT_BRANCH": "main",
+                    "GITHUB_OUTPUT": output_path,
+                }
+                stream = StringIO()
+                with patch.dict(os.environ, env), patch.object(route, "changed_paths_from_git", return_value=paths), redirect_stdout(stream):
+                    self.assertEqual(route.main(), 0)
+                self.assertIn("reason: " + expected_reason, stream.getvalue())
 
 
 class InstallerRoutingWorkflowContractTest(unittest.TestCase):
