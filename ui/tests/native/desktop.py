@@ -84,13 +84,15 @@ def run_driver(command, root, env):
 
 
 def remove_webview(folder):
-    # WebView2 releases its profile lock asynchronously after the app exits.
+    # WebView2 may still hold a file, remove it between scan and unlink,
+    # or finish a write in a directory already scanned by rmtree.
+    transient = (2, 3, 5, 32, 145)  # file/path gone, access denied, sharing violation, directory not empty
     deadline = time.monotonic() + 10
     while folder.exists():
         try:
             shutil.rmtree(folder)
-        except PermissionError as error:
-            if error.winerror not in (5, 32) or time.monotonic() >= deadline:
+        except OSError as error:
+            if getattr(error, 'winerror', None) not in transient or time.monotonic() >= deadline:
                 raise
             time.sleep(0.1)
 
