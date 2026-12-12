@@ -18,6 +18,8 @@
 4. Read the cost next to the pending changes and choose **Apply** to save them,
    or **Discard** to return to the saved choices
 
+![What to hide with the clothed figure selected. The Male face tile is checked and previews custom pixelation. The unchecked Female face tile previews blur.](../images/desktop-what-to-hide.png)
+
 ## Compare pixelation strength
 
 With square pixelation, increasing **Strength** makes the blocks larger
