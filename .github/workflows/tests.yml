@@ -41,12 +41,15 @@ jobs:
       # app's bundle reads too), checked by SHA-256 and cached by the pin.
       # apt went through the runners' Ubuntu mirror, which took up to 20
       # minutes.
-      - name: Restore ffmpeg
+      - &restore-ffmpeg
+        name: Restore ffmpeg
         uses: actions/cache@v6
         with:
           path: ~/ffmpeg-pin
           key: ffmpeg-pin-${{ runner.os }}-${{ hashFiles('tools/lib/ffmpeg_pin.json') }}
-      - name: Install the pinned ffmpeg
+      - &linux-ffmpeg
+        name: Install the pinned ffmpeg
+        working-directory: .
         timeout-minutes: 5
         run: |
           bin_dir="$(python tools/lib/ffmpeg_pin.py ~/ffmpeg-pin --build linux64)"
@@ -89,8 +92,8 @@ jobs:
       - name: Run protocol, serve, config, job queue, stub client, paths, run lock, migration, catalog and hash memo tests
         run: python -m unittest -v tests.test_protocol tests.test_serve tests.test_serve_config tests.test_serve_job tests.test_stub_client tests.test_paths tests.test_run_lock tests.test_migrate tests.test_catalog_store tests.test_catalog_scan tests.test_serve_catalog tests.test_file_hash_memo tests.test_catalog_history tests.test_catalog_pin tests.test_catalog_thumbs tests.test_catalog_rebuild tests.test_catalog_edges tests.test_catalog_robustness tests.test_catalog_feedback tests.test_catalog_backup tests.test_serve_models tests.test_models_install
 
-  # The desktop UI under ui/. Lint, types and the Rust checks on Linux; a
-  # release build on Windows, kept as an artifact for testing there.
+  # Warm suite timing targets, excluding builds and tool installation:
+  # components under 60 s, Linux desktop under 180 s, Windows smoke within 90 s.
   ui-linux:
     name: ui (linux, lint, types, catalog)
     runs-on: ubuntu-24.04
@@ -126,6 +129,8 @@ jobs:
           python-version-file: .python-version
       - name: Documentation contract and offline Help tests
         run: npm run help:check
+      - name: Component tests
+        run: npm run test:components
       - name: Build the page
         run: npm run build
       # The package lists and downloaded packages are cached together, so
@@ -136,11 +141,15 @@ jobs:
         uses: actions/cache@v6
         with:
           path: ~/apt-tauri
-          key: apt-tauri-${{ runner.os }}-ubuntu-24.04-v1
+          key: apt-tauri-${{ runner.os }}-ubuntu-24.04-v2
       - name: Install the Tauri build prerequisites
         timeout-minutes: 25
         env:
-          PACKAGES: libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev libxdo-dev libssl-dev
+          PACKAGES: >-
+            libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev libxdo-dev libssl-dev
+            xvfb xauth dbus-daemon at-spi2-core gir1.2-atspi-2.0 python3-gi fonts-dejavu-core
+            gstreamer1.0-tools gstreamer1.0-plugins-good gstreamer1.0-plugins-bad gstreamer1.0-libav
+            gstreamer1.0-gl libgl1-mesa-dri libayatana-appindicator3-1
         run: |
           mkdir -p ~/apt-tauri/archives/partial ~/apt-tauri/lists/partial
           apt_dirs=( -o Dir::Cache::Archives="$HOME/apt-tauri/archives" -o Dir::State::Lists="$HOME/apt-tauri/lists" )
@@ -176,6 +185,25 @@ jobs:
       - name: Engine supervisor tests
         working-directory: ui/src-tauri
         run: cargo test --locked
+      - name: Build the desktop with the tested page
+        working-directory: ui/src-tauri
+        run: cargo build --locked
+      - *restore-ffmpeg
+      - *linux-ffmpeg
+      - name: Linux desktop tests
+        id: desktop
+        run: python tests/native/desktop.py --app src-tauri/target/debug/betasuite --ffmpeg ~/ffmpeg-pin/bin/ffmpeg
+      - &desktop-diagnostics
+        uses: actions/upload-artifact@v7
+        if: failure() && steps.desktop.outcome == 'failure'
+        with:
+          name: desktop-failures-${{ runner.os }}
+          path: |
+            ui/build/desktop-failures/*/ui.log
+            ui/build/desktop-failures/*/console.log
+            ui/build/desktop-failures/*/engine-transcript.jsonl
+          retention-days: 3
+          if-no-files-found: warn
       # Stale third-party notices (a Dependabot bump, say) fail the suite.
       # This job has the UI packages and the crates, so it regenerates the
       # pair and uploads it: the fix is to commit the two files from the
@@ -242,6 +270,14 @@ jobs:
           restore-keys: cargo-windows-
       - name: Build the app (release, no installer)
         run: npm run app:build
+      - *restore-ffmpeg
+      - name: Install the pinned ffmpeg
+        timeout-minutes: 5
+        run: python ../tools/lib/ffmpeg_pin.py "$env:USERPROFILE/ffmpeg-pin" --build win64
+      - name: Windows desktop smoke
+        id: desktop
+        run: python tests/native/desktop.py --ffmpeg "$env:USERPROFILE/ffmpeg-pin/bin/ffmpeg.exe"
+      - *desktop-diagnostics
       - uses: actions/upload-artifact@v7
         with:
           name: betasuite-windows
