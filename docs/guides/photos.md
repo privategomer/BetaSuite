@@ -1,3 +1,5 @@
+[Desktop docs](../README.md) › [How-to guides](../README.md#how-to-guides)
+
 # Censor and compare photos
 
 1. In **Library**, choose **Add files...** and select one or more photos, such

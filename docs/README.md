@@ -1,5 +1,7 @@
 # BetaSuite desktop docs
 
+[Censor your first video](#tutorial) · [Change a look or fix a problem](#how-to-guides) · [Understand settings and results](#explanations) · [Look up a setting or term](#reference)
+
 ## Tutorial
 
 - [Install BetaSuite and play your first censored video](quick-start.md)
