@@ -7,19 +7,22 @@ import struct
 import zlib
 
 STICKER_RGB = (13, 239, 171)
+PHOTO_SOURCE_RGB = (36, 119, 211)
+PHOTO_BAR_RGB = (239, 61, 111)
 PREVIEW_OFFSET = 2
 MODEL = b'\x08\x01' + bytes(range(256)) * 4
 MODEL_ID = 'rf-detr-seg-nano'
 
 
-def solid_png(path, rgb):
+def solid_png(path, rgb, size=(32, 32)):
     def chunk(kind, payload):
         return (struct.pack('>I', len(payload)) + kind + payload
                 + struct.pack('>I', zlib.crc32(kind + payload)))
 
-    pixels = (b'\0' + bytes(rgb) * 32) * 32
+    width, height = size
+    pixels = (b'\0' + bytes(rgb) * width) * height
     path.write_bytes(b'\x89PNG\r\n\x1a\n'
-                     + chunk(b'IHDR', struct.pack('>IIBBBBB', 32, 32, 8, 2, 0, 0, 0))
+                     + chunk(b'IHDR', struct.pack('>IIBBBBB', width, height, 8, 2, 0, 0, 0))
                      + chunk(b'IDAT', zlib.compress(pixels)) + chunk(b'IEND', b''))
 
 
@@ -28,14 +31,19 @@ def legacy_sticker(root):
 
 
 def prepare(root):
+    solid_png(root / 'input/still.png', PHOTO_SOURCE_RGB, size=(192, 144))
     solid_png(root / 'sticker.png', STICKER_RGB)
     legacy = legacy_sticker(root)
     legacy.parent.mkdir(parents=True)
     solid_png(legacy, (199, 45, 91))
+    overrides = {
+        'exposed_breast': {'censor_style': {'type': 'bar', 'shape': 'box', 'color': list(PHOTO_BAR_RGB)}},
+        'exposed_vulva': {'censor_style': {'type': 'sticker', 'dir': str(legacy.parent)}},
+    }
     (root / 'local.py').write_text(
         f'preview_start_seconds = {PREVIEW_OFFSET}\n'
         'preview_encode_preset = "ultrafast"\n'
-        f'item_overrides = {{"exposed_vulva": {{"censor_style": {{"type": "sticker", "dir": {str(legacy.parent)!r}}}}}}}\n',
+        f'item_overrides = {overrides!r}\n',
         encoding='utf-8',
     )
 

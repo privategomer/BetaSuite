@@ -131,10 +131,6 @@ def run_case(app, ffmpeg, theme):
                 env['BETASUITE_TEST_MEDIA'] = '1'
                 shutil.copyfile(HERE / 'media_fixture.py', root / 'stub' / 'media_fixture.py')
                 prepare_media(root)
-                subprocess.run([ffmpeg, '-nostdin', '-v', 'error', '-f', 'lavfi', '-i',
-                                'testsrc2=size=192x144:rate=1', '-frames:v', '1',
-                                '-threads', '1', root / 'input' / 'still.png'],
-                               cwd=root, env=env, check=True, timeout=20)
             command = ['xvfb-run', '-a', '-s', '-screen 0 1440x900x24 -nolisten tcp', 'dbus-run-session', '--',
                        '/usr/bin/python3', str(HERE / driver[0]), *driver[1:]]
         clips = [('sample.mp4', 320, 24, 24)]

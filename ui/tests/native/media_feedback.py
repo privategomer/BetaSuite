@@ -13,7 +13,7 @@ import sys
 from driver import CATALOG, Child, LOG, wait
 from editing import checked, focused, text_of, tile
 from library import Atspi, Desktop, Input, messages, nodes, submit
-from media_fixture import MODEL, MODEL_ID, PREVIEW_OFFSET, STICKER_RGB, legacy_sticker
+from media_fixture import MODEL, MODEL_ID, PHOTO_BAR_RGB, PHOTO_SOURCE_RGB, PREVIEW_OFFSET, STICKER_RGB, legacy_sticker
 from tools.release.installer_smoke import require
 
 ROOT = Path.cwd()
@@ -81,13 +81,6 @@ def frame(ui, name):
     return ui.pointer.picture(ui.named(name, Atspi.Role.IMAGE).get_extents(Atspi.CoordType.SCREEN))
 
 
-def painted_photo(ui, name):
-    pixels = frame(ui, name)
-    # Both fixture photos have a patterned center. Ignore a solid
-    # background while WebKit is replacing the displayed image.
-    return pixels if len(set(pixels)) > 1 else None
-
-
 def mark(ui, verdict, label):
     index = len(messages())
     ui.click(CATALOG['feedback.missed' if verdict == 'missed' else 'feedback.too_much'])
@@ -104,17 +97,19 @@ def photo_flow(ui):
     listed = open_media(ui, result, CATALOG['library.view'])
     result_alt = CATALOG['photo.alt'].format(name=result.name)
     original_alt = CATALOG['photo.alt_original'].format(name=PHOTO.name)
-    censored = wait(ui.app, 'rendered photo painted', lambda: painted_photo(ui, result_alt))
+    source_color = int.from_bytes(bytes(PHOTO_SOURCE_RGB), 'big')
+    bar_color = int.from_bytes(bytes(PHOTO_BAR_RGB), 'big')
+    wait(ui.app, 'rendered photo shows the censor bar', lambda: bar_color in frame(ui, result_alt))
     log_at = LOG.stat().st_size
     ui.click(CATALOG['photo.show_original'], None)
     ui.log(r'photo shown at ', log_at)
     # Accessibility and image load can arrive before the X11 paint.
-    wait(ui.app, 'compare shows different original pixels', lambda: (
-        (original := painted_photo(ui, original_alt)) is not None and original != censored))
+    wait(ui.app, 'original photo shows its source color without the bar', lambda: (
+        source_color in (pixels := frame(ui, original_alt)) and bar_color not in pixels))
     log_at = LOG.stat().st_size
     ui.click(CATALOG['photo.show_result'], None)
     ui.log(r'photo shown at ', log_at)
-    wait(ui.app, 'compare returns to the rendered pixels', lambda: frame(ui, result_alt) == censored)
+    wait(ui.app, 'rendered photo shows the bar again', lambda: bar_color in frame(ui, result_alt))
     row = mark(ui, 'missed', LABEL)
     visible_text(ui, CATALOG['feedback.saved_still'])
     require(row['time'] is None and row['at_seconds'] is None, 'photo feedback has a timestamp')
