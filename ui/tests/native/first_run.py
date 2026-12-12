@@ -14,7 +14,7 @@ import threading
 
 from driver import CATALOG, Child, LOG, wait
 from editing import text_of
-from library import Atspi, Input, app_session, close_session, messages, nodes, start_app
+from library import Atspi, GLib, Input, app_session, close_session, messages, nodes, start_app
 from media_feedback import visible_text
 from models_fixture import FIRST_RUN, IMPORT_ID, PORT
 from tools.release.installer_smoke import require
@@ -140,20 +140,56 @@ def prepare(stack):
     return mirror, archive
 
 
+def storage_text(node):
+    # Embedded controls can appear as object replacement characters in WebKit text.
+    return ' '.join((text_of(node) or node.get_name()).replace('\ufffc', ' ').split())
+
+
 def check_storage(ui, freed):
     ui.click(CATALOG['nav.storage'])
     usage = ui.wire('storage.usage')
     cache = next(row for row in usage['categories'] if row['id'] == 'download_cache')
     require((cache['bytes'], cache['files']) == (0, 0), 'Storage still counts setup files')
     note = CATALOG['storage.download_cache.deleted'].format(size=f'{freed} B')
+    view = ui.named(CATALOG['storage.title'], Atspi.Role.HEADING).get_parent()
+    header = CATALOG['storage.category.download_cache'] + ' 0 B 0 files'
+    last_scroll = None
 
-    def cleared(row):
-        if row.get_role() != Atspi.Role.LIST_ITEM:
+    def cleared():
+        nonlocal last_scroll
+        # WebKit can mark the row showing while the note is below the viewport.
+        # Search offscreen text too, preferring the paragraph over a flattened row.
+        try:
+            entries = [(node, storage_text(node)) for node in nodes(view)]
+            target = next((node for node, text in entries if text == note), None)
+            if target is None:
+                target = next((node for node, text in entries if text.endswith(' ' + note)), None)
+            if target is None:
+                return False
+            last_scroll = target.scroll_to(Atspi.ScrollType.BOTTOM_EDGE)
+            if not target.get_state_set().contains(Atspi.StateType.SHOWING):
+                return False
+            visible = [text for node, text in entries if text and node.get_state_set().contains(Atspi.StateType.SHOWING)]
+            return header in ' '.join(visible)
+        except GLib.Error as error:
+            last_scroll = str(error)
             return False
-        text = ' '.join(text_of(node) for node in nodes(row))
-        return all(label in text for label in (CATALOG['storage.category.download_cache'], '0 B', '0 files', note))
 
-    wait(ui.app, note, lambda: ui.find(cleared))
+    try:
+        wait(ui.app, note, cleared)
+    except RuntimeError:
+        # The desktop runner retains this scratch log with the failed case.
+        with Path('console.log').open('a', encoding='utf-8') as log:
+            print(f'Storage expected {header!r} and {note!r}, scroll={last_scroll!r}', file=log)
+            try:
+                for node in nodes(view):
+                    rect = node.get_extents(Atspi.CoordType.SCREEN)
+                    showing = node.get_state_set().contains(Atspi.StateType.SHOWING)
+                    print(node.get_role_name(), f'showing={showing} y={rect.y} h={rect.height}',
+                          repr(storage_text(node)[:200]), file=log)
+            except GLib.Error as error:
+                print(error, file=log)
+        raise
 
 
 def setup(ui, session, mirror, archive):
