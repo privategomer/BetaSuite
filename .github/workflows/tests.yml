@@ -191,7 +191,12 @@ jobs:
         run: cargo test --locked
       - name: Build the desktop with the tested page
         working-directory: ui/src-tauri
-        run: cargo build --locked
+        run: |
+          # Tauri embeds the generated page in the app crate. A restored
+          # crate can miss new hashed assets in dist, so rebuild it while
+          # keeping the cached dependencies.
+          cargo clean --locked --package betasuite --profile dev
+          cargo build --locked --package betasuite
       - *restore-ffmpeg
       - *linux-ffmpeg
       - name: Linux desktop tests

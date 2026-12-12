@@ -9,6 +9,7 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+import time
 
 import gi
 
@@ -121,9 +122,12 @@ class Desktop:
             lambda node: node.get_name() == name and (role is None or node.get_role() == role)))
 
     def click(self, name, role=Atspi.Role.PUSH_BUTTON):
-        node = self.named(name, role)
+        self.activate(self.named(name, role))
+
+    def activate(self, node):
         for index in range(node.get_n_actions()):
             if node.get_action_name(index) in ('click', 'press', 'select', 'toggle', 'activate'):
+                name = node.get_name()
                 require(node.do_action(index), f'could not activate {name!r}')
                 return
         self.press(node)
@@ -204,12 +208,69 @@ def check_thumbnail(ui, item):
                 and encoded[1024:1280].encode() not in content, f'clear thumbnail persisted in {path.relative_to(Path.cwd())}')
 
 
-def submit(ui, filename, preview=False):
+def final_estimates(trace, filename, modes):
+    latest = {}
+    results = {}
+    for msg in trace:
+        if msg['name'] == 'job.probed' and msg['kind'] == 'event':
+            latest.clear()
+        elif msg['name'] == 'job.estimate':
+            if msg['kind'] == 'cmd' and [Path(path).name for path in msg['data']['files']] == [filename]:
+                latest[msg['data']['overrides']['preview_mode_enabled']] = msg['id']
+            elif msg['kind'] == 'result':
+                results[msg['id']] = msg
+    replies = [results.get(latest.get(mode)) for mode in modes]
+    return all(reply and reply['ok'] and not reply['data']['probing'] for reply in replies)
+
+
+def submit(ui, filename, *, preview=False, video=True):
     index = len(messages())
     ui.click(CATALOG['library.choose'].format(name=filename), Atspi.Role.CHECK_BOX)
-    ui.wire('job.estimate', since=index)
-    ui.click(CATALOG['run.preview'].format(seconds=20) if preview else CATALOG['run.run'])
-    return ui.wire('job.submit', since=index)['job']
+    preview_name = CATALOG['run.preview'].format(seconds=20)
+    button_name = preview_name if preview else CATALOG['run.run']
+    modes = (False, True) if video else (False,)
+    clicks = 0
+    retry_at = 0
+
+    def commands():
+        sent = [msg for msg in messages()[index:] if msg['kind'] == 'cmd' and msg['name'] == 'job.submit']
+        require(len(sent) <= 1, f'duplicate submit commands for {filename}')
+        return sent
+
+    def submitted():
+        nonlocal clicks, retry_at
+        sent = commands()
+        if sent:
+            return sent[0]
+        if clicks == 2 or time.monotonic() < retry_at:
+            return None
+        if not final_estimates(messages()[index:], filename, modes):
+            return None
+        if not video and ui.find(lambda node: node.get_name() == preview_name):
+            return None
+        button = ui.find(lambda node: node.get_name() == button_name
+                         and node.get_role() == Atspi.Role.PUSH_BUTTON
+                         and node.get_state_set().contains(Atspi.StateType.SENSITIVE))
+        # A probe can invalidate the estimates before React commits them.
+        # Allow one retry after a silent activation, only before any command.
+        if button is not None and not commands():
+            ui.activate(button)
+            clicks += 1
+            retry_at = time.monotonic() + 1
+        return None
+
+    request = wait(ui.app, f'submit command for {filename}', submitted)
+    data = request['data']
+    require([Path(path).name for path in data['files']] == [filename]
+            and data['overrides']['preview_mode_enabled'] == preview, f'wrong submit command for {filename}')
+    response = wait(ui.app, f'submit response for {filename}', lambda: next((
+        msg for msg in messages()[index:] if msg['kind'] == 'result'
+        and msg['name'] == 'job.submit' and msg['id'] == request['id']), None))
+    require(response['ok'], f'submit refused for {filename}: {response}')
+    wait(ui.app, 'submitted selection cleared', lambda: not ui.find(
+        lambda node: node.get_name() == CATALOG['run.region']))
+    require(len(commands()) == 1, f'expected one submit command for {filename}')
+    return response['data']['job']
 
 
 def play(ui, label, path, *, scrub=False):
