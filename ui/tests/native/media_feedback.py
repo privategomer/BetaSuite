@@ -10,9 +10,9 @@ import sqlite3
 import subprocess
 import sys
 
-from driver import CATALOG, Child, LOG, wait
+from driver import CATALOG, LOG, wait
 from editing import checked, focused, text_of, tile
-from library import Atspi, Desktop, Input, messages, nodes, submit
+from library import Atspi, Input, app_session, close_session, messages, nodes, submit
 from media_fixture import MODEL, MODEL_ID, PHOTO_BAR_RGB, PHOTO_SOURCE_RGB, PREVIEW_OFFSET, STICKER_RGB, legacy_sticker
 from tools.release.installer_smoke import require
 
@@ -395,18 +395,6 @@ def backup(*args, code=0):
     return result.stdout
 
 
-def app_session(stack, command, console, pointer):
-    app = subprocess.Popen(command, stdout=console, stderr=subprocess.STDOUT)
-    stack.callback(app.wait, 5)
-    stack.callback(lambda: app.kill() if app.poll() is None else None)
-    return Desktop(app, pointer), Child(app, None, stack)
-
-
-def close(ui, child):
-    ui.close()
-    require(ui.app.wait(timeout=15) == 0 and child.exited(1000), 'desktop or engine failed to close cleanly')
-
-
 def run(binary):
     command = [binary, '--locale', 'en-US', '--log-level', 'trace', '--log-file', str(LOG.resolve())]
     sources = {path: path.read_bytes() for path in (PHOTO, MOTION, ROOT / 'sticker.png', legacy_sticker(ROOT))}
@@ -426,7 +414,7 @@ def run(binary):
             require(stored(copy) == expected, 'online backup lost feedback')
             refusal = backup('restore', str(copy), '--yes', code=1)
             require('has the catalog open' in refusal and stored() == expected, 'live restore was not refused safely')
-            close(ui, child)
+            close_session(ui, child)
 
         CATALOG_DB.rename(ROOT / 'before-restore.sqlite')
         require(not CATALOG_DB.exists(), 'restore must start without the original catalog')
@@ -444,7 +432,7 @@ def run(binary):
             ui.named(CATALOG['player.play'], Atspi.Role.PUSH_BUTTON)
             stickers_flow(ui)
             reverse_flow(ui)
-            close(ui, child)
+            close_session(ui, child)
 
     for path, content in sources.items():
         require(path.read_bytes() == content, f'source changed: {path.name}')
