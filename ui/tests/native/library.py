@@ -175,11 +175,16 @@ class Desktop:
         return wait(self.app, pattern, lambda: re.search(pattern, LOG.read_text(encoding='utf-8')[since:]))
 
 
-def app_session(stack, command, console, pointer):
+def start_app(stack, command, console, pointer):
     app = subprocess.Popen(command, stdout=console, stderr=subprocess.STDOUT)
     stack.callback(app.wait, 5)
     stack.callback(lambda: app.kill() if app.poll() is None else None)
-    return Desktop(app, pointer), Child(app, None, stack)
+    return Desktop(app, pointer)
+
+
+def app_session(stack, command, console, pointer):
+    ui = start_app(stack, command, console, pointer)
+    return ui, Child(ui.app, None, stack)
 
 
 def close_session(ui, child):
