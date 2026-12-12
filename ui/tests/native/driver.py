@@ -72,14 +72,24 @@ def visible_linux(app, label):
     wait(app, f'visible {label!r}', probe)
 
 
+def case_log(path):
+    try:
+        return path.read_text(encoding='utf-8', errors='replace')
+    except FileNotFoundError:
+        return ''
+
+
 class Child:
     """Hold a stable OS reference across the crash and PID reuse."""
 
     def __init__(self, app, previous, stack):
         def started():
+            # The real engine's first settings responses can push its launch
+            # line out of the last 12 KiB before the driver gets scheduled.
+            log = case_log(LOG)
             for marker in Path('stub').glob(f'child-{app.pid}-*'):
                 pid = int(marker.name.split('-')[-1])
-                if pid != previous and f'engine process {pid} started' in smoke.tail(LOG):
+                if pid != previous and f'engine process {pid} started' in log:
                     return pid
             return None
 
@@ -155,15 +165,16 @@ def verify_logs(theme, first, second):
 
 def second_instance(app, binary, child):
     before = set(Path('stub').glob('child-*'))
+    since = len(case_log(LOG))
     second_log = Path('second.log')
     result = subprocess.run([binary, '--log-file', str(second_log.resolve())],
                             stdout=subprocess.DEVNULL, stderr=subprocess.STDOUT, timeout=15)
     require(result.returncode == 0, f'second shell exit code {result.returncode}')
     wait(app, 'first shell to receive the second invocation',
-         lambda: 'a second start (' in smoke.tail(LOG))
+         lambda: 'a second start (' in case_log(LOG)[since:])
     require(app.poll() is None and not child.exited(), 'second launch stopped the first shell or engine')
     require(set(Path('stub').glob('child-*')) == before, 'second shell started another engine')
-    require('starting the engine:' not in smoke.tail(second_log), 'second shell reached engine startup')
+    require('starting the engine:' not in case_log(second_log), 'second shell reached engine startup')
 
 
 def exercise(app, theme, binary):
