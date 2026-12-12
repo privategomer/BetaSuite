@@ -6,6 +6,7 @@
 
 mod app_icon;
 mod cli;
+mod crash;
 mod engine;
 mod files;
 mod firstrun;
@@ -15,10 +16,14 @@ mod logging;
 mod look;
 mod models;
 mod paths;
+mod releases;
+mod retention;
 mod setup;
 mod startup;
 mod tray;
+mod uninstall;
 mod unsaved;
+mod upgrade;
 mod video;
 
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -65,8 +70,16 @@ struct StartupInfo {
     help_topic: Option<String>,
     /// The `--measure-scrub` option.
     measure_scrub: bool,
+    measure_scrub_once: bool,
+    measure_library_scroll: Option<f64>,
+    measure_job: Option<Value>,
     /// This start shows the first-run screens (`setup_status` has the detail).
     first_run: bool,
+    native_updates: bool,
+    native_uninstall_choice: bool,
+    upgrade_recovery_log: Option<String>,
+    regeneration: Option<upgrade::Regeneration>,
+    shell_crash_folder: Option<String>,
     /// The `--open` video, already allowed, so the page's first render can
     /// start it; or why it could not be opened.
     open: Option<video::PlayableVideo>,
@@ -214,6 +227,7 @@ fn close(app: &tauri::AppHandle) {
         // windowless process alive: it would hold the webview profile and
         // stall the next start.
         std::thread::sleep(EXIT_WATCHDOG);
+        crash::observe_watchdog();
         log::warn!(
             "the event loop did not exit within {} s; ending the process with code {EXIT_FORCED}",
             EXIT_WATCHDOG.as_secs()
@@ -232,11 +246,20 @@ const EXIT_FORCED: i32 = 2;
 
 fn create_engine(
     app: &tauri::AppHandle,
+    engine_dir: Option<std::path::PathBuf>,
     transcript: Option<std::path::PathBuf>,
+    crash_reports: Option<crash::Store>,
     runtime_python: Option<std::path::PathBuf>,
+    installed: bool,
 ) -> Engine {
     let mut config = engine::Config::new(VERSION);
+    config.engine_dir = engine_dir;
     config.transcript = transcript;
+    config.crash_reports = crash_reports;
+    config.managed_desktop = installed && runtime_python.is_some();
+    if config.managed_desktop {
+        config.python = runtime_python.clone();
+    }
     config.runtime_python = runtime_python;
     let status_app = app.clone();
     let event_app = app.clone();
@@ -261,19 +284,92 @@ fn create_engine(
 fn setup(
     app: &mut tauri::App,
     transcript: Option<std::path::PathBuf>,
+    crash_reports: Option<crash::Store>,
     mut startup: StartupInfo,
     open: Option<std::path::PathBuf>,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let first_run = firstrun::FirstRun::new(engine::locate_engine_dir());
-    let engine = create_engine(app.handle(), transcript, first_run.runtime_python());
+    // A secondary invocation exits in the single-instance plugin, before setup.
+    startup.shell_crash_folder = crash_reports.as_ref().and_then(crash::start_shell);
+    // Windows can return a verbatim path that OpenCV cannot use for packaged art.
+    let resource_dir = app.path().resource_dir().ok().and_then(|dir| {
+        tauri_plugin_dialog::FilePath::Path(dir)
+            .simplified()
+            .into_path()
+            .ok()
+    });
+    let exe = std::env::current_exe()?;
+    let engine_dir = engine::resolve_engine_dir(
+        std::env::var_os("BETASUITE_ENGINE_DIR"),
+        resource_dir.as_deref(),
+        &exe,
+    );
+    let installed = resource_dir.as_ref().is_some_and(|resource| {
+        engine_dir
+            .as_ref()
+            .is_some_and(|engine| engine == &resource.join("engine"))
+    });
+    let (upgrade, activated) = if installed {
+        engine_dir
+            .clone()
+            .map(upgrade::Upgrade::detect)
+            .transpose()?
+            .unwrap_or_default()
+    } else {
+        (None, false)
+    };
+    startup.upgrade_recovery_log = upgrade.as_ref().map(upgrade::Upgrade::recovery_log);
+    if let Some(dir) = &engine_dir {
+        log::info!("engine resources: {}", dir.display());
+    }
+    app.manage(app_icon::AppIcon::new(engine_dir.as_deref()));
+    let first_run = firstrun::FirstRun::new(engine_dir.clone(), installed);
     let status = first_run.status();
-    startup.first_run = status.first_run;
-    if status.first_run {
+    startup.first_run = upgrade.is_none()
+        && status.first_run
+        && !(activated && status.venv_ready && status.completed_before);
+    startup.regeneration = activated.then(upgrade::regeneration).flatten();
+    if installed
+        && cfg!(all(
+            target_arch = "x86_64",
+            any(target_os = "linux", target_os = "windows")
+        ))
+    {
+        if let Some(dir) = engine_dir.as_ref() {
+            startup.native_updates = dir.join("upgrade.pyz").is_file();
+            startup.native_uninstall_choice = cfg!(target_os = "linux")
+                && dir == std::path::Path::new("/usr/lib/betasuite/engine")
+                && dir.join("uninstall.pyz").is_file();
+            if startup.native_updates {
+                let normal_launch = !startup.first_run
+                    && upgrade.is_none()
+                    && !app.state::<Startup>().measuring()
+                    && !startup.measure_scrub
+                    && startup.measure_library_scroll.is_none()
+                    && startup.measure_job.is_none();
+                app.manage(releases::Releases::new(dir.clone(), normal_launch));
+            }
+        }
+    }
+    let engine = create_engine(
+        app.handle(),
+        engine_dir,
+        transcript,
+        crash_reports,
+        upgrade
+            .as_ref()
+            .and_then(upgrade::Upgrade::runtime_python)
+            .or_else(|| first_run.runtime_python()),
+        installed,
+    );
+    if startup.first_run {
         // Also when the steps are done and only the model or the what-to-hide
         // answer is left (a start after a kill): the run ends at setup_finished.
         app.state::<Startup>().wait_for_setup();
     }
-    if status.first_run && !status.venv_ready {
+    if let Some(upgrade) = upgrade {
+        log::info!("native update: the engine waits for activation");
+        app.manage(upgrade);
+    } else if status.first_run && !status.venv_ready {
         // The engine starts once setup has installed its Python.
         log::info!("first run: the engine waits for setup");
     } else {
@@ -328,6 +424,14 @@ pub fn run() -> i32 {
         return 0;
     }
 
+    #[cfg(any(target_os = "linux", windows))]
+    let _profile_admission = match uninstall::admit() {
+        Ok(admission) => admission,
+        Err(error) => {
+            eprintln!("BetaSuite could not open the profile. Wait for app data removal to finish and retry: {error}");
+            return 1;
+        }
+    };
     let log_file = logging::init(&options);
     log::info!(
         "BetaSuite {VERSION} starting on {} {}, pid {}",
@@ -343,9 +447,6 @@ pub fn run() -> i32 {
         (None, Some(error)) => log::warn!("no log file: {error}"),
         (None, None) => {}
     }
-    if log_file.rotated {
-        log::info!("the previous log was over its size limit and was moved to .1");
-    }
     log::debug!(
         "log level {}, console level {}",
         options.log_level,
@@ -355,6 +456,17 @@ pub fn run() -> i32 {
         log::warn!("ignoring unknown argument {arg:?}");
     }
 
+    let measure_job = options.measure_job.as_ref().map(|path| {
+        std::fs::read(path)
+            .map_err(|error| error.to_string())
+            .and_then(|body| {
+                serde_json::from_slice::<Value>(&body).map_err(|error| error.to_string())
+            })
+            .unwrap_or_else(|error| {
+                log::error!("cannot read --measure-job {}: {error}", path.display());
+                std::process::exit(1);
+            })
+    });
     let startup = StartupInfo {
         version: VERSION,
         locale: options.locale.clone(),
@@ -363,7 +475,15 @@ pub fn run() -> i32 {
         search: options.search.clone(),
         help_topic: options.help_topic.clone(),
         measure_scrub: options.measure_scrub,
+        measure_scrub_once: options.measure_scrub_once,
+        measure_library_scroll: options.measure_library_scroll,
+        measure_job,
         first_run: false,
+        native_updates: false,
+        native_uninstall_choice: false,
+        upgrade_recovery_log: None,
+        regeneration: None,
+        shell_crash_folder: None,
         open: None,
         open_error: None,
     };
@@ -374,6 +494,17 @@ pub fn run() -> i32 {
         .as_ref()
         .and_then(|path| path.parent())
         .map(|dir| dir.join("engine-transcript.jsonl"));
+    let crash_reports =
+        log_file
+            .path
+            .as_deref()
+            .and_then(|path| match crash::Store::beside(path) {
+                Ok(store) => Some(store),
+                Err(error) => {
+                    log::warn!("cannot locate crash report folder: {error}");
+                    None
+                }
+            });
     let app = tauri::Builder::default()
         .manage(Shown(AtomicBool::new(false)))
         .manage(Closing(AtomicBool::new(false)))
@@ -381,9 +512,6 @@ pub fn run() -> i32 {
         .manage(unsaved::Unsaved::new())
         .manage(startup_timing)
         .manage(tray::Tray::default())
-        .manage(app_icon::AppIcon::new(
-            engine::locate_engine_dir().as_deref(),
-        ))
         // First, so a second start exits here: before its webview (which
         // would share this one's profile) or its engine exists.
         .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
@@ -395,7 +523,7 @@ pub fn run() -> i32 {
         }))
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_notification::init())
-        .setup(move |app| setup(app, transcript, startup, open))
+        .setup(move |app| setup(app, transcript, crash_reports, startup, open))
         .on_window_event(|window, event| {
             if let WindowEvent::CloseRequested { api, .. } = event {
                 let app = window.app_handle();
@@ -443,13 +571,19 @@ pub fn run() -> i32 {
             firstrun::setup_probe,
             firstrun::setup_start,
             firstrun::setup_cancel,
-            firstrun::setup_finish
+            firstrun::setup_finish,
+            uninstall::uninstall_choice,
+            upgrade::upgrade_step,
+            releases::check_releases,
+            releases::open_release,
+            releases::stage_previous
         ])
         .build(tauri::generate_context!());
     let app = match app {
         Ok(app) => app,
         Err(error) => {
             log::error!("the app failed to start: {error}");
+            crash::finish_shell();
             return 1;
         }
     };
@@ -472,6 +606,7 @@ pub fn run() -> i32 {
             }
         }
     });
+    crash::finish_shell();
     log::info!("exiting with code {code}");
     log::logger().flush();
     code

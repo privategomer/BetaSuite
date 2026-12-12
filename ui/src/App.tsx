@@ -3,16 +3,19 @@ import { UnsavedDialog } from './components/UnsavedDialog';
 import { Player } from './components/Player';
 import { StatusStrip } from './components/StatusStrip';
 import { t } from './i18n/format';
+import { HELP_HOME, type HelpRequest, type OpenHelp } from './help/location';
 import { describeError, log } from './log';
 import { StyleEditor } from './hide/StyleEditor';
 import { WhatToHide } from './hide/WhatToHide';
 import { useAppIcon } from './appIcon';
+import { JobBenchmark } from './benchmark';
 import { useBackground } from './library/background';
 import { queueNow } from './library/jobs';
 import { LibraryView } from './library/LibraryView';
 import { RunCloseDialog } from './library/RunCloseDialog';
 import { ModelsView } from './models/ModelsView';
 import { PerformanceView } from './resources/PerformanceView';
+import { UpdateActions, UpdateDialog, useReleaseUpdates } from './releases/Updates';
 import { StickersView } from './stickers/StickersView';
 import { StorageView } from './resources/StorageView';
 import { AllSettings } from './settings/AllSettings';
@@ -56,14 +59,17 @@ export function App( { startup }: AppProps ) {
   // A library video to play: the path, and a count so the same one plays again.
   const [ playing, setPlaying ] = useState<{ path: string; nonce: number } | null>( null );
   const [ closingRun, setClosingRun ] = useState( false );
+  const updates = useReleaseUpdates( startup?.native_updates === true );
   useBackground();
   useAppIcon();
   const play = useCallback( ( path: string ) => {
     setPlaying( ( current ) => ( { path, nonce: ( current?.nonce ?? 0 ) + 1 } ) );
     setView( 'player' );
   }, [] );
-  const [ help, setHelp ] = useState<string | null>( startup?.help_topic ?? null );
-  const onHelp = useCallback( ( anchor: string ) => { setHelp( anchor ); }, [] );
+  const [ help, setHelp ] = useState<HelpRequest | null>( () => (
+    startup?.help_topic == null ? null : { topic: startup.help_topic }
+  ) );
+  const onHelp = useCallback<OpenHelp>( ( topic, legacyAnchor ) => { setHelp( { topic, legacyAnchor } ); }, [] );
   const closeHelp = useCallback( () => { setHelp( null ); }, [] );
   // Where to go once the user has answered about unapplied changes: a view,
   // or 'close' for the window.
@@ -117,6 +123,7 @@ export function App( { startup }: AppProps ) {
 
   return (
     <div className="app">
+      {startup?.measure_job != null && <JobBenchmark request={startup.measure_job} />}
       <header className="app-header">
         <h1>{t( 'app.name' )}</h1>
         <nav className="app-nav" aria-label={t( 'nav.label' )}>
@@ -130,15 +137,24 @@ export function App( { startup }: AppProps ) {
           {tab( 'settings', t( 'nav.settings' ) )}
           {tab( 'all_settings', t( 'nav.all_settings' ) )}
           {tab( 'about', t( 'nav.about' ) )}
+          <button type="button" className="nav-tab" aria-expanded={help !== null} aria-controls={help === null ? undefined : 'desktop-help'} onClick={() => {
+            if ( help === null ) {
+              onHelp( HELP_HOME );
+            } else {
+              closeHelp();
+            }
+          }}>
+            {t( 'help.title' )}
+          </button>
         </nav>
       </header>
       <div className="app-body">
       <main className="app-main">
         {/* The player stays mounted, so a video keeps its place across views. */}
         <div className="view" hidden={view !== 'player'}>
-          <Player openAtStart={startup?.open ?? null} openError={startup?.open_error ?? null} request={playing} measureScrub={startup?.measure_scrub ?? false} />
+          <Player openAtStart={startup?.open ?? null} openError={startup?.open_error ?? null} request={playing} measureScrub={startup?.measure_scrub ?? false} measureScrubOnce={startup?.measure_scrub_once ?? false} />
         </div>
-        {view === 'library' && <LibraryView onPlay={play} onHelp={onHelp} />}
+        {view === 'library' && <LibraryView onPlay={play} onHelp={onHelp} refreshMs={startup?.measure_library_scroll ?? null} />}
         {view === 'what_to_hide' && <WhatToHide onHelp={onHelp} />}
         {view === 'models' && <ModelsView />}
         {view === 'stickers' && <StickersView />}
@@ -146,14 +162,17 @@ export function App( { startup }: AppProps ) {
         {view === 'storage' && <StorageView />}
         {view === 'settings' && <SettingsView onHelp={onHelp} />}
         {view === 'all_settings' && <AllSettings initialQuery={startup?.search ?? ''} onHelp={onHelp} />}
-        {view === 'about' && <Suspense fallback={null}><AboutView /></Suspense>}
+        {view === 'about' && <Suspense fallback={null}><AboutView uninstall={startup?.native_uninstall_choice === true} updates={
+          startup?.native_updates === true ? <UpdateActions updates={updates} /> : null
+        } /></Suspense>}
       </main>
       {help !== null && (
         <Suspense fallback={null}>
-          <HelpPanel anchor={help} onClose={closeHelp} />
+          <HelpPanel request={help} onClose={closeHelp} />
         </Suspense>
       )}
       </div>
+      {startup?.native_updates === true && <UpdateDialog updates={updates} installed={startup.version} />}
       {asking !== null && guard !== null && (
         <UnsavedDialog guard={guard} closing={asking === 'close'} onDone={answered} onStay={() => { setAsking( null ); }} />
       )}

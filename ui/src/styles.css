@@ -18,6 +18,23 @@ body,
   margin: 0;
 }
 
+#root {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.crash-notices:not(:empty) {
+  padding: 0.5rem 1rem;
+  border-block-end: 1px solid var(--color-border);
+  background: var(--color-surface);
+  overflow-wrap: anywhere;
+}
+
+.crash-notices p {
+  margin: 0;
+}
+
 *,
 *::before,
 *::after {
@@ -57,7 +74,7 @@ button.primary:disabled {
 
 .app {
   display: grid;
-  grid-template-rows: auto 1fr auto;
+  grid-template-rows: auto minmax(0, 1fr) auto;
   grid-template-columns: minmax(0, 1fr);
   block-size: 100%;
 }
@@ -637,7 +654,9 @@ button.link {
 }
 
 .help-head {
+  flex: none;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 1rem;
@@ -649,6 +668,12 @@ button.link {
 .help-head h2 {
   margin: 0;
   font-size: 1rem;
+}
+
+.help-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
 }
 
 .help-body {
@@ -670,6 +695,11 @@ button.link {
 
 .help-body a {
   color: var(--color-accent);
+}
+
+.help-body img {
+  max-inline-size: 100%;
+  block-size: auto;
 }
 
 .help-body pre {
@@ -1239,6 +1269,27 @@ button.link {
   font-size: 1.1rem;
 }
 
+.update-dialog {
+  max-inline-size: min(40rem, 90vw);
+  max-block-size: 85vh;
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+
+.update-dialog pre {
+  white-space: pre-wrap;
+}
+
+.update-checksum {
+  display: block;
+  margin-block: 0.75rem;
+}
+
+.update-checksum input {
+  display: block;
+  inline-size: 100%;
+}
+
 .unsaved-actions {
   display: flex;
   flex-wrap: wrap;
@@ -1428,6 +1479,17 @@ button.link {
 
 .library-table-wrap {
   overflow: auto;
+}
+
+/* The full-catalog probe needs the table's scrollport bounded by the
+   window when it renders every page at once. */
+.library-measuring .library-body {
+  min-block-size: 0;
+  grid-template-rows: minmax(0, 1fr);
+}
+
+.library-measuring .library-table-wrap {
+  max-block-size: 100%;
 }
 
 .library-table {

@@ -8,10 +8,10 @@
     "node": ">=22.13"
   },
   "scripts": {
-    "build": "vite build",
+    "build": "npm run help:prepare && vite build",
     "typecheck": "tsc --noEmit",
     "lint": "eslint --max-warnings 0 .",
-    "check": "npm run lint && npm run typecheck && npm run catalog:check && npm run catalog:selftest && npm run settings:reach && npm run settings:reach:selftest && npm run contrast:check",
+    "check": "npm run lint && npm run typecheck && npm run catalog:check && npm run catalog:selftest && npm run settings:reach && npm run settings:reach:selftest && npm run contrast:check && npm run help:check",
     "tauri": "tauri",
     "app:dev": "tauri dev",
     "app:build": "tauri build --no-bundle",
@@ -19,7 +19,9 @@
     "catalog:selftest": "node scripts/check-catalog.selftest.mjs",
     "settings:reach": "node scripts/check-settings-reach.mjs",
     "settings:reach:selftest": "node scripts/check-settings-reach.selftest.mjs",
-    "contrast:check": "node scripts/check-contrast.mjs"
+    "contrast:check": "node scripts/check-contrast.mjs",
+    "help:prepare": "node scripts/prepare-help.mjs",
+    "help:check": "npm run help:prepare && tsc --ignoreConfig --target ES2022 --module nodenext --outDir build/help-test src/help/render.ts && node scripts/check-docs.mjs && node --test scripts/help.test.mjs scripts/check-docs.selftest.mjs"
   },
   "dependencies": {
     "@tauri-apps/api": "~2.13.0",

@@ -38,8 +38,11 @@ the database for good either way, and the file is vacuumed so the rows
 do not linger in free pages. Stdlib only.
 """
 
+from contextlib import closing, nullcontext
 import os
 import re
+
+from betautils_retention import LOCK_NAME, directory_lock
 
 KIND_IDS = ( 'run_history', 'previews', 'transcodes', 'logs', 'detections', 'run_keys', 'stats', 'feedback',
              'library' )
@@ -125,7 +128,7 @@ class _Logs:
 # Files
 # ---------------------------------------------------------------------------
 
-def _files_under( path ):
+def _files_under( path, *, locked=False ):
     if isinstance( path, _Backups ):
         yield from path.files()
         return
@@ -133,11 +136,21 @@ def _files_under( path ):
     if not os.path.lexists( folder ):
         return
     if os.path.isfile( folder ) or os.path.islink( folder ):
-        yield folder
+        if os.path.basename( folder ) != LOCK_NAME:
+            with directory_lock( os.path.dirname( folder ) ) if locked else nullcontext():
+                if os.path.lexists( folder ):
+                    yield folder
         return
     for root, _dirs, files in os.walk( folder ):
-        for name in files:
-            yield os.path.join( root, name )
+        with directory_lock( root ) if locked else nullcontext():
+            if locked:
+                # Refresh the names after locking, since a rotation can add
+                # or rename an archive while the caller waits for the lock.
+                with os.scandir( root ) as entries:
+                    files = [ entry.name for entry in entries if not entry.is_dir() ]
+            for name in files:
+                if name != LOCK_NAME:
+                    yield os.path.join( root, name )
 
 
 def _in_range( path, since ):
@@ -339,21 +352,23 @@ def clear( all_kinds, ids, since=None, confirm=False, busy=False, permanent=Fals
         when = _since_for( kind, since )
         size = files = 0
         for path in kind.paths:
-            for full in list( _files_under( path ) ):
-                if isinstance( path, _Logs ):
-                    lost, hit = _clear_log( full, when, discard )
-                    size += lost
-                    files += int( hit )
-                    continue
-                if not _in_range( full, when ):
-                    continue
-                try:
-                    length = os.lstat( full ).st_size
-                except OSError:
-                    continue
-                discard( full )
-                size += length
-                files += 1
+            locked = kind.id in ( 'logs', 'stats' )
+            with closing( _files_under( path, locked=locked ) ) as selected:
+                for full in selected:
+                    if isinstance( path, _Logs ):
+                        lost, hit = _clear_log( full, when, discard )
+                        size += lost
+                        files += int( hit )
+                        continue
+                    if not _in_range( full, when ):
+                        continue
+                    try:
+                        length = os.lstat( full ).st_size
+                    except OSError:
+                        continue
+                    discard( full )
+                    size += length
+                    files += 1
         rows = _clear_rows( store, kind.rows, when )
         touched_rows = touched_rows or bool( rows )
         results.append( { 'id': kind.id, 'bytes': size, 'files': files, 'rows': rows } )

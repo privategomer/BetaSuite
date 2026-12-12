@@ -5,10 +5,12 @@
 // Files come in by the add buttons, a watched folder, or a drop on the
 // window.
 import { getCurrentWebview } from '@tauri-apps/api/webview';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { abortBenchmark, measureLibraryScroll } from '../benchmark';
 import { isEngineError, type EngineError } from '../engine/client';
 import { onEvent } from '../engine/events';
 import { useEngineStatus } from '../engine/status';
+import type { OpenHelp } from '../help/location';
 import { errorText } from '../i18n/errors';
 import { msgKey, t } from '../i18n/format';
 import { labelName } from '../i18n/labels';
@@ -31,8 +33,9 @@ const SORTS: readonly Sort[] = [ 'name', 'added_at', 'size', 'status' ];
 const KINDS: readonly Kind[] = [ 'video', 'photo' ];
 
 interface LibraryViewProps {
+  readonly refreshMs: number | null;
   readonly onPlay: ( path: string ) => void;
-  readonly onHelp: ( anchor: string ) => void;
+  readonly onHelp: OpenHelp;
 }
 
 function dateText( seconds: number ): string {
@@ -94,8 +97,10 @@ function FoldersPanel( { onProblem }: { onProblem: ( error: EngineError ) => voi
   );
 }
 
-export function LibraryView( { onPlay, onHelp }: LibraryViewProps ) {
+export function LibraryView( { onPlay, onHelp, refreshMs }: LibraryViewProps ) {
   const engine = useEngineStatus();
+  const table = useRef<HTMLDivElement>( null );
+  const measuring = useRef( false );
   const [ items, setItems ] = useState<readonly Item[]>( [] );
   const [ total, setTotal ] = useState( 0 );
   const [ pending, setPending ] = useState( 0 );
@@ -166,7 +171,12 @@ export function LibraryView( { onPlay, onHelp }: LibraryViewProps ) {
       return;
     }
     let live = true;
-    listItems( filter, sort, descending, 0, shown ).then( ( page ) => {
+    // The benchmark fills the same table through the catalog's allowed page sizes.
+    const listing = refreshMs === null
+      ? listItems( filter, sort, descending, 0, shown )
+      : Promise.all( [ listItems( filter, sort, descending, 0, 500 ), listItems( filter, sort, descending, 500, 500 ) ] )
+        .then( ( [ first, second ] ) => ( { ...first, items: [ ...first.items, ...second.items ] } ) );
+    listing.then( ( page ) => {
       if ( live ) {
         setItems( page.items );
         setTotal( page.total );
@@ -179,7 +189,17 @@ export function LibraryView( { onPlay, onHelp }: LibraryViewProps ) {
       }
     } );
     return () => { live = false; };
-  }, [ ready, filter, sort, descending, shown, generation ] );
+  }, [ ready, filter, sort, descending, shown, generation, refreshMs ] );
+
+  useEffect( () => {
+    if ( refreshMs === null || items.length !== 1000 || total !== 1000 || table.current === null || measuring.current ) {
+      return;
+    }
+    measuring.current = true;
+    measureLibraryScroll( table.current, refreshMs ).catch( ( error: unknown ) => {
+      abortBenchmark( 'scroll-measure', error );
+    } );
+  }, [ items.length, total, refreshMs ] );
 
   const add = useCallback( ( paths: readonly string[] ) => {
     if ( paths.length === 0 ) {
@@ -239,7 +259,7 @@ export function LibraryView( { onPlay, onHelp }: LibraryViewProps ) {
     ...( look === '' ? [] : [ look ] ) ] ) ].sort(), [ items, look ] );
 
   return (
-    <section className="view library" aria-labelledby="library-title">
+    <section className={refreshMs === null ? 'view library' : 'view library library-measuring'} aria-labelledby="library-title">
       <div className="library-head">
         <h2 id="library-title">{t( 'library.title' )}</h2>
         <div className="library-actions">
@@ -308,7 +328,7 @@ export function LibraryView( { onPlay, onHelp }: LibraryViewProps ) {
       </div>
 
       <div className="library-body">
-        <div className="library-table-wrap">
+        <div ref={table} className="library-table-wrap">
           <table className="library-table">
             <caption className="visually-hidden">
               {t( 'library.caption', { shown: items.length, total } )}

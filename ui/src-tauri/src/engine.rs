@@ -13,7 +13,6 @@
 
 use std::collections::HashMap;
 use std::env;
-use std::fs::{self, File};
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStderr, ChildStdin, ChildStdout, Command, ExitStatus, Stdio};
@@ -24,6 +23,8 @@ use std::time::{Duration, Instant};
 
 use serde::Serialize;
 use serde_json::{json, Map, Value};
+
+use crate::retention::Stream;
 
 pub const PROTOCOL_VERSION: u64 = 1;
 
@@ -88,9 +89,13 @@ pub enum Status {
     Exited {
         code: Option<i32>,
         signal: Option<i32>,
+        crash_report_folder: Option<String>,
     },
     /// Could not be started, or failed its handshake.
-    Failed { error: ErrorCode },
+    Failed {
+        error: ErrorCode,
+        crash_report_folder: Option<String>,
+    },
 }
 
 impl Status {
@@ -111,6 +116,8 @@ pub struct Config {
     /// The venv Python first-run setup installs, used when neither
     /// `PYTHON_BIN` nor the engine folder's `.venv` gives one.
     pub runtime_python: Option<PathBuf>,
+    /// Give the managed engine an exact version and protocol to check before serving.
+    pub managed_desktop: bool,
     /// Extra arguments after `serve`.
     pub args: Vec<String>,
     /// Sent in `hello` as the client's version.
@@ -121,6 +128,7 @@ pub struct Config {
     /// Every message in and out, one JSON object per line. An existing file
     /// is kept as `<name>.1` when the Engine is created.
     pub transcript: Option<PathBuf>,
+    pub(crate) crash_reports: Option<crate::crash::Store>,
 }
 
 impl Config {
@@ -129,12 +137,14 @@ impl Config {
             engine_dir: None,
             python: None,
             runtime_python: None,
+            managed_desktop: false,
             args: Vec::new(),
             client_version: client_version.to_owned(),
             hello_timeout: Duration::from_secs(30),
             request_timeout: Duration::from_secs(30),
             shutdown_timeout: Duration::from_secs(5),
             transcript: None,
+            crash_reports: None,
         }
     }
 }
@@ -174,7 +184,7 @@ struct Inner {
     on_event: EventFn,
     shared: Mutex<Shared>,
     changed: Condvar,
-    transcript: Mutex<Option<File>>,
+    transcript: Mutex<Option<Stream>>,
 }
 
 #[derive(Clone)]
@@ -182,16 +192,30 @@ pub struct Engine {
     inner: Arc<Inner>,
 }
 
-/// The first folder holding betaengine.py: `BETASUITE_ENGINE_DIR` when set
-/// (and only it), else the executable's folder or one of its parents, which
-/// covers a binary built inside the repository and one placed in it.
+/// Locate the checkout for developer and supervisor launches.
 pub fn locate_engine_dir() -> Option<PathBuf> {
+    let exe = env::current_exe().ok()?;
+    resolve_engine_dir(env::var_os("BETASUITE_ENGINE_DIR"), None, &exe)
+}
+
+/// The package and checkout share the same engine layout. An explicit
+/// override stays authoritative, including when it points at a missing file.
+pub fn resolve_engine_dir(
+    override_dir: Option<std::ffi::OsString>,
+    resource_dir: Option<&Path>,
+    exe: &Path,
+) -> Option<PathBuf> {
     let has_engine = |dir: &Path| dir.join("betaengine.py").is_file();
-    if let Some(dir) = env::var_os("BETASUITE_ENGINE_DIR").filter(|d| !d.is_empty()) {
+    if let Some(dir) = override_dir.filter(|d| !d.is_empty()) {
         let dir = PathBuf::from(dir);
         return has_engine(&dir).then_some(dir);
     }
-    let exe = env::current_exe().ok()?;
+    if let Some(dir) = resource_dir
+        .map(|dir| dir.join("engine"))
+        .filter(|dir| has_engine(dir))
+    {
+        return Some(dir);
+    }
     exe.ancestors()
         .skip(1)
         .find(|dir| has_engine(dir))
@@ -245,26 +269,15 @@ fn exit_parts(status: ExitStatus) -> (Option<i32>, Option<i32>) {
 
 impl Engine {
     pub fn new(config: Config, on_status: StatusFn, on_event: EventFn) -> Self {
-        let transcript = config.transcript.as_ref().and_then(|path| {
-            let open = || -> std::io::Result<File> {
-                if let Some(parent) = path.parent() {
-                    fs::create_dir_all(parent)?;
-                }
-                if path.exists() {
-                    let mut old = path.clone().into_os_string();
-                    old.push(".1");
-                    fs::rename(path, old)?;
-                }
-                File::create(path)
-            };
-            open()
-                .map_err(|error| {
-                    log::warn!(
-                        "cannot write the engine transcript {}: {error}",
-                        path.display()
-                    )
-                })
-                .ok()
+        let transcript = config.transcript.as_ref().map(|path| {
+            let mut stream = Stream::new(path.clone(), true);
+            if let Err(error) = stream.prepare() {
+                log::warn!(
+                    "cannot write the engine transcript {}: {error}",
+                    path.display()
+                );
+            }
+            stream
         });
         Engine {
             inner: Arc::new(Inner {
@@ -369,21 +382,31 @@ impl Inner {
             if let Some(file) = transcript.as_mut() {
                 let ms = (started.elapsed().as_secs_f64() * 10_000.0).round() / 10.0;
                 let line = json!({ "ms": ms, "dir": direction, "message": message });
-                let _ = writeln!(file, "{line}").and_then(|()| file.flush());
+                if let Some(error) = file.append(format!("{line}\n").as_bytes()) {
+                    log::warn!("cannot append the engine transcript: {error}");
+                }
             }
         }
     }
 
     fn fail_start(&self, generation: u64, error: ErrorCode) {
+        let mut shared = self.lock();
+        // A late hello error must leave the observed exit and report location visible.
+        if shared.generation != generation || matches!(shared.status, Status::Exited { .. }) {
+            return;
+        }
         log::error!(
             "the engine could not start: {} {:?}",
             error.code,
             error.params
         );
-        let mut shared = self.lock();
-        if shared.generation == generation {
-            self.set_status(&mut shared, Status::Failed { error });
-        }
+        self.set_status(
+            &mut shared,
+            Status::Failed {
+                error,
+                crash_report_folder: None,
+            },
+        );
     }
 
     fn spawn(&self) -> Result<(Child, PathBuf), ErrorCode> {
@@ -404,6 +427,9 @@ impl Inner {
             })
             .ok_or_else(|| ErrorCode::new("ui.engine.python_not_found", json!({})))?;
         let mut command = Command::new(&python);
+        if self.config.managed_desktop {
+            command.args(["-B", "-E"]);
+        }
         command
             .arg(engine_dir.join("betaengine.py"))
             .arg("serve")
@@ -412,6 +438,47 @@ impl Inner {
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
+        if self.config.managed_desktop {
+            command
+                .args([
+                    "--desktop-version",
+                    &self.config.client_version,
+                    "--desktop-protocol",
+                ])
+                .arg(PROTOCOL_VERSION.to_string());
+        }
+        let media_bin = engine_dir.join("ffmpeg").join("bin");
+        if media_bin.is_dir() {
+            let suffix = env::consts::EXE_SUFFIX;
+            if ["ffmpeg", "ffprobe"]
+                .iter()
+                .any(|name| !media_bin.join(format!("{name}{suffix}")).is_file())
+            {
+                log::error!(
+                    "incomplete packaged ffmpeg tools in {}",
+                    media_bin.display()
+                );
+                return Err(ErrorCode::new(
+                    "ui.engine.spawn_failed",
+                    json!({ "os_error": "ffmpeg" }),
+                ));
+            }
+            let inherited = env::var_os("PATH");
+            let path = env::join_paths(
+                std::iter::once(media_bin.clone())
+                    .chain(inherited.iter().flat_map(env::split_paths)),
+            )
+            .map_err(|error| {
+                log::error!("cannot add packaged ffmpeg directory to PATH: {error}");
+                ErrorCode::new("ui.engine.spawn_failed", json!({ "os_error": "PATH" }))
+            })?;
+            command.env("PATH", path);
+            command.env("PYTHONDONTWRITEBYTECODE", "1");
+            log::info!(
+                "using bundled ffmpeg and ffprobe in {}",
+                media_bin.display()
+            );
+        }
         #[cfg(windows)]
         {
             use std::os::windows::process::CommandExt;
@@ -716,45 +783,59 @@ impl Inner {
         for (_, reply) in session.pending {
             let _ = reply.send(Err(ErrorCode::new("ui.engine.exited", json!({}))));
         }
-        let status = match (&shared.status, session.exit_expected) {
-            (Status::Failed { .. }, _) => shared.status.clone(),
-            (_, true) => Status::Stopped { code, signal },
-            (_, false) => Status::Exited { code, signal },
-        };
-        if session.exit_expected {
+        let crash_report_folder = if session.exit_expected {
             log::info!(
                 "engine process {} exited (code {code:?}, signal {signal:?})",
                 session.pid
             );
+            None
         } else {
             log::error!(
                 "engine process {} ended unexpectedly (code {code:?}, signal {signal:?})",
                 session.pid
             );
-        }
+            // Taking the session above makes this the only report for this child.
+            self.config
+                .crash_reports
+                .as_ref()
+                .and_then(|store| store.engine_exit(code, signal))
+        };
+        let status = match (&shared.status, session.exit_expected) {
+            (Status::Failed { error, .. }, _) => Status::Failed {
+                error: error.clone(),
+                crash_report_folder,
+            },
+            (_, true) => Status::Stopped { code, signal },
+            (_, false) => Status::Exited {
+                code,
+                signal,
+                crash_report_folder,
+            },
+        };
         self.set_status(&mut shared, status);
     }
 
     fn kill(&self, generation: u64) {
-        let child = {
-            let mut shared = self.lock();
-            match shared
-                .session
-                .as_mut()
-                .filter(|s| s.generation == generation)
-            {
-                Some(session) => {
-                    session.exit_expected = true;
-                    Arc::clone(&session.child)
-                }
-                None => return,
-            }
+        let mut shared = self.lock();
+        let Some(session) = shared
+            .session
+            .as_mut()
+            .filter(|s| s.generation == generation)
+        else {
+            return;
         };
-        let mut child = child
+        let mut child = session
+            .child
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        if let Err(error) = child.kill() {
-            log::warn!("cannot kill the engine: {error}");
+        // A failed hello write can race with the child exiting on its own.
+        // Preserve that exit as unexpected if the child has already stopped.
+        if matches!(child.try_wait(), Ok(Some(_))) {
+            return;
+        }
+        match child.kill() {
+            Ok(()) => session.exit_expected = true,
+            Err(error) => log::warn!("cannot kill the engine: {error}"),
         }
     }
 

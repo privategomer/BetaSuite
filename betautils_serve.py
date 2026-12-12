@@ -202,6 +202,8 @@ def isolate_stdio():
         private copies of fds 0 and 1, and the StrayOutput now installed
         as sys.stdout.
     """
+    if sys.stdin is None:
+        raise OSError( 'The engine requires an open standard input stream' )
     for stream in ( sys.stdout, sys.stderr ):
         try:
             stream.flush()
@@ -408,7 +410,7 @@ def _engine_info():
              'platform': sys.platform }
 
 
-def _hello( server, data ):
+def negotiate_hello( data ):
     offered = data.get( 'protocol' )
     if offered is None:
         raise bu_proto.ProtocolError( 'command.bad_params', { 'field': 'protocol', 'reason': 'missing' } )
@@ -421,6 +423,21 @@ def _hello( server, data ):
     if version is None:
         raise bu_proto.ProtocolError( 'protocol.unsupported_version',
                                       { 'got': offered, 'supported': list( bu_proto.SUPPORTED_VERSIONS ) } )
+    return version, client, _engine_info()
+
+
+def require_matching_hello( shell_version, protocol ):
+    selected, _, engine = negotiate_hello( {
+        'protocol': [protocol], 'client': {'name': 'betasuite-ui', 'version': shell_version},
+    } )
+    target = engine['version']
+    if target == '0.0.0' or target != shell_version or selected != protocol:
+        raise ValueError( f'Shell {shell_version} protocol {protocol} disagrees with engine {target} protocol {selected}' )
+    return engine
+
+
+def _hello( server, data ):
+    version, client, info = negotiate_hello( data )
     server.protocol = version
     # Settings changes an earlier engine left waiting for its jobs: written
     # once this answer is out, with nothing running yet.
@@ -435,7 +452,7 @@ def _hello( server, data ):
         str( client.get( 'name', '?' ) )[:64], str( client.get( 'version', '?' ) )[:64], version ) )
     return {
         'protocol': version,
-        'engine': _engine_info(),
+        'engine': info,
         'pid': os.getpid(),
         'commands': server.command_names,
         'events': list( EVENTS ),
@@ -550,6 +567,19 @@ def run( log_path=None, log_level=None, console_level=None, commands=None ):
     """
     try:
         proto_in, proto_out, stray = isolate_stdio()
+    except Exception:
+        traceback.print_exc( file=sys.stderr )
+        return EXIT_STARTUP_FAILED
+    # Reserve the protocol descriptors first. Opening a profile lock earlier
+    # can reuse fd 0 if the caller neglected to provide an input stream.
+    import betautils_runlock
+    return betautils_runlock.run_profile_writer(
+        lambda: _serve( proto_in, proto_out, stray, log_path, log_level, console_level, commands ),
+        locked_exit=EXIT_STARTUP_FAILED )
+
+
+def _serve( proto_in, proto_out, stray, log_path, log_level, console_level, commands ):
+    try:
         faulthandler.enable( file=sys.stderr )
         import betaconfig
         import betautils_log as bu_log
@@ -558,7 +588,8 @@ def run( log_path=None, log_level=None, console_level=None, commands=None ):
             'betasuite', log_path=log_path,
             file_level=log_level or getattr( betaconfig, 'log_level', 'info' ),
             console_level=console_level or getattr( betaconfig, 'console_level', 'info' ),
-            console_stream=sys.stderr )
+            console_stream=sys.stderr, bounded=True )
+        bu_log.prepare_stats( logger )
     except Exception:
         traceback.print_exc( file=sys.stderr )
         return EXIT_STARTUP_FAILED

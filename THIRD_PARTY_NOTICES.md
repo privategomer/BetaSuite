@@ -523,19 +523,20 @@ Installed by setup from the requirement files, within their version ranges. The 
 | nvidia-cusolver-cu12 | 11.7.5.82 | LicenseRef-NVIDIA-Proprietary | https://developer.nvidia.com/cuda-zone |
 | nvidia-cusparse-cu12 | 12.5.10.65 | LicenseRef-NVIDIA-Proprietary | https://developer.nvidia.com/cuda-zone |
 | nvidia-nvjitlink-cu12 | 12.9.86 | LicenseRef-NVIDIA-Proprietary | https://developer.nvidia.com/cuda-zone |
-| onnxruntime | not installed here; latest 1.32.0 | MIT | https://onnxruntime.ai |
+| onnxruntime | 1.26.0 | MIT | https://onnxruntime.ai |
 | onnxruntime-gpu | 1.26.0 | MIT | https://onnxruntime.ai |
-| opencv-python | 4.14.0.94 | Apache-2.0 | https://github.com/opencv/opencv-python |
+| opencv-python-headless | 4.14.0.94 | Apache-2.0 | https://github.com/opencv/opencv-python |
 | packaging | 26.3 | Apache-2.0 OR BSD-2-Clause |  |
 | protobuf | 7.36.2 | BSD-3-Clause | https://developers.google.com/protocol-buffers/ |
 
-## Downloaded by setup (1)
+## Native installer components (2)
 
-Fetched by your computer from their publishers when setup runs; never stored in this repository. The NVIDIA CUDA packages, under NVIDIA's own terms, are listed with the Python packages and are fetched only on computers with an NVIDIA GPU.
+The desktop packages ship ffmpeg and ffprobe as separate executables. The installed FFmpeg SOURCE.txt links to the platform-specific corresponding source and accompanies the full GPL text. The Linux packages also carry Tauri's GStreamer plugin.
 
 | Name | Version | License | Source |
 |---|---|---|---|
-| ffmpeg | n8.0.1-66-g27b8d1a017 | GPL (x264 included) | https://github.com/FFmpeg-Builds/FFmpeg-Builds |
+| ffmpeg | n8.0.1-66-g27b8d1a017 | GPL-3.0-or-later | https://github.com/FFmpeg/FFmpeg/tree/27b8d1a017de62b51c0f3a039327b5cc2d7ea13f |
+| gst-plugin-tauri | 0.0.2 | MIT OR Apache-2.0 | https://github.com/tauri-apps/tauri-gstreamer-plugin/tree/gst-plugin-tauri-v0.0.2 |
 
 ## Detection and segmentation models (9)
 

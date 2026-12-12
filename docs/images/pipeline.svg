@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="360" height="366" viewBox="0 0 360 366" role="img" aria-labelledby="title desc">
+  <title id="title">BetaSuite processing pipeline</title>
+  <desc id="desc">Detect parts, prepare and suppress boxes, track regions in video, then draw and write the result.</desc>
+  <rect width="360" height="366" rx="12" fill="#eef3f7"/>
+  <g fill="none" stroke="#37546b" stroke-width="2" stroke-linejoin="round">
+    <path d="M180 82v18m-5-5 5 5 5-5"/>
+    <path d="M180 171v18m-5-5 5 5 5-5"/>
+    <path d="M180 260v18m-5-5 5 5 5-5"/>
+  </g>
+  <g fill="#fff" stroke="#607789">
+    <rect x="20" y="16" width="320" height="66" rx="8"/>
+    <rect x="20" y="105" width="320" height="66" rx="8"/>
+    <rect x="20" y="194" width="320" height="66" rx="8"/>
+    <rect x="20" y="283" width="320" height="66" rx="8"/>
+  </g>
+  <g font-family="system-ui, sans-serif" text-anchor="middle" fill="#182b3c">
+    <g font-size="17" font-weight="700">
+      <text x="180" y="44">Detect</text>
+      <text x="180" y="133">Prepare and suppress</text>
+      <text x="180" y="222">Track in video</text>
+      <text x="180" y="311">Render</text>
+    </g>
+    <g font-size="14">
+      <text x="180" y="65">Find labeled boxes on sampled frames</text>
+      <text x="180" y="154">Apply rules before boxes enter tracks</text>
+      <text x="180" y="243">Link boxes and smooth movement</text>
+      <text x="180" y="332">Draw the looks and write the result</text>
+    </g>
+  </g>
+</svg>

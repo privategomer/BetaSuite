@@ -177,6 +177,17 @@ pub fn data_dir() -> Option<PathBuf> {
     default_dir(Kind::Data, &real_env)
 }
 
+// The removal admission lock and progress log survive removal of the profile.
+#[cfg(target_os = "linux")]
+pub fn uninstall_dir() -> Option<PathBuf> {
+    Some(state_dir()?.with_file_name("betasuite-uninstall"))
+}
+
+#[cfg(windows)]
+pub fn uninstall_dir() -> Option<PathBuf> {
+    Some(state_dir()?.parent()?.parent()?.join("BetaSuite-uninstall"))
+}
+
 pub fn cache_dir() -> Option<PathBuf> {
     cache_dir_with(&real_env)
 }

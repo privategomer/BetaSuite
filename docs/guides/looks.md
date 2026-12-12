@@ -1,0 +1,71 @@
+# Change what to hide and preview the look
+
+## Choose parts and a look
+
+1. Open **What to hide** and select **Hide the parts**. Select a part on the
+   figure or use its tile under **Body parts**. With the keyboard, arrow keys
+   move between tiles, Space changes a part, and Tab reaches its look
+2. Choose a **Look**, such as **Blur**, **Pixelate**, **Bars**, or **Mixed**.
+   Choose **Custom** to edit the effect, including shape and strength where
+   available. A [look](../glossary.md#look) can also contain several effects
+   with different weights
+3. Review the figure and tile previews while editing. Use **Clothing** and
+   **Figure** to switch the examples. If a tile says the selected
+   [detector](../glossary.md#detector) cannot find that part, go to
+   [Models](#change-models) to try a detector that supports it
+4. Read the cost next to the pending changes and choose **Apply** to save them,
+   or **Discard** to return to the saved choices
+
+## Compare pixelation strength
+
+With square pixelation, increasing **Strength** makes the blocks larger
+at the same scale. Here the face region, crop, and pose stay fixed. Both
+examples use a box, square pixels, and **Style scaling** set to
+**none** for a fixed pixel scale.
+
+**Before (left):** strength 8. **After (right):** strength 26.
+
+![The same clothed figure twice. Fine squares on the left leave the eyes and mouth recognizable. A few larger blocks cover the same face region on the right.](../images/pixelation/flat.png)
+
+For the exact setting and its cost, see [Per-part censor style](../settings/item_overrides.by-label.censor_style.md).
+
+**Art style** switches the drawings in **What to hide**. See the four
+[art styles side by side](../settings/art_style.md).
+
+## Try the saved look on a clip
+
+In **Library**, check one video and choose **Preview 20 s**. Open **Play preview**
+in the finished job to review a short censored slice of that video. Select
+**Censor** when you want the full result. A [video preview](../glossary.md#preview)
+uses your actual video and detector. The figures use drawn boxes to show how the
+effect looks. If a job holds the queue, the figure previews update once it clears.
+
+## Show selected parts through an obscured frame
+
+In **What to hide**, switch to **Reverse mode**. Set a part to **Show** for a clear
+[window](../glossary.md#window), **Hide inside** to trigger the obscured frame
+and apply a look to that part, or **Ignore** to leave the part under the frame
+effect. Adjust **How the picture is obscured** to set the frame effect.
+
+**Show men's whole bodies** uses a separate person outline model. The figure
+previews show the frame and label windows. Use a video preview to check
+whole-person windows on actual footage. See [Reverse mode](../settings/reverse.enabled.md).
+
+## Change models
+
+In **Models**, look for the detector marked in use and the recommendation for
+your computer. Choose **Install** to download a model, or **I already have the file**
+to import a copy that matches a known model. Choose **Use** to switch to an
+installed detector. Downloads are verified and can resume. Person outline models
+are listed separately for reverse mode.
+
+Changing the detector can require [fresh detections](../explanations/regeneration.md#when-betasuite-detects-again).
+
+## Use a sticker as a look
+
+In **Stickers**, choose **Import stickers**, select PNG or WebP files, and choose
+**Copy to library** to keep your originals. Assign body-part labels to make
+stickers available to looks that use those labels. In **What to hide**, choose
+the **Stickers** preset for a tagged part to use its library stickers. A custom
+sticker look can also use specific files or a folder. When moving from an older
+setup, **Check for legacy stickers** previews which files and looks can be imported.

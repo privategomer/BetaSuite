@@ -1,0 +1,141 @@
+{
+  "build_script_adjustments": {
+    "cmake_policy_minimum": "3.5",
+    "ffmpeg_source_mode": "verified source archive with upstream VERSION metadata",
+    "ffmpeg_version": "n8.0.1-66-g27b8d1a017",
+    "freetype_25_stage_sha256": "882a6f375a46eb320bdcb16312369166cb0f07a1fbb173d6df02dd352ba34958",
+    "freetype_50_stage_sha256": "ebe4bdf608ae1709a5e4494ee2d2ef7012a74714c429e6ea6529daea6deef3ff",
+    "freetype_archive_bootstrap_sha256": "0ea1959c7abe73ae749550f071cbe463bd3ceb89bf45d15ddf5e53edb8626804",
+    "freetype_bootstrap_script_sha256": "882a6f375a46eb320bdcb16312369166cb0f07a1fbb173d6df02dd352ba34958",
+    "freetype_dlg_archive_sha256": "263a4a3777d9839e34cd41db988310659e0c00eab37beb7aedd30511a460133b",
+    "libiconv_automake_patch_sha256": "3bcfdf91af5d76c56e672006536166f92ab0c18bb205a5bc92ea0fa5497b05f1",
+    "libmp3lame_autoreconf_patch_sha256": "af6512c7cdc54b9ba8b77d40c5890399684de61b2e1282f1101130ac5f92d9f2",
+    "pinned_ffmpeg_build_script_sha256": "6120efad37deddc87cd67543dfedd008bc8ab66961f6cf59b1087940bf7713c6",
+    "podman_compatibility_shim_sha256": "06b776949e6bdd9a3b880656298e49935261ad06c4c26ef9b348a247164c12c4",
+    "rav1e_cargo_patch_sha256": "82c60eaa86c6bffe30cdf04bae1c0c83a5fbf632cb8ce0cc23b5dd301940bada",
+    "rebuild_helper_sha256": "447535e0967877cd95986fcd7e01eb1cf28e1798726be42907df092bd2b965b2",
+    "rav1e_vendor_tree_sha256": "63ab9bc0a07704001a9d168c1c136c27f8ae49cc45e4148af78de50d6d0ccb7a",
+    "stage_runner_sha256": "e1cbcc0cd7d50afa43dca4385e4f1c467b69b83e881ef037ec8c8bdb06c414c5"
+  },
+  "builder_image": {
+    "automake_version": "1.18.1",
+    "cargo_c_version": "0.10.26+cargo-0.100.0",
+    "cmake_version": "4.2.3",
+    "config_digest": "sha256:f157b2efe6aa897175b86902f51f743c32ce6194e228b0f5bb32b3f967c3e148",
+    "environment_dockerfile_sha256": "224b5cee76d21dcb497f5f7cf9361b6cbb00989d0db1fa95a785fd62072b482e",
+    "environment_image_id": "sha256:a0e6b68da89539639d57026e630107cfc853a9d767379cf55d4ebb29c22503c3",
+    "environment_image_manifest_digest": "sha256:70c97ad2c7603d1dedd1929fa34aaff360c0ff1b61f30539227ca8806649158e",
+    "environment_support_files": {
+      "cross.meson": "da06398244282ae0b32f4a9b9b268100062f2004e56e2823770b4dbf529d9d85",
+      "gen-implib.sh": "eeda50e34e22d5dc7d163a6c93a4188ab20dcda94ac0593b6c52db73f2758586",
+      "toolchain.cmake": "fda7c2c072fbb9f402dfb6d8ae5749161ca1359b1cf3b862a5268202f412c054"
+    },
+    "generated_dockerfile_base": "ghcr.io/btbn/ffmpeg-builds/base-linux64",
+    "manifest_digest": "sha256:61b8aef6878ee3f87b7054e6aea12caaf742e9fe7fc5e3f08c77320bff0b9b1a",
+    "mutable_tag_resolved": "latest",
+    "operating_system": "Ubuntu 26.04.1 LTS",
+    "toolchain_dockerfile_sha256": "a8d95dc0bf0d4b2c25d32c39edeb9c1e31b892d8a3a898d3f8d85ca02892c220",
+    "toolchain_image_id": "sha256:7b1112920949a22763ea35981073833139e1c5bdaff8373f691a2efea92da0b4",
+    "toolchain_image_manifest_digest": "sha256:cc1b7d330f1175dd492665dec5d984318a1b47a0b1bfe8c494c4145988bfb55e",
+    "upstream": "ghcr.io/btbn/ffmpeg-builds/base"
+  },
+  "cargo_c": {
+    "archive": "cargo-c-0.10.26-22591c05bff0f705ef93530e743f2546236544cf.tar.gz",
+    "revision": "22591c05bff0f705ef93530e743f2546236544cf",
+    "sha256": "dee660cf1d820ef550ad754017c09793e05993c709c4530a0d21e7db7a1bdcd2",
+    "upstream": "https://github.com/lu-zero/cargo-c"
+  },
+  "cmake_compatibility": {
+    "cmake_version": "4.2.3",
+    "policy_minimum": "3.5",
+    "scope": "all dependency stages through the pinned shared stage runner",
+    "stage_runner_sha256": "e1cbcc0cd7d50afa43dca4385e4f1c467b69b83e881ef037ec8c8bdb06c414c5"
+  },
+  "crosstool_ng": {
+    "archive": "crosstool-ng-403899e544855d5afc1856a1b87ae5b4a50bf761.tar.gz",
+    "config_sha256": "51b98a5031d051ce7627de8174b030f95d2c7d7961cba38317994c91ea38ff0b",
+    "parallel_jobs": 2,
+    "revision": "403899e544855d5afc1856a1b87ae5b4a50bf761",
+    "sha256": "6925dd60f62ab111c4e82214d1487c3b12d988791cbf4f97cd6de02538ffc88c",
+    "toolchain": {
+      "binutils": "2.45",
+      "gcc": "15.2.0",
+      "glibc": "2.28",
+      "linux_headers": "4.18.20"
+    },
+    "upstream": "https://github.com/crosstool-ng/crosstool-ng"
+  },
+  "current_linux_pin": {
+    "archive_bytes": 140146232,
+    "archive_sha256": "26d2ecd0cefba99f9d1ea92252a3a4f743a58df4c1c3cf9f8bbaaa40b1fca5b0",
+    "ffmpeg_sha256": "68e8029938caeda052e9c5ecdd13e5dbe0cd424e90c6a1b3efe1bf79a40e9d51",
+    "version": "n8.0.1-66-g27b8d1a017-20260228"
+  },
+  "dependency_image": {
+    "image_id": "sha256:976be0493fe04705b8a10e7dd435fe8715e76249162b440dc4e5051a6b486600",
+    "manifest_digest": "sha256:057d5c70923a7b95f46948c49bbd9c189ea45aeb4e477bd696c5da9b747892f9",
+    "reference": "localhost/betasuite-linux64-deps@sha256:057d5c70923a7b95f46948c49bbd9c189ea45aeb4e477bd696c5da9b747892f9"
+  },
+  "ffmpeg": {
+    "archive": "ffmpeg-27b8d1a017de-source.tar.gz",
+    "describe": "n8.0.1-66-g27b8d1a017",
+    "extra_version": "20260228",
+    "revision": "27b8d1a017de62b51c0f3a039327b5cc2d7ea13f",
+    "sha256": "87a695bc61e16f4aa8437c2ab6c0bbe1ca572ceccec4a2e86013e36f49899b1e",
+    "upstream": "https://github.com/FFmpeg/FFmpeg"
+  },
+  "format": 1,
+  "freetype_dlg": {
+    "archive": "25-dlg_395ccad2c1e0daae535c4d20bb0a3f2424648e17.tar.gz",
+    "context_path": ".cache/downloads/25-dlg_395ccad2c1e0daae535c4d20bb0a3f2424648e17.tar.gz",
+    "parent_repository": "https://gitlab.freedesktop.org/freetype/freetype",
+    "parent_revision": "28407bc8cd1a3da43df7b11c40bc5c24b9883ac6",
+    "revision": "395ccad2c1e0daae535c4d20bb0a3f2424648e17",
+    "sha256": "263a4a3777d9839e34cd41db988310659e0c00eab37beb7aedd30511a460133b",
+    "upstream": "https://github.com/nyorain/dlg"
+  },
+  "generated_linux_dockerfile_sha256": "2c7caf9750e6a48c9a77c66de89b9b1692cb3f141f42b560fd17c6ef827c4b3c",
+  "generated_podman_dockerfile_sha256": "e6a87c50d18e6e6f37d9d707972934d6cc41593b53f19a0b1505b9c7c612c2e2",
+  "implib": {
+    "archive": "Implib.so-ae294daac027700835e1fc17e675b4a21bf7d76d.tar.gz",
+    "revision": "ae294daac027700835e1fc17e675b4a21bf7d76d",
+    "sha256": "5daeeb662bf5b56b8a35ab581236567480d8e284cf3193c1f9a5a9f037cfe5f9",
+    "upstream": "https://github.com/yugr/Implib.so"
+  },
+  "rav1e_cargo": {
+    "lockfile": "ffmpeg-linux-rebuild-rav1e-Cargo.lock",
+    "lockfile_sha256": "57c5b3cb19fba3b556b7516817dd2dcd12bb16523f658329682b2066db585470",
+    "registry": "https://crates.io",
+    "registry_package_count": 271,
+    "revision": "564ae3b0007ae2b06893fd7166bf88c5a84c5b63",
+    "upstream": "https://github.com/xiph/rav1e",
+    "vendor_inputs": "Cargo lockfile registry packages with archive SHA-256 checksums",
+    "vendor_tree_sha256": "63ab9bc0a07704001a9d168c1c136c27f8ae49cc45e4148af78de50d6d0ccb7a"
+  },
+  "recipe": {
+    "archive": "ffmpeg-builds-c482a075076c29edf6dd9c5a7c9d3113d0babed6.tar.gz",
+    "generated_dockerfile_sha256": "2c7caf9750e6a48c9a77c66de89b9b1692cb3f141f42b560fd17c6ef827c4b3c",
+    "linux_buildconf_sha256": "3d1ef368960cc15058ccc35aa790907786a730e707ab9720a8d8031e64094d77",
+    "revision": "c482a075076c29edf6dd9c5a7c9d3113d0babed6",
+    "sha256": "867c935f18d4b826a22442f81acc588cb6dfc7605011f8b1cda35beea06eaba7",
+    "upstream": "https://github.com/FFmpeg-Builds/FFmpeg-Builds"
+  },
+  "rust": {
+    "repository_snapshot_sha256": "8916370a1e670d1a288e6040727f909a5cb8887594552e039d7670d1cf59d8f5",
+    "revision": "d222ddc4d90743dfc1e53b610be8fc9d95893d2c",
+    "rust_src_sha256": "a5fcd97389d4fcec236cf4156a2713f5cf4041128b572a8ffaa1af73c902cd8b",
+    "toolchain": "nightly-2026-01-24"
+  },
+  "stage_input_manifest_sha256": "a884811c43aff0cb728f4eaca5b5f7b04e7a97e3ac384a97d74e5fc4bb1a3caa",
+  "target": "linux64/gpl/8.0",
+  "output_archive": {
+    "bytes": 139650880,
+    "ffmpeg_sha256": "0f4fcc3d3efad6374d6796037eea8ef401975ccf7cf34cb94f8364720025ce51",
+    "filename": "ffmpeg-8.0.1-linux-x64-betasuite-1.tar.xz",
+    "ffplay_sha256": "54d91a032d41b958f3a263870f21a0413b6d69da0a67feb8fabce585786dc5af",
+    "ffprobe_sha256": "a80d11cbdc0ad603cd9a3c4b594418f6d08fe46cd7ab4d9f0501a1f497461b8c",
+    "sha256": "816bd26a4ad2706247024b28179e183f7bec232301844f3e44db67104825deec",
+    "source_bundle_filename": "ffmpeg-8.0.1-linux-x64-betasuite-1-source.zip",
+    "version": "n8.0.1-66-g27b8d1a017-20260228"
+  }
+}

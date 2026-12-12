@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="360" height="435" viewBox="0 0 360 435" role="img" aria-labelledby="title desc">
+  <title id="title">Two settings precedence ladders</title>
+  <desc id="desc">For the same key, run overrides win, then saved local values, then shipped values. For normal per-part tuning, the order from highest to lowest is video type, model variant, detector, shared per-part setting, and general fallback.</desc>
+  <rect width="360" height="435" rx="12" fill="#eef3f7"/>
+  <g fill="#fff" stroke="#607789">
+    <rect x="18" y="16" width="324" height="154" rx="8"/>
+    <rect x="18" y="184" width="324" height="235" rx="8"/>
+  </g>
+  <g fill="none" stroke="#37546b" stroke-width="2" stroke-linejoin="round">
+    <path d="M47 144V73m-5 5 5-5 5 5"/>
+    <path d="M47 384V241m-5 5 5-5 5 5"/>
+  </g>
+  <g font-family="system-ui, sans-serif" fill="#182b3c">
+    <g font-size="17" font-weight="700">
+      <text x="36" y="48">For the same configuration key</text>
+      <text x="36" y="217">For normal per-part tuning</text>
+    </g>
+    <g font-size="15">
+      <text x="69" y="80">Run override</text>
+      <text x="69" y="113">Saved local value</text>
+      <text x="69" y="146">Shipped value</text>
+      <text x="69" y="252">Video type override</text>
+      <text x="69" y="285">Model variant override</text>
+      <text x="69" y="318">Detector override</text>
+      <text x="69" y="351">Shared per-part setting</text>
+      <text x="69" y="384">General fallback</text>
+    </g>
+    <g font-size="13" font-weight="700" fill="#315d70">
+      <text x="255" y="80">Highest</text>
+      <text x="255" y="252">Highest</text>
+    </g>
+  </g>
+</svg>

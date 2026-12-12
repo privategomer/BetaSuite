@@ -53,8 +53,10 @@ def _parse_cli_args_and_validate_config():
     bu_cli.ensure_censor_selection( args )
     bu_cli.apply_cli_overrides( betaconfig, args )
 
-    bu_log.log_data_layout( bu_log.get_logger() )
-    bu_log.get_logger().info( "pictures: put them in %s; results go to %s"%(
+    logger = bu_log.get_logger()
+    bu_log.prepare_stats( logger )
+    bu_log.log_data_layout( logger )
+    logger.info( "pictures: put them in %s; results go to %s"%(
         betaconst.picture_path_uncensored, betaconst.picture_path_censored ) )
 
     bu_config.validate_config()
@@ -161,4 +163,4 @@ def main():
 
 
 if __name__ == '__main__':
-    raise SystemExit( main() )
+    raise SystemExit( bu_runlock.run_profile_writer( main ) )

@@ -27,11 +27,24 @@ export interface StartupInfo {
   help_topic: string | null;
   // --measure-scrub: drag across the --open video once its strip is ready, and log it.
   measure_scrub: boolean;
+  measure_scrub_once: boolean;
+  measure_library_scroll: number | null;
+  measure_job: Readonly<Record<string, unknown>> | null;
   // This start shows the first-run screens (firstrun/).
   first_run: boolean;
+  native_updates: boolean;
+  native_uninstall_choice: boolean;
+  upgrade_recovery_log: string | null;
+  regeneration: Regeneration | null;
+  shell_crash_folder: string | null;
   // The --open video, already allowed, or why it could not be opened.
   open: PlayableVideo | null;
   open_error: { code: string; params: Readonly<Record<string, unknown>> } | null;
+}
+
+export interface Regeneration {
+  bundle: string;
+  outcome: 'redetect' | 'rerender' | 'reencode' | 'neither' | 'unknown';
 }
 
 export function startupInfo(): Promise<StartupInfo> {
