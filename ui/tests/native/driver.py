@@ -1,0 +1,193 @@
+"""One isolated native session. desktop.py supplies the profile and display."""
+
+from contextlib import ExitStack
+import json
+import logging
+import os
+from pathlib import Path
+import re
+import select
+import signal
+import subprocess
+import sys
+import time
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE.parents[2]))
+from tools.release import installer_smoke as smoke
+from tools.release.installer_smoke import WINDOWS, require
+
+LOG = Path('ui.log')
+CATALOG = json.loads((HERE.parents[2] / 'i18n/en-US/ui.json').read_text(encoding='utf-8'))
+
+
+def wait(app, description, probe, seconds=20):
+    deadline = time.monotonic() + seconds
+    while app.poll() is None and time.monotonic() < deadline:
+        result = probe()
+        if result:
+            return result
+        time.sleep(0.1)
+    raise RuntimeError(f'waiting for {description} failed, app exit={app.poll()}')
+
+
+def visible(app, label):
+    if WINDOWS:
+        subprocess.run(['powershell.exe', '-NoProfile', '-NonInteractive', '-File',
+                        HERE / 'visible.ps1', str(app.pid), label], check=True, timeout=25)
+        return
+    import gi
+    gi.require_version('Atspi', '2.0')
+    from gi.repository import Atspi, GLib
+
+    def find(node):
+        if node is None:
+            return False
+        if node.get_name() == label and node.get_state_set().contains(Atspi.StateType.SHOWING):
+            return True
+        return any(find(node.get_child_at_index(i)) for i in range(node.get_child_count()))
+
+    def probe():
+        desktop = Atspi.get_desktop(0)
+        for i in range(desktop.get_child_count()):
+            try:
+                window = desktop.get_child_at_index(i)
+                if window and window.get_process_id() == app.pid and find(window):
+                    return True
+            except GLib.Error:
+                # WebKit may replace a node between the state and text reads.
+                continue
+        return False
+
+    Atspi.set_timeout(2000, 2000)
+    wait(app, f'visible {label!r}', probe)
+
+
+class Child:
+    """Hold a stable OS reference across the crash and PID reuse."""
+
+    def __init__(self, app, previous, stack):
+        def started():
+            for marker in Path('stub').glob(f'child-{app.pid}-*'):
+                pid = int(marker.name.split('-')[-1])
+                if pid != previous and f'engine process {pid} started' in smoke.tail(LOG):
+                    return pid
+            return None
+
+        self.pid = wait(app, 'a fresh owned child', started)
+        if WINDOWS:
+            import _winapi
+            process_terminate = 0x0001
+            self.handle = _winapi.OpenProcess(_winapi.SYNCHRONIZE | process_terminate, False, self.pid)
+            stack.callback(_winapi.CloseHandle, self.handle)
+        else:
+            self.handle = os.pidfd_open(self.pid)
+            stack.callback(os.close, self.handle)
+            require(os.getpgid(self.pid) == os.getpgrp(), 'engine outside the test session')
+        stack.callback(self.cleanup)
+
+    def exited(self, timeout_ms=0):
+        if WINDOWS:
+            import _winapi
+            return _winapi.WaitForSingleObject(self.handle, timeout_ms) == _winapi.WAIT_OBJECT_0
+        return bool(select.select([self.handle], [], [], timeout_ms / 1000)[0])
+
+    def kill(self):
+        if WINDOWS:
+            import _winapi
+            _winapi.TerminateProcess(self.handle, 1)
+        else:
+            signal.pidfd_send_signal(self.handle, signal.SIGKILL)
+
+    def cleanup(self):
+        if not self.exited():
+            self.kill()
+            require(self.exited(5000), 'child did not exit during cleanup')
+
+
+def ready(app, child):
+    version = f'stub-{child.pid}'
+    wait(app, 'the handshake', lambda: f'engine {version} ready in ' in smoke.tail(LOG))
+    if WINDOWS:
+        visible(app, CATALOG['status.engine.ready'])
+        visible(app, CATALOG['status.engine.version'].format(version=version))
+    else:
+        # WebKitGTK exposes the status bar and its button but can flatten
+        # its text. The page reads the icon settings once per ready PID.
+        visible(app, CATALOG['status.strip_label'])
+        wait(app, 'the page to observe the ready PID', Path(f'stub/ready-{child.pid}').exists)
+
+
+def close(app):
+    if WINDOWS:
+        subprocess.run(['powershell.exe', '-NoProfile', '-NonInteractive', '-Command',
+                        f'if (-not (Get-Process -Id {app.pid}).CloseMainWindow()) {{ exit 1 }}'],
+                       check=True, timeout=10)
+    else:
+        subprocess.run(['./close', str(app.pid)], check=True, timeout=5)
+    require(app.wait(timeout=15) == 0, f'desktop exit code {app.returncode}')
+
+
+def verify_logs(theme, first, second):
+    log = LOG.read_text(encoding='utf-8')
+    for message in (f'UI locale en-US, theme {theme}', 'ignoring unknown argument',
+                    f'engine process {first.pid} ended unexpectedly', 'restart requested from the status strip',
+                    'window closed; shutting the engine down', 'the engine accepted shutdown',
+                    f'engine process {second.pid} exited (code Some(0), signal None)', 'exiting with code 0'):
+        require(message in log, f'missing log record: {message}')
+    require('event loop did not exit' not in log, 'exit watchdog intervened')
+    require(len(list(Path('stub').glob('child-*'))) == 2, 'unexpected engine launch count')
+    require(first.exited() and second.exited(), 'a supervised child survived close')
+
+    def levels(text):
+        return set(re.findall(r'\[(TRACE|DEBUG|INFO|WARN|ERROR) *\]', text))
+
+    expected = {'INFO', 'WARN', 'ERROR'}
+    if theme == 'dark':
+        expected.update(('TRACE', 'DEBUG'))
+    require(levels(log) == expected, f'{theme} file levels: {levels(log)}')
+    if not WINDOWS:
+        console = Path('console.log').read_text(encoding='utf-8', errors='replace')
+        require(levels(console) == {'ERROR'}, f'console levels: {levels(console)}')
+
+
+def exercise(app, theme):
+    with ExitStack() as stack:
+        first = Child(app, None, stack)
+        ready(app, first)
+        # Only requestVideoFrameCallback produces this mark. Loading metadata
+        # or opening the synthetic file alone must never satisfy playback.
+        wait(app, 'a presented video frame', lambda: 'first_frame at ' in smoke.tail(LOG))
+        require(not first.exited(), 'first child died before the forced crash')
+        first.kill()
+        wait(app, 'the killed child to exit', first.exited)
+        if WINDOWS:
+            visible(app, CATALOG['status.engine.exited'])
+        smoke.click(app, CATALOG['status.engine.restart'], 20)
+        second = Child(app, first.pid, stack)
+        ready(app, second)
+        close(app)
+        verify_logs(theme, first, second)
+
+
+def main(binary, theme):
+    smoke.LOG = logging.getLogger('desktop')
+    command = [binary, '--locale', 'en-US', '--theme', theme, '--open',
+               str(Path('input/sample.mp4').resolve()), '--log-file', str(LOG.resolve()),
+               '--console-level', 'error', '--unknown-option']
+    if theme == 'dark':
+        command.extend(['--log-level', 'trace'])
+    with Path('console.log').open('wb') as console, subprocess.Popen(
+            command, stdout=console, stderr=subprocess.STDOUT) as app:
+        try:
+            exercise(app, theme)
+        except BaseException:
+            if app.poll() is None:
+                app.kill()
+            print(smoke.tail(LOG), file=sys.stderr)
+            print(smoke.tail(Path('console.log')), file=sys.stderr)
+            raise
+
+
+if __name__ == '__main__':
+    main(*sys.argv[1:])
