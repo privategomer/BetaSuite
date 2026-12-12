@@ -40,6 +40,11 @@ class Input:
         x11.XGetPixel.argtypes = [c.c_void_p, c.c_int, c.c_int]
         x11.XGetPixel.restype = c.c_ulong
         x11.XDestroyImage.argtypes = [c.c_void_p]
+        x11.XStringToKeysym.argtypes = [c.c_char_p]
+        x11.XStringToKeysym.restype = c.c_ulong
+        x11.XKeysymToKeycode.argtypes = [c.c_void_p, c.c_ulong]
+        x11.XKeysymToKeycode.restype = c.c_uint
+        xtest.XTestFakeKeyEvent.argtypes = [c.c_void_p, c.c_uint, c.c_int, c.c_ulong]
         x11.XCloseDisplay.argtypes = [c.c_void_p]
         xtest.XTestFakeMotionEvent.argtypes = [c.c_void_p, c.c_int, c.c_int, c.c_int, c.c_ulong]
         xtest.XTestFakeButtonEvent.argtypes = [c.c_void_p, c.c_uint, c.c_int, c.c_ulong]
@@ -50,6 +55,13 @@ class Input:
 
     def move(self, x, y):
         self.xtest.XTestFakeMotionEvent(self.display, -1, x, y, 0)
+        self.x11.XSync(self.display, 0)
+
+    def key(self, name):
+        code = self.x11.XKeysymToKeycode(self.display, self.x11.XStringToKeysym(name.encode('ascii')))
+        require(code, f'unknown X key {name!r}')
+        for down in (True, False):
+            self.xtest.XTestFakeKeyEvent(self.display, code, down, 0)
         self.x11.XSync(self.display, 0)
 
     def picture(self, bounds):
