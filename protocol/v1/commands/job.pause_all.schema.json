@@ -1,0 +1,15 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://betasuite.invalid/protocol/v1/commands/job.pause_all.schema.json",
+  "title": "job.pause_all",
+  "description": "Hold dispatch until job.resume_all and request a safe pause of the active job.",
+  "$defs": {
+    "data": {
+      "type": "object",
+      "additionalProperties": false
+    },
+    "result": {
+      "$ref": "../events/job.queue_state.schema.json#/$defs/data"
+    }
+  }
+}

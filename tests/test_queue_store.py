@@ -13,10 +13,13 @@ on all the same.
 
 import json
 import os
+import threading
 import time
+from unittest import mock
 
 import betautils_queue_store as bu_queue_store
 import betautils_serve_job as bu_serve_job
+import betautils_signals as bu_signals
 
 from tests.test_serve_job import _QueueTest, WAIT
 
@@ -241,3 +244,106 @@ class TestRestored( _Kept ):
         self.refused( 'job.resume', { 'job': 'old' }, 'job.nothing_to_render' )
         self.assertEqual( self.ok( 'job.list' )['jobs'][0]['state'], 'paused', "still held" )
         self.assertEqual( self.lock_calls, [] )
+
+
+class TestQueueControlRecovery( _Kept ):
+
+    def test_bulk_pause_survives_restart_and_resume_all_releases_restored_in_order( self ):
+        self.ok( 'job.pause_all' )
+        first = self.submit( 'a.mp4' )
+        second = self.submit( 'b.mp4' )
+        self.restart()
+        listing = self.ok( 'job.list' )
+        self.assertTrue( listing['queue']['paused'] )
+        self.assertEqual( [ ( row['job'], row['state'], row['restored'] ) for row in listing['jobs'] ],
+                          [ ( first, 'paused', True ), ( second, 'paused', True ) ] )
+        self.assertEqual( self.lock_calls, [] )
+        # An individual resume can release a restored job, while dispatch
+        # still waits for resume all.
+        self.ok( 'job.resume', { 'job': first } )
+        self.assertTrue( self.ok( 'job.list' )['queue']['paused'] )
+        self.ok( 'job.resume_all' )
+        self.wait_state( second, 'completed' )
+        self.assertEqual( self.pipeline.started, [ 'a.mp4', 'b.mp4' ] )
+        self.assertEqual( bu_queue_store.load_state( self.path ), ( [], False ) )
+
+    def test_resume_all_checks_each_restored_job_and_keeps_its_saved_progress( self ):
+        self.restart( [
+            { 'job': 'invalid', 'files': [ self.files['a.mp4'] ], 'overrides': { 'items_to_censor': [] } },
+            { 'job': 'valid', 'files': [ self.files['a.mp4'], self.files['b.mp4'] ],
+              'next_index': 1, 'counts': { 'processed': 1 } },
+        ] )
+        self.ok( 'job.resume_all' )
+        self.assertEqual( self.wait_state( 'invalid', 'stopped' )['code'], 'job.nothing_to_render' )
+        self.assertEqual( self.wait_state( 'valid', 'completed' )['counts']['processed'], 2 )
+        self.assertEqual( self.pipeline.started, [ 'b.mp4' ] )
+
+    def test_cancel_all_is_saved_before_active_cancellation_and_wins_over_shutdown( self ):
+        self.restart( [ { 'job': 'held', 'files': [ self.files['c.mp4'] ] } ] )
+        entered, release, stopping = threading.Event(), threading.Event(), threading.Event()
+        real = self.pipeline.process_one_video
+
+        def hold_active( *args, **kwargs ):
+            entered.set()
+            if not release.wait( WAIT ):
+                raise AssertionError( "test did not release the active file" )
+            return real( *args, **kwargs )
+
+        self.pipeline.process_one_video = hold_active
+        active = self.submit( 'a.mp4' )
+        self.assertTrue( entered.wait( WAIT ) )
+        waiting = self.submit( 'b.mp4' )
+        self.ok( 'job.pause_all' )
+        request_stop = bu_signals.request_stop
+
+        def check_saved_before_stop( reason ):
+            self.assertEqual( self.saved(), [] )
+            request_stop( reason )
+
+        with mock.patch.object( bu_signals, 'request_stop', check_saved_before_stop ):
+            self.assertTrue( self.ok( 'job.cancel_all' )['cancelling'] )
+        self.assertEqual( self.saved(), [] )
+        self.wait_state( waiting, 'cancelled' )
+        self.wait_state( 'held', 'cancelled' )
+
+        def stop():
+            self.server.stop_jobs()
+
+        queue = self.server.jobs
+        notify_all = queue._cond.notify_all
+
+        def observe_shutdown():
+            if queue._stopping:
+                stopping.set()
+            notify_all()
+
+        with mock.patch.object( queue._cond, 'notify_all', observe_shutdown ):
+            stopper = threading.Thread( target=stop )
+            stopper.start()
+            try:
+                self.assertTrue( stopping.wait( WAIT ) )
+                self.assertEqual( bu_signals.stop_reason(), bu_signals.CANCEL )
+                self.refused( 'job.resume_all', {}, 'engine.stopping' )
+            finally:
+                release.set()
+                stopper.join( WAIT )
+        self.assertFalse( stopper.is_alive() )
+        self.wait_state( active, 'cancelled' )
+        self.restart()
+        self.assertEqual( self.ok( 'job.list' ), { 'jobs': [], 'queue': { 'paused': True, 'cancelling': False } } )
+
+    def test_failed_control_save_leaves_the_queue_unchanged( self ):
+        with mock.patch.object( bu_queue_store, 'save', side_effect=OSError ):
+            self.refused( 'job.pause_all', {}, 'engine.internal' )
+        self.assertFalse( self.ok( 'job.list' )['queue']['paused'] )
+        self.ok( 'job.pause_all' )
+        job = self.submit( 'a.mp4' )
+        with mock.patch.object( bu_queue_store, 'save', side_effect=OSError ):
+            self.refused( 'job.resume_all', {}, 'engine.internal' )
+            self.refused( 'job.cancel_all', {}, 'engine.internal' )
+        self.assertEqual( [ row['job'] for row in self.saved() ], [ job ] )
+        listing = self.ok( 'job.list' )
+        self.assertTrue( listing['queue']['paused'] )
+        self.assertEqual( listing['jobs'][0]['state'], 'queued' )
+        self.ok( 'job.cancel_all' )
+        self.wait_state( job, 'cancelled' )

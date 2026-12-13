@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://betasuite.invalid/protocol/v1/events/job.queue_state.schema.json",
+  "title": "job.queue_state",
+  "description": "The queue-wide dispatch hold and whether an active job is settling after cancel all. Use job.state for individual jobs and their safe-point transitions.",
+  "$defs": {
+    "data": {
+      "type": "object",
+      "required": ["paused", "cancelling"],
+      "properties": {
+        "paused": { "type": "boolean" },
+        "cancelling": { "type": "boolean" }
+      }
+    }
+  }
+}
