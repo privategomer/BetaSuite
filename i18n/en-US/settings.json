@@ -327,7 +327,7 @@
  "setting.style_sticker_scale.label": "Sticker scale",
  "setting.style_sticker_scale.tip": "Sticker size relative to the box.",
  "setting.style_strength.label": "Strength",
- "setting.style_strength.tip": "How strong the effect is.",
+ "setting.style_strength.tip": "How strong the effect is. Use a finite number greater than 0.",
  "setting.style_type.label": "Style",
  "setting.style_type.tip": "Blur, pixelate, bar, sticker, or debug boxes.",
  "setting.style_weight.label": "Weight",

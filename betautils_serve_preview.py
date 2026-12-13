@@ -152,8 +152,6 @@ def _resets( data ):
 
 def _render_in( current, overrides, removals, entries ):
     """Draw entries under the live settings with overrides and removals, refused as a run would refuse them."""
-    if not overrides and not removals:
-        return _render_all( entries )
     import betautils_local as bu_local
     text = current.text()
     if removals and text:
@@ -187,8 +185,7 @@ def preview_look( server, data ):
     # render can draw); a reverse entry with it on. Each set is drawn under
     # its own settings, then put back in the order asked.
     normal_extra = REVERSE_OFF if _reverse_on( overrides ) else {}
-    current = bu_serve_config.store() if overrides or removals or normal_extra \
-        or any( entry[5] == bu_preview.REVERSE for entry in entries ) else None
+    current = bu_serve_config.store()
     drawn = {}
     for mode, extra in ( ( bu_preview.NORMAL, normal_extra ), ( bu_preview.REVERSE, REVERSE_ON ) ):
         chosen = [ ( index, entry ) for index, entry in enumerate( entries ) if entry[5] == mode ]

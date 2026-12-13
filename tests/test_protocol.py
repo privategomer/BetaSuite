@@ -54,6 +54,7 @@ EXAMPLE_PARAMS = {
     'config.bad_type':              { 'path': 'encode_crf', 'expected': 'int' },
     'config.out_of_range':          { 'path': 'encode_crf', 'minimum': 0, 'maximum': 51,
                                       'min_open': False, 'max_open': False, 'odd': False },
+    'config.invalid_strength':      { 'path': 'default_censor_style.strength', 'received': 'inf' },
     'config.bad_choice':            { 'path': 'render_chunk_container', 'choices': [ 'mkv', 'mp4' ] },
     'config.rule':                  { 'rule': 'label.hysteresis_inverted',
                                       'path': 'detector_backend.nudenet_v3.item_overrides.exposed_breast' },

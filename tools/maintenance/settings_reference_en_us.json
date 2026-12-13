@@ -271,7 +271,7 @@
     },
     "default_censor_style": {
       "effect": "Sets the look used for censored parts that have no more specific look.",
-      "example_detail": "See [the blur strength and frame dimming comparisons](../guides/mask-coverage.md#change-how-much-detail-shows-through)."
+      "example_detail": "Blur and pixel strength must be a finite number greater than 0.\n\nSee [the blur strength and frame dimming comparisons](../guides/mask-coverage.md#change-how-much-detail-shows-through)."
     },
     "default_interpolation_enabled": {
       "example_detail": "See [the one-track and shot-cut examples](../guides/short-gaps.md#what-counts-as-a-gap)."
@@ -421,7 +421,7 @@
       "example_detail": "See [the shape and padding comparisons](../guides/mask-coverage.md#change-the-outline-or-add-room-at-the-edges)."
     },
     "item_overrides.<label>.censor_style": {
-      "example_detail": "In the [pixelation example](../guides/looks.md#compare-pixelation-strength), changing only strength keeps the face box in the same place. See [what regenerates when a look changes](../explanations/regeneration.md#when-betasuite-redraws-or-re-encodes).\n\nSee [the blur strength and frame dimming comparisons](../guides/mask-coverage.md#change-how-much-detail-shows-through)."
+      "example_detail": "Each blur or pixel look must use a finite strength greater than 0 when a strength is set.\n\nIn the [pixelation example](../guides/looks.md#compare-pixelation-strength), changing only strength keeps the face box in the same place. See [what regenerates when a look changes](../explanations/regeneration.md#when-betasuite-redraws-or-re-encodes).\n\nSee [the blur strength and frame dimming comparisons](../guides/mask-coverage.md#change-how-much-detail-shows-through)."
     },
     "items_to_censor": {
       "effect": "Selects which detected parts are censored in normal mode.",
@@ -481,6 +481,9 @@
     "reverse.censor.labels": {
       "effect": "Selects which labels remain censored while the reverse-mode frame style is active."
     },
+    "reverse.censor.overrides.<label>.censor_style": {
+      "example_detail": "Each blur or pixel look must use a finite strength greater than 0 when a strength is set."
+    },
     "reverse.empty_frame": {
       "effect": "Controls whether reverse mode obscures frames without an active trigger."
     },
@@ -491,7 +494,7 @@
       "effect": "Sets how long reverse mode takes to fade the frame style in or out."
     },
     "reverse.frame_style": {
-      "example_detail": "See [the blur strength and frame dimming comparisons](../guides/mask-coverage.md#change-how-much-detail-shows-through)."
+      "example_detail": "Blur and pixel strength must be a finite number greater than 0.\n\nSee [the blur strength and frame dimming comparisons](../guides/mask-coverage.md#change-how-much-detail-shows-through)."
     },
     "reverse.trigger.hold_seconds": {
       "effect": "Sets how long the reverse-mode frame style stays active after the last trigger."
