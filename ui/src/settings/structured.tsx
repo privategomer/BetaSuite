@@ -4,7 +4,10 @@
 // config.schema (rules), each with its own label and tip.
 import { createElement, useId, type ComponentType } from 'react';
 import { t } from '../i18n/format';
-import type { EditorProps } from './editors';
+import { labelName } from '../i18n/labels';
+import { lookName, typeName } from '../library/names';
+import { registeredProfiles, type EditorProps } from './editors';
+import { friendlyName, validValues } from './guidance';
 import type { FieldSchema } from './model';
 import { settingLabel, settingTip } from './text';
 
@@ -37,20 +40,32 @@ interface FieldProps {
 function FieldInput( { name, field, value, onChange, disabled }: FieldProps ) {
   const id = useId();
   const label = settingLabel( field );
+  const hintId = `${id}-hint`;
+  const hint = validValues( field );
   const control = ( () => {
+    if ( field.kind === 'bool' ) {
+      return (
+        <select id={id} aria-describedby={hintId} value={typeof value === 'boolean' ? String( value ) : ''} disabled={disabled}
+          onChange={( event ) => { onChange( event.target.value === '' ? undefined : event.target.value === 'true' ); }}>
+          <option value="">{t( 'settings.rules.unset' )}</option>
+          <option value={String( true )}>{t( 'settings.rules.yes' )}</option>
+          <option value={String( false )}>{t( 'settings.rules.no' )}</option>
+        </select>
+      );
+    }
     if ( field.choices !== undefined ) {
       const index = field.choices.findIndex( ( choice ) => display( choice ) === display( value ) );
       return (
-        <select id={id} value={index} disabled={disabled}
+        <select id={id} aria-describedby={hintId} value={index} disabled={disabled}
           onChange={( event ) => { const at = Number( event.target.value ); onChange( at < 0 ? undefined : field.choices?.[ at ] ); }}>
           <option value={-1}>{t( 'settings.rules.unset' )}</option>
-          {field.choices.map( ( choice, at ) => <option key={display( choice )} value={at}>{display( choice )}</option> )}
+          {field.choices.map( ( choice, at ) => <option key={display( choice )} value={at}>{field.label.endsWith( 'rule_overlap.label' ) || field.label.endsWith( 'rule_requires_mode.label' ) ? friendlyName( display( choice ) ) : labelName( display( choice ) )}</option> )}
         </select>
       );
     }
     if ( field.kind === 'number' || field.kind === 'int' ) {
       return (
-        <input id={id} type="number" disabled={disabled} min={field.minimum} max={field.maximum}
+        <input id={id} aria-describedby={hintId} type="number" disabled={disabled} min={field.minimum} max={field.maximum}
           // catalog-ignore: the HTML step token for any decimal, not text a user sees
           step={field.kind === 'int' ? 1 : 'any'}
           value={typeof value === 'number' ? value : ''}
@@ -58,14 +73,15 @@ function FieldInput( { name, field, value, onChange, disabled }: FieldProps ) {
       );
     }
     return (
-      <input id={id} type="text" disabled={disabled} value={value === undefined ? '' : display( value )}
+      <input id={id} aria-describedby={hintId} type="text" disabled={disabled} value={value === undefined ? '' : display( value )}
         onChange={( event ) => { onChange( event.target.value === '' ? undefined : event.target.value ); }} />
     );
   } )();
   return (
     <span className="rule-field" data-field={name}>
-      <label htmlFor={id} title={settingTip( field )}>{label}</label>
+      <label htmlFor={id}>{label}</label>
       {control}
+      <span id={hintId} className="editor-hint">{settingTip( field )} {hint}</span>
     </span>
   );
 }
@@ -138,7 +154,7 @@ function RulesByLabel( { value, onChange, schema, disabled, renderRules }: ByLab
     <div className="rules-by-label">
       {Object.entries( groups ).map( ( [ label, rules ] ) => (
         <fieldset key={label} className="rule-group">
-          <legend>{t( 'settings.rules.for_label', { label } )}</legend>
+          <legend>{t( 'settings.rules.for_label', { label: labelName( label ) } )}</legend>
           {renderRules( rulesOf( rules ), ( next ) => { set( label, next ); } )}
         </fieldset>
       ) )}
@@ -148,7 +164,7 @@ function RulesByLabel( { value, onChange, schema, disabled, renderRules }: ByLab
           <select id={addId} value="" disabled={disabled}
             onChange={( event ) => { if ( event.target.value !== '' ) { set( event.target.value, [ {} ] ); } }}>
             <option value="">{t( 'settings.rules.pick' )}</option>
-            {unused.map( ( label ) => <option key={label} value={label}>{label}</option> )}
+            {unused.map( ( label ) => <option key={label} value={label}>{labelName( label )}</option> )}
           </select>
         </span>
       )}
@@ -188,7 +204,7 @@ export function PromotionEditor( props: EditorProps ) {
 
 const PAIR = '<-';
 
-export function RefusedPairsEditor( { value, onChange, schema, disabled }: EditorProps ) {
+export function RefusedPairsEditor( { value, onChange, schema, inputId, disabled }: EditorProps ) {
   const pairs = Array.isArray( value ) ? value.map( display ) : [];
   const labels = schema.placeholders[ '<label>' ] ?? [];
   const split = ( pair: string ): [ string, string ] => {
@@ -201,14 +217,14 @@ export function RefusedPairsEditor( { value, onChange, schema, disabled }: Edito
   const picker = ( id: string, current: string, pick: ( value: string ) => void ) => (
     <select id={id} value={current} disabled={disabled} onChange={( event ) => { pick( event.target.value ); }}>
       <option value="">{t( 'settings.rules.pick' )}</option>
-      {labels.map( ( label ) => <option key={label} value={label}>{label}</option> )}
+      {labels.map( ( label ) => <option key={label} value={label}>{labelName( label )}</option> )}
     </select>
   );
   return (
     <div className="rule-list">
       {pairs.map( ( pair, index ) => {
         const [ label, suppressor ] = split( pair );
-        const id = `pair-${String( index )}`;
+        const id = `${inputId}-pair-${String( index )}`;
         return (
           <div className="rule" key={id}>
             <span className="rule-field">
@@ -232,19 +248,16 @@ export function RefusedPairsEditor( { value, onChange, schema, disabled }: Edito
 
 // --- profile map: { glob: profile } or None ---------------------------------------
 
-export function ProfileMapEditor( { value, onChange, context, disabled, entry }: EditorProps ) {
+export function ProfileMapEditor( { value, onChange, context, disabled, entry, schema, inputId }: EditorProps ) {
   const map = isRecord( value ) ? Object.entries( value ).map( ( [ pattern, profile ] ) => [ pattern, display( profile ) ] as const ) : [];
-  const backend = display( context.valueOf( 'detector_backend.selected' ) );
-  const prefix = `detector_backend.${backend}.profiles.variants.`;
-  const profiles = [ ...new Set( context.paths.filter( ( path ) => path.startsWith( prefix ) )
-    .map( ( path ) => path.slice( prefix.length ).split( '.' )[ 0 ] ?? '' ) ) ].filter( ( name ) => name !== '' ).sort();
+  const profiles = registeredProfiles( context, schema );
   const write = ( rows: ReadonlyArray<readonly [ string, string ]> ) => {
     onChange( rows.length === 0 && entry.nullable === true ? null : Object.fromEntries( rows ) );
   };
   return (
     <div className="rule-list">
       {map.map( ( [ pattern, profile ], index ) => {
-        const id = `pattern-${String( index )}`;
+        const id = `${inputId}-pattern-${String( index )}`;
         const change = ( next: readonly [ string, string ] ) => { write( map.map( ( row, at ) => ( at === index ? next : row ) ) ); };
         return (
           <div className="rule" key={id}>
@@ -257,7 +270,8 @@ export function ProfileMapEditor( { value, onChange, context, disabled, entry }:
               <label htmlFor={`${id}-profile`}>{t( 'settings.profile_map.profile' )}</label>
               <select id={`${id}-profile`} value={profile} disabled={disabled} onChange={( event ) => { change( [ pattern, event.target.value ] ); }}>
                 <option value="">{t( 'settings.rules.pick' )}</option>
-                {profiles.map( ( name ) => <option key={name} value={name}>{name}</option> )}
+                {profile !== '' && !profiles.includes( profile ) && <option value={profile} disabled>{typeName( profile )}</option>}
+                {profiles.map( ( name ) => <option key={name} value={name}>{typeName( name )}</option> )}
               </select>
             </span>
             <button type="button" disabled={disabled} onClick={() => { write( map.filter( ( _row, at ) => at !== index ) ); }}>
@@ -280,10 +294,10 @@ export function GeometryActionEditor( { value, onChange, schema, disabled, input
   const bound = ( name: 'min' | 'max' ): string => ( isRecord( value ) ? display( value[ name ] ) : display( value ) );
   const picker = ( name: 'min' | 'max', label: string ) => (
     <span className="rule-field">
-      <label htmlFor={`${inputId}-${name}`}>{label}</label>
+      <label htmlFor={name === 'min' ? inputId : `${inputId}-${name}`}>{label}</label>
       <select id={name === 'min' ? inputId : `${inputId}-${name}`} value={bound( name )} disabled={disabled}
         onChange={( event ) => { onChange( { min: bound( 'min' ), max: bound( 'max' ), [ name ]: event.target.value } ); }}>
-        {actions.map( ( action ) => <option key={action} value={action}>{action}</option> )}
+        {actions.map( ( action ) => <option key={action} value={action}>{friendlyName( action )}</option> )}
       </select>
     </span>
   );
@@ -307,13 +321,6 @@ export function registerStyleEditor( kind: string, editor: ComponentType<EditorP
   registered.set( kind, editor );
 }
 
-function styleSummary( style: Rule ): string {
-  const type = display( style[ 'type' ] );
-  const rest = Object.entries( style ).filter( ( [ name ] ) => name !== 'type' )
-    .map( ( [ name, part ] ) => t( 'settings.style.field', { name, value: display( part ) } ) );
-  return [ type, ...rest ].join( ', ' );
-}
-
 export function StyleSlot( props: EditorProps ) {
   const editor = registered.get( props.entry.kind );
   if ( editor !== undefined ) {
@@ -324,7 +331,7 @@ export function StyleSlot( props: EditorProps ) {
     <span className="style-slot">
       <span className="editor-hint">{t( 'settings.style.count', { count: styles.length } )}</span>
       <ul id={props.inputId} className="style-list">
-        {styles.map( ( style ) => <li key={styleSummary( style )}><code>{styleSummary( style )}</code></li> )}
+        {styles.map( ( style, index ) => <li key={index}>{lookName( display( style[ 'type' ] ) )}</li> )}
       </ul>
       <span className="editor-hint">{t( 'settings.style.edit_elsewhere' )}</span>
       <button type="button" disabled>{t( 'settings.style.edit' )}</button>

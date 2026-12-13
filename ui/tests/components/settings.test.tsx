@@ -130,3 +130,108 @@ test( 'every icon shows a live tray preview before save and sends the saved icon
   expect( local.get( 'tray_icon_shown' ) ).toBe( false );
   expect( tray ).toHaveBeenLastCalledWith( expect.objectContaining( { shown: false } ) );
 } );
+
+test( 'preview dependencies block editing and retain the saved value when enabled again', async () => {
+  vi.useFakeTimers();
+  const { handlers, set, local } = settingsFixture( {
+    preview_mode_enabled: false, preview_random_slice: true, preview_encode_preset: 'ultrafast',
+  } );
+  const host = await allSettings( handlers, 'preview' );
+  const random = row( host, 'preview_random_slice' ).querySelector( 'input' )!;
+  const preset = row( host, 'preview_encode_preset' ).querySelector( 'select' )!;
+  expect( random.checked ).toBe( true );
+  expect( random.disabled ).toBe( true );
+  expect( preset.disabled ).toBe( true );
+  await click( random );
+  await checkEdits();
+  expect( set ).not.toHaveBeenCalled();
+  const parent = row( host, 'preview_mode_enabled' );
+  await click( parent.querySelector( 'input' )! );
+  await checkEdits();
+  await click( button( parent, 'Apply' ) );
+  expect( local.get( 'preview_mode_enabled' ) ).toBe( true );
+  expect( random.disabled ).toBe( false );
+  expect( random.checked ).toBe( true );
+  expect( preset.disabled ).toBe( false );
+} );
+
+test( 'video types use the selected backend’s registered profiles and keep their IDs in edits', async () => {
+  vi.useFakeTimers();
+  const { handlers, set } = settingsFixture( {
+    'detector_backend.selected': 'nudenet_v3',
+    'detector_backend.nudenet_v3.profiles.variants.scene.video_censor_fps': 10,
+    'detector_backend.nudenet_v3.profiles.variants.compilation.video_censor_fps': 20,
+    'detector_backend.retinanet_v2.profiles.variants.quick_cut.video_censor_fps': 30,
+    'profile_by_source_dir.compilation': 'scene',
+    'force_structure_profile': null,
+  } );
+  const host = await allSettings( handlers, 'force_structure_profile' );
+  const profile = row( host, 'force_structure_profile' ).querySelector( 'select' )!;
+  expect( Array.from( profile.options, option => option.textContent ) ).toEqual( [ 'Auto', 'Compilation', 'Single scene' ] );
+  await change( profile, 'compilation' );
+  await checkEdits();
+  expect( set ).toHaveBeenCalledExactlyOnceWith( expect.objectContaining( {
+    data: { values: { force_structure_profile: 'compilation' }, dry_run: true },
+  } ) );
+  await change( host.querySelector<HTMLInputElement>( 'input[type="search"]' )!, 'profile_by_source_dir' );
+  const [ folder, mapped ] = row( host, 'profile_by_source_dir.<folder>' ).querySelectorAll( 'select' );
+  expect( folder?.selectedOptions[ 0 ]?.textContent ).toBe( 'Compilation' );
+  expect( mapped?.selectedOptions[ 0 ]?.textContent ).toBe( 'Single scene' );
+} );
+
+test( 'numeric and detection size guidance shows the range, units and a starting point', async () => {
+  const { handlers } = settingsFixture( {
+    video_censor_fps: 10, 'detector_backend.nudenet_v3.picture_sizes': [ 320 ],
+  } );
+  const host = await allSettings( handlers, 'video_censor_fps' );
+  expect( row( host, 'video_censor_fps' ).querySelector( 'input' )?.getAttribute( 'aria-describedby' ) ).toBeTruthy();
+  expect( row( host, 'video_censor_fps' ).textContent ).toMatch( /frames per second.*Start with 10/i );
+  await change( host.querySelector<HTMLInputElement>( 'input[type="search"]' )!, 'picture_sizes' );
+  const sizes = row( host, 'detector_backend.<backend>.picture_sizes' );
+  expect( sizes.textContent ).toMatch( /positive multiples of 32.*320.*640/i );
+  await change( sizes.querySelector( 'select' )!, 'detector_backend.retinanet_v2.picture_sizes' );
+  expect( sizes.textContent ).toMatch( /0 keeps the original resolution.*1,280/i );
+} );
+
+test( 'Other groups preferences and hides advanced detection while All settings can search it directly', async () => {
+  const { handlers } = settingsFixture( { global_min_prob: 0.25, check_updates_on_launch: true } );
+  ipc( handlers );
+  const { SettingsView } = await import( '../../src/settings/SettingsView' );
+  const host = await render( <SettingsView onHelp={vi.fn()} /> );
+  await click( button( host, 'Other' ) );
+  expect( host.querySelector( 'input[type="search"]' ) ).toBeNull();
+  expect( host.textContent ).toContain( 'App preferences' );
+  const detection = host.querySelector( 'section[aria-labelledby]:has(h3)' );
+  expect( detection?.querySelector( 'h3' )?.textContent ).toBe( 'Detection and label rules' );
+  const fold = detection!.querySelector<HTMLButtonElement>( '.fold-toggle' )!;
+  expect( fold.getAttribute( 'aria-expanded' ) ).toBe( 'false' );
+  expect( row( host, 'global_min_prob' ) ).toBeNull();
+  await click( fold );
+  expect( fold.getAttribute( 'aria-expanded' ) ).toBe( 'true' );
+  expect( row( detection!, 'global_min_prob' ) ).not.toBeNull();
+} );
+
+test( 'looks expose type-specific starting strengths and promotion rules retain boolean values', async () => {
+  vi.useFakeTimers();
+  const rulePath = 'detector_backend.nudenet_v3.class_promotion';
+  const { handlers } = settingsFixture( {
+    default_censor_style: { type: 'pixel', strength: 10 },
+    [ rulePath ]: { exposed_penis: [ { from: 'covered_penis', require_rendered_target: false } ] },
+  } );
+  const { registerStyleEditor } = await import( '../../src/settings/structured' );
+  const { StyleEditor } = await import( '../../src/hide/StyleEditor' );
+  registerStyleEditor( 'censor_style', StyleEditor );
+  const host = await allSettings( handlers, 'default_censor_style' );
+  const style = row( host, 'default_censor_style' );
+  const strength = style.querySelector( 'input[type="number"]' )!;
+  const hint = document.getElementById( strength.getAttribute( 'aria-describedby' )! );
+  expect( hint?.textContent ).toMatch( /Greater than 0.*Start with 10.*larger blocks/i );
+  await change( style.querySelector( 'select' )!, 'blur' );
+  expect( hint?.textContent ).toMatch( /Start with 20.*wider blur kernel/i );
+  await change( host.querySelector<HTMLInputElement>( 'input[type="search"]' )!, 'class_promotion' );
+  const promotion = row( host, 'detector_backend.<backend>.class_promotion' );
+  const field = promotion.querySelector<HTMLSelectElement>( '[data-field="require_rendered_target"] select' )!;
+  expect( promotion.querySelector( 'legend' )?.textContent ).toBe( 'Rules for Exposed penis' );
+  expect( field.value ).toBe( 'false' );
+  expect( field.selectedOptions[ 0 ]?.textContent ).toBe( 'No' );
+} );

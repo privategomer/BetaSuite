@@ -1,8 +1,9 @@
-import { lazy, Suspense, useCallback, useEffect, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { UnsavedDialog } from './components/UnsavedDialog';
 import { Player } from './components/Player';
 import { StatusStrip } from './components/StatusStrip';
 import { t } from './i18n/format';
+import { revealHelpOrigin } from './help/focus';
 import { HELP_HOME, type HelpRequest, type OpenHelp } from './help/location';
 import { describeError, log } from './log';
 import { StyleEditor } from './hide/StyleEditor';
@@ -69,8 +70,18 @@ export function App( { startup }: AppProps ) {
   const [ help, setHelp ] = useState<HelpRequest | null>( () => (
     startup?.help_topic == null ? null : { topic: startup.help_topic }
   ) );
-  const onHelp = useCallback<OpenHelp>( ( topic, legacyAnchor ) => { setHelp( { topic, legacyAnchor } ); }, [] );
+  const onHelp = useCallback<OpenHelp>( ( topic, legacyAnchor, origin ) => { setHelp( { topic, legacyAnchor, origin } ); }, [] );
   const closeHelp = useCallback( () => { setHelp( null ); }, [] );
+  const previousHelp = useRef<HelpRequest | null>( null );
+  useLayoutEffect( () => {
+    const origin = previousHelp.current?.origin;
+    previousHelp.current = help;
+    if ( help === null && origin?.isConnected === true ) {
+      // The panel is gone and the settings have their full width again.
+      revealHelpOrigin( origin );
+      origin.focus( { preventScroll: true } );
+    }
+  }, [ help ] );
   // Where to go once the user has answered about unapplied changes: a view,
   // or 'close' for the window.
   const [ asking, setAsking ] = useState<View | 'close' | null>( null );
@@ -137,9 +148,9 @@ export function App( { startup }: AppProps ) {
           {tab( 'settings', t( 'nav.settings' ) )}
           {tab( 'all_settings', t( 'nav.all_settings' ) )}
           {tab( 'about', t( 'nav.about' ) )}
-          <button type="button" className="nav-tab" aria-expanded={help !== null} aria-controls={help === null ? undefined : 'desktop-help'} onClick={() => {
+          <button type="button" className="nav-tab" aria-expanded={help !== null} aria-controls={help === null ? undefined : 'desktop-help'} onClick={( event ) => {
             if ( help === null ) {
-              onHelp( HELP_HOME );
+              onHelp( HELP_HOME, undefined, event.currentTarget );
             } else {
               closeHelp();
             }
