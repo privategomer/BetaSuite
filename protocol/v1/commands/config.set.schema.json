@@ -15,6 +15,10 @@
           "description": "Dotted paths removed from the local config in the same change, as config.reset removes them."
         },
         "dry_run": { "type": "boolean" },
+        "include_draft": {
+          "type": "boolean",
+          "description": "With dry_run, also return the resulting settings and resolved labels. Has no effect on whether the edit is written."
+        },
         "when": { "enum": [ "now", "after_jobs" ] }
       }
     },
@@ -26,6 +30,13 @@
         "may_move": { "type": "array", "items": { "enum": [ "detection", "censor", "encode" ] }, "uniqueItems": true },
         "written": { "type": "boolean" },
         "dry_run": { "type": "boolean" },
+        "draft": {
+          "description": "The effective configuration after all proposed edits and resets.",
+          "allOf": [
+            { "$ref": "https://betasuite.invalid/protocol/v1/commands/config.get.schema.json#/$defs/result" },
+            { "required": [ "labels" ] }
+          ]
+        },
         "when": { "enum": [ "now", "after_jobs" ] },
         "id": { "type": "string", "minLength": 1 }
       }

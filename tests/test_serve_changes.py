@@ -67,6 +67,40 @@ class _ChangesTest( _QueueTest ):
 
 class TestAfterTheJobs( _ChangesTest ):
 
+    def test_a_draft_is_refused_while_busy_even_with_after_jobs( self ):
+        job = self.hold_running( 'a.mp4' )
+        self.addCleanup( self.let_run )
+        for command, change in ( ( 'config.set', { 'values': { 'encode_crf': 21 } } ),
+                                 ( 'config.reset', { 'paths': [ 'encode_crf' ] } ) ):
+            with self.subTest( command=command ):
+                answer = self.refused( command, { **change, 'dry_run': True, 'include_draft': True,
+                                                   'when': 'after_jobs' }, 'config.busy' )
+                self.assertEqual( { 'job': job }, answer )
+        self.assertEqual( [], self.ok( 'config.pending' )['pending'] )
+        self.assertEqual( '', self.local_text() )
+        self.let_run()
+        self.wait_state( job, 'completed' )
+
+    def test_after_jobs_rejects_malformed_draft_flags_before_writing_or_scheduling( self ):
+        self.ok( 'config.set', { 'values': { 'encode_crf': 21 } } )
+        before = self.local_text()
+        for busy in ( False, True ):
+            if busy:
+                job = self.hold_running( 'a.mp4' )
+                self.addCleanup( self.let_run )
+            for name, change in ( ( 'config.set', { 'values': { 'encode_crf': 22 } } ),
+                                   ( 'config.reset', { 'paths': [ 'encode_crf' ] } ) ):
+                for flags, field in ( ( {}, 'include_draft' ), ( { 'dry_run': False }, 'include_draft' ),
+                                       ( { 'dry_run': None }, 'dry_run' ) ):
+                    with self.subTest( busy=busy, name=name, flags=flags ):
+                        answer = self.refused( name, { **change, **flags, 'when': 'after_jobs', 'include_draft': None },
+                                               'command.bad_params' )
+                        self.assertEqual( { 'field': field, 'reason': 'type' }, answer )
+                        self.assertEqual( before, self.local_text() )
+                        self.assertEqual( [], self.ok( 'config.pending' )['pending'] )
+        self.let_run()
+        self.wait_state( job, 'completed' )
+
     def test_cancel_all_applies_pending_settings_once_after_a_bulk_pause( self ):
         self.ok( 'job.pause_all' )
         job = self.submit( 'a.mp4' )

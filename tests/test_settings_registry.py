@@ -65,6 +65,15 @@ def _matching( path ):
 
 class TestEverySettingIsRegistered( unittest.TestCase ):
 
+    def test_saving_policy_defaults_to_reviewed_with_only_the_approved_exceptions( self ):
+        automatic = { 'art_style', 'app_icon', 'tray_icon_shown', 'check_updates_on_launch',
+                      'log_level', 'console_level', 'console_color', 'console_palette' }
+        for row in bu_settings.schema()['settings']:
+            with self.subTest( path=row['path'] ):
+                self.assertEqual( 'automatic' if row['path'] in automatic else 'reviewed', row['saving'] )
+        self.assertEqual( automatic, { entry.dotted for entry in bu_settings.REGISTRY
+                                       if entry.saving == 'automatic' } )
+
     def test_update_check_requires_an_explicit_boolean_opt_in( self ):
         entry = bu_settings.find( ('check_updates_on_launch',) )
         with harness.shipped():
