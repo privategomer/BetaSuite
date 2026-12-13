@@ -63,7 +63,8 @@ ALWAYS_ALLOWED = ( 'hello', 'shutdown' )
 # Events the engine can send.
 EVENTS = ( bu_proto.REJECTED_EVENT, 'job.state', 'job.file', 'job.progress', 'job.decision', 'job.error', 'job.probed',
            'catalog.changed', 'catalog.strip_ready', 'models.state', 'models.progress', 'resource.sample',
-           'governor.change', 'perf.optimize_progress', 'config.applied', 'config.pending_failed' )
+           'governor.change', 'perf.optimize_progress', 'config.applied', 'config.pending_failed',
+           'job.queue_state' )
 
 # The longest piece of a message the trace log shows.
 _PREVIEW_BYTES = 2048

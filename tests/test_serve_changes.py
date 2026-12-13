@@ -16,6 +16,8 @@ What each test prevents:
 import os
 import shutil
 import tempfile
+import threading
+from unittest import mock
 
 import betaconfig
 import betautils_config_store as bu_store
@@ -24,7 +26,7 @@ import betautils_serve_config as bu_serve_config
 
 from tests import config_harness as harness
 from tests import protocol_schemas as schemas
-from tests.test_serve_job import _QueueTest
+from tests.test_serve_job import _QueueTest, WAIT
 
 
 class _ChangesTest( _QueueTest ):
@@ -64,6 +66,31 @@ class _ChangesTest( _QueueTest ):
 
 
 class TestAfterTheJobs( _ChangesTest ):
+
+    def test_cancel_all_applies_pending_settings_once_after_a_bulk_pause( self ):
+        self.ok( 'job.pause_all' )
+        job = self.submit( 'a.mp4' )
+        answer = self.ok( 'config.set', { 'values': { 'shot_cut_threshold': 0.5 }, 'when': 'after_jobs' } )
+        self.assertEqual( answer['when'], 'after_jobs' )
+        self.assertNotIn( 'shot_cut_threshold', self.local_text() )
+        self.ok( 'job.cancel_all' )
+        self.ok( 'job.cancel_all' )
+        self.wait_state( job, 'cancelled' )
+        self.assertEqual( [ event['id'] for event in self.events_named( 'config.applied' ) ], [ answer['id'] ] )
+        self.assertIn( 'shot_cut_threshold = 0.5', self.local_text() )
+        self.assertEqual( self.ok( 'config.pending' )['pending'], [] )
+
+    def test_shutdown_of_a_paused_queue_keeps_pending_settings_for_startup( self ):
+        self.ok( 'job.pause_all' )
+        self.submit( 'a.mp4' )
+        answer = self.ok( 'config.set', { 'values': { 'shot_cut_threshold': 0.5 }, 'when': 'after_jobs' } )
+        self.server.stop_jobs()
+        self.assertNotIn( 'shot_cut_threshold', self.local_text() )
+        self.assertEqual( self.events_named( 'config.applied' ), [] )
+        bu_changes.apply_at_start( self.server )
+        bu_changes.apply_at_start( self.server )
+        self.assertEqual( [ event['id'] for event in self.events_named( 'config.applied' ) ], [ answer['id'] ] )
+        self.assertIn( 'shot_cut_threshold = 0.5', self.local_text() )
 
     def test_waits_while_a_job_runs_and_is_written_when_idle( self ):
         job = self.hold_running( 'a.mp4' )
@@ -198,6 +225,47 @@ class TestRestartWithChanges( _ChangesTest ):
         self.wait_state( job, 'completed' )
         self.assertEqual( self.pipeline.started.count( 'b.mp4' ), 1 )
 
+    def test_resume_all_waits_for_the_requested_settings_write( self ):
+        job = self.hold_running( 'a.mp4' )
+        self.ok( 'job.pause_all' )
+        self.step()
+        self.wait_state( job, 'paused' )
+        settings_ready, dispatch_checked = threading.Event(), threading.Event()
+        self.addCleanup( settings_ready.set )
+        queue = self.server.jobs
+        next_job = queue._next_locked
+        thread_class = threading.Thread
+        dispatched = []
+
+        def delayed_thread( *, target, name, daemon ):
+            def delayed():
+                if settings_ready.wait( WAIT ):
+                    target()
+
+            return thread_class( target=delayed, name=name, daemon=daemon )
+
+        def observe_dispatch():
+            result = next_job()
+            if not queue._paused:
+                dispatched.append( result )
+                dispatch_checked.set()
+            return result
+
+        with mock.patch.object( threading, 'Thread', delayed_thread ):
+            self.ok( 'job.restart_with_changes', { 'mode': 'resume', 'values': { 'shot_cut_threshold': 0.5 } } )
+        with mock.patch.object( queue, '_next_locked', observe_dispatch ):
+            self.ok( 'job.resume_all' )
+            self.assertTrue( dispatch_checked.wait( WAIT ) )
+            with queue._cond:
+                self.assertFalse( any( dispatched ) )
+            settings_ready.set()
+            self.wire.wait_for( lambda m: m.get( 'name' ) == 'config.applied', 'config.applied' )
+            self.let_run()
+            self.wait_state( job, 'completed' )
+        applied_at = self.index_of( lambda m: m.get( 'name' ) == 'config.applied' )
+        self.assertTrue( any( m['name'] == 'job.state' and m['data']['state'] == 'running'
+                              for m in self.wire.messages[applied_at + 1:] ) )
+
     def test_requeue_cancels_and_queues_the_rest_with_overrides( self ):
         first = self.hold_running( 'a.mp4', 'b.mp4' )
         second = self.submit( 'c.mp4', overrides={ 'shot_cut_burst_window': 0.3 } )
@@ -228,6 +296,42 @@ class TestRestartWithChanges( _ChangesTest ):
         with_override = [ job for job in requeued if job.overrides ]
         self.assertEqual( [ dict( job.overrides ) for job in with_override ],
                           [ { ( 'shot_cut_burst_window', ): 0.3 } ] )
+
+    def test_cancel_all_suppresses_replacements_from_an_in_flight_settings_change( self ):
+        self.assert_no_replacements( cancel_first=False )
+
+    def test_requeue_excludes_the_active_job_already_cancelled_by_cancel_all( self ):
+        self.assert_no_replacements( cancel_first=True )
+
+    def assert_no_replacements( self, cancel_first ):
+        entered, release = threading.Event(), threading.Event()
+        self.addCleanup( release.set )
+        real = self.pipeline.process_one_video
+
+        def hold( *args, **kwargs ):
+            entered.set()
+            if not release.wait( WAIT ):
+                raise AssertionError( "test did not release the active file" )
+            return real( *args, **kwargs )
+
+        self.pipeline.process_one_video = hold
+        first = self.submit( 'a.mp4' )
+        self.assertTrue( entered.wait( WAIT ) )
+        second = self.submit( 'b.mp4' )
+        if cancel_first:
+            self.assertTrue( self.ok( 'job.cancel_all' )['cancelling'] )
+        answer = self.ok( 'job.restart_with_changes', { 'mode': 'requeue', 'values': { 'shot_cut_threshold': 0.5 } } )
+        if cancel_first:
+            self.assertEqual( answer['jobs'], [] )
+        else:
+            self.assertEqual( answer['jobs'], [ first, second ] )
+            self.assertTrue( self.ok( 'job.cancel_all' )['cancelling'] )
+        release.set()
+        self.wire.wait_for( lambda m: m.get( 'name' ) == 'config.applied', 'config.applied' )
+        listing = self.ok( 'job.list' )
+        self.assertEqual( { row['job']: row['state'] for row in listing['jobs'] },
+                          { first: 'cancelled', second: 'cancelled' } )
+        self.assertIn( 'shot_cut_threshold = 0.5', self.local_text() )
 
     def test_refused_before_anything_when_the_change_would_not_pass( self ):
         job = self.hold_running( 'a.mp4' )

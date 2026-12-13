@@ -96,6 +96,32 @@ class TestJobsThroughTheEngine( _EngineTest ):
         self.assertEqual( engine.wait(), 0 )
         self.assertStdoutOnlyProtocol( engine )
 
+    def test_pause_restore_cancel_and_shutdown_over_the_pipes( self ):
+        def ask( engine, name, data=None ):
+            request_id = engine.send( name, data )
+            result = self.until( engine, lambda m: m.get( 'id' ) == request_id )[-1]
+            self.assertTrue( result['ok'], result )
+            return result['data']
+
+        engine = self.engine()
+        self.assertTrue( ask( engine, 'job.pause_all' )['paused'] )
+        job = ask( engine, 'job.submit', { 'files': [ self.clip ] } )['job']
+        ask( engine, 'shutdown' )
+        self.assertEqual( engine.wait(), 0 )
+        self.assertStdoutOnlyProtocol( engine )
+
+        engine = self.engine()
+        restored = ask( engine, 'job.list' )
+        self.assertTrue( restored['queue']['paused'] )
+        self.assertEqual( [ ( row['job'], row['restored'] ) for row in restored['jobs'] ], [ ( job, True ) ] )
+        ask( engine, 'job.cancel_all' )
+        ask( engine, 'job.resume_all' )
+        self.assertEqual( [ row['state'] for row in ask( engine, 'job.list' )['jobs'] ], [ 'cancelled' ] )
+        ask( engine, 'shutdown' )
+        self.assertEqual( engine.wait(), 0 )
+        self.assertStdoutOnlyProtocol( engine )
+        self.assertFalse( any( json.loads( line )['name'] == 'job.file' for line in engine.raw.splitlines() ) )
+
 
 if __name__ == '__main__':
     unittest.main()

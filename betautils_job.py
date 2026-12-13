@@ -36,6 +36,7 @@ EVENTS
 """
 
 import collections
+import contextlib
 import os
 import shutil
 
@@ -112,6 +113,8 @@ class Job:
         self.code = None
         self.params = {}
         self.current = None        # the FileReporter of the file in progress or paused
+        self.pause_requested = False
+        self.resume_requested = False
 
     def counts_data( self ):
         data = { 'total': len( self.files ) }
@@ -251,6 +254,7 @@ class Runner:
     Args:
         logger: The shared logger.
         emit: emit( name, data ) for events, or None.
+        state_lock: Optional lock shared with the queue's command handlers.
         pipeline: The module with the per-file pipeline (betatv). Looked
             up at call time, so a patched function is the one that runs.
         load_session: Callable returning the detector session; default
@@ -264,12 +268,13 @@ class Runner:
     """
 
     def __init__( self, logger, emit=None, pipeline=None, load_session=None, recorder=None, types=None,
-                  governor=None ):
+                  governor=None, state_lock=None ):
         if pipeline is None:
             import betatv as pipeline
         self.logger = logger
         self.pipeline = pipeline
         self._emit = emit
+        self._state_lock = state_lock if state_lock is not None else contextlib.nullcontext()
         self._load_session = load_session
         self.recorder = recorder
         self.types = types
@@ -283,16 +288,17 @@ class Runner:
 
     def set_state( self, job, state, code=None, params=None ):
         """Change the job's state and report it. Raises BadTransition."""
-        if not can_change( job.state, state ):
-            raise BadTransition( job.state, state )
-        job.state = state
-        job.code = code
-        job.params = dict( params or {} )
-        data = { 'job': job.id, 'state': state, 'counts': job.counts_data() }
-        if code is not None:
-            data['code'] = code
-            data['params'] = job.params
-        self.send( 'job.state', data )
+        with self._state_lock:
+            if not can_change( job.state, state ):
+                raise BadTransition( job.state, state )
+            job.state = state
+            job.code = code
+            job.params = dict( params or {} )
+            data = { 'job': job.id, 'state': state, 'counts': job.counts_data() }
+            if code is not None:
+                data['code'] = code
+                data['params'] = job.params
+            self.send( 'job.state', data )
 
     def stop( self, job, code, params=None, file_index=None ):
         """End a job as 'stopped' with a code: a job.error, then the state."""

@@ -75,11 +75,18 @@ A job is a list of files run one after another through the same pipeline as `bet
 | `job.pause` | the running job stops at its next safe point and the queue waits behind it; detection checkpoints and finished render chunks are kept |
 | `job.resume` | the paused job runs again: the file it paused in continues from its checkpoints, finished files are not run again |
 | `job.cancel` | a queued or paused job is cancelled at once, a running one at its next safe point; the partial outputs of the file it was on are removed, finished outputs and detection caches stay |
-| `job.list` | the jobs the queue remembers: the active one at position 0, the waiting ones in run order, then the ended ones (position null), with their files, counts and overrides |
+| `job.pause_all` | holds dispatch, including future submissions, and asks the active job to pause at its next safe point |
+| `job.resume_all` | releases the queue-wide hold, resumes the active job and adds held, restored jobs after the waiting ones in saved order |
+| `job.cancel_all` | cancels the unfinished jobs present when the command runs, including held, restored jobs. Removes waiting work immediately and lets active work reach its next safe point. Keeps completed outputs and detection checkpoints |
+| `job.list` | the jobs the queue remembers: the active one at position 0, the waiting ones in run order, then the ended ones (position null), with their files, counts and overrides. Includes the current `queue` state |
 | `job.move` | moves a waiting job to another position; it cannot go ahead of the active job, and a position past either end is taken as that end |
 | `job.estimate` | how long the same `files` and `overrides` would take, before submitting, from the timings of earlier comparable runs in the catalog's history; per file and in total, `null` where no comparable run gives a rate (`basis: none`), plus whether an earlier run used the same look (`look_seen`). With no comparable run and the queue idle, it starts a short probe of this machine (`probing`, then the `job.probed` event); jobs wait for it, and its rates fill in where the history has none (`basis: probe`) |
 
 Jobs run one at a time, in queue order: the order submitted unless `job.move` changed it. A paused job holds the queue. While any job is queued, running or paused, the engine holds the library's run lock, so a command-line run is refused, and `job.submit` answers `run.locked` while a command-line run holds it. A file under the input folder writes its output to the same place under the output folder; any other file writes to the output folder itself.
+
+The three queue-wide commands take an empty object and return `{ paused, cancelling }`, the same shape as `job.list`'s `queue` field and the `job.queue_state` event. `paused` means dispatch is held, even while the active job is still reaching its safe point. `cancelling` means an active job is settling after Cancel all. Follow `job.state` for the active job's actual state. Repeating a command is safe, and `job.queue_state` is emitted when either flag changes. Clients can discover the commands in `hello` and read `job.list` on connection for the initial state.
+
+Pause all preserves order and checkpoints. Its hold survives restart and remains in effect through per-job commands and Cancel all. Resume all sent while a pause is in progress lets the same job resume after it pauses and any requested pause-and-apply settings write has settled. Cancel all removes its jobs from the saved queue before signalling active work, so shutdown cannot restore them. The active job may complete if its last file finishes before the stop takes effect. Subsequent submissions follow the existing dispatch hold and wait for active cancellation to settle. A restored job has no in-memory record of its partial render paths, so cancelling it leaves those files alone. A failure to save a queue-wide change reports `engine.internal` and leaves the previous state in effect.
 
 **Kept across restarts.** Every job that has not ended is written to `queue.json` in the state folder each time the queue changes, and so is a job stopped only because the engine shut down. The next engine reads them back held: `paused`, `restored` in `job.list`, after the waiting jobs. A held job runs nothing and holds nothing (no run lock; settings stay writable; a command-line run is not refused) until `job.resume` puts it back in the queue. It then continues from the file it had reached, its detection checkpoints and finished render chunks being on disk already. `job.cancel` drops a held job; it cannot be moved or paused. A saved job whose settings no longer validate is dropped, with a warning in the log.
 
@@ -90,6 +97,7 @@ A job's checks (`config.invalid`, `job.nothing_to_render`) refuse `job.submit` w
 | event | when |
 |---|---|
 | `job.state` | the job is `queued`, `running` or `paused`, or ends `completed`, `cancelled` or `stopped`; a stopped job carries the `code` (`disk.full`, `model.load_failed`, `config.invalid`, `engine.stopping`, ...) |
+| `job.queue_state` | the queue-wide dispatch hold or active cancellation flag changed |
 | `job.file` | one file `started`, or ended `processed` (with its `output`), `skipped` (with its `output` when that was already there) or `failed` |
 | `job.progress` | a file's stage (`detect` per size, `persons`, `render`): done, total, rate |
 | `job.decision` | a choice the engine made about a file, as a code: the structure profile and the rule that chose it, an output already present, a source that is not a video |
