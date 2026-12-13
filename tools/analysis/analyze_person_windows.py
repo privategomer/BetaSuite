@@ -208,6 +208,12 @@ def percent( part, whole ):
     return 100.0 * part / whole if whole else 0.0
 
 
+def _evidence_breakdown( one, shared, outside ):
+    total = one + shared + outside
+    return "%7d: %.0f%% inside one outline, %.0f%% inside two or more, %.0f%% outside every outline"%(
+        total, percent( one, total ), percent( shared, total ), percent( outside, total ) )
+
+
 def report( results, top, settings ):
     lines = []
     if not results:
@@ -235,12 +241,10 @@ def report( results, top, settings ):
         lines.append( "  people tracked               %7d: %d male, %d female, %d mixed, %d with no evidence"%(
             tally['tracks'], tally['tracks_male'], tally['tracks_female'], tally['tracks_mixed'],
             tally['tracks_no_evidence'] ) )
-        for sex in ( 'male', 'female' ):
-            counts = [ tally['evidence_%s_%s'%( sex, where )] for where in ( 'one', 'shared', 'outside' ) ]
-            total = sum( counts )
-            lines.append( "  %-6s evidence detections   %7d: %.0f%% inside one outline, %.0f%% inside two or more, "
-                          "%.0f%% outside every outline"%(
-                sex, total, percent( counts[0], total ), percent( counts[1], total ), percent( counts[2], total ) ) )
+        lines.append( "  male   evidence detections   " + _evidence_breakdown(
+            tally['evidence_male_one'], tally['evidence_male_shared'], tally['evidence_male_outside'] ) )
+        lines.append( "  female evidence detections   " + _evidence_breakdown(
+            tally['evidence_female_one'], tally['evidence_female_shared'], tally['evidence_female_outside'] ) )
         lines.extend( readings( tally ) )
         ranked = sorted( group['videos'], key=lambda row: -row['unattributed_person_seconds'] )[ :top ]
         lines.append( "" )
