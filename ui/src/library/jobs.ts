@@ -3,9 +3,13 @@
 // and kept current by job events. Progress per job comes from job.progress,
 // the only event that may be dropped, so it is a picture, never a count.
 import { useSyncExternalStore } from 'react';
-import { onEngineReady, onEvent } from '../engine/events';
+import { onEvent } from '../engine/events';
+import { followEngineStatus } from '../engine/status';
 import { describeError, log } from '../log';
-import { listJobs, type JobRow, type JobState } from './api';
+import {
+  listJobs, QUEUE_COMMANDS, queueCommand, submitJob,
+  type JobRow, type JobState, type QueueCommand, type QueueState,
+} from './api';
 
 export interface Progress {
   readonly file: number;
@@ -25,22 +29,39 @@ export interface Queue {
   // A job is queued, running or paused and holding the queue.
   readonly busy: boolean;
   readonly loaded: boolean;
+  readonly loadFailed: boolean;
+  readonly online: boolean;
+  readonly connection: number;
+  readonly controls: boolean;
+  readonly state: QueueState | null;
+  readonly pending: QueueCommand | null;
+  readonly submitting: boolean;
 }
 
 const ACTIVE: readonly JobState[] = [ 'queued', 'running', 'paused' ];
 
-let current: Queue = { rows: [], progress: {}, outputs: {}, busy: false, loaded: false };
+let current: Queue = {
+  rows: [], progress: {}, outputs: {}, busy: false, loaded: false, loadFailed: false, online: false,
+  connection: 0, controls: false, state: null, pending: null, submitting: false,
+};
 const listeners = new Set<() => void>();
 const drainedHandlers = new Set<( rows: readonly JobRow[] ) => void>();
 let started = false;
-let pending: Promise<void> | null = null;
-let again = false;
+interface Connection {
+  pid: number;
+  refresh: Promise<void> | null;
+  again: boolean;
+  rowsRevision: number;
+  stateRevision: number;
+}
+let session: Connection | null = null;
+let batch: { stopped: boolean; inFlight: Promise<unknown> | null } | null = null;
 
-function publish( next: Queue ): void {
+function publish( next: Queue, notifyDrained = true ): void {
   const wasBusy = current.busy;
   current = next;
   listeners.forEach( ( listener ) => { listener(); } );
-  if ( wasBusy && !next.busy ) {
+  if ( notifyDrained && wasBusy && !next.busy ) {
     drainedHandlers.forEach( ( handler ) => { handler( next.rows ); } );
   }
 }
@@ -50,28 +71,119 @@ export function holdsQueue( row: JobRow ): boolean {
   return ACTIVE.includes( row.state ) && row.restored !== true;
 }
 
-// Reads job.list; a refresh asked for meanwhile runs once more after it.
-export function refreshJobs(): Promise<void> {
-  if ( pending !== null ) {
-    again = true;
-    return pending;
-  }
-  pending = listJobs().then( ( rows ) => {
-    const live = new Set( rows.filter( ( row ) => ACTIVE.includes( row.state ) ).map( ( row ) => row.job ) );
+async function readSnapshot( connection: Connection ): Promise<void> {
+  connection.again = false;
+  const { rowsRevision, stateRevision } = connection;
+  try {
+    const { jobs: rows, queue = null } = await listJobs();
+    if ( session !== connection ) {
+      return;
+    }
+    // A list read that crossed a change event may be older than the event
+    // even when the reply arrives last. Progress events need no list read.
+    const state = stateRevision === connection.stateRevision ? queue : current.state;
+    if ( rowsRevision !== connection.rowsRevision ) {
+      publish( { ...current, state } );
+      return;
+    }
+    const live = new Set( rows.filter( ( row ) => row.position !== null ).map( ( row ) => row.job ) );
     const progress = Object.fromEntries( Object.entries( current.progress ).filter( ( [ job ] ) => live.has( job ) ) );
     const known = new Set( rows.map( ( row ) => row.job ) );
     const outputs = Object.fromEntries( Object.entries( current.outputs ).filter( ( [ job ] ) => known.has( job ) ) );
-    publish( { rows, progress, outputs, busy: rows.some( holdsQueue ), loaded: true } );
-  }, ( error: unknown ) => {
-    log.warn( `job.list failed: ${describeError( error )}` );
-  } ).finally( () => {
-    pending = null;
-    if ( again ) {
-      again = false;
+    publish( { ...current, rows, state, progress, outputs, busy: rows.some( holdsQueue ), loaded: true, loadFailed: false } );
+  } catch ( error: unknown ) {
+    if ( session === connection ) {
+      log.warn( `job.list failed: ${describeError( error )}` );
+      publish( { ...current, loaded: false, loadFailed: true } );
+    }
+  }
+}
+
+// Wait for the trailing refresh too when callers request one during a read.
+export function refreshJobs(): Promise<void> {
+  const connection = session;
+  if ( connection === null ) {
+    return Promise.resolve();
+  }
+  if ( connection.refresh !== null ) {
+    connection.again = true;
+    return connection.refresh;
+  }
+  const read = async () => {
+    try {
+      do {
+        await readSnapshot( connection );
+      } while ( session === connection && connection.again );
+    } finally {
+      connection.refresh = null;
+    }
+  };
+  connection.refresh = read();
+  return connection.refresh;
+}
+
+export function canSubmit( queue: Queue ): boolean {
+  return queue.online && queue.loaded && !queue.submitting
+    && queue.pending !== 'job.cancel_all' && queue.state?.cancelling !== true;
+}
+
+export async function submitBatch( paths: readonly string[], preview: boolean ): Promise<number> {
+  if ( !canSubmit( current ) ) {
+    return 0;
+  }
+  const submission = { stopped: false, inFlight: null as Promise<unknown> | null };
+  batch = submission;
+  publish( { ...current, submitting: true } );
+  let submitted = 0;
+  try {
+    for ( const path of paths ) {
+      if ( submission.stopped ) {
+        break;
+      }
+      submission.inFlight = submitJob( [ path ], preview );
+      await submission.inFlight;
+      submitted++;
+    }
+    return submitted;
+  } catch ( error: unknown ) {
+    if ( !submission.stopped ) {
+      throw error;
+    }
+    return submitted;
+  } finally {
+    if ( batch === submission ) {
+      batch = null;
+      publish( { ...current, submitting: false } );
       void refreshJobs();
     }
-  } );
-  return pending;
+  }
+}
+
+export async function controlQueue( command: QueueCommand ): Promise<void> {
+  const connection = session;
+  if ( connection === null || !current.controls || !current.loaded || current.state === null
+    || current.state.cancelling || current.pending !== null ) {
+    return;
+  }
+  publish( { ...current, pending: command } );
+  try {
+    if ( command === 'job.cancel_all' && batch !== null ) {
+      // Finish the send already in flight before cancelling its job. The
+      // rest of this batch must stay stopped even if cancellation fails.
+      batch.stopped = true;
+      await batch.inFlight?.catch( () => undefined );
+    }
+    if ( session === connection ) {
+      await queueCommand( command );
+    }
+  } finally {
+    if ( session === connection ) {
+      await refreshJobs();
+      if ( session === connection ) {
+        publish( { ...current, pending: null } );
+      }
+    }
+  }
 }
 
 function start(): void {
@@ -79,19 +191,41 @@ function start(): void {
     return;
   }
   started = true;
-  onEngineReady( () => { void refreshJobs(); } );
-  onEvent( 'job.state', () => { void refreshJobs(); } );
+  const refreshRows = () => {
+    if ( session !== null ) {
+      session.rowsRevision++;
+      void refreshJobs();
+    }
+  };
+  onEvent( 'job.state', refreshRows );
+  onEvent( 'job.queue_state', ( data ) => {
+    const { paused, cancelling } = data;
+    if ( session !== null && typeof paused === 'boolean' && typeof cancelling === 'boolean' ) {
+      session.stateRevision++;
+      if ( cancelling && batch !== null ) {
+        batch.stopped = true;
+      }
+      publish( { ...current, state: { paused, cancelling } } );
+      void refreshJobs();
+    }
+  } );
   onEvent( 'job.file', ( data ) => {
+    if ( session === null ) {
+      return;
+    }
     const job = data[ 'job' ];
     const output = data[ 'output' ];
     if ( typeof job === 'string' && typeof output === 'string' ) {
-      current = { ...current, outputs: { ...current.outputs, [ job ]: [ ...( current.outputs[ job ] ?? [] ), output ] } };
+      const paths = current.outputs[ job ] ?? [];
+      if ( !paths.includes( output ) ) {
+        publish( { ...current, outputs: { ...current.outputs, [ job ]: [ ...paths, output ] } } );
+      }
     }
-    void refreshJobs();
+    refreshRows();
   } );
   onEvent( 'job.progress', ( data ) => {
     const job = data[ 'job' ];
-    if ( typeof job !== 'string' ) {
+    if ( session === null || typeof job !== 'string' ) {
       return;
     }
     const progress: Progress = {
@@ -101,10 +235,28 @@ function start(): void {
       total: typeof data[ 'total' ] === 'number' ? data[ 'total' ] : null,
       rate: Number( data[ 'rate' ] ?? 0 ),
     };
-    current = { ...current, progress: { ...current.progress, [ job ]: progress } };
-    listeners.forEach( ( listener ) => { listener(); } );
+    publish( { ...current, progress: { ...current.progress, [ job ]: progress } } );
   } );
-  void refreshJobs();
+  followEngineStatus( ( status ) => {
+    if ( status.state === 'ready' ? session?.pid === status.pid : session === null ) {
+      return;
+    }
+    if ( batch !== null ) {
+      batch.stopped = true;
+      batch = null;
+    }
+    session = status.state === 'ready'
+      ? { pid: status.pid, refresh: null, again: false, rowsRevision: 0, stateRevision: 0 }
+      : null;
+    publish( {
+      ...current,
+      ...( session !== null ? { rows: [], progress: {}, busy: false } : {} ),
+      connection: current.connection + 1, online: session !== null, state: null,
+      controls: status.state === 'ready' && QUEUE_COMMANDS.every( ( name ) => status.commands?.includes( name ) ),
+      loaded: false, loadFailed: false, pending: null, submitting: false,
+    }, false );
+    void refreshJobs();
+  } );
 }
 
 function subscribe( listener: () => void ): () => void {

@@ -71,6 +71,7 @@ test( 'the estimate refreshes on probe completion and the new look offers a boun
     : { seconds: null, probing: true, look_seen: false } );
   const submit = vi.fn();
   ipc( {
+    engine_status: () => ( { state: 'ready', pid: 42 } ),
     'engine_request/catalog.get': () => ( {
       kind: 'video',
       locations: [ { path: '/missing.mp4', availability: 'missing' }, { path: '/fixture.mp4', availability: 'present' } ],
@@ -110,7 +111,11 @@ test( 'Up targets the waiting position and a finished preview plays the path rep
   const preview = job( 'preview', 'queued', 2, true );
   let jobs = [ full, next, preview ];
   const move = vi.fn( () => { jobs = [ full, { ...preview, position: 1 }, { ...next, position: 2 } ]; } );
-  ipc( { 'engine_request/job.list': () => ( { jobs } ), 'engine_request/job.move': move } );
+  ipc( {
+    engine_status: () => ( { state: 'ready', pid: 42 } ),
+    'engine_request/job.list': () => ( { jobs } ),
+    'engine_request/job.move': move,
+  } );
   const play = vi.fn();
   const { QueuePanel } = await import( '../../src/library/QueuePanel' );
   const host = await render( <QueuePanel onPlay={play} /> );
