@@ -968,7 +968,7 @@ p99 × 1.25) on a 1080p frame:
 | torso misfire | 40.0% | dropped |
 
 And it is the common case, not an edge one: on a real 10-file run the
-largest detection of **every** censored label sat 2.0–4.1× above its own
+largest detection of **every** censored label sat 2.0× to 4.1× above its own
 suggested cap.
 
 | action | what happens |
@@ -1022,7 +1022,7 @@ separates a discriminating bound from a blunt one:
   action setting makes that a good bound
 
 On the current 10-file corpus every candidate lands in the second
-category (median 1.1–1.5× past the bound), which is why **no geometry
+category (median 1.1× to 1.5× past the bound), which is why **no geometry
 bounds are set in the shipped config.** The filter is now safe to enable;
 the data does not yet justify a bound.
 
@@ -1621,7 +1621,7 @@ land on two different tracks.
 ### `default_position_smoothing` (per-label: `position_smoothing`)
 
 How much of each new detection's raw position is used. **0.65**. Range
-0–1.
+0 to 1.
 
 **The analogy.** Steering. 1.0 is a direct linkage, every twitch of the
 detector reaches the wheels. 0.1 is heavy power steering: smooth, and
@@ -1661,14 +1661,14 @@ is being left behind.
 ### Position and size smoothing
 
 `position_smoothing` moves where the box **is**. `size_smoothing` moves
-how **big** it is. They are the same kind of number on the same 0–1
+how **big** it is. They are the same kind of number on the same 0 to 1
 scale, and for a long time they were the same number, which is what made
 censors flicker.
 
 #### `default_size_smoothing` (per-label: `size_smoothing`)
 
 How much of each new detection's raw width and height is used. **Defaults
-to `position_smoothing / 3`.** Range 0–1.
+to `position_smoothing / 3`.** Range 0 to 1.
 
 **The analogy.** A camera with image stabilisation. Panning to follow a
 person is what the stabiliser is *supposed* to pass through, that is
@@ -1832,7 +1832,7 @@ gap <= track_max_gap?
 
 A `track_max_gap` tighter than the label's `interpolation_max_gap` makes
 that interpolation tuning partly moot, which validation flags. Real
-footage showed 88–97% of track resets were gap-blocked rather than
+footage showed 88% to 97% of track resets were gap-blocked rather than
 distance-blocked, which is what motivated the auto-derivation.
 
 **What you see.** Too small: the censor jumps to a new position and
@@ -2069,7 +2069,7 @@ nothing.
 ### `shot_cut_detection_enabled` and `shot_cut_threshold`
 
 Finds hard cuts so tracking never smooths a box across a scene change.
-**Enabled**, threshold **0.5** (Bhattacharyya distance, 0–1; higher is
+**Enabled**, threshold **0.5** (Bhattacharyya distance, 0 to 1; higher is
 less sensitive).
 
 **What you see.** On quick-cut compilation footage, without this, a
@@ -2525,14 +2525,14 @@ detection gaps had a cut inside them. Not track confirmation:
 `interpolation_max_gap`, so nothing bridged it. Measured rendered
 coverage holes for `exposed_vulva`, by hole length:
 
-| `interpolation_max_gap` | holes | 0.5–1.5s | 1.5–3s | >3s |
+| `interpolation_max_gap` | holes | 0.5 to 1.5 s | 1.5 to 3 s | >3s |
 |---|---|---|---|---|
 | **1.0 (was)** | **15** | **8** | 4 | 3 |
 | 2.0 | 7 | 1 | 3 | 3 |
 | 4.0 | 2 | 0 | 0 | 2 |
 | **8.0 (now)** | **0** | 0 | 0 | 0 |
 
-The 8 holes in the 0.5–1.5s band are exactly the reported symptom.
+The 8 holes in the 0.5 to 1.5 s band are exactly the reported symptom.
 
 **The tier trap.** The label-level `item_overrides` said 3.6s, so that
 looked like the value to raise. It was not the value in force. The
@@ -2878,7 +2878,7 @@ flips through the whole folder like a flipbook.
 | Key | Meaning |
 |---|---|
 | `type` | `blur` / `pixel` / `bar` / `sticker` / `debug` |
-| `feather` | 0–1. Soft-edge width as a fraction of the shape's shorter side |
+| `feather` | 0 to 1. Soft-edge width as a fraction of the shape's shorter side |
 | `weight` | Relative pick probability within a list. Default 1 |
 | `shape` | Overrides the item's shape for this variant only |
 | `merge` | Overrides `censor_overlap_strategy` for this variant only |
@@ -3011,7 +3011,7 @@ gap widens with strength because the margin work scales with the kernel:
 | 210 | 60 | 13.624 ms | 1.349 ms | 10.1x |
 
 And the outputs are indistinguishable at those settings: mean absolute
-difference 0.05–0.50 levels, 99th percentile 1–2, **worst single pixel
+difference 0.05 to 0.50 levels, 99th percentile 1 to 2, **worst single pixel
 anywhere 3 out of 255**. So for blur on large boxes at high strength,
 `triple_box` is the default worth reaching for and `gaussian` is the
 reference implementation to check it against.
@@ -3022,19 +3022,19 @@ A fair question once `blur_fast_approximation` is on, since that already
 makes `gaussian` cheap. Three findings, measured rather than assumed:
 
 - **Against `gaussian`, visually yes, but it is the faster one.** At
-  matched kernels in the real range (k=11–149) the two differ by ≤3/255.
+  matched kernels in the real range (k = 11 to 149) the two differ by ≤3/255.
   Removing `triple_box` would not change how output looks; it would just
-  make it ~6x more expensive to produce.
-- **Against `box`, no.** Plain `box` differs from Gaussian by 0.6–2.2
+  make it ~6x more expensive to produce
+- **Against `box`, no.** Plain `box` differs from Gaussian by 0.6 to 2.2
   levels mean at the same kernel, a visibly flatter, boxier blur. It is
   the cheapest of the three and the right pick for small regions
-  (the vulva labels, boxes around 23–40px), which is what it is used for.
+  (the vulva labels, boxes around 23 to 40 px), which is what it is used for
 - **`triple_box` is the only strictly monotonic one.** Averaged over
-  eight fixtures across k=21–401, both `gaussian` and `box` show small
+  eight fixtures across k = 21 to 401, both `gaussian` and `box` show small
   non-monotonic steps (+2% to +16%) above k≈270, where residual detail is
-  already down at 0.02–0.05 and the wiggle is invisible. Not the
+  already down at 0.02 to 0.05 and the wiggle is invisible. Not the
   `stackBlur` failure mode (that reversed 11 → 72, a 6x rise in *visible*
-  detail), so this is a curiosity rather than a reason to prefer one.
+  detail), so this is a curiosity rather than a reason to prefer one
 
 So all three earn their place: `box` for small regions, `triple_box` as
 the working default for large ones, `gaussian` as the reference.
@@ -3679,7 +3679,7 @@ A **lower** `strength` means **less** obscuring (smaller blocks). Real
 testing showed low values letting too much detail through.
 
 > The hex grid was rewritten from a per-cell mask-and-scan
-> loop into one analytic labelling pass: 21–175 ms per box per frame
+> loop into one analytic labelling pass: 21 to 175 ms per box per frame
 > down to about a millisecond. It is also a correct non-overlapping
 > tessellation now, where the old generator produced overlapping
 > hexagons that partially overwrote each other. The rendered pattern is
@@ -3708,7 +3708,7 @@ skin above or below the bar. Confirmed against real footage at
 `thickness: 0.3`. If bars start exposing skin during tuning, the thin
 end of the range is the first thing to check.
 
-`span_extend` (0–1) reaches past the tight two-box rectangle toward the
+`span_extend` (0 to 1) reaches past the tight two-box rectangle toward the
 frame edges when `merge: 'span'` is active. 0.0 is detection-to-detection;
 1.0 is edge to edge. Horizontal only.
 
@@ -4536,12 +4536,12 @@ describes the current configuration, it says so.
   roughly equal when they overlap (+0.022), so IoU is the primary gate.
 - **`exposed_chest` (`min_iou: 0.85`)**: the male-breast-equivalent
   label, detected alongside `exposed_breast` on androgynous bodies. 137
-  overlapping pairs, cleanly bimodal (28 near-zero vs 60 in the 0.9–1.0
+  overlapping pairs, cleanly bimodal (28 near-zero vs 60 in the 0.9 to 1.0
   bin); `min_iou` sits at the start of the high cluster. `exposed_chest`
   is not censored, so firing this leaves the spot fully uncensored, an
-  accepted trade.
-- **`covered_belly` has no rule**: only 2–4 same-instant pairs exist,
-  median IoU ~0.022. Not enough signal.
+  accepted trade
+- **`covered_belly` has no rule**: only 2 to 4 same-instant pairs exist,
+  median IoU ~0.022. Not enough signal
 - **No `exposed_anus` entry**: it is not in `items_to_censor` and exists
   purely as a suppression signal for the vulva rules, so a rule here
   would be a no-op.
@@ -4561,11 +4561,11 @@ describes the current configuration, it says so.
 - **`exposed_penis` (`min_iou: 0.70`)**: the "genuinely adjacent real
   objects" case, not same-spot misclassification. Measured IoU across
   400+ overlapping instances is not a single blob: a large low cluster
-  (0.0–0.2, ~46%, two real adjacent things) and a smaller high cluster
-  (0.8–1.0, ~20%, same spot, model confused), with a flatter middle.
+  (0.0 to 0.2, ~46%, two real adjacent things) and a smaller high cluster
+  (0.8 to 1.0, ~20%, same spot, model confused), with a flatter middle.
   0.70 sits at the start of the high cluster, deliberately sacrificing
   the ambiguous middle in exchange for very rarely suppressing real
-  penetrative content.
+  penetrative content
 - **`exposed_armpits` (`min_iou: 0.60`)**: n=15,533 same-instant
   overlapping pairs, median IoU 0.769, 71% clearing 0.20. A strong
   same-spot signal. Not censored, so firing leaves the spot uncensored,
