@@ -120,6 +120,8 @@ def config_get( _server, data ):
 
     overrides are per-run values, shown with source 'run' and never
     written. An override that would fail validation is config.invalid.
+    A saved nonfinite blur or pixel strength is returned as text so the
+    rest of the settings can be read and the invalid look can be repaired.
     layers lists, lowest first, each layer that sets the value: default
     (betaconfig.py), local (the local config), run (an override). labels
     adds every label as a run resolves it, with where each value comes from.

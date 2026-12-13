@@ -235,8 +235,9 @@ class ConfigStore( object ):
                 kept as Evaluation.extra.
 
         Returns:
-            An Evaluation. Only errors betaconfig.py alone does not
-            already have count.
+            An Evaluation. Reports errors the baseline does not already
+            have, plus any invalid blur or pixel strength in the effective
+            config, even when it comes from the baseline.
         """
         with self._live() as namespace:
             self._restore( namespace, self.base )
@@ -264,7 +265,8 @@ class ConfigStore( object ):
             bu_local.LOADED = loaded
             errors = list( loaded.problems ) + [
                 error for error in bu_config._collect_validation_errors()
-                if error not in baseline and error not in loaded.problems ]
+                if ( error not in baseline or error.code == 'config.invalid_strength' )
+                and error not in loaded.problems ]
             values = { setting: copy.deepcopy( namespace[setting] )
                        for setting in bu_local.known_names( namespace ) }
             keys = current_keys()
@@ -306,6 +308,14 @@ class ConfigStore( object ):
         else:
             new_text = bu_local.edit_text( text, updates or {}, removals or [], comment, section )
         evaluation = self.evaluate( new_text )
+        if evaluation.loaded.problems and updates:
+            # Nonfinite numbers have no repr that the local literal parser
+            # can read. Check the input before formatting too, so an
+            # invalid strength reports the value and the specific look.
+            unformatted = self.evaluate( text, updates )
+            evaluation.errors.extend( error for error in unformatted.errors
+                                      if error.code == 'config.invalid_strength'
+                                      and error not in evaluation.errors )
         evaluation.before_values = current.values
         changes = moved( before, evaluation.keys )
         written = False

@@ -8,6 +8,8 @@ Sets how a detected part is hidden, with optional weighted looks.
 
 **Example.** Use `{'type': 'pixel', 'pattern': 'square', 'strength': 25}` for square mosaic blocks.
 
+Each blur or pixel look must use a finite strength greater than 0 when a strength is set.
+
 Configuration key: `reverse.censor.overrides.<label>.censor_style`
 
 - Type: Style dictionary or weighted list of styles

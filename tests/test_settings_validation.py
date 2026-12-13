@@ -28,7 +28,8 @@ from tests import protocol_schemas
 from tests import test_settings_cache_tags as tags
 from tests import test_validation_corpus as corpus
 
-REGISTRY_CODES = { 'config.bad_type', 'config.out_of_range', 'config.bad_choice' }
+REGISTRY_CODES = { 'config.bad_type', 'config.out_of_range', 'config.bad_choice',
+                   'config.invalid_strength' }
 CODES = REGISTRY_CODES | { 'config.rule' }
 RULE_ID = re.compile( r'^[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*$' )
 

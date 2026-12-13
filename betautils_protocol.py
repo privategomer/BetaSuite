@@ -78,6 +78,7 @@ ERRORS = {
     'config.bad_type':              ( 'path', 'expected' ),
     'config.out_of_range':          ( 'path', 'minimum', 'maximum', 'min_open', 'max_open', 'odd' ),
     'config.bad_choice':            ( 'path', 'choices' ),
+    'config.invalid_strength':      ( 'path', 'received' ),
     'config.rule':                  ( 'rule', 'path' ),
     # config.*: why a command changed nothing
     'config.invalid':               ( 'problems', ),

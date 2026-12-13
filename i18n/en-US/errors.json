@@ -14,6 +14,7 @@
  "error.config.bad_choice": "The value for {path} is not one of its choices.",
  "error.config.bad_type": "The setting {path} needs a different kind of value ({expected}).",
  "error.config.busy": "Settings cannot be changed while a job is queued, running or paused. Wait for it to finish, or cancel it, then try again.",
+ "error.config.invalid_strength": "Use a finite number greater than 0 for {path}. Received {received}.",
  "error.config.invalid": "The change was not made because it would leave the settings invalid.",
  "error.config.local_off": "Local settings are turned off, so this change could not be saved.",
  "error.config.local_unparsable": "The local settings file could not be read, so it was left unchanged. Fix or remove it, then try again.",

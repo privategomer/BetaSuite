@@ -30,7 +30,8 @@ Orchestration for the main entry point, validate_config():
 Each error is a betautils_settings.Problem: its English text for the CLI
 and the log, plus a code and params for the engine protocol, which never
 sends sentences. A registry check's code says what was wrong
-(config.bad_type, config.out_of_range, config.bad_choice); every other
+(config.bad_type, config.out_of_range, config.bad_choice,
+config.invalid_strength); every other
 check's code is config.rule with a stable rule id ('area.what') given
 where the error is raised.
 
@@ -723,7 +724,6 @@ def _check_reverse_censor( censor, windows, valid_classes, errors ):
         if label not in labels:
             errors.append( bu_settings.rule( 'reverse_censor.override_not_censored', "%s: '%s' is not a censored label, so this override would never apply "
                            "(censored: %s)"%( entry_where, label, sorted( labels ) ) ) )
-            continue
         if not isinstance( entry, dict ):
             errors.append( bu_settings.rule( 'reverse_censor.not_a_mapping', "%s must be a dict, got %r"%( entry_where, entry ) ) )
             continue
@@ -1532,7 +1532,11 @@ def _check_resolved_item_override( label, resolved, where, errors ):
     """
     if bu_reverse.window_entry( label ) is not None:
         resolved = { key: value for key, value in resolved.items() if key != 'censor_style' }
-    _check_item_override_values( resolved, where, errors )
+    resolved_errors = []
+    _check_item_override_values( resolved, where, resolved_errors )
+    # These looks are checked at their source. Avoid naming an inherited
+    # strength as if it were configured separately under each detector.
+    errors.extend( error for error in resolved_errors if error.code != 'config.invalid_strength' )
 
 
 def _validate_backend_item_overrides( errors, valid_classes ):

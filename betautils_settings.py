@@ -31,6 +31,7 @@ registry tests then require its cache-key tags to be true.
 import difflib
 import fnmatch
 import functools
+import math
 import re
 
 import betautils_labels as bu_labels
@@ -300,14 +301,16 @@ STYLE_COMMON_FIELDS = {
     'height_area_safety': _field( 'number', 'style_area_safety' ),
 }
 
+_STRENGTH_FIELD = _field( 'number', 'style_strength', minimum=0, min_open=True )
+
 STYLE_TYPE_FIELDS = {
     'blur': {
         'method':   _field( 'choice', 'style_blur_method', choices=BLUR_METHODS ),
-        'strength': _field( 'number', 'style_strength' ),
+        'strength': _STRENGTH_FIELD,
     },
     'pixel': {
         'pattern':  _field( 'choice', 'style_pixel_pattern', choices=PIXEL_PATTERNS ),
-        'strength': _field( 'number', 'style_strength' ),
+        'strength': _STRENGTH_FIELD,
     },
     'bar': {
         'color':       _field( 'color', 'style_color' ),
@@ -1252,6 +1255,13 @@ def check_value( where, value, spec, params_path=None ):
     if kind in ( 'int', 'number' ):
         if not ( _is_whole( value ) if kind == 'int' else _is_number( value ) ):
             return bad_type()
+        if spec.get( 'family' ) == 'style_strength' and (
+                ( isinstance( value, float ) and not math.isfinite( value ) ) or not _in_range( value, spec ) ):
+            # Send the rejected number as text so inf and nan can be reported in JSON.
+            return [ Problem( "%s must be a finite number %s, got %r"%(
+                                  where, _range_text( spec ), value ),
+                              'config.invalid_strength', path=params_path or located( where ),
+                              received=repr( value ) ) ]
         if not _in_range( value, spec ):
             return [ Problem( "%s must be %s, got %r%s"%( where, _range_text( spec ), value, suffix ),
                               'config.out_of_range', path=path,
@@ -1361,7 +1371,14 @@ def _jsonable( value ):
     if isinstance( value, list ):
         return [ _jsonable( item ) for item in value ]
     if isinstance( value, dict ):
-        return { str( key ): _jsonable( item ) for key, item in value.items() }
+        result = { str( key ): _jsonable( item ) for key, item in value.items() }
+        strength = result.get( 'strength' )
+        style_type = result.get( 'type' )
+        if ( isinstance( strength, float ) and not math.isfinite( strength )
+                and isinstance( style_type, str ) and 'strength' in STYLE_TYPE_FIELDS.get( style_type, {} ) ):
+            # Config reads must stay usable to repair a saved invalid look.
+            result['strength'] = repr( strength )
+        return result
     return value
 
 

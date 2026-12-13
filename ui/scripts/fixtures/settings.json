@@ -6882,6 +6882,8 @@
      "strength": {
       "kind": "number",
       "label": "setting.style_strength.label",
+      "min_open": true,
+      "minimum": 0,
       "tip": "setting.style_strength.tip"
      }
     },
@@ -6906,6 +6908,8 @@
      "strength": {
       "kind": "number",
       "label": "setting.style_strength.label",
+      "min_open": true,
+      "minimum": 0,
       "tip": "setting.style_strength.tip"
      }
     },
