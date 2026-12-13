@@ -127,8 +127,6 @@ def config_get( _server, data ):
     adds every label as a run resolves it, with where each value comes from.
     """
     import betautils_config as bu_config
-    import betautils_config_store as bu_store
-    import betautils_settings as bu_settings
     prefixes = data.get( 'paths' )
     if prefixes is not None and ( not isinstance( prefixes, list )
                                   or not all( isinstance( prefix, str ) for prefix in prefixes ) ):
@@ -142,6 +140,13 @@ def config_get( _server, data ):
                                    extra=( lambda _config: bu_config.label_views() ) if want_labels else None )
     if overrides and not evaluation.ok:
         raise _invalid( evaluation.errors )
+    return _settings_view( current, evaluation, overrides, prefixes, evaluation.extra )
+
+
+def _settings_view( current, evaluation, overrides, prefixes=None, labels=None ):
+    """Serialize a saved or draft evaluation with the same precedence and rows."""
+    import betautils_config_store as bu_store
+    import betautils_settings as bu_settings
     local_sources = { tuple( path ): 'local' for path in evaluation.loaded.applied }
     sources = dict( local_sources )
     sources.update( { path: 'run' for path in overrides } )
@@ -169,19 +174,29 @@ def config_get( _server, data ):
         row['layers'] = layers
         settings.append( row )
     result = { 'settings': settings }
-    if want_labels:
-        result['labels'] = _jsonable( evaluation.extra )
+    if labels is not None:
+        result['labels'] = _jsonable( labels )
     return result
+
+
+def _dry_run_options( data ):
+    dry_run = data.get( 'dry_run', False )
+    if not isinstance( dry_run, bool ):
+        raise _bad_params( 'dry_run', bu_proto.REASON_TYPE )
+    include_draft = data.get( 'include_draft', False )
+    if not isinstance( include_draft, bool ):
+        raise _bad_params( 'include_draft', bu_proto.REASON_TYPE )
+    return dry_run, dry_run and include_draft
 
 
 def _edit( data, updates, removals ):
     import betautils_settings as bu_settings
     _local_on()
-    dry_run = data.get( 'dry_run', False )
-    if not isinstance( dry_run, bool ):
-        raise _bad_params( 'dry_run', bu_proto.REASON_TYPE )
+    dry_run, include_draft = _dry_run_options( data )
+    current = store()
     try:
-        evaluation, moves, written = store().edit( updates, removals, dry_run=dry_run )
+        evaluation, moves, written = current.edit( updates, removals, dry_run=dry_run,
+                                                   include_labels=include_draft )
     except ValueError:
         raise bu_proto.ProtocolError( 'config.local_unparsable', {} )
     except OSError as err:
@@ -198,15 +213,20 @@ def _edit( data, updates, removals ):
     for path in list( updates ) + list( removals ):
         if bu_store._get( evaluation.before_values, path ) != bu_store._get( evaluation.values, path ):
             may_move |= bu_settings.find( path ).may_move
-    return { 'moves': moves, 'may_move': [ kind for kind in bu_settings.CACHE_KEYS
-                                           if kind in may_move and kind not in moves ],
-             'written': written, 'dry_run': dry_run }
+    result = { 'moves': moves, 'may_move': [ kind for kind in bu_settings.CACHE_KEYS
+                                            if kind in may_move and kind not in moves ],
+               'written': written, 'dry_run': dry_run }
+    if include_draft:
+        result['draft'] = _settings_view( current, evaluation, {}, labels=evaluation.labels )
+    return result
 
 
 def config_set( _server, data ):
     """
-    data: { values: { dotted path: value }, resets?: [ dotted path ], dry_run?: bool }
-    result: { moves: [ cache key ], may_move: [ cache key ], written: bool, dry_run: bool }
+    data: { values: { dotted path: value }, resets?: [ dotted path ],
+            dry_run?: bool, include_draft?: bool }
+    result: { moves: [ cache key ], may_move: [ cache key ], written: bool,
+              dry_run: bool, draft?: { settings, labels } }
 
     resets are removed in the same edit, as config.reset removes them, so
     a change that needs both is checked whole: a label moved from a
@@ -217,6 +237,7 @@ def config_set( _server, data ):
     re-encode) before it is made. may_move names keys it can move for
     some files only, by changing their structure profile or preview
     slice (betautils_settings.MAY_MOVE).
+    include_draft adds the edited settings and resolved labels to a dry run.
     """
     import betautils_serve_changes as bu_changes
     values = data.get( 'values' )
@@ -228,7 +249,7 @@ def config_set( _server, data ):
 
 def config_reset( _server, data ):
     """
-    data: { paths: [ dotted path ], dry_run?: bool }
+    data: { paths: [ dotted path ], dry_run?: bool, include_draft?: bool }
     result: as config.set. A path the local config does not set changes nothing.
     """
     paths = data.get( 'paths' )

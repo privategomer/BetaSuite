@@ -905,6 +905,7 @@
     "path": "detector_backend.selected",
     "per_run": true,
     "requires": [],
+    "saving": "reviewed",
     "scope": "global",
     "screen": "models",
     "tip": "setting.detector_backend.tip",
@@ -921,6 +922,7 @@
     "path": "detector_backend.defaults.nn_batch_size",
     "per_run": false,
     "requires": [],
+    "saving": "reviewed",
     "scope": "backend",
     "screen": "resources",
     "tip": "setting.nn_batch_size.tip",
@@ -943,6 +945,7 @@
     "path": "detector_backend.defaults.model_variant",
     "per_run": false,
     "requires": [],
+    "saving": "reviewed",
     "scope": "backend",
     "screen": "models",
     "tip": "setting.model_variant.tip",
@@ -962,6 +965,7 @@
     "path": "detector_backend.defaults.picture_sizes",
     "per_run": false,
     "requires": [],
+    "saving": "reviewed",
     "scope": "backend",
     "screen": "other",
     "tip": "setting.picture_sizes.tip",
@@ -980,6 +984,7 @@
     "path": "detector_backend.<backend>.nn_batch_size",
     "per_run": true,
     "requires": [],
+    "saving": "reviewed",
     "scope": "backend",
     "screen": "resources",
     "tip": "setting.nn_batch_size.tip",
@@ -1002,6 +1007,7 @@
     "path": "detector_backend.nudenet_v3.model_variant",
     "per_run": true,
     "requires": [],
+    "saving": "reviewed",
     "scope": "backend",
     "screen": "models",
     "tip": "setting.model_variant.tip",
@@ -1021,6 +1027,7 @@
     "path": "detector_backend.nudenet_v3.model_path",
     "per_run": false,
     "requires": [],
+    "saving": "reviewed",
     "scope": "backend",
     "screen": "models",
     "tip": "setting.model_path.tip",
@@ -1041,6 +1048,7 @@
     "path": "detector_backend.nudenet_v3.native_size",
     "per_run": false,
     "requires": [],
+    "saving": "reviewed",
     "scope": "backend",
     "screen": "models",
     "tip": "setting.native_size.tip",
@@ -1062,6 +1070,7 @@
     "path": "detector_backend.nudenet_v3.candidate_floor",
     "per_run": false,
     "requires": [],
+    "saving": "reviewed",
     "scope": "backend",
     "screen": "other",
     "tip": "setting.candidate_floor.tip",
@@ -1083,6 +1092,7 @@
     "path": "detector_backend.nudenet_v3.nms_iou",
     "per_run": false,
     "requires": [],
+    "saving": "reviewed",
     "scope": "backend",
     "screen": "other",
     "tip": "setting.nms_iou.tip",
@@ -1106,6 +1116,7 @@
     "path": "detector_backend.nudenet_v3.nms_mode",
     "per_run": false,
     "requires": [],
+    "saving": "reviewed",
     "scope": "backend",
     "screen": "other",
     "tip": "setting.nms_mode.tip",
@@ -1125,6 +1136,7 @@
     "path": "detector_backend.<backend>.picture_sizes",
     "per_run": true,
     "requires": [],
+    "saving": "reviewed",
     "scope": "backend",
     "screen": "other",
     "tip": "setting.picture_sizes.tip",
@@ -1144,6 +1156,7 @@
     "path": "detector_backend.<backend>.class_promotion",
     "per_run": false,
     "requires": [],
+    "saving": "reviewed",
     "scope": "backend",
     "screen": "other",
     "tip": "setting.class_promotion.tip",
@@ -1163,6 +1176,7 @@
     "path": "detector_backend.<backend>.class_suppression",
     "per_run": false,
     "requires": [],
+    "saving": "reviewed",
     "scope": "backend",
     "screen": "other",
     "tip": "setting.class_suppression.tip",
@@ -1180,6 +1194,7 @@
     "path": "detector_backend.<backend>.class_suppression_refused",
     "per_run": false,
     "requires": [],
+    "saving": "reviewed",
     "scope": "backend",
     "screen": "other",
     "tip": "setting.class_suppression_refused.tip",
@@ -1199,6 +1214,7 @@
     "path": "detector_backend.<backend>.profiles.default",
     "per_run": false,
     "requires": [],
+    "saving": "reviewed",
     "scope": "backend",
     "screen": "other",
     "tip": "setting.profile_default.tip",
@@ -1224,6 +1240,7 @@
     "path": "detector_backend.<backend>.profiles.match_on",
     "per_run": false,
     "requires": [],
+    "saving": "reviewed",
     "scope": "backend",
     "screen": "other",
     "tip": "setting.profile_match_on.tip",
@@ -1247,6 +1264,7 @@
     "path": "detector_backend.<backend>.profiles.variants.<profile>.min_short_shot_fraction",
     "per_run": false,
     "requires": [],
+    "saving": "reviewed",
     "scope": "profile",
     "screen": "other",
     "tip": "setting.profile_min_short_shot_fraction.tip",
@@ -1269,6 +1287,7 @@
     "path": "detector_backend.<backend>.profiles.variants.<profile>.min_cuts_per_min",
     "per_run": false,
     "requires": [],
+    "saving": "reviewed",
     "scope": "profile",
     "screen": "other",
     "tip": "setting.profile_min_cuts_per_min.tip",
@@ -1291,6 +1310,7 @@
     "path": "detector_backend.<backend>.profiles.variants.<profile>.video_censor_fps",
     "per_run": false,
     "requires": [],
+    "saving": "reviewed",
     "scope": "profile",
     "screen": "other",
     "tip": "setting.profile_video_censor_fps.tip",
@@ -1312,6 +1332,7 @@
     "path": "detector_backend.<backend>.profiles.variants.<profile>.manual_only",
     "per_run": false,
     "requires": [],
+    "saving": "reviewed",
     "scope": "profile",
     "screen": "other",
     "tip": "setting.profile_manual_only.tip",
@@ -1333,6 +1354,7 @@
     "path": "gpu_enabled",
     "per_run": false,
     "requires": [],
+    "saving": "reviewed",
     "scope": "global",
     "screen": "resources",
     "tip": "setting.gpu_enabled.tip",
@@ -1354,6 +1376,7 @@
       "test": "on"
      }
     ],
+    "saving": "reviewed",
     "scope": "global",
     "screen": "resources",
     "tip": "setting.cuda_device_id.tip",
@@ -1370,6 +1393,7 @@
     "path": "detection_prefetch_frames",
     "per_run": false,
     "requires": [],
+    "saving": "reviewed",
     "scope": "global",
     "screen": "resources",
     "tip": "setting.detection_prefetch_frames.tip",
@@ -1386,6 +1410,7 @@
     "path": "structure_scan_workers",
     "per_run": false,
     "requires": [],
+    "saving": "reviewed",
     "scope": "global",
     "screen": "resources",
     "tip": "setting.structure_scan_workers.tip",
@@ -1401,6 +1426,7 @@
     "path": "governor.enabled",
     "per_run": false,
     "requires": [],
+    "saving": "reviewed",
     "scope": "global",
     "screen": "resources",
     "tip": "setting.governor_enabled.tip",
@@ -1424,6 +1450,7 @@
       "test": "on"
      }
     ],
+    "saving": "reviewed",
     "scope": "global",
     "screen": "resources",
     "tip": "setting.governor_memory_pressure_pct.tip",
@@ -1447,6 +1474,7 @@
       "test": "on"
      }
     ],
+    "saving": "reviewed",
     "scope": "global",
     "screen": "resources",
     "tip": "setting.governor_memory_severe_pct.tip",
@@ -1470,6 +1498,7 @@
       "test": "on"
      }
     ],
+    "saving": "reviewed",
     "scope": "global",
     "screen": "resources",
     "tip": "setting.governor_busy_cpu_pct.tip",
@@ -1491,6 +1520,7 @@
       "test": "on"
      }
     ],
+    "saving": "reviewed",
     "scope": "global",
     "screen": "resources",
     "tip": "setting.governor_user_idle_seconds.tip",
@@ -1513,6 +1543,7 @@
       "test": "on"
      }
     ],
+    "saving": "reviewed",
     "scope": "global",
     "screen": "resources",
     "tip": "setting.governor_battery_low_pct.tip",
@@ -1535,6 +1566,7 @@
       "test": "on"
      }
     ],
+    "saving": "reviewed",
     "scope": "global",
     "screen": "resources",
     "tip": "setting.governor_detection_pace_max.tip",
@@ -1554,6 +1586,7 @@
     "path": "video_censor_fps",
     "per_run": true,
     "requires": [],
+    "saving": "reviewed",
     "scope": "global",
     "screen": "run",
     "tip": "setting.video_censor_fps.tip",
@@ -1574,6 +1607,7 @@
     "path": "global_min_prob",
     "per_run": false,
     "requires": [],
+    "saving": "reviewed",
     "scope": "global",
     "screen": "other",
     "tip": "setting.global_min_prob.tip",
@@ -1591,6 +1625,7 @@
     "path": "cross_size_dedup.enabled",
     "per_run": false,
     "requires": [],
+    "saving": "reviewed",
     "scope": "global",
     "screen": "other",
     "tip": "setting.cross_size_dedup_enabled.tip",
@@ -1616,6 +1651,7 @@
       "test": "on"
      }
     ],
+    "saving": "reviewed",
     "scope": "global",
     "screen": "other",
     "tip": "setting.cross_size_dedup_iou.tip",
@@ -1635,6 +1671,7 @@
     "path": "shot_cut_detection_enabled",
     "per_run": false,
     "requires": [],
+    "saving": "reviewed",
     "scope": "global",
     "screen": "other",
     "tip": "setting.shot_cut_detection_enabled.tip",
@@ -1661,6 +1698,7 @@
       "test": "on"
      }
     ],
+    "saving": "reviewed",
     "scope": "global",
     "screen": "other",
     "tip": "setting.shot_cut_threshold.tip",
@@ -1686,6 +1724,7 @@
       "test": "on"
      }
     ],
+    "saving": "reviewed",
     "scope": "global",
     "screen": "other",
     "tip": "setting.shot_cut_burst_window.tip",
@@ -1718,6 +1757,7 @@
       "test": "above_zero"
      }
     ],
+    "saving": "reviewed",
     "scope": "global",
     "screen": "other",
     "tip": "setting.shot_cut_burst_max_span.tip",
@@ -1752,6 +1792,7 @@
       "test": "above_zero"
      }
     ],
+    "saving": "reviewed",
     "scope": "global",
     "screen": "other",
     "tip": "setting.shot_cut_burst_keep.tip",
@@ -1770,6 +1811,7 @@
     "path": "detection_checkpoint_frames",
     "per_run": false,
     "requires": [],
+    "saving": "reviewed",
     "scope": "global",
     "screen": "run",
     "tip": "setting.detection_checkpoint_frames.tip",
@@ -1786,6 +1828,7 @@
     "path": "render_chunk_seconds",
     "per_run": false,
     "requires": [],
+    "saving": "reviewed",
     "scope": "global",
     "screen": "run",
     "tip": "setting.render_chunk_seconds.tip",
@@ -1802,6 +1845,7 @@
     "path": "render_workers",
     "per_run": true,
     "requires": [],
+    "saving": "reviewed",
     "scope": "global",
     "screen": "resources",
     "tip": "setting.render_workers.tip",
@@ -1820,6 +1864,7 @@
     "path": "render_decode_threads",
     "per_run": false,
     "requires": [],
+    "saving": "reviewed",
     "scope": "global",
     "screen": "resources",
     "tip": "setting.render_decode_threads.tip",
@@ -1839,6 +1884,7 @@
     "path": "render_worker_mb_per_megapixel",
     "per_run": false,
     "requires": [],
+    "saving": "reviewed",
     "scope": "global",
     "screen": "resources",
     "tip": "setting.render_worker_mb_per_megapixel.tip",
@@ -1855,6 +1901,7 @@
     "path": "render_memory_reserve_mb",
     "per_run": false,
     "requires": [],
+    "saving": "reviewed",
     "scope": "global",
     "screen": "resources",
     "tip": "setting.render_memory_reserve_mb.tip",
@@ -1876,6 +1923,7 @@
     "path": "render_chunk_container",
     "per_run": false,
     "requires": [],
+    "saving": "reviewed",
     "scope": "global",
     "screen": "run",
     "tip": "setting.render_chunk_container.tip",
@@ -1891,6 +1939,7 @@
     "path": "render_verify_frame_counts",
     "per_run": false,
     "requires": [],
+    "saving": "reviewed",
     "scope": "global",
     "screen": "run",
     "tip": "setting.render_verify_frame_counts.tip",
@@ -1908,6 +1957,7 @@
     "path": "render_motion_interpolation",
     "per_run": true,
     "requires": [],
+    "saving": "reviewed",
     "scope": "global",
     "screen": "other",
     "tip": "setting.render_motion_interpolation.tip",
@@ -1934,6 +1984,7 @@
       "test": "on"
      }
     ],
+    "saving": "reviewed",
     "scope": "global",
     "screen": "other",
     "tip": "setting.render_motion_max_span_seconds.tip",
@@ -1957,6 +2008,7 @@
       "test": "on"
      }
     ],
+    "saving": "reviewed",
     "scope": "global",
     "screen": "other",
     "tip": "setting.render_motion_collapse_max_growth.tip",
@@ -1982,6 +2034,7 @@
       "test": "on"
      }
     ],
+    "saving": "reviewed",
     "scope": "global",
     "screen": "other",
     "tip": "setting.render_motion_size_window_seconds.tip",
@@ -1998,6 +2051,7 @@
     "path": "ffmpeg_max_retries",
     "per_run": false,
     "requires": [],
+    "saving": "reviewed",
     "scope": "global",
     "screen": "run",
     "tip": "setting.ffmpeg_max_retries.tip",
@@ -2014,6 +2068,7 @@
     "path": "ffmpeg_retry_backoff_seconds",
     "per_run": false,
     "requires": [],
+    "saving": "reviewed",
     "scope": "global",
     "screen": "run",
     "tip": "setting.ffmpeg_retry_backoff_seconds.tip",
@@ -2031,6 +2086,7 @@
     "path": "encode_video_codec",
     "per_run": false,
     "requires": [],
+    "saving": "reviewed",
     "scope": "global",
     "screen": "run",
     "tip": "setting.encode_video_codec.tip",
@@ -2064,6 +2120,7 @@
       "test": "off"
      }
     ],
+    "saving": "reviewed",
     "scope": "global",
     "screen": "run",
     "tip": "setting.encode_preset.tip",
@@ -2085,6 +2142,7 @@
     "path": "encode_crf",
     "per_run": false,
     "requires": [],
+    "saving": "reviewed",
     "scope": "global",
     "screen": "run",
     "tip": "setting.encode_crf.tip",
@@ -2104,6 +2162,7 @@
     "path": "profile_by_source_dir.<folder>",
     "per_run": false,
     "requires": [],
+    "saving": "reviewed",
     "scope": "global",
     "screen": "library",
     "tip": "setting.profile_by_source_dir.tip",
@@ -2125,6 +2184,7 @@
     "path": "profile_by_path_pattern",
     "per_run": false,
     "requires": [],
+    "saving": "reviewed",
     "scope": "global",
     "screen": "library",
     "tip": "setting.profile_by_path_pattern.tip",
@@ -2146,6 +2206,7 @@
     "path": "force_structure_profile",
     "per_run": true,
     "requires": [],
+    "saving": "reviewed",
     "scope": "global",
     "screen": "run",
     "tip": "setting.force_structure_profile.tip",
@@ -2183,6 +2244,7 @@
     "path": "items_to_censor",
     "per_run": false,
     "requires": [],
+    "saving": "reviewed",
     "scope": "global",
     "screen": "what_to_hide",
     "tip": "setting.items_to_censor.tip",
@@ -2200,6 +2262,7 @@
     "path": "item_overrides.<label>.censor_style",
     "per_run": false,
     "requires": [],
+    "saving": "reviewed",
     "scope": "label",
     "screen": "what_to_hide",
     "tip": "setting.censor_style.tip",
@@ -2224,6 +2287,7 @@
     "path": "item_overrides.<label>.censor_shape",
     "per_run": false,
     "requires": [],
+    "saving": "reviewed",
     "scope": "label",
     "screen": "what_to_hide",
     "tip": "setting.censor_shape.tip",
@@ -2243,6 +2307,7 @@
     "path": "default_censor_style",
     "per_run": false,
     "requires": [],
+    "saving": "reviewed",
     "scope": "global",
     "screen": "what_to_hide",
     "tip": "setting.censor_style.tip",
@@ -2265,6 +2330,7 @@
     "path": "default_censor_shape",
     "per_run": false,
     "requires": [],
+    "saving": "reviewed",
     "scope": "global",
     "screen": "what_to_hide",
     "tip": "setting.censor_shape.tip",
@@ -2283,6 +2349,7 @@
     "path": "default_profile_enabled",
     "per_run": false,
     "requires": [],
+    "saving": "reviewed",
     "scope": "global",
     "screen": "other",
     "tip": "setting.profile_enabled.tip",
@@ -2305,6 +2372,7 @@
     "path": "type_default_shapes.<style_type>",
     "per_run": false,
     "requires": [],
+    "saving": "reviewed",
     "scope": "global",
     "screen": "what_to_hide",
     "tip": "setting.type_default_shapes.tip",
@@ -2327,6 +2395,7 @@
     "path": "censor_overlap_strategy.<style_type>",
     "per_run": false,
     "requires": [],
+    "saving": "reviewed",
     "scope": "global",
     "screen": "what_to_hide",
     "tip": "setting.censor_overlap_strategy.tip",
@@ -2349,6 +2418,7 @@
     "path": "censor_scale_strategy",
     "per_run": false,
     "requires": [],
+    "saving": "reviewed",
     "scope": "global",
     "screen": "what_to_hide",
     "tip": "setting.censor_scale_strategy.tip",
@@ -2366,6 +2436,7 @@
     "path": "blur_fast_approximation",
     "per_run": false,
     "requires": [],
+    "saving": "reviewed",
     "scope": "global",
     "screen": "what_to_hide",
     "tip": "setting.blur_fast_approximation.tip",
@@ -2394,6 +2465,7 @@
       "test": "off"
      }
     ],
+    "saving": "reviewed",
     "scope": "global",
     "screen": "what_to_hide",
     "tip": "setting.blur_approximation_min_kernel.tip",
@@ -2411,6 +2483,7 @@
     "path": "blur_edge_margin",
     "per_run": false,
     "requires": [],
+    "saving": "reviewed",
     "scope": "global",
     "screen": "what_to_hide",
     "tip": "setting.blur_edge_margin.tip",
@@ -2428,6 +2501,7 @@
     "path": "reverse.enabled",
     "per_run": true,
     "requires": [],
+    "saving": "reviewed",
     "scope": "global",
     "screen": "reverse",
     "tip": "setting.reverse_enabled.tip",
@@ -2450,6 +2524,7 @@
       "test": "on"
      }
     ],
+    "saving": "reviewed",
     "scope": "global",
     "screen": "reverse",
     "tip": "setting.reverse_frame_style.tip",
@@ -2478,6 +2553,7 @@
       "test": "on"
      }
     ],
+    "saving": "reviewed",
     "scope": "global",
     "screen": "reverse",
     "tip": "setting.reverse_empty_frame.tip",
@@ -2503,6 +2579,7 @@
       "test": "on"
      }
     ],
+    "saving": "reviewed",
     "scope": "global",
     "screen": "reverse",
     "tip": "setting.reverse_fade_seconds.tip",
@@ -2549,6 +2626,7 @@
       "test": "on"
      }
     ],
+    "saving": "reviewed",
     "scope": "global",
     "screen": "reverse",
     "tip": "setting.reverse_trigger_labels.tip",
@@ -2576,6 +2654,7 @@
       "test": "on"
      }
     ],
+    "saving": "reviewed",
     "scope": "global",
     "screen": "reverse",
     "tip": "setting.reverse_trigger_min_prob.tip",
@@ -2601,6 +2680,7 @@
       "test": "on"
      }
     ],
+    "saving": "reviewed",
     "scope": "global",
     "screen": "reverse",
     "tip": "setting.reverse_trigger_hold_seconds.tip",
@@ -2647,6 +2727,7 @@
       "test": "on"
      }
     ],
+    "saving": "reviewed",
     "scope": "global",
     "screen": "reverse",
     "tip": "setting.reverse_censor_labels.tip",
@@ -2671,6 +2752,7 @@
       "test": "on"
      }
     ],
+    "saving": "reviewed",
     "scope": "label",
     "screen": "reverse",
     "tip": "setting.censor_style.tip",
@@ -2700,6 +2782,7 @@
       "test": "on"
      }
     ],
+    "saving": "reviewed",
     "scope": "label",
     "screen": "reverse",
     "tip": "setting.censor_shape.tip",
@@ -2724,6 +2807,7 @@
       "test": "on"
      }
     ],
+    "saving": "reviewed",
     "scope": "label",
     "screen": "reverse",
     "tip": "setting.reverse_window_style.tip",
@@ -2753,6 +2837,7 @@
       "test": "on"
      }
     ],
+    "saving": "reviewed",
     "scope": "label",
     "screen": "reverse",
     "tip": "setting.censor_shape.tip",
@@ -2777,6 +2862,7 @@
       "test": "on"
      }
     ],
+    "saving": "reviewed",
     "scope": "global",
     "screen": "reverse",
     "tip": "setting.person_windows_enabled.tip",
@@ -2825,6 +2911,7 @@
       "test": "on"
      }
     ],
+    "saving": "reviewed",
     "scope": "global",
     "screen": "reverse",
     "tip": "setting.person_windows_male_labels.tip",
@@ -2873,6 +2960,7 @@
       "test": "on"
      }
     ],
+    "saving": "reviewed",
     "scope": "global",
     "screen": "reverse",
     "tip": "setting.person_windows_female_labels.tip",
@@ -2904,6 +2992,7 @@
       "test": "on"
      }
     ],
+    "saving": "reviewed",
     "scope": "global",
     "screen": "reverse",
     "tip": "setting.person_windows_evidence_min_prob.tip",
@@ -2935,6 +3024,7 @@
       "test": "on"
      }
     ],
+    "saving": "reviewed",
     "scope": "global",
     "screen": "reverse",
     "tip": "setting.person_windows_track_iou.tip",
@@ -2964,6 +3054,7 @@
       "test": "on"
      }
     ],
+    "saving": "reviewed",
     "scope": "global",
     "screen": "reverse",
     "tip": "setting.person_windows_track_max_gap_seconds.tip",
@@ -2995,6 +3086,7 @@
       "test": "on"
      }
     ],
+    "saving": "reviewed",
     "scope": "global",
     "screen": "reverse",
     "tip": "setting.person_windows_shrink.tip",
@@ -3027,6 +3119,7 @@
       "test": "on"
      }
     ],
+    "saving": "reviewed",
     "scope": "global",
     "screen": "models",
     "tip": "setting.person_backend.tip",
@@ -3055,6 +3148,7 @@
       "test": "on"
      }
     ],
+    "saving": "reviewed",
     "scope": "person_backend",
     "screen": "models",
     "tip": "setting.person_model_variant.tip",
@@ -3084,6 +3178,7 @@
       "test": "on"
      }
     ],
+    "saving": "reviewed",
     "scope": "person_backend",
     "screen": "models",
     "tip": "setting.person_model_path.tip",
@@ -3114,6 +3209,7 @@
       "test": "on"
      }
     ],
+    "saving": "reviewed",
     "scope": "person_backend",
     "screen": "reverse",
     "tip": "setting.person_picture_size.tip",
@@ -3147,6 +3243,7 @@
       "test": "on"
      }
     ],
+    "saving": "reviewed",
     "scope": "person_backend",
     "screen": "reverse",
     "tip": "setting.person_min_prob.tip",
@@ -3180,6 +3277,7 @@
       "test": "on"
      }
     ],
+    "saving": "reviewed",
     "scope": "person_backend",
     "screen": "reverse",
     "tip": "setting.person_nms_iou.tip",
@@ -3210,6 +3308,7 @@
       "test": "on"
      }
     ],
+    "saving": "reviewed",
     "scope": "person_backend",
     "screen": "resources",
     "tip": "setting.person_batch_size.tip",
@@ -3225,6 +3324,7 @@
     "path": "move_completed_sources",
     "per_run": false,
     "requires": [],
+    "saving": "reviewed",
     "scope": "global",
     "screen": "library",
     "tip": "setting.move_completed_sources.tip",
@@ -3241,6 +3341,7 @@
     "path": "catalog_scan_interval_seconds",
     "per_run": false,
     "requires": [],
+    "saving": "reviewed",
     "scope": "global",
     "screen": "library",
     "tip": "setting.catalog_scan_interval_seconds.tip",
@@ -3261,6 +3362,7 @@
     "path": "preview_mode_enabled",
     "per_run": true,
     "requires": [],
+    "saving": "reviewed",
     "scope": "global",
     "screen": "run",
     "tip": "setting.preview_mode_enabled.tip",
@@ -3286,6 +3388,7 @@
       "test": "on"
      }
     ],
+    "saving": "reviewed",
     "scope": "global",
     "screen": "run",
     "tip": "setting.preview_max_seconds.tip",
@@ -3319,6 +3422,7 @@
       "test": "on"
      }
     ],
+    "saving": "reviewed",
     "scope": "global",
     "screen": "run",
     "tip": "setting.preview_encode_preset.tip",
@@ -3347,6 +3451,7 @@
       "test": "on"
      }
     ],
+    "saving": "reviewed",
     "scope": "global",
     "screen": "run",
     "tip": "setting.preview_start_seconds.tip",
@@ -3370,6 +3475,7 @@
       "test": "on"
      }
     ],
+    "saving": "reviewed",
     "scope": "global",
     "screen": "run",
     "tip": "setting.preview_random_slice.tip",
@@ -3385,6 +3491,7 @@
     "path": "logging_enabled",
     "per_run": true,
     "requires": [],
+    "saving": "reviewed",
     "scope": "global",
     "screen": "other",
     "tip": "setting.logging_enabled.tip",
@@ -3402,6 +3509,7 @@
     "path": "log_path",
     "per_run": false,
     "requires": [],
+    "saving": "reviewed",
     "scope": "global",
     "screen": "other",
     "tip": "setting.log_path.tip",
@@ -3424,6 +3532,7 @@
     "path": "log_level",
     "per_run": true,
     "requires": [],
+    "saving": "automatic",
     "scope": "global",
     "screen": "other",
     "tip": "setting.log_level.tip",
@@ -3446,6 +3555,7 @@
     "path": "console_level",
     "per_run": true,
     "requires": [],
+    "saving": "automatic",
     "scope": "global",
     "screen": "other",
     "tip": "setting.console_level.tip",
@@ -3466,6 +3576,7 @@
     "path": "console_color",
     "per_run": false,
     "requires": [],
+    "saving": "automatic",
     "scope": "global",
     "screen": "other",
     "tip": "setting.console_color.tip",
@@ -3487,6 +3598,7 @@
     "path": "console_palette",
     "per_run": false,
     "requires": [],
+    "saving": "automatic",
     "scope": "global",
     "screen": "other",
     "tip": "setting.console_palette.tip",
@@ -3502,6 +3614,7 @@
     "path": "stats_enabled",
     "per_run": true,
     "requires": [],
+    "saving": "reviewed",
     "scope": "global",
     "screen": "other",
     "tip": "setting.stats_enabled.tip",
@@ -3519,6 +3632,7 @@
     "path": "cache_dir",
     "per_run": false,
     "requires": [],
+    "saving": "reviewed",
     "scope": "global",
     "screen": "resources",
     "tip": "setting.cache_dir.tip",
@@ -3534,6 +3648,7 @@
     "path": "storage_delete_permanently",
     "per_run": false,
     "requires": [],
+    "saving": "reviewed",
     "scope": "global",
     "screen": "resources",
     "tip": "setting.storage_delete_permanently.tip",
@@ -3551,6 +3666,7 @@
     "path": "stats_path",
     "per_run": false,
     "requires": [],
+    "saving": "reviewed",
     "scope": "global",
     "screen": "other",
     "tip": "setting.stats_path.tip",
@@ -3570,6 +3686,7 @@
     "path": "debug_mode",
     "per_run": true,
     "requires": [],
+    "saving": "reviewed",
     "scope": "global",
     "screen": "other",
     "tip": "setting.debug_mode.tip",
@@ -3587,6 +3704,7 @@
     "path": "enable_betasuite_watermark",
     "per_run": false,
     "requires": [],
+    "saving": "reviewed",
     "scope": "global",
     "screen": "run",
     "tip": "setting.enable_betasuite_watermark.tip",
@@ -3609,6 +3727,7 @@
     "path": "art_style",
     "per_run": false,
     "requires": [],
+    "saving": "automatic",
     "scope": "global",
     "screen": "what_to_hide",
     "tip": "setting.art_style.tip",
@@ -3632,6 +3751,7 @@
     "path": "app_icon",
     "per_run": false,
     "requires": [],
+    "saving": "automatic",
     "scope": "global",
     "screen": "other",
     "tip": "setting.app_icon.tip",
@@ -3648,6 +3768,7 @@
     "path": "tray_icon_shown",
     "per_run": false,
     "requires": [],
+    "saving": "automatic",
     "scope": "global",
     "screen": "other",
     "tip": "setting.tray_icon_shown.tip",
@@ -3664,6 +3785,7 @@
     "path": "check_updates_on_launch",
     "per_run": false,
     "requires": [],
+    "saving": "automatic",
     "scope": "global",
     "screen": "other",
     "tip": "setting.check_updates_on_launch.tip",
@@ -3683,6 +3805,7 @@
     "path": "default_min_prob",
     "per_run": false,
     "requires": [],
+    "saving": "reviewed",
     "scope": "global",
     "screen": "other",
     "tip": "setting.min_prob.tip",
@@ -3706,6 +3829,7 @@
     "path": "default_min_prob_continue",
     "per_run": false,
     "requires": [],
+    "saving": "reviewed",
     "scope": "global",
     "screen": "other",
     "tip": "setting.min_prob_continue.tip",
@@ -3723,6 +3847,7 @@
     "path": "default_area_safety",
     "per_run": false,
     "requires": [],
+    "saving": "reviewed",
     "scope": "global",
     "screen": "what_to_hide",
     "tip": "setting.area_safety.tip",
@@ -3740,6 +3865,7 @@
     "path": "default_time_safety",
     "per_run": false,
     "requires": [],
+    "saving": "reviewed",
     "scope": "global",
     "screen": "what_to_hide",
     "tip": "setting.time_safety.tip",
@@ -3760,6 +3886,7 @@
     "path": "default_position_smoothing",
     "per_run": false,
     "requires": [],
+    "saving": "reviewed",
     "scope": "global",
     "screen": "other",
     "tip": "setting.position_smoothing.tip",
@@ -3782,6 +3909,7 @@
     "path": "default_size_smoothing",
     "per_run": false,
     "requires": [],
+    "saving": "reviewed",
     "scope": "global",
     "screen": "other",
     "tip": "setting.size_smoothing.tip",
@@ -3800,6 +3928,7 @@
     "path": "default_style_min_dwell_seconds",
     "per_run": false,
     "requires": [],
+    "saving": "reviewed",
     "scope": "global",
     "screen": "what_to_hide",
     "tip": "setting.style_min_dwell_seconds.tip",
@@ -3817,6 +3946,7 @@
     "path": "default_interpolation_enabled",
     "per_run": false,
     "requires": [],
+    "saving": "reviewed",
     "scope": "global",
     "screen": "other",
     "tip": "setting.interpolation_enabled.tip",
@@ -3835,6 +3965,7 @@
     "path": "default_interpolation_max_gap",
     "per_run": false,
     "requires": [],
+    "saving": "reviewed",
     "scope": "global",
     "screen": "other",
     "tip": "setting.interpolation_max_gap.tip",
@@ -3854,6 +3985,7 @@
     "path": "default_min_track_hits",
     "per_run": false,
     "requires": [],
+    "saving": "reviewed",
     "scope": "global",
     "screen": "other",
     "tip": "setting.min_track_hits.tip",
@@ -3876,6 +4008,7 @@
     "path": "default_confirm_score",
     "per_run": false,
     "requires": [],
+    "saving": "reviewed",
     "scope": "global",
     "screen": "other",
     "tip": "setting.confirm_score.tip",
@@ -3895,6 +4028,7 @@
     "path": "default_paired_style_max_distance",
     "per_run": false,
     "requires": [],
+    "saving": "reviewed",
     "scope": "global",
     "screen": "what_to_hide",
     "tip": "setting.paired_style_max_distance.tip",
@@ -3914,6 +4048,7 @@
     "path": "default_paired_style_tiebreak_margin",
     "per_run": false,
     "requires": [],
+    "saving": "reviewed",
     "scope": "global",
     "screen": "what_to_hide",
     "tip": "setting.paired_style_tiebreak_margin.tip",
@@ -3932,6 +4067,7 @@
     "path": "default_paired_style_max_age",
     "per_run": false,
     "requires": [],
+    "saving": "reviewed",
     "scope": "global",
     "screen": "what_to_hide",
     "tip": "setting.paired_style_max_age.tip",
@@ -3953,6 +4089,7 @@
     "path": "default_min_area_fraction",
     "per_run": false,
     "requires": [],
+    "saving": "reviewed",
     "scope": "global",
     "screen": "other",
     "tip": "setting.area_fraction.tip",
@@ -3974,6 +4111,7 @@
     "path": "default_max_area_fraction",
     "per_run": false,
     "requires": [],
+    "saving": "reviewed",
     "scope": "global",
     "screen": "other",
     "tip": "setting.area_fraction.tip",
@@ -3995,6 +4133,7 @@
     "path": "default_min_aspect_ratio",
     "per_run": false,
     "requires": [],
+    "saving": "reviewed",
     "scope": "global",
     "screen": "other",
     "tip": "setting.aspect_ratio.tip",
@@ -4016,6 +4155,7 @@
     "path": "default_max_aspect_ratio",
     "per_run": false,
     "requires": [],
+    "saving": "reviewed",
     "scope": "global",
     "screen": "other",
     "tip": "setting.aspect_ratio.tip",
@@ -4033,6 +4173,7 @@
     "path": "default_geometry_action",
     "per_run": false,
     "requires": [],
+    "saving": "reviewed",
     "scope": "global",
     "screen": "other",
     "tip": "setting.geometry_action.tip",
@@ -4052,6 +4193,7 @@
     "path": "detector_backend.<backend>.item_overrides.<label>.min_prob",
     "per_run": false,
     "requires": [],
+    "saving": "reviewed",
     "scope": "backend_label",
     "screen": "other",
     "tip": "setting.min_prob.tip",
@@ -4074,6 +4216,7 @@
     "path": "detector_backend.nudenet_v3.variants.<model_variant>.item_overrides.<label>.min_prob",
     "per_run": false,
     "requires": [],
+    "saving": "reviewed",
     "scope": "model_variant_label",
     "screen": "other",
     "tip": "setting.min_prob.tip",
@@ -4097,6 +4240,7 @@
     "path": "detector_backend.<backend>.profiles.variants.<profile>.item_overrides.<label>.min_prob",
     "per_run": false,
     "requires": [],
+    "saving": "reviewed",
     "scope": "profile_label",
     "screen": "other",
     "tip": "setting.min_prob.tip",
@@ -4123,6 +4267,7 @@
       "test": "on"
      }
     ],
+    "saving": "reviewed",
     "scope": "label",
     "screen": "reverse",
     "tip": "setting.min_prob.tip",
@@ -4149,6 +4294,7 @@
       "test": "on"
      }
     ],
+    "saving": "reviewed",
     "scope": "label",
     "screen": "reverse",
     "tip": "setting.min_prob.tip",
@@ -4174,6 +4320,7 @@
     "path": "detector_backend.<backend>.item_overrides.<label>.min_prob_continue",
     "per_run": false,
     "requires": [],
+    "saving": "reviewed",
     "scope": "backend_label",
     "screen": "other",
     "tip": "setting.min_prob_continue.tip",
@@ -4200,6 +4347,7 @@
     "path": "detector_backend.nudenet_v3.variants.<model_variant>.item_overrides.<label>.min_prob_continue",
     "per_run": false,
     "requires": [],
+    "saving": "reviewed",
     "scope": "model_variant_label",
     "screen": "other",
     "tip": "setting.min_prob_continue.tip",
@@ -4227,6 +4375,7 @@
     "path": "detector_backend.<backend>.profiles.variants.<profile>.item_overrides.<label>.min_prob_continue",
     "per_run": false,
     "requires": [],
+    "saving": "reviewed",
     "scope": "profile_label",
     "screen": "other",
     "tip": "setting.min_prob_continue.tip",
@@ -4257,6 +4406,7 @@
       "test": "on"
      }
     ],
+    "saving": "reviewed",
     "scope": "label",
     "screen": "reverse",
     "tip": "setting.min_prob_continue.tip",
@@ -4287,6 +4437,7 @@
       "test": "on"
      }
     ],
+    "saving": "reviewed",
     "scope": "label",
     "screen": "reverse",
     "tip": "setting.min_prob_continue.tip",
@@ -4306,6 +4457,7 @@
     "path": "detector_backend.<backend>.item_overrides.<label>.width_area_safety",
     "per_run": false,
     "requires": [],
+    "saving": "reviewed",
     "scope": "backend_label",
     "screen": "other",
     "tip": "setting.area_safety.tip",
@@ -4326,6 +4478,7 @@
     "path": "detector_backend.nudenet_v3.variants.<model_variant>.item_overrides.<label>.width_area_safety",
     "per_run": false,
     "requires": [],
+    "saving": "reviewed",
     "scope": "model_variant_label",
     "screen": "other",
     "tip": "setting.area_safety.tip",
@@ -4347,6 +4500,7 @@
     "path": "detector_backend.<backend>.profiles.variants.<profile>.item_overrides.<label>.width_area_safety",
     "per_run": false,
     "requires": [],
+    "saving": "reviewed",
     "scope": "profile_label",
     "screen": "other",
     "tip": "setting.area_safety.tip",
@@ -4371,6 +4525,7 @@
       "test": "on"
      }
     ],
+    "saving": "reviewed",
     "scope": "label",
     "screen": "reverse",
     "tip": "setting.area_safety.tip",
@@ -4395,6 +4550,7 @@
       "test": "on"
      }
     ],
+    "saving": "reviewed",
     "scope": "label",
     "screen": "reverse",
     "tip": "setting.area_safety.tip",
@@ -4414,6 +4570,7 @@
     "path": "detector_backend.<backend>.item_overrides.<label>.height_area_safety",
     "per_run": false,
     "requires": [],
+    "saving": "reviewed",
     "scope": "backend_label",
     "screen": "other",
     "tip": "setting.area_safety.tip",
@@ -4434,6 +4591,7 @@
     "path": "detector_backend.nudenet_v3.variants.<model_variant>.item_overrides.<label>.height_area_safety",
     "per_run": false,
     "requires": [],
+    "saving": "reviewed",
     "scope": "model_variant_label",
     "screen": "other",
     "tip": "setting.area_safety.tip",
@@ -4455,6 +4613,7 @@
     "path": "detector_backend.<backend>.profiles.variants.<profile>.item_overrides.<label>.height_area_safety",
     "per_run": false,
     "requires": [],
+    "saving": "reviewed",
     "scope": "profile_label",
     "screen": "other",
     "tip": "setting.area_safety.tip",
@@ -4479,6 +4638,7 @@
       "test": "on"
      }
     ],
+    "saving": "reviewed",
     "scope": "label",
     "screen": "reverse",
     "tip": "setting.area_safety.tip",
@@ -4503,6 +4663,7 @@
       "test": "on"
      }
     ],
+    "saving": "reviewed",
     "scope": "label",
     "screen": "reverse",
     "tip": "setting.area_safety.tip",
@@ -4522,6 +4683,7 @@
     "path": "detector_backend.<backend>.item_overrides.<label>.time_safety",
     "per_run": false,
     "requires": [],
+    "saving": "reviewed",
     "scope": "backend_label",
     "screen": "other",
     "tip": "setting.time_safety.tip",
@@ -4542,6 +4704,7 @@
     "path": "detector_backend.nudenet_v3.variants.<model_variant>.item_overrides.<label>.time_safety",
     "per_run": false,
     "requires": [],
+    "saving": "reviewed",
     "scope": "model_variant_label",
     "screen": "other",
     "tip": "setting.time_safety.tip",
@@ -4563,6 +4726,7 @@
     "path": "detector_backend.<backend>.profiles.variants.<profile>.item_overrides.<label>.time_safety",
     "per_run": false,
     "requires": [],
+    "saving": "reviewed",
     "scope": "profile_label",
     "screen": "other",
     "tip": "setting.time_safety.tip",
@@ -4587,6 +4751,7 @@
       "test": "on"
      }
     ],
+    "saving": "reviewed",
     "scope": "label",
     "screen": "reverse",
     "tip": "setting.time_safety.tip",
@@ -4611,6 +4776,7 @@
       "test": "on"
      }
     ],
+    "saving": "reviewed",
     "scope": "label",
     "screen": "reverse",
     "tip": "setting.time_safety.tip",
@@ -4633,6 +4799,7 @@
     "path": "detector_backend.<backend>.item_overrides.<label>.position_smoothing",
     "per_run": false,
     "requires": [],
+    "saving": "reviewed",
     "scope": "backend_label",
     "screen": "other",
     "tip": "setting.position_smoothing.tip",
@@ -4656,6 +4823,7 @@
     "path": "detector_backend.nudenet_v3.variants.<model_variant>.item_overrides.<label>.position_smoothing",
     "per_run": false,
     "requires": [],
+    "saving": "reviewed",
     "scope": "model_variant_label",
     "screen": "other",
     "tip": "setting.position_smoothing.tip",
@@ -4680,6 +4848,7 @@
     "path": "detector_backend.<backend>.profiles.variants.<profile>.item_overrides.<label>.position_smoothing",
     "per_run": false,
     "requires": [],
+    "saving": "reviewed",
     "scope": "profile_label",
     "screen": "other",
     "tip": "setting.position_smoothing.tip",
@@ -4707,6 +4876,7 @@
       "test": "on"
      }
     ],
+    "saving": "reviewed",
     "scope": "label",
     "screen": "reverse",
     "tip": "setting.position_smoothing.tip",
@@ -4734,6 +4904,7 @@
       "test": "on"
      }
     ],
+    "saving": "reviewed",
     "scope": "label",
     "screen": "reverse",
     "tip": "setting.position_smoothing.tip",
@@ -4758,6 +4929,7 @@
     "path": "detector_backend.<backend>.item_overrides.<label>.size_smoothing",
     "per_run": false,
     "requires": [],
+    "saving": "reviewed",
     "scope": "backend_label",
     "screen": "other",
     "tip": "setting.size_smoothing.tip",
@@ -4783,6 +4955,7 @@
     "path": "detector_backend.nudenet_v3.variants.<model_variant>.item_overrides.<label>.size_smoothing",
     "per_run": false,
     "requires": [],
+    "saving": "reviewed",
     "scope": "model_variant_label",
     "screen": "other",
     "tip": "setting.size_smoothing.tip",
@@ -4809,6 +4982,7 @@
     "path": "detector_backend.<backend>.profiles.variants.<profile>.item_overrides.<label>.size_smoothing",
     "per_run": false,
     "requires": [],
+    "saving": "reviewed",
     "scope": "profile_label",
     "screen": "other",
     "tip": "setting.size_smoothing.tip",
@@ -4838,6 +5012,7 @@
       "test": "on"
      }
     ],
+    "saving": "reviewed",
     "scope": "label",
     "screen": "reverse",
     "tip": "setting.size_smoothing.tip",
@@ -4867,6 +5042,7 @@
       "test": "on"
      }
     ],
+    "saving": "reviewed",
     "scope": "label",
     "screen": "reverse",
     "tip": "setting.size_smoothing.tip",
@@ -4887,6 +5063,7 @@
     "path": "detector_backend.<backend>.item_overrides.<label>.style_min_dwell_seconds",
     "per_run": false,
     "requires": [],
+    "saving": "reviewed",
     "scope": "backend_label",
     "screen": "other",
     "tip": "setting.style_min_dwell_seconds.tip",
@@ -4908,6 +5085,7 @@
     "path": "detector_backend.nudenet_v3.variants.<model_variant>.item_overrides.<label>.style_min_dwell_seconds",
     "per_run": false,
     "requires": [],
+    "saving": "reviewed",
     "scope": "model_variant_label",
     "screen": "other",
     "tip": "setting.style_min_dwell_seconds.tip",
@@ -4930,6 +5108,7 @@
     "path": "detector_backend.<backend>.profiles.variants.<profile>.item_overrides.<label>.style_min_dwell_seconds",
     "per_run": false,
     "requires": [],
+    "saving": "reviewed",
     "scope": "profile_label",
     "screen": "other",
     "tip": "setting.style_min_dwell_seconds.tip",
@@ -4955,6 +5134,7 @@
       "test": "on"
      }
     ],
+    "saving": "reviewed",
     "scope": "label",
     "screen": "reverse",
     "tip": "setting.style_min_dwell_seconds.tip",
@@ -4980,6 +5160,7 @@
       "test": "on"
      }
     ],
+    "saving": "reviewed",
     "scope": "label",
     "screen": "reverse",
     "tip": "setting.style_min_dwell_seconds.tip",
@@ -4999,6 +5180,7 @@
     "path": "detector_backend.<backend>.item_overrides.<label>.interpolation_enabled",
     "per_run": false,
     "requires": [],
+    "saving": "reviewed",
     "scope": "backend_label",
     "screen": "other",
     "tip": "setting.interpolation_enabled.tip",
@@ -5019,6 +5201,7 @@
     "path": "detector_backend.nudenet_v3.variants.<model_variant>.item_overrides.<label>.interpolation_enabled",
     "per_run": false,
     "requires": [],
+    "saving": "reviewed",
     "scope": "model_variant_label",
     "screen": "other",
     "tip": "setting.interpolation_enabled.tip",
@@ -5040,6 +5223,7 @@
     "path": "detector_backend.<backend>.profiles.variants.<profile>.item_overrides.<label>.interpolation_enabled",
     "per_run": false,
     "requires": [],
+    "saving": "reviewed",
     "scope": "profile_label",
     "screen": "other",
     "tip": "setting.interpolation_enabled.tip",
@@ -5064,6 +5248,7 @@
       "test": "on"
      }
     ],
+    "saving": "reviewed",
     "scope": "label",
     "screen": "reverse",
     "tip": "setting.interpolation_enabled.tip",
@@ -5088,6 +5273,7 @@
       "test": "on"
      }
     ],
+    "saving": "reviewed",
     "scope": "label",
     "screen": "reverse",
     "tip": "setting.interpolation_enabled.tip",
@@ -5108,6 +5294,7 @@
     "path": "detector_backend.<backend>.item_overrides.<label>.interpolation_max_gap",
     "per_run": false,
     "requires": [],
+    "saving": "reviewed",
     "scope": "backend_label",
     "screen": "other",
     "tip": "setting.interpolation_max_gap.tip",
@@ -5129,6 +5316,7 @@
     "path": "detector_backend.nudenet_v3.variants.<model_variant>.item_overrides.<label>.interpolation_max_gap",
     "per_run": false,
     "requires": [],
+    "saving": "reviewed",
     "scope": "model_variant_label",
     "screen": "other",
     "tip": "setting.interpolation_max_gap.tip",
@@ -5151,6 +5339,7 @@
     "path": "detector_backend.<backend>.profiles.variants.<profile>.item_overrides.<label>.interpolation_max_gap",
     "per_run": false,
     "requires": [],
+    "saving": "reviewed",
     "scope": "profile_label",
     "screen": "other",
     "tip": "setting.interpolation_max_gap.tip",
@@ -5176,6 +5365,7 @@
       "test": "on"
      }
     ],
+    "saving": "reviewed",
     "scope": "label",
     "screen": "reverse",
     "tip": "setting.interpolation_max_gap.tip",
@@ -5201,6 +5391,7 @@
       "test": "on"
      }
     ],
+    "saving": "reviewed",
     "scope": "label",
     "screen": "reverse",
     "tip": "setting.interpolation_max_gap.tip",
@@ -5222,6 +5413,7 @@
     "path": "detector_backend.<backend>.item_overrides.<label>.track_max_gap",
     "per_run": false,
     "requires": [],
+    "saving": "reviewed",
     "scope": "backend_label",
     "screen": "other",
     "tip": "setting.track_max_gap.tip",
@@ -5244,6 +5436,7 @@
     "path": "detector_backend.nudenet_v3.variants.<model_variant>.item_overrides.<label>.track_max_gap",
     "per_run": false,
     "requires": [],
+    "saving": "reviewed",
     "scope": "model_variant_label",
     "screen": "other",
     "tip": "setting.track_max_gap.tip",
@@ -5267,6 +5460,7 @@
     "path": "detector_backend.<backend>.profiles.variants.<profile>.item_overrides.<label>.track_max_gap",
     "per_run": false,
     "requires": [],
+    "saving": "reviewed",
     "scope": "profile_label",
     "screen": "other",
     "tip": "setting.track_max_gap.tip",
@@ -5293,6 +5487,7 @@
       "test": "on"
      }
     ],
+    "saving": "reviewed",
     "scope": "label",
     "screen": "reverse",
     "tip": "setting.track_max_gap.tip",
@@ -5319,6 +5514,7 @@
       "test": "on"
      }
     ],
+    "saving": "reviewed",
     "scope": "label",
     "screen": "reverse",
     "tip": "setting.track_max_gap.tip",
@@ -5340,6 +5536,7 @@
     "path": "detector_backend.<backend>.item_overrides.<label>.match_distance_multiplier",
     "per_run": false,
     "requires": [],
+    "saving": "reviewed",
     "scope": "backend_label",
     "screen": "other",
     "tip": "setting.match_distance_multiplier.tip",
@@ -5362,6 +5559,7 @@
     "path": "detector_backend.nudenet_v3.variants.<model_variant>.item_overrides.<label>.match_distance_multiplier",
     "per_run": false,
     "requires": [],
+    "saving": "reviewed",
     "scope": "model_variant_label",
     "screen": "other",
     "tip": "setting.match_distance_multiplier.tip",
@@ -5385,6 +5583,7 @@
     "path": "detector_backend.<backend>.profiles.variants.<profile>.item_overrides.<label>.match_distance_multiplier",
     "per_run": false,
     "requires": [],
+    "saving": "reviewed",
     "scope": "profile_label",
     "screen": "other",
     "tip": "setting.match_distance_multiplier.tip",
@@ -5411,6 +5610,7 @@
       "test": "on"
      }
     ],
+    "saving": "reviewed",
     "scope": "label",
     "screen": "reverse",
     "tip": "setting.match_distance_multiplier.tip",
@@ -5437,6 +5637,7 @@
       "test": "on"
      }
     ],
+    "saving": "reviewed",
     "scope": "label",
     "screen": "reverse",
     "tip": "setting.match_distance_multiplier.tip",
@@ -5458,6 +5659,7 @@
     "path": "detector_backend.<backend>.item_overrides.<label>.min_track_hits",
     "per_run": false,
     "requires": [],
+    "saving": "reviewed",
     "scope": "backend_label",
     "screen": "other",
     "tip": "setting.min_track_hits.tip",
@@ -5480,6 +5682,7 @@
     "path": "detector_backend.nudenet_v3.variants.<model_variant>.item_overrides.<label>.min_track_hits",
     "per_run": false,
     "requires": [],
+    "saving": "reviewed",
     "scope": "model_variant_label",
     "screen": "other",
     "tip": "setting.min_track_hits.tip",
@@ -5503,6 +5706,7 @@
     "path": "detector_backend.<backend>.profiles.variants.<profile>.item_overrides.<label>.min_track_hits",
     "per_run": false,
     "requires": [],
+    "saving": "reviewed",
     "scope": "profile_label",
     "screen": "other",
     "tip": "setting.min_track_hits.tip",
@@ -5529,6 +5733,7 @@
       "test": "on"
      }
     ],
+    "saving": "reviewed",
     "scope": "label",
     "screen": "reverse",
     "tip": "setting.min_track_hits.tip",
@@ -5555,6 +5760,7 @@
       "test": "on"
      }
     ],
+    "saving": "reviewed",
     "scope": "label",
     "screen": "reverse",
     "tip": "setting.min_track_hits.tip",
@@ -5579,6 +5785,7 @@
     "path": "detector_backend.<backend>.item_overrides.<label>.confirm_score",
     "per_run": false,
     "requires": [],
+    "saving": "reviewed",
     "scope": "backend_label",
     "screen": "other",
     "tip": "setting.confirm_score.tip",
@@ -5604,6 +5811,7 @@
     "path": "detector_backend.nudenet_v3.variants.<model_variant>.item_overrides.<label>.confirm_score",
     "per_run": false,
     "requires": [],
+    "saving": "reviewed",
     "scope": "model_variant_label",
     "screen": "other",
     "tip": "setting.confirm_score.tip",
@@ -5630,6 +5838,7 @@
     "path": "detector_backend.<backend>.profiles.variants.<profile>.item_overrides.<label>.confirm_score",
     "per_run": false,
     "requires": [],
+    "saving": "reviewed",
     "scope": "profile_label",
     "screen": "other",
     "tip": "setting.confirm_score.tip",
@@ -5659,6 +5868,7 @@
       "test": "on"
      }
     ],
+    "saving": "reviewed",
     "scope": "label",
     "screen": "reverse",
     "tip": "setting.confirm_score.tip",
@@ -5688,6 +5898,7 @@
       "test": "on"
      }
     ],
+    "saving": "reviewed",
     "scope": "label",
     "screen": "reverse",
     "tip": "setting.confirm_score.tip",
@@ -5707,6 +5918,7 @@
     "path": "detector_backend.<backend>.item_overrides.<label>.paired_style",
     "per_run": false,
     "requires": [],
+    "saving": "reviewed",
     "scope": "backend_label",
     "screen": "other",
     "tip": "setting.paired_style.tip",
@@ -5727,6 +5939,7 @@
     "path": "detector_backend.nudenet_v3.variants.<model_variant>.item_overrides.<label>.paired_style",
     "per_run": false,
     "requires": [],
+    "saving": "reviewed",
     "scope": "model_variant_label",
     "screen": "other",
     "tip": "setting.paired_style.tip",
@@ -5748,6 +5961,7 @@
     "path": "detector_backend.<backend>.profiles.variants.<profile>.item_overrides.<label>.paired_style",
     "per_run": false,
     "requires": [],
+    "saving": "reviewed",
     "scope": "profile_label",
     "screen": "other",
     "tip": "setting.paired_style.tip",
@@ -5772,6 +5986,7 @@
       "test": "on"
      }
     ],
+    "saving": "reviewed",
     "scope": "label",
     "screen": "reverse",
     "tip": "setting.paired_style.tip",
@@ -5796,6 +6011,7 @@
       "test": "on"
      }
     ],
+    "saving": "reviewed",
     "scope": "label",
     "screen": "reverse",
     "tip": "setting.paired_style.tip",
@@ -5817,6 +6033,7 @@
     "path": "detector_backend.<backend>.item_overrides.<label>.paired_style_max_distance",
     "per_run": false,
     "requires": [],
+    "saving": "reviewed",
     "scope": "backend_label",
     "screen": "other",
     "tip": "setting.paired_style_max_distance.tip",
@@ -5839,6 +6056,7 @@
     "path": "detector_backend.nudenet_v3.variants.<model_variant>.item_overrides.<label>.paired_style_max_distance",
     "per_run": false,
     "requires": [],
+    "saving": "reviewed",
     "scope": "model_variant_label",
     "screen": "other",
     "tip": "setting.paired_style_max_distance.tip",
@@ -5862,6 +6080,7 @@
     "path": "detector_backend.<backend>.profiles.variants.<profile>.item_overrides.<label>.paired_style_max_distance",
     "per_run": false,
     "requires": [],
+    "saving": "reviewed",
     "scope": "profile_label",
     "screen": "other",
     "tip": "setting.paired_style_max_distance.tip",
@@ -5888,6 +6107,7 @@
       "test": "on"
      }
     ],
+    "saving": "reviewed",
     "scope": "label",
     "screen": "reverse",
     "tip": "setting.paired_style_max_distance.tip",
@@ -5914,6 +6134,7 @@
       "test": "on"
      }
     ],
+    "saving": "reviewed",
     "scope": "label",
     "screen": "reverse",
     "tip": "setting.paired_style_max_distance.tip",
@@ -5935,6 +6156,7 @@
     "path": "detector_backend.<backend>.item_overrides.<label>.paired_style_tiebreak_margin",
     "per_run": false,
     "requires": [],
+    "saving": "reviewed",
     "scope": "backend_label",
     "screen": "other",
     "tip": "setting.paired_style_tiebreak_margin.tip",
@@ -5957,6 +6179,7 @@
     "path": "detector_backend.nudenet_v3.variants.<model_variant>.item_overrides.<label>.paired_style_tiebreak_margin",
     "per_run": false,
     "requires": [],
+    "saving": "reviewed",
     "scope": "model_variant_label",
     "screen": "other",
     "tip": "setting.paired_style_tiebreak_margin.tip",
@@ -5980,6 +6203,7 @@
     "path": "detector_backend.<backend>.profiles.variants.<profile>.item_overrides.<label>.paired_style_tiebreak_margin",
     "per_run": false,
     "requires": [],
+    "saving": "reviewed",
     "scope": "profile_label",
     "screen": "other",
     "tip": "setting.paired_style_tiebreak_margin.tip",
@@ -6006,6 +6230,7 @@
       "test": "on"
      }
     ],
+    "saving": "reviewed",
     "scope": "label",
     "screen": "reverse",
     "tip": "setting.paired_style_tiebreak_margin.tip",
@@ -6032,6 +6257,7 @@
       "test": "on"
      }
     ],
+    "saving": "reviewed",
     "scope": "label",
     "screen": "reverse",
     "tip": "setting.paired_style_tiebreak_margin.tip",
@@ -6052,6 +6278,7 @@
     "path": "detector_backend.<backend>.item_overrides.<label>.paired_style_max_age",
     "per_run": false,
     "requires": [],
+    "saving": "reviewed",
     "scope": "backend_label",
     "screen": "other",
     "tip": "setting.paired_style_max_age.tip",
@@ -6073,6 +6300,7 @@
     "path": "detector_backend.nudenet_v3.variants.<model_variant>.item_overrides.<label>.paired_style_max_age",
     "per_run": false,
     "requires": [],
+    "saving": "reviewed",
     "scope": "model_variant_label",
     "screen": "other",
     "tip": "setting.paired_style_max_age.tip",
@@ -6095,6 +6323,7 @@
     "path": "detector_backend.<backend>.profiles.variants.<profile>.item_overrides.<label>.paired_style_max_age",
     "per_run": false,
     "requires": [],
+    "saving": "reviewed",
     "scope": "profile_label",
     "screen": "other",
     "tip": "setting.paired_style_max_age.tip",
@@ -6120,6 +6349,7 @@
       "test": "on"
      }
     ],
+    "saving": "reviewed",
     "scope": "label",
     "screen": "reverse",
     "tip": "setting.paired_style_max_age.tip",
@@ -6145,6 +6375,7 @@
       "test": "on"
      }
     ],
+    "saving": "reviewed",
     "scope": "label",
     "screen": "reverse",
     "tip": "setting.paired_style_max_age.tip",
@@ -6168,6 +6399,7 @@
     "path": "detector_backend.<backend>.item_overrides.<label>.min_area_fraction",
     "per_run": false,
     "requires": [],
+    "saving": "reviewed",
     "scope": "backend_label",
     "screen": "other",
     "tip": "setting.area_fraction.tip",
@@ -6192,6 +6424,7 @@
     "path": "detector_backend.nudenet_v3.variants.<model_variant>.item_overrides.<label>.min_area_fraction",
     "per_run": false,
     "requires": [],
+    "saving": "reviewed",
     "scope": "model_variant_label",
     "screen": "other",
     "tip": "setting.area_fraction.tip",
@@ -6217,6 +6450,7 @@
     "path": "detector_backend.<backend>.profiles.variants.<profile>.item_overrides.<label>.min_area_fraction",
     "per_run": false,
     "requires": [],
+    "saving": "reviewed",
     "scope": "profile_label",
     "screen": "other",
     "tip": "setting.area_fraction.tip",
@@ -6245,6 +6479,7 @@
       "test": "on"
      }
     ],
+    "saving": "reviewed",
     "scope": "label",
     "screen": "reverse",
     "tip": "setting.area_fraction.tip",
@@ -6273,6 +6508,7 @@
       "test": "on"
      }
     ],
+    "saving": "reviewed",
     "scope": "label",
     "screen": "reverse",
     "tip": "setting.area_fraction.tip",
@@ -6296,6 +6532,7 @@
     "path": "detector_backend.<backend>.item_overrides.<label>.max_area_fraction",
     "per_run": false,
     "requires": [],
+    "saving": "reviewed",
     "scope": "backend_label",
     "screen": "other",
     "tip": "setting.area_fraction.tip",
@@ -6320,6 +6557,7 @@
     "path": "detector_backend.nudenet_v3.variants.<model_variant>.item_overrides.<label>.max_area_fraction",
     "per_run": false,
     "requires": [],
+    "saving": "reviewed",
     "scope": "model_variant_label",
     "screen": "other",
     "tip": "setting.area_fraction.tip",
@@ -6345,6 +6583,7 @@
     "path": "detector_backend.<backend>.profiles.variants.<profile>.item_overrides.<label>.max_area_fraction",
     "per_run": false,
     "requires": [],
+    "saving": "reviewed",
     "scope": "profile_label",
     "screen": "other",
     "tip": "setting.area_fraction.tip",
@@ -6373,6 +6612,7 @@
       "test": "on"
      }
     ],
+    "saving": "reviewed",
     "scope": "label",
     "screen": "reverse",
     "tip": "setting.area_fraction.tip",
@@ -6401,6 +6641,7 @@
       "test": "on"
      }
     ],
+    "saving": "reviewed",
     "scope": "label",
     "screen": "reverse",
     "tip": "setting.area_fraction.tip",
@@ -6424,6 +6665,7 @@
     "path": "detector_backend.<backend>.item_overrides.<label>.min_aspect_ratio",
     "per_run": false,
     "requires": [],
+    "saving": "reviewed",
     "scope": "backend_label",
     "screen": "other",
     "tip": "setting.aspect_ratio.tip",
@@ -6448,6 +6690,7 @@
     "path": "detector_backend.nudenet_v3.variants.<model_variant>.item_overrides.<label>.min_aspect_ratio",
     "per_run": false,
     "requires": [],
+    "saving": "reviewed",
     "scope": "model_variant_label",
     "screen": "other",
     "tip": "setting.aspect_ratio.tip",
@@ -6473,6 +6716,7 @@
     "path": "detector_backend.<backend>.profiles.variants.<profile>.item_overrides.<label>.min_aspect_ratio",
     "per_run": false,
     "requires": [],
+    "saving": "reviewed",
     "scope": "profile_label",
     "screen": "other",
     "tip": "setting.aspect_ratio.tip",
@@ -6501,6 +6745,7 @@
       "test": "on"
      }
     ],
+    "saving": "reviewed",
     "scope": "label",
     "screen": "reverse",
     "tip": "setting.aspect_ratio.tip",
@@ -6529,6 +6774,7 @@
       "test": "on"
      }
     ],
+    "saving": "reviewed",
     "scope": "label",
     "screen": "reverse",
     "tip": "setting.aspect_ratio.tip",
@@ -6552,6 +6798,7 @@
     "path": "detector_backend.<backend>.item_overrides.<label>.max_aspect_ratio",
     "per_run": false,
     "requires": [],
+    "saving": "reviewed",
     "scope": "backend_label",
     "screen": "other",
     "tip": "setting.aspect_ratio.tip",
@@ -6576,6 +6823,7 @@
     "path": "detector_backend.nudenet_v3.variants.<model_variant>.item_overrides.<label>.max_aspect_ratio",
     "per_run": false,
     "requires": [],
+    "saving": "reviewed",
     "scope": "model_variant_label",
     "screen": "other",
     "tip": "setting.aspect_ratio.tip",
@@ -6601,6 +6849,7 @@
     "path": "detector_backend.<backend>.profiles.variants.<profile>.item_overrides.<label>.max_aspect_ratio",
     "per_run": false,
     "requires": [],
+    "saving": "reviewed",
     "scope": "profile_label",
     "screen": "other",
     "tip": "setting.aspect_ratio.tip",
@@ -6629,6 +6878,7 @@
       "test": "on"
      }
     ],
+    "saving": "reviewed",
     "scope": "label",
     "screen": "reverse",
     "tip": "setting.aspect_ratio.tip",
@@ -6657,6 +6907,7 @@
       "test": "on"
      }
     ],
+    "saving": "reviewed",
     "scope": "label",
     "screen": "reverse",
     "tip": "setting.aspect_ratio.tip",
@@ -6676,6 +6927,7 @@
     "path": "detector_backend.<backend>.item_overrides.<label>.geometry_action",
     "per_run": false,
     "requires": [],
+    "saving": "reviewed",
     "scope": "backend_label",
     "screen": "other",
     "tip": "setting.geometry_action.tip",
@@ -6696,6 +6948,7 @@
     "path": "detector_backend.nudenet_v3.variants.<model_variant>.item_overrides.<label>.geometry_action",
     "per_run": false,
     "requires": [],
+    "saving": "reviewed",
     "scope": "model_variant_label",
     "screen": "other",
     "tip": "setting.geometry_action.tip",
@@ -6717,6 +6970,7 @@
     "path": "detector_backend.<backend>.profiles.variants.<profile>.item_overrides.<label>.geometry_action",
     "per_run": false,
     "requires": [],
+    "saving": "reviewed",
     "scope": "profile_label",
     "screen": "other",
     "tip": "setting.geometry_action.tip",
@@ -6741,6 +6995,7 @@
       "test": "on"
      }
     ],
+    "saving": "reviewed",
     "scope": "label",
     "screen": "reverse",
     "tip": "setting.geometry_action.tip",
@@ -6765,6 +7020,7 @@
       "test": "on"
      }
     ],
+    "saving": "reviewed",
     "scope": "label",
     "screen": "reverse",
     "tip": "setting.geometry_action.tip",

@@ -33,6 +33,7 @@
         "may_move": { "type": "array", "items": { "enum": [ "detection", "censor", "encode" ] }, "uniqueItems": true },
         "when": { "type": "array", "items": { "type": "string" }, "uniqueItems": true },
         "per_run": { "type": "boolean" },
+        "saving": { "enum": [ "automatic", "reviewed" ], "default": "reviewed" },
         "tip": { "type": "string" },
         "label": { "type": "string" },
         "help": { "type": "string" },

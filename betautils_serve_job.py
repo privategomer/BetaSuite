@@ -1070,6 +1070,7 @@ def config_get( server, data ):
 def _set_after_jobs( server, data, handler ):
     """config.set / config.reset with when: after_jobs (betautils_serve_changes)."""
     import betautils_serve_changes as bu_changes
+    bu_serve_config._dry_run_options( data )
     if handler is bu_serve_config.config_set:
         updates, removals = bu_changes.parse_change( { 'values': data.get( 'values' ) or {},
                                                        'resets': data.get( 'resets', [] ) } )

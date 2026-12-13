@@ -21,9 +21,14 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from pathlib import Path
+from unittest.mock import patch
 
 import betaconfig
+import betaconst
+import betautils_cache_paths as bu_cache
 import betautils_cli as bu_cli
+import betautils_config as bu_config
 import betautils_config_store as bu_store
 import betautils_local as bu_local
 import betautils_serve_config as bu_serve_config
@@ -349,6 +354,98 @@ class TestSetWithResets( _ConfigEngineTest ):
                                                          'resets': [ WINDOW ] } )
 
 
+class TestDraft( _ConfigEngineTest ):
+    def test_combined_change_matches_a_get_after_applying_and_reports_total_cost( self ):
+        style_path = 'item_overrides.face_femme.censor_style'
+        style = { 'type': 'bar', 'color': [ 1, 2, 3 ] }
+        engine = self.engine()
+        setup = engine.request( 'config.set', { 'values': { 'reverse.enabled': True, WINDOW: { 'type': 'show' },
+                                                           CENSORED: [ 'exposed_breast' ], style_path: style,
+                                                           'encode_crf': 21, 'preview_max_seconds': 30 } } )
+        self.assertTrue( setup['ok'], setup )
+        before = engine.request( 'config.get', { 'labels': True } )['data']
+        old_face = next( row for row in before['labels'] if row['label'] == 'face_femme' )
+        self.assertTrue( old_face['window'] )
+        local_bytes = Path( self.local ).read_bytes()
+        change = { 'values': { CENSORED: [ 'exposed_breast', 'face_femme' ],
+                               'preview_start_seconds': 5 },
+                   'resets': [ WINDOW, style_path, 'encode_crf', 'preview_max_seconds' ] }
+        data = { **change, 'dry_run': True, 'include_draft': True }
+        dry = engine.request( 'config.set', data )['data']
+        again = engine.request( 'config.set', data )['data']
+        self.assertEqual( dry, again )
+        draft = dry['draft']
+        costs = { 'moves': [ 'censor', 'encode' ], 'may_move': [ 'detection' ],
+                  'written': False, 'dry_run': True }
+        self.assertEqual( { **costs, 'draft': draft }, dry )
+        for extra in ( {}, { 'include_draft': False } ):
+            self.assertEqual( costs, engine.request( 'config.set', { **change, **extra, 'dry_run': True } )['data'] )
+        self.assertEqual( local_bytes, Path( self.local ).read_bytes() )
+        self.assertEqual( before, engine.request( 'config.get', { 'labels': True } )['data'] )
+        rows = { row['path']: row for row in draft['settings'] }
+        self.assertNotIn( style_path, rows )
+        self.assertEqual( { 'path': 'encode_crf', 'value': 17, 'default': 17, 'source': 'default',
+                            'changed': False, 'layers': [ { 'layer': 'default', 'value': 17 } ] },
+                          rows['encode_crf'] )
+        self.assertEqual( 'local', rows[CENSORED]['source'] )
+        face = next( row for row in draft['labels'] if row['label'] == 'face_femme' )
+        self.assertEqual( ( True, False ), ( face['rendered'], face['window'] ) )
+        field = face['fields']['censor_style']
+        self.assertEqual( 'default_censor_style', field['source'] )
+        self.assertEqual( rows['default_censor_style']['value'], field['value'] )
+        self.assertEqual( [ 'default_censor_style' ], [ row['source'] for row in field['chain'] if row.get( 'wins' ) ] )
+        self.assertTrue( engine.request( 'config.set', change )['ok'] )
+        self.assertEqual( draft, engine.request( 'config.get', { 'labels': True } )['data'] )
+
+    def test_reset_only_inherits_and_a_noop_has_no_cost( self ):
+        engine = self.engine()
+        engine.request( 'config.set', { 'values': { 'encode_crf': 21 } } )
+        choices = { 'dry_run': True, 'include_draft': True }
+        result = engine.request( 'config.reset', { 'paths': [ 'encode_crf' ], **choices } )['data']
+        self.assertEqual( [ 'encode' ], result['moves'] )
+        self.assertEqual( result, engine.request(
+            'config.set', { 'values': {}, 'resets': [ 'encode_crf' ], **choices } )['data'] )
+        noop = engine.request( 'config.reset', { 'paths': [ 'preview_max_seconds' ], **choices } )['data']
+        self.assertEqual( ( [], [] ), ( noop['moves'], noop['may_move'] ) )
+        self.assertEqual( engine.request( 'config.get', { 'labels': True } )['data'], noop['draft'] )
+        self.assertEqual( 21, read_setting( self.local, 'betaconfig.encode_crf' ) )
+
+    def test_bad_draft_keeps_the_same_error_and_does_not_create_a_file( self ):
+        engine = self.engine()
+        data = { 'values': { 'encode_crf': -1 }, 'dry_run': True }
+        plain = engine.request( 'config.set', data )
+        draft = engine.request( 'config.set', { **data, 'include_draft': True } )
+        self.assertError( draft, 'config.invalid' )
+        self.assertEqual( plain['error'], draft['error'] )
+        self.assertIsNone( self.text() )
+        good = engine.request( 'config.set', { 'values': { 'encode_crf': 21 }, 'include_draft': True } )
+        self.assertEqual( { 'moves': [ 'encode' ], 'may_move': [], 'written': True, 'dry_run': False }, good['data'] )
+
+    def test_malformed_opt_in_is_refused_before_any_direct_write_or_reset( self ):
+        engine = self.engine()
+        engine.request( 'config.set', { 'values': { 'encode_crf': 21 } } )
+        before = self.text()
+        for name, change in ( ( 'config.set', { 'values': { 'encode_crf': 22 } } ),
+                               ( 'config.reset', { 'paths': [ 'encode_crf' ] } ) ):
+            for flags in ( {}, { 'dry_run': False }, { 'dry_run': True } ):
+                with self.subTest( name=name, flags=flags ):
+                    self.assertError( engine.request( name, { **change, **flags, 'include_draft': 'yes' } ),
+                                      'command.bad_params', { 'field': 'include_draft', 'reason': 'type' } )
+                    self.assertEqual( before, self.text() )
+
+    @schemas.needs_jsonschema
+    def test_schemas_take_opt_in_and_require_both_draft_arrays( self ):
+        for command, request in ( ( 'config.set', { 'values': { 'encode_crf': 21 } } ),
+                                   ( 'config.reset', { 'paths': [ 'encode_crf' ] } ) ):
+            with self.subTest( command=command ):
+                schemas.validate_command_data( command, { **request, 'dry_run': True, 'include_draft': True } )
+                response = { 'moves': [], 'may_move': [], 'written': False, 'dry_run': True }
+                schemas.validate_command_result( command, response )
+                for draft in ( { 'settings': [] }, { 'labels': [] } ):
+                    with self.assertRaises( schemas.jsonschema.ValidationError ):
+                        schemas.validate_command_result( command, { **response, 'draft': draft } )
+
+
 class TestSchemaAndGet( _ConfigEngineTest ):
 
     def test_the_schema_names_frame_types_and_window_keys_as_the_checks_use_them( self ):
@@ -510,6 +607,54 @@ class TestPrecedence( unittest.TestCase ):
             store = bu_store.ConfigStore( path=self.local )
             store.evaluate( 'encode_crf = 30\n', { ( 'render_workers', ): 7 } )
             self.assertEqual( before, harness.snapshot() )
+
+    def test_draft_restores_live_overrides_provenance_and_cache_on_success_and_exception( self ):
+        run_keys = Path( self.tmp ) / 'run_keys'
+        run_keys.mkdir()
+        existing = run_keys / 'existing.json'
+        existing.write_bytes( b'{}\n' )
+        recorded = set( bu_cache._recorded_run_keys )
+        with harness.shipped(), patch.object( betaconst, 'run_key_dir', str( run_keys ) ):
+            store = bu_store.ConfigStore( path=self.local )
+            store.write( "items_to_censor = ['face_femme']\nencode_crf = 21\n" )
+            local_bytes = Path( self.local ).read_bytes()
+            with bu_store.overrides_applied( { ( 'items_to_censor', ): [ 'exposed_breast' ],
+                                              ( 'encode_crf', ): 25 } ):
+                before = harness.snapshot()
+                provenance = bu_local.LOADED
+                censor_identity = bu_cache.censor_identity()
+                changes = { ( 'items_to_censor', ): [ 'covered_belly' ] }
+                for fail in ( False, True ):
+                    with self.subTest( fail=fail ):
+                        if fail:
+                            with patch.object( bu_config, 'label_views', side_effect=RuntimeError('label failure') ), \
+                                    self.assertRaisesRegex( RuntimeError, 'label failure' ):
+                                store.edit( changes, [ ( 'encode_crf', ) ], dry_run=True, include_labels=True )
+                        else:
+                            evaluation, moves, written = store.edit( changes, [ ( 'encode_crf', ) ],
+                                                                     dry_run=True, include_labels=True )
+                            self.assertTrue( evaluation.ok )
+                            self.assertEqual( [ 'covered_belly' ], evaluation.values['items_to_censor'] )
+                            self.assertEqual( [ 'censor', 'encode' ], moves )
+                            self.assertFalse( written )
+                        self.assertEqual( before, harness.snapshot() )
+                        self.assertIs( provenance, bu_local.LOADED )
+                        self.assertEqual( [ 'exposed_breast' ], list( bu_config.get_parts_to_blur() ) )
+                        self.assertEqual( censor_identity, bu_cache.censor_identity() )
+                        self.assertEqual( local_bytes, Path( self.local ).read_bytes() )
+                        self.assertEqual( [ existing ], list( run_keys.iterdir() ) )
+                        self.assertEqual( b'{}\n', existing.read_bytes() )
+                        self.assertEqual( recorded, bu_cache._recorded_run_keys )
+
+    def test_invalid_draft_does_not_resolve_labels( self ):
+        with harness.shipped(), patch.object( bu_config, 'label_views' ) as labels:
+            store = bu_store.ConfigStore( path=self.local )
+            evaluation, _moves, written = store.edit( { ( 'encode_crf', ): -1 },
+                                                      dry_run=True, include_labels=True )
+            self.assertFalse( evaluation.ok )
+            self.assertFalse( written )
+            self.assertIsNone( evaluation.labels )
+            labels.assert_not_called()
 
     def test_a_problem_betaconfig_py_already_has_is_not_the_local_files_fault( self ):
         with harness.shipped():

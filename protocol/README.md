@@ -47,6 +47,12 @@ A path is the setting's name, then the keys inside it, joined by dots: `encode_c
 
 `config.set` and `config.reset` answer `moves`, the cache keys the change moves: `detection` (re-detect), `censor` (re-render) or `encode` (re-encode). The engine works it out by comparing the keys before and after, which is how a client says what a change will cost before making it.
 
+`may_move` lists additional keys that could change for some files, such as when a change selects a different video type or preview slice. Both lists describe the combined change from the current file. Keys appear once and a key in `moves` is omitted from `may_move`.
+
+With `dry_run: true`, send `include_draft: true` to also receive `draft: {settings, labels}`. The two arrays have the same shape as `config.get` with `labels: true`. Rows describe the local config that would result from the whole edit. A reset can reveal an inherited value or remove a row whose path has no default. Label fields show their resolved value, source and inheritance chain under the draft. Send all pending values and resets together in each request to see their combined effect. A reset-only change can use `config.reset` or `config.set` with empty `values` and nonempty `resets`. The draft is returned alongside `moves`, `may_move`, `written: false` and `dry_run: true`. Requests without that opt-in keep the original result shape. A supplied `include_draft` must be Boolean even on a write or a deferred save. Only `dry_run` controls whether a request is a dry run.
+
+Each setting in `config.schema` has a `saving` policy for desktop editors. `automatic` applies to `art_style`, `app_icon`, `tray_icon_shown`, `check_updates_on_launch`, `log_level`, `console_level`, `console_color` and `console_palette`. `reviewed` means the editor asks the user to apply the change. Treat a missing policy as `reviewed`. Saving policy is independent of both regeneration costs and `app_only` and uses the existing config write commands.
+
 A change that would fail validation answers `config.invalid`, listing every problem as `config.bad_type`, `config.out_of_range`, `config.bad_choice`, `config.invalid_strength`, or `config.rule` with a stable rule id. Nothing is written then. The rule ids are listed in `v1/errors.schema.json`; a test keeps that list equal to the ids the checks return.
 
 `config.get` returns a saved nonfinite blur or pixel strength as text such as `"inf"`. This lets the client read other settings and reset or replace the invalid look.

@@ -7,6 +7,7 @@ is allowed and what it means), where it may be set (scope, from the
 placeholders in its path), whether the UI shows it by default (level)
 and on which screen (SCREEN_RULES), which settings must be set for it
 to have any effect (REQUIRES_RULES),
+how edits are saved in the desktop app (saving),
 what changing it costs (the cache keys it moves, and under which
 conditions; and the keys it can move for some files only, by changing
 which structure profile or preview slice a file gets), and where its
@@ -48,6 +49,8 @@ CACHE_KEYS = ( DETECTION, CENSOR, ENCODE )
 
 SIMPLE = 'simple'
 ADVANCED = 'advanced'
+AUTOMATIC = 'automatic'
+REVIEWED = 'reviewed'
 
 PLACEHOLDERS = ( '<backend>', '<label>', '<model_variant>', '<profile>', '<style_type>',
                  '<person_backend>', '<folder>', '<pattern>' )
@@ -81,12 +84,12 @@ class Setting( object ):
 
     __slots__ = ( 'path', 'kind', 'family', 'help', 'level', 'moves', 'when', 'minimum',
                   'maximum', 'min_open', 'max_open', 'choices', 'nullable', 'none_means',
-                  'odd', 'cli', 'probe', 'note', 'may_move', 'app_only' )
+                  'odd', 'cli', 'probe', 'note', 'may_move', 'app_only', 'saving' )
 
     def __init__( self, path, kind, family, help, level=ADVANCED, moves=(), when=(),
                   minimum=None, maximum=None, min_open=False, max_open=False, choices=None,
                   nullable=False, none_means=None, odd=False, cli=None, probe=None, note=None,
-                  may_move=(), app_only=False ):
+                  may_move=(), app_only=False, saving=REVIEWED ):
         self.path = tuple( path.split( '.' ) ) if isinstance( path, str ) else tuple( path )
         self.kind = kind
         self.family = family
@@ -109,6 +112,7 @@ class Setting( object ):
         # Changes only the desktop app itself (its art, icon, tray), right
         # away; never what a run writes, so it moves no cache key.
         self.app_only = app_only
+        self.saving = saving
 
     @property
     def dotted( self ):
@@ -819,12 +823,13 @@ _ENTRIES = [
     S( 'log_path', 'path', 'log_path', 'logging-and-stats', nullable=True,
        none_means='no log file', probe='../output/logs/other.log' ),
     S( 'log_level', 'choice', 'log_level', 'logging-and-stats', choices=log_levels, cli='--log-level',
-       probe='info' ),
+       probe='info', saving=AUTOMATIC ),
     S( 'console_level', 'choice', 'console_level', 'logging-and-stats', choices=log_levels,
-       cli='--console-level', probe='warn' ),
-    S( 'console_color', 'choice', 'console_color', 'logging-and-stats', choices=color_modes, probe='never' ),
+       cli='--console-level', probe='warn', saving=AUTOMATIC ),
+    S( 'console_color', 'choice', 'console_color', 'logging-and-stats', choices=color_modes,
+       probe='never', saving=AUTOMATIC ),
     S( 'console_palette', 'choice', 'console_palette', 'logging-and-stats', choices=palette_names,
-       probe='monochrome' ),
+       probe='monochrome', saving=AUTOMATIC ),
     S( 'stats_enabled', 'bool', 'stats_enabled', 'stats', cli='--stats', probe=False ),
     S( 'cache_dir', 'path', 'cache_dir', 'cache_dir', nullable=True,
        none_means="the operating system's cache folder", probe='/elsewhere/betasuite-cache' ),
@@ -841,12 +846,13 @@ _ENTRIES = [
 
     # --- the desktop app ---
     S( 'art_style', 'choice', 'art_style', 'art_style', level=SIMPLE, choices=art_style_names,
-       probe='cel', app_only=True ),
+       probe='cel', app_only=True, saving=AUTOMATIC ),
     S( 'app_icon', 'choice', 'app_icon', 'app_icon', choices=app_icon_names, probe='bars_shield',
-       app_only=True ),
-    S( 'tray_icon_shown', 'bool', 'tray_icon_shown', 'tray_icon_shown', probe=False, app_only=True ),
+       app_only=True, saving=AUTOMATIC ),
+    S( 'tray_icon_shown', 'bool', 'tray_icon_shown', 'tray_icon_shown', probe=False, app_only=True,
+       saving=AUTOMATIC ),
     S( 'check_updates_on_launch', 'bool', 'check_updates_on_launch', 'check_updates_on_launch',
-       probe=True, app_only=True ),
+       probe=True, app_only=True, saving=AUTOMATIC ),
 ]
 
 # Keys an entry can move for some files only. A config-level key cannot
@@ -1407,6 +1413,7 @@ def schema():
             'when': list( entry.when ), 'per_run': entry.per_run,
             'tip': entry.tip, 'label': entry.label_key, 'help': entry.help,
             'screen': entry.screen,
+            'saving': entry.saving,
             'requires': [ { 'path': path, 'test': test } for path, test in entry.requires ],
         }
         for key in ( 'minimum', 'maximum' ):

@@ -58,6 +58,7 @@ class Evaluation( object ):
         values: { setting name: value } with the text and overrides applied.
         local_values: the same with the text only.
         extra: what the extra callable returned, if one was given.
+        labels: the resolved label views, if requested and valid.
         keys: { 'detection', 'censor', 'encode': key } for that config.
     """
 
@@ -223,7 +224,7 @@ class ConfigStore( object ):
             self._restore( namespace, saved )
             bu_local.LOADED = saved_loaded
 
-    def evaluate( self, text, overrides=None, extra=None ):
+    def evaluate( self, text, overrides=None, extra=None, include_labels=False ):
         """
         What betatv.py would make of this local config text.
 
@@ -233,6 +234,7 @@ class ConfigStore( object ):
             extra: Optional callable( betaconfig ) run after the overrides,
                 such as applying betatv.py's flags; its return value is
                 kept as Evaluation.extra.
+            include_labels: Resolve label views after successful validation.
 
         Returns:
             An Evaluation. Reports errors the baseline does not already
@@ -270,14 +272,16 @@ class ConfigStore( object ):
             values = { setting: copy.deepcopy( namespace[setting] )
                        for setting in bu_local.known_names( namespace ) }
             keys = current_keys()
+            labels = bu_config.label_views() if include_labels and not errors else None
         evaluation = Evaluation( loaded, errors, values, keys )
         evaluation.local_values = local_values
         evaluation.extra = extra_result
+        evaluation.labels = labels
         return evaluation
 
     # --- the config.* commands -------------------------------------------------
 
-    def edit( self, updates=None, removals=None, comment=None, section=None, dry_run=False ):
+    def edit( self, updates=None, removals=None, comment=None, section=None, dry_run=False, include_labels=False ):
         """
         Set or remove local settings, if the result would pass validation.
 
@@ -285,6 +289,7 @@ class ConfigStore( object ):
             updates: { path tuple: value }.
             removals: [ path tuple ].
             dry_run: Check and report, write nothing.
+            include_labels: Resolve labels for the edited configuration.
 
         Returns:
             ( Evaluation, moved cache keys, written ). Nothing is written
@@ -297,17 +302,18 @@ class ConfigStore( object ):
         """
         # From the file as it is now, not the engine's memory of it: the
         # tool or an editor may have changed it since.
-        current = self.evaluate( self.text() )
+        saved_text = self.text()
+        current = self.evaluate( saved_text )
         before = current.keys
-        text = self.text() or bu_local.template_text()
-        if removals and not updates and not self.text():
+        text = saved_text or bu_local.template_text()
+        if removals and not updates and not saved_text:
             # Removing from a file that is not there changes nothing. With
             # updates too (models.use sets a model and clears a hand-set
             # path in one edit), the updates still go into a new file.
-            new_text = self.text()
+            new_text = saved_text
         else:
             new_text = bu_local.edit_text( text, updates or {}, removals or [], comment, section )
-        evaluation = self.evaluate( new_text )
+        evaluation = self.evaluate( new_text, include_labels=include_labels )
         if evaluation.loaded.problems and updates:
             # Nonfinite numbers have no repr that the local literal parser
             # can read. Check the input before formatting too, so an
