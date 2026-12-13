@@ -1,16 +1,16 @@
-BetaSuite fork notices
+BetaSuite notices
 
 License
-The changes and additions made in this fork are licensed under the GNU
-Affero General Public License, version 3 or (at your option) any later
-version (AGPL-3.0-or-later). The full text is in LICENSE. This covers the
-code, documentation and artwork in this repository unless a file says
-otherwise.
+BetaSuite is licensed under the GNU Affero General Public License,
+version 3 or (at your option) any later version (AGPL-3.0-or-later).
+The full text is in LICENSE. This covers the code, documentation and
+artwork in this repository unless a file says otherwise.
 
 Earlier releases
 Releases 1.4.0 to 1.5.2 were published under the PolyForm Noncommercial
-License 1.0.0 and stay available under those terms. The same contributions
-are also available under AGPL-3.0-or-later from this version on.
+License 1.0.0 and remain subject to those terms. The project removed its
+1.x release downloads and tags. The project's contributions in 2.0 are
+available under AGPL-3.0-or-later.
 
 Upstream
 This project began as a fork of BetaSuite 0.2.4 by solarorb93, with
@@ -26,9 +26,10 @@ in common is what any implementation must share: names that other code
 calls, model tensor names and class order fixed by the model files, and
 library calls and data values the behavior requires.
 
-The repository's history from before that rewrite still contains the
-upstream code. It remains under its author's rights, and the license in
-LICENSE grants nothing for it.
+For 2.0, the repository starts from a fresh root outside the upstream fork
+network. Older commits may still be reachable by direct links, including
+commits that contain upstream code. That code remains under its author's
+rights, and the license in LICENSE grants nothing for it.
 
 Third-party components
 The project hosts the detection and segmentation models the app downloads,
