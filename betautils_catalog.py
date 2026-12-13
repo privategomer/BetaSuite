@@ -329,6 +329,12 @@ class Catalog:
         reclaimable = sum( item['size'] * ( item['copies'] - 1 ) for item, _, _ in triples if item['copies'] > 1 )
         chosen = [ item for item, item_folders, censor_sets in triples
                    if _matches( item, filters, item_folders, censor_sets ) ]
+        if filters.get( 'done_today' ):
+            completed = self.history.completed_today()
+            chosen = [ item for item in chosen if item['item'] in completed ]
+        if filters.get( 'previews' ):
+            available = self.history.preview_items( { item['item'] for item in chosen } )
+            chosen = [ item for item in chosen if item['item'] in available ]
         chosen.sort( key=lambda item: ( _sort_value( item, sort ), item['item'] ), reverse=descending )
         return { 'items': chosen[offset:offset + limit], 'total': len( chosen ),
                  'pending': self.scanner.pending_count(), 'reclaimable_bytes': reclaimable }
@@ -344,6 +350,7 @@ class Catalog:
                                      'censor_key': output['censor_key'], 'encode_key': output['encode_key'],
                                      'present': bool( output['present'] ) }
                                    for output in self.index.outputs_of( digest ) ]
+        shaped['preview_files'] = self.history.preview_files( digest )
         shaped['history'] = self.history.runs_of( digest )
         return shaped
 

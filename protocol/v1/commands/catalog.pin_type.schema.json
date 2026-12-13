@@ -191,6 +191,9 @@
             }
           }
         },
+        "preview_files": {
+          "$ref": "catalog.get.schema.json#/$defs/result/properties/preview_files"
+        },
         "history": {
           "type": "array",
           "maxItems": 50,
