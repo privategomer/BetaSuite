@@ -335,6 +335,16 @@ button.primary:disabled {
 .app-nav {
   display: flex;
   gap: 0.25rem;
+  min-inline-size: 0;
+  overflow-x: auto;
+  /* Leave room for the focus rings inside the scrollport. */
+  padding: 5px;
+  margin: -5px;
+}
+
+.nav-tab {
+  flex: none;
+  white-space: nowrap;
 }
 
 .nav-tab[aria-current="page"] {
@@ -1429,18 +1439,20 @@ button.link {
   gap: 0.5rem;
 }
 
-/* Library (M7) */
+/* Library */
 .library {
-  display: flex;
-  flex-direction: column;
+  container-type: inline-size;
   gap: 0.75rem;
   padding: 1rem;
-  min-block-size: 0;
+  overflow: auto;
+}
+
+.library > :not(.library-body) {
+  flex: none;
 }
 
 .library-head,
 .library-actions,
-.folders-actions,
 .library-filters {
   display: flex;
   flex-wrap: wrap;
@@ -1471,25 +1483,21 @@ button.link {
 }
 
 .library-body {
+  flex: 1;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(16rem, 22rem);
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr) minmax(16rem, 22rem);
   gap: 1rem;
   align-items: start;
+  /* Wrapped controls or open folders can fill the page above the grid.
+     Keep the panes usable in that case by letting Library scroll too. */
+  min-block-size: min(16rem, 50dvb);
 }
 
-.library-table-wrap {
-  overflow: auto;
-}
-
-/* The full-catalog probe needs the table's scrollport bounded by the
-   window when it renders every page at once. */
-.library-measuring .library-body {
-  min-block-size: 0;
-  grid-template-rows: minmax(0, 1fr);
-}
-
-.library-measuring .library-table-wrap {
+.library-table-wrap,
+.library-side {
+  min-inline-size: 0;
   max-block-size: 100%;
+  overflow: auto;
 }
 
 .library-table {
@@ -1661,6 +1669,10 @@ button.nudged {
   list-style: none;
 }
 
+.folders > button {
+  align-self: start;
+}
+
 .folders li,
 .item-results li,
 .item-locations li,
@@ -1710,9 +1722,22 @@ button.nudged {
   gap: 0.15rem;
 }
 
-@media (max-width: 60rem) {
+/* Stack by the actual Library width, including when Help is open. Keep
+   the table bounded so reaching the Queue never requires paging past it. */
+@container (max-width: 60rem) {
   .library-body {
-    grid-template-columns: minmax(0, 1fr);
+    flex: none;
+    min-block-size: 0;
+    grid-template: auto auto / minmax(0, 1fr);
+  }
+
+  .library-table-wrap {
+    max-block-size: 50dvb;
+  }
+
+  .library-side {
+    max-block-size: none;
+    overflow: visible;
   }
 }
 

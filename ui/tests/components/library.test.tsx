@@ -2,6 +2,7 @@ import { mockWindows } from '@tauri-apps/api/mocks';
 import { act } from 'react';
 import { expect, test, vi } from 'vitest';
 import type { Item, JobRow } from '../../src/library/api';
+import { button, click } from './editing-controls';
 import { ipc, render, send } from './harness';
 
 test( 'a late clear thumbnail cannot replace the blurred frame after pointer departure', async () => {
@@ -33,6 +34,34 @@ test( 'a late clear thumbnail cannot replace the blurred frame after pointer dep
   expect( shown() ).toBe( 'data:image/png;base64,Ymx1cg==' );
   expect( button.getAttribute( 'aria-pressed' ) ).toBe( 'false' );
   expect( thumb ).toHaveBeenCalledTimes( 3 );
+} );
+
+test( 'the Library can scan with Watched folders closed and reports a rejected request', async () => {
+  const rescan = vi.fn()
+    .mockRejectedValueOnce( { code: 'engine.stopping', params: {} } )
+    .mockResolvedValueOnce( undefined );
+  ipc( {
+    engine_status: () => ( { state: 'ready', version: '1.2.3', pid: 42, protocol: 1 } ),
+    'engine_request/catalog.list': () => ( { items: [], total: 0, pending: 0 } ),
+    'engine_request/catalog.rescan': rescan,
+    'engine_request/config.get': () => ( { settings: [] } ),
+    'engine_request/config.schema': () => ( { settings: [], screens: [] } ),
+    'engine_request/job.list': () => ( { jobs: [] } ),
+    ui_log: vi.fn(),
+  } );
+  mockWindows( 'main' );
+  const { LibraryView } = await import( '../../src/library/LibraryView' );
+  const host = await render( <LibraryView onPlay={vi.fn()} onHelp={vi.fn()} refreshMs={null} /> );
+  expect( button( host, 'Watched folders' ).getAttribute( 'aria-expanded' ) ).toBe( 'false' );
+  const scan = button( host, 'Look for changes now' );
+
+  await click( scan );
+  expect( rescan ).toHaveBeenCalledExactlyOnceWith( { name: 'catalog.rescan', data: {} } );
+  expect( host.querySelector( '[role="alert"]' )?.textContent ).toContain( 'The engine is shutting down.' );
+
+  await click( scan );
+  expect( rescan ).toHaveBeenCalledTimes( 2 );
+  expect( host.querySelector( '[role="alert"]' ) ).toBeNull();
 } );
 
 test( 'the estimate refreshes on probe completion and the new look offers a bounded preview', async () => {

@@ -43,7 +43,7 @@ function dateText( seconds: number ): string {
     .format( new Date( seconds * 1000 ) );
 }
 
-function FoldersPanel( { onProblem }: { onProblem: ( error: EngineError ) => void } ) {
+function FoldersPanel( { onFailure }: { onFailure: ( error: unknown ) => void } ) {
   const [ folders, setFolders ] = useState<readonly Folder[]>( [] );
   const [ byFolder, setByFolder ] = useState( false );
   const [ generation, setGeneration ] = useState( 0 );
@@ -53,19 +53,13 @@ function FoldersPanel( { onProblem }: { onProblem: ( error: EngineError ) => voi
     listFolders().then( setFolders, ( error: unknown ) => { log.warn( `catalog.folders: ${describeError( error )}` ); } );
   }, [ generation ] );
 
-  const fail = ( error: unknown ) => {
-    log.warn( `folder change failed: ${describeError( error )}` );
-    if ( isEngineError( error ) ) {
-      onProblem( error );
-    }
-  };
   const add = () => {
     pickFolder( t( 'library.folder_dialog' ) ).then( async ( path ) => {
       if ( path !== null ) {
         await addFolder( path, byFolder );
         setGeneration( ( value ) => value + 1 );
       }
-    } ).catch( fail );
+    } ).catch( onFailure );
   };
 
   return (
@@ -80,7 +74,7 @@ function FoldersPanel( { onProblem }: { onProblem: ( error: EngineError ) => voi
               {folder.type_from_folder && <span>{t( 'library.folder_types' )}</span>}
             </span>
             <button type="button" onClick={() => {
-              removeFolder( folder.folder ).then( () => { setGeneration( ( value ) => value + 1 ); }, fail );
+              removeFolder( folder.folder ).then( () => { setGeneration( ( value ) => value + 1 ); }, onFailure );
             }}>{t( 'library.folder_remove' )}</button>
           </li>
         ) )}
@@ -89,10 +83,7 @@ function FoldersPanel( { onProblem }: { onProblem: ( error: EngineError ) => voi
         <input type="checkbox" checked={byFolder} onChange={( event ) => { setByFolder( event.target.checked ); }} />
         <span>{t( 'library.folder_by_name' )}</span>
       </label>
-      <div className="folders-actions">
-        <button type="button" onClick={add}>{t( 'library.add_folder' )}</button>
-        <button type="button" onClick={() => { rescan().catch( fail ); }}>{t( 'library.rescan' )}</button>
-      </div>
+      <button type="button" onClick={add}>{t( 'library.add_folder' )}</button>
     </section>
   );
 }
@@ -240,6 +231,17 @@ export function LibraryView( { onPlay, onHelp, refreshMs }: LibraryViewProps ) {
     } );
   };
 
+  const folderChangeFailed = ( error: unknown ) => {
+    log.warn( `folder change failed: ${describeError( error )}` );
+    if ( isEngineError( error ) ) {
+      setProblem( error );
+    }
+  };
+  const scanFolders = () => {
+    setProblem( null );
+    rescan().catch( folderChangeFailed );
+  };
+
   const toggle = ( item: string ) => {
     setChosen( ( current ) => {
       const next = new Set( current );
@@ -259,18 +261,19 @@ export function LibraryView( { onPlay, onHelp, refreshMs }: LibraryViewProps ) {
     ...( look === '' ? [] : [ look ] ) ] ) ].sort(), [ items, look ] );
 
   return (
-    <section className={refreshMs === null ? 'view library' : 'view library library-measuring'} aria-labelledby="library-title">
+    <section className="view library" aria-labelledby="library-title">
       <div className="library-head">
         <h2 id="library-title">{t( 'library.title' )}</h2>
         <div className="library-actions">
           <button type="button" className="primary" onClick={chooseFiles}>{t( 'library.add_files' )}</button>
+          <button type="button" onClick={scanFolders}>{t( 'library.rescan' )}</button>
           <button type="button" aria-expanded={folders} onClick={() => { setFolders( !folders ); }}>{t( 'library.folders' )}</button>
         </div>
       </div>
       <p className="library-hint">{t( 'library.drop_hint' )}</p>
       {notice !== null && <p role="status">{notice}</p>}
       {problem !== null && <p className="run-problem" role="alert">{errorText( problem )}</p>}
-      {folders && <FoldersPanel onProblem={setProblem} />}
+      {folders && <FoldersPanel onFailure={folderChangeFailed} />}
 
       <div className="library-filters" role="group" aria-label={t( 'library.filters' )}>
         <label>

@@ -4,10 +4,10 @@
 
 1. In **Library**, open **Watched folders**. Select **Watch a folder...** and
    choose a folder that contains your source files
-2. Wait for the files to appear or choose **Look for changes now** to request a
-   scan. New files can take a moment to settle and be read. The
-   [watched folder](../glossary.md#watched-folder) brings files into the Library
-   while leaving them where they are
+2. Wait for the files to appear or choose **Look for changes now** at the top
+   of **Library** to request a scan. New files can take a moment to settle and
+   be read. The [watched folder](../glossary.md#watched-folder) brings files
+   into the Library while leaving them where they are
 3. Use **Kind**, **Status**, and the other Library filters to find the files you
    want. Check the rows, then select **Censor**. Watching indexes files as they
    arrive. Checking rows and choosing **Censor** starts processing

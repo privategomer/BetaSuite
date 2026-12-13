@@ -332,10 +332,10 @@ def exercise(ui, binary, child):
     ui.click(CATALOG['library.add_folder'])
     ui.choose_path(CATALOG['library.folder_dialog'], watch)
     ui.wire('catalog.add_folder')
+    ui.click(CATALOG['library.folders'])
     (cwd / 'input/slice.mp4').rename(watch / 'slice.mp4')
     ui.click(CATALOG['library.rescan'])
     ui.named('slice.mp4', Atspi.Role.PUSH_BUTTON)
-    ui.click(CATALOG['library.folders'])
     check_thumbnail(ui, cwd / 'input/full.mp4')
 
     full = submit(ui, 'full.mp4')
