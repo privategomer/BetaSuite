@@ -163,7 +163,6 @@ class InstallerRoutingWorkflowContractTest(unittest.TestCase):
         self.assertIn("fetch-depth: 2", self.installers)
         self.assertIn("if: github.event_name == 'push' || inputs.stage_release", self.installers)
         self.assertIn("stage_release:", self.installers)
-        self.assertIn("branches: ['worktree-m16b-installer-release']", self.installers)
         self.assertIn("tags: ['v[0-9]+.[0-9]+.[0-9]+*']", self.installers)
         self.assertIn("name: installer (${{ matrix.target }})", self.installers)
         self.assertIn("name: installer (Windows x64 NSIS)", self.installers)
@@ -174,6 +173,28 @@ class InstallerRoutingWorkflowContractTest(unittest.TestCase):
         self.assertIn("actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1", self.installers)
         self.assertNotIn("pull_request_target:", self.installers)
 
+    def test_only_the_two_protected_milestones_trigger_candidate_pushes(self):
+        # Review needs the same sealed transfer as the installer milestone.
+        # An exact list keeps other branches out of the export workflow.
+        push = self.installers.split("\n  push:\n", 1)[1].split("\n\n", 1)[0]
+        self.assertEqual(push.splitlines(), [
+            "    branches: ['worktree-m16b-installer-release', 'worktree-mr-release-review']",
+            "    tags: ['v[0-9]+.[0-9]+.[0-9]+*']",
+        ])
+
+    def test_candidate_uploads_are_ciphertext_and_attestation_is_release_only(self):
+        for name, filename in (("Linux verification", "candidate.cms"),
+                               ("Windows client", "windows-candidate.cms")):
+            with self.subTest(platform=name):
+                upload = self.installers.split(f"Stage only the sealed {name} candidate\n", 1)[1]
+                upload = upload.split("\n\n", 1)[0]
+                self.assertIn("          if-no-files-found: error", upload)
+                self.assertIn("        if: needs.release-ref.outputs.mode == 'candidate'", upload)
+                self.assertEqual([line.strip() for line in upload.splitlines() if "path:" in line],
+                                 [f"path: ${{{{ runner.temp }}}}/{filename}"])
+        attest = self.installers.split("\n  attest:\n", 1)[1].split("\n    steps:", 1)[0]
+        self.assertIn("    if: needs.release-ref.outputs.mode == 'release'", attest)
+
     def test_required_tests_gate_still_checks_help_and_linux_windows_ui_builds(self):
         self.assertIn("name: tests", self.tests)
         self.assertIn("name: Documentation contract and offline Help tests", self.tests)
@@ -182,6 +203,80 @@ class InstallerRoutingWorkflowContractTest(unittest.TestCase):
         self.assertIn("name: Build the app (release, no installer)", self.tests)
         self.assertIn("name: Every test job passed", self.tests)
         self.assertIn("needs: [ linux, windows, ui-linux, ui-windows ]", self.tests)
+
+
+class InstallerReleaseRefTest(unittest.TestCase):
+    gate = Path(__file__).resolve().parents[1] / "tools/release/installer_release_ref.sh"
+    candidate_refs = ("refs/heads/worktree-m16b-installer-release", "refs/heads/worktree-mr-release-review")
+
+    def setUp(self):
+        scratch = tempfile.TemporaryDirectory()
+        self.addCleanup(scratch.cleanup)
+        self.repo = Path(scratch.name)
+        self.output = self.repo / "github-output"
+        self.git("init", "-b", "main", "-q")
+        (self.repo / "VERSION").write_text("2.3.4\n", encoding="ascii")
+        self.git("add", "VERSION")
+        self.commit("default branch")
+        self.default_sha = self.git("rev-parse", "HEAD")
+        self.git("update-ref", "refs/remotes/origin/main", self.default_sha)
+
+    def git(self, *args):
+        return subprocess.run(["git", *args], cwd=self.repo, check=True,
+                              capture_output=True, text=True).stdout.strip()
+
+    def commit(self, message):
+        self.git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
+                 "commit", "--allow-empty", "-qm", message)
+
+    def assert_gate_mode(self, event, ref_type, ref, mode, *, protected="true", sha=None):
+        self.output.unlink(missing_ok=True)
+        env = {**os.environ, "GITHUB_EVENT_NAME": event, "GITHUB_REF_TYPE": ref_type,
+               "GITHUB_REF": ref, "GITHUB_SHA": self.git("rev-parse", "HEAD") if sha is None else sha,
+               "PROTECTED": protected, "DEFAULT_BRANCH": "main", "GITHUB_OUTPUT": str(self.output)}
+        result = subprocess.run(["bash", str(self.gate)], cwd=self.repo, env=env,
+                                capture_output=True, text=True)
+        if mode is None:
+            self.assertNotEqual(result.returncode, 0, result.stdout)
+            self.assertFalse(self.output.exists())
+        else:
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(self.output.read_text(encoding="ascii"), f"mode={mode}\n")
+
+    def test_only_exact_protected_milestone_pushes_select_candidate_mode(self):
+        for ref in self.candidate_refs:
+            with self.subTest(ref=ref):
+                self.assert_gate_mode("push", "branch", ref, "candidate")
+                self.assert_gate_mode("push", "branch", ref, None, protected="false")
+                self.assert_gate_mode("push", "branch", ref, None, sha="b" * 40)
+        for ref in ("refs/heads/main", "refs/heads/worktree-other",
+                    "refs/heads/worktree-mr-release-review-extra", "refs/heads/other/worktree-mr-release-review",
+                    "refs/heads/sub/worktree-mr-release-review/topic"):
+            with self.subTest(ref=ref):
+                self.assert_gate_mode("push", "branch", ref, None)
+
+    def test_pull_request_cannot_export_even_with_protected_milestone_ref(self):
+        self.assert_gate_mode("pull_request", "branch", self.candidate_refs[1], None)
+        self.assert_gate_mode("pull_request", "branch", "refs/pull/1/merge", None)
+
+    def test_only_matching_protected_tag_from_default_history_selects_release(self):
+        self.commit("new default branch tip")
+        self.git("update-ref", "refs/remotes/origin/main", "HEAD")
+        self.git("checkout", "--detach", self.default_sha)
+        tag = "refs/tags/v2.3.4"
+        self.assert_gate_mode("push", "tag", tag, "release")
+        self.assert_gate_mode("push", "tag", tag, None, protected="false")
+        self.assert_gate_mode("push", "tag", "refs/tags/v2.3.5", None)
+        self.assert_gate_mode("push", "tag", "refs/tags/v2.3.4-rc1", None)
+        self.commit("outside default history")
+        self.assert_gate_mode("push", "tag", tag, None)
+
+    def test_staged_dispatch_only_selects_release_from_protected_default(self):
+        self.assert_gate_mode("workflow_dispatch", "branch", "refs/heads/main", "release")
+        self.assert_gate_mode("workflow_dispatch", "branch", "refs/heads/main", None, protected="false")
+        for ref in self.candidate_refs:
+            with self.subTest(ref=ref):
+                self.assert_gate_mode("workflow_dispatch", "branch", ref, None)
 
 
 if __name__ == "__main__":
