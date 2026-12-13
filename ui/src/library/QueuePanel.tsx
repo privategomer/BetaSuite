@@ -2,14 +2,20 @@
 // cancel. A running job shows its stage's progress and the time left at its
 // current rate, the way the command line's progress line does. Jobs kept
 // from the last session come back paused, marked as such.
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { isEngineError, type EngineError } from '../engine/client';
 import { errorText } from '../i18n/errors';
 import { msgKey, t } from '../i18n/format';
 import { describeError, log } from '../log';
-import { jobCommand, moveJob, type JobRow } from './api';
-import { refreshJobs, stageSecondsLeft, useQueue, type Progress } from './jobs';
+import { jobCommand, moveJob, type JobRow, type QueueCommand } from './api';
+import { controlQueue, queueNow, refreshJobs, stageSecondsLeft, useQueue, type Progress } from './jobs';
 import { formatSeconds } from './names';
+
+const REQUEST_TEXT = {
+  'job.pause_all': () => t( 'queue.request.pause' ),
+  'job.resume_all': () => t( 'queue.request.resume' ),
+  'job.cancel_all': () => t( 'queue.request.cancel' ),
+} as const;
 
 function baseName( path: string ): string {
   const parts = path.split( /[\\/]/ );
@@ -45,33 +51,95 @@ function ProgressLine( { row, progress }: { row: JobRow; progress: Progress | un
   );
 }
 
+function CancelAllDialog( { onKeep, onCancelAll }: { onKeep: () => void; onCancelAll: () => void } ) {
+  const dialog = useRef<HTMLDialogElement>( null );
+  const keep = useRef<HTMLButtonElement>( null );
+  useEffect( () => {
+    const element = dialog.current;
+    element?.showModal();
+    keep.current?.focus();
+    return () => { element?.close(); };
+  }, [] );
+  return (
+    <dialog ref={dialog} className="queue-confirm" aria-labelledby="queue-confirm-title"
+      aria-describedby="queue-confirm-body" onCancel={( event ) => { event.preventDefault(); onKeep(); }}>
+      <h2 id="queue-confirm-title">{t( 'queue.confirm_title' )}</h2>
+      <p id="queue-confirm-body">{t( 'queue.confirm_body' )}</p>
+      <div className="queue-actions">
+        <button ref={keep} type="button" className="primary" onClick={onKeep}>{t( 'queue.keep_jobs' )}</button>
+        <button type="button" onClick={onCancelAll}>{t( 'queue.confirm_cancel' )}</button>
+      </div>
+    </dialog>
+  );
+}
+
 export function QueuePanel( { onPlay }: { onPlay: ( path: string ) => void } ) {
   const queue = useQueue();
-  const [ problem, setProblem ] = useState<EngineError | null>( null );
+  const [ problem, setProblem ] = useState<{ error: EngineError; connection: number } | null>( null );
+  const [ confirming, setConfirming ] = useState<number | null>( null );
   const live = queue.rows.filter( ( row ) => row.position !== null );
-  const ended = queue.rows.filter( ( row ) => row.position === null ).slice( 0, 5 );
+  const ended = queue.rows.filter( ( row ) => row.position === null );
   const waiting = live.filter( ( row ) => row.state === 'queued' );
+  const rowActionsDisabled = !queue.loaded || queue.pending !== null || queue.state?.cancelling === true;
+  const unavailable = rowActionsDisabled || queue.state === null;
+  const pauseDisabled = unavailable || queue.state.paused;
+  const resumeDisabled = unavailable || ( !queue.state.paused && !live.some( ( row ) => row.state === 'paused' ) );
+  const cancelDisabled = unavailable || ( live.length === 0 && !queue.submitting );
 
   const act = ( promise: Promise<void>, what: string ) => {
     setProblem( null );
     promise.catch( ( error: unknown ) => {
       log.warn( `${what} failed: ${describeError( error )}` );
-      if ( isEngineError( error ) ) {
-        setProblem( error );
+      if ( queueNow().connection === queue.connection ) {
+        setProblem( { error: isEngineError( error ) ? error : { code: 'unknown', params: {} }, connection: queue.connection } );
       }
-    } ).finally( () => { void refreshJobs(); } );
+    } );
+  };
+
+  const wideAction = ( command: QueueCommand ) => {
+    act( controlQueue( command ), command );
+  };
+
+  const rowAction = ( promise: Promise<void>, what: string ) => {
+    act( promise.finally( () => {
+      if ( queueNow().connection === queue.connection ) {
+        void refreshJobs();
+      }
+    } ), what );
   };
 
   const move = ( row: JobRow, by: number ) => {
     if ( row.position !== null ) {
-      act( moveJob( row.job, Math.max( 0, row.position + by ) ), 'job.move' );
+      rowAction( moveJob( row.job, Math.max( 0, row.position + by ) ), 'job.move' );
     }
   };
 
   return (
     <section className="queue" aria-labelledby="queue-title">
       <h3 id="queue-title">{t( 'queue.title' )}</h3>
-      {live.length === 0 && <p className="queue-empty">{t( 'queue.empty' )}</p>}
+      {queue.controls && (
+        <div className="queue-actions">
+          <button type="button" aria-disabled={pauseDisabled} onClick={() => {
+            if ( !pauseDisabled ) { wideAction( 'job.pause_all' ); }
+          }}>{t( 'queue.pause_all' )}</button>
+          <button type="button" aria-disabled={resumeDisabled} onClick={() => {
+            if ( !resumeDisabled ) { wideAction( 'job.resume_all' ); }
+          }}>{t( 'queue.resume_all' )}</button>
+          <button type="button" aria-disabled={cancelDisabled} onClick={() => {
+            if ( !cancelDisabled ) { setConfirming( queue.connection ); }
+          }}>{t( 'queue.cancel_all' )}</button>
+        </div>
+      )}
+      <div role="status" className="queue-status">
+        {queue.state?.paused === true && <p>{t( 'queue.dispatch_paused' )}</p>}
+        {queue.state?.cancelling === true
+          ? <p>{t( 'queue.cancelling' )}</p>
+          : queue.pending !== null && <p>{REQUEST_TEXT[ queue.pending ]()}</p>}
+        {queue.loadFailed && (
+          <p>{t( 'queue.refresh_needed' )} <button type="button" onClick={() => { void refreshJobs(); }}>{t( 'queue.retry' )}</button></p>
+        )}
+      </div>
+      {queue.loaded && live.length === 0 && <p className="queue-empty">{t( 'queue.empty' )}</p>}
       <ol className="queue-list">
         {live.map( ( row ) => (
           <li key={row.job} className={`queue-row queue-${row.state}`}>
@@ -88,23 +156,23 @@ export function QueuePanel( { onPlay }: { onPlay: ( path: string ) => void } ) {
             )}
             <div className="queue-actions">
               {row.state === 'running' && (
-                <button type="button" onClick={() => { act( jobCommand( 'job.pause', row.job ), 'job.pause' ); }}>{t( 'queue.pause' )}</button>
+                <button type="button" disabled={rowActionsDisabled} onClick={() => { rowAction( jobCommand( 'job.pause', row.job ), 'job.pause' ); }}>{t( 'queue.pause' )}</button>
               )}
               {row.state === 'paused' && (
-                <button type="button" className="primary" onClick={() => { act( jobCommand( 'job.resume', row.job ), 'job.resume' ); }}>{t( 'queue.resume' )}</button>
+                <button type="button" className="primary" disabled={rowActionsDisabled} onClick={() => { rowAction( jobCommand( 'job.resume', row.job ), 'job.resume' ); }}>{t( 'queue.resume' )}</button>
               )}
-              {row.state === 'queued' && waiting.indexOf( row ) > 0 && (
-                <button type="button" aria-label={t( 'queue.up_label', { name: jobName( row ) } )} onClick={() => { move( row, -1 ); }}>{t( 'queue.up' )}</button>
+              {row.state === 'queued' && row !== waiting[ 0 ] && (
+                <button type="button" disabled={rowActionsDisabled} aria-label={t( 'queue.up_label', { name: jobName( row ) } )} onClick={() => { move( row, -1 ); }}>{t( 'queue.up' )}</button>
               )}
-              {row.state === 'queued' && waiting.indexOf( row ) < waiting.length - 1 && (
-                <button type="button" aria-label={t( 'queue.down_label', { name: jobName( row ) } )} onClick={() => { move( row, 1 ); }}>{t( 'queue.down' )}</button>
+              {row.state === 'queued' && row !== waiting.at( -1 ) && (
+                <button type="button" disabled={rowActionsDisabled} aria-label={t( 'queue.down_label', { name: jobName( row ) } )} onClick={() => { move( row, 1 ); }}>{t( 'queue.down' )}</button>
               )}
-              <button type="button" onClick={() => { act( jobCommand( 'job.cancel', row.job ), 'job.cancel' ); }}>{t( 'queue.cancel' )}</button>
+              <button type="button" disabled={rowActionsDisabled} onClick={() => { rowAction( jobCommand( 'job.cancel', row.job ), 'job.cancel' ); }}>{t( 'queue.cancel' )}</button>
             </div>
           </li>
         ) )}
       </ol>
-      {problem !== null && <p className="run-problem" role="alert">{errorText( problem )}</p>}
+      {problem?.connection === queue.connection && <p className="run-problem" role="alert">{errorText( problem.error )}</p>}
       {ended.length > 0 && (
         <details className="queue-ended">
           <summary>{t( 'queue.ended', { count: ended.length } )}</summary>
@@ -122,6 +190,14 @@ export function QueuePanel( { onPlay }: { onPlay: ( path: string ) => void } ) {
             ) )}
           </ul>
         </details>
+      )}
+      {confirming === queue.connection && (
+        <CancelAllDialog onKeep={() => { setConfirming( null ); }} onCancelAll={() => {
+          setConfirming( null );
+          if ( !unavailable ) {
+            wideAction( 'job.cancel_all' );
+          }
+        }} />
       )}
     </section>
   );

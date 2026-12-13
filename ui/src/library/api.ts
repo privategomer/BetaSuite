@@ -229,8 +229,20 @@ export async function submitJob( files: readonly string[], preview: boolean ): P
   return await engineRequest( 'job.submit', { files, overrides: runOverrides( preview ) } ) as { job: string; position: number };
 }
 
-export async function listJobs(): Promise<readonly JobRow[]> {
-  return ( await engineRequest( 'job.list' ) as { jobs: JobRow[] } ).jobs;
+export interface QueueState {
+  readonly paused: boolean;
+  readonly cancelling: boolean;
+}
+
+export const QUEUE_COMMANDS = [ 'job.pause_all', 'job.resume_all', 'job.cancel_all' ] as const;
+export type QueueCommand = typeof QUEUE_COMMANDS[number];
+
+export async function listJobs(): Promise<{ jobs: readonly JobRow[]; queue?: QueueState }> {
+  return await engineRequest( 'job.list' ) as { jobs: readonly JobRow[]; queue?: QueueState };
+}
+
+export async function queueCommand( name: QueueCommand ): Promise<void> {
+  await engineRequest( name );
 }
 
 export async function jobCommand( name: 'job.pause' | 'job.resume' | 'job.cancel', job: string ): Promise<void> {

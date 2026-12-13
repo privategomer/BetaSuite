@@ -13,7 +13,7 @@ export interface EngineError {
 export type EngineStatus =
   | { state: 'idle' }
   | { state: 'starting' }
-  | { state: 'ready'; version: string; protocol: number; pid: number }
+  | { state: 'ready'; version: string; protocol: number; pid: number; commands?: readonly string[] }
   | { state: 'stopping' }
   | { state: 'stopped'; code: number | null; signal: number | null }
   | { state: 'exited'; code: number | null; signal: number | null; crash_report_folder: string | null }

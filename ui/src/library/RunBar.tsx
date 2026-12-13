@@ -10,8 +10,8 @@ import { onEvent } from '../engine/events';
 import { errorText } from '../i18n/errors';
 import { t } from '../i18n/format';
 import { describeError, log } from '../log';
-import { estimate, getItem, PREVIEW_SECONDS, submitJob, type Estimate } from './api';
-import { refreshJobs } from './jobs';
+import { estimate, getItem, PREVIEW_SECONDS, type Estimate } from './api';
+import { canSubmit, submitBatch, useQueue } from './jobs';
 import { formatSeconds } from './names';
 
 interface RunBarProps {
@@ -58,7 +58,7 @@ export function RunBar( { items, onSubmitted }: RunBarProps ) {
   const [ measured, setMeasured ] = useState<Measured | null>( null );
   const [ generation, setGeneration ] = useState( 0 );
   const [ problem, setProblem ] = useState<EngineError | null>( null );
-  const [ submitting, setSubmitting ] = useState( false );
+  const queue = useQueue();
   const key = `${items.join( ',' )}#${String( generation )}`;
 
   // A probe that ends makes the estimate worth asking again.
@@ -98,25 +98,20 @@ export function RunBar( { items, onSubmitted }: RunBarProps ) {
   const videos = current?.videos ?? true;
 
   const run = ( asPreview: boolean ) => {
-    if ( paths === null || paths.length === 0 ) {
+    if ( paths === null || paths.length === 0 || !canSubmit( queue ) ) {
       return;
     }
-    setSubmitting( true );
     setProblem( null );
-    const submitAll = async () => {
-      for ( const path of paths ) {
-        await submitJob( [ path ], asPreview );
+    submitBatch( paths, asPreview ).then( ( submitted ) => {
+      if ( submitted > 0 ) {
+        log.info( `${String( submitted )} ${asPreview ? 'preview' : 'full'} job(s) submitted` );
       }
-    };
-    submitAll().then( () => {
-      log.info( `${String( paths.length )} ${asPreview ? 'preview' : 'full'} job(s) submitted` );
-      onSubmitted();
+      if ( submitted === paths.length ) {
+        onSubmitted();
+      }
     }, ( error: unknown ) => {
       log.warn( `job.submit failed: ${describeError( error )}` );
       setProblem( isEngineError( error ) ? error : { code: 'unknown', params: {} } );
-    } ).finally( () => {
-      setSubmitting( false );
-      void refreshJobs();
     } );
   };
 
@@ -126,14 +121,14 @@ export function RunBar( { items, onSubmitted }: RunBarProps ) {
     <div className="run-bar" role="region" aria-label={t( 'run.region' )}>
       <span className="run-count">{t( 'run.chosen', { count: items.length } )}</span>
       <div className="run-action">
-        <button type="button" className="primary" disabled={submitting || none} onClick={() => { run( false ); }}>
+        <button type="button" className="primary" disabled={!canSubmit( queue ) || none} onClick={() => { run( false ); }}>
           {t( 'run.run' )}
         </button>
         <span className="run-estimate">{estimateText( full, failed )}</span>
       </div>
       {videos && (
         <div className="run-action">
-          <button type="button" className={nudge ? 'nudged' : undefined} disabled={submitting || none} onClick={() => { run( true ); }}>
+          <button type="button" className={nudge ? 'nudged' : undefined} disabled={!canSubmit( queue ) || none} onClick={() => { run( true ); }}>
             {t( 'run.preview', { seconds: PREVIEW_SECONDS } )}
           </button>
           <span className="run-estimate">{estimateText( preview, failed )}</span>

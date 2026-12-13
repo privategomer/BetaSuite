@@ -21,6 +21,22 @@ settings, including [how often to scan](../settings/catalog_scan_interval_second
 To stop adding files from a folder, use **Stop watching**. The Library keeps
 its run history and video type pins.
 
+## Manage the whole queue
+
+- **Pause all** holds waiting jobs and any jobs you add later. The active job
+  pauses at its next safe point and keeps its checkpoints. The queue stays
+  paused across an app restart
+- **Resume all** releases the hold, resumes paused work and puts restored jobs
+  after the jobs already waiting
+- **Cancel all** asks for confirmation before cancelling unfinished jobs,
+  including restored jobs. The active job can take until its next safe point
+  to stop. Completed outputs and detection checkpoints are kept. If the queue
+  was paused, it stays paused
+
+Expand **finished jobs** to see all results the queue still remembers, including
+cancelled and stopped jobs. Open a completed video's **Play** or **Play preview**
+button from that list when available.
+
 ## Let subfolder names choose a video type
 
 Before adding a folder, check **Folder names choose the video type (as an

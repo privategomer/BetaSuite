@@ -45,3 +45,8 @@ function subscribe( listener: () => void ): () => void {
 export function useEngineStatus(): EngineStatus {
   return useSyncExternalStore( subscribe, () => current );
 }
+
+export function followEngineStatus( handler: ( status: EngineStatus ) => void ): void {
+  subscribe( () => { handler( current ); } );
+  handler( current );
+}

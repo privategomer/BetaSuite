@@ -1309,7 +1309,8 @@ button.link {
 
 /* Unapplied changes */
 
-.unsaved-dialog {
+.unsaved-dialog,
+.queue-confirm {
   max-inline-size: 32rem;
   padding: 1rem 1.25rem;
   border: 1px solid var(--color-border);
@@ -1318,11 +1319,13 @@ button.link {
   color: var(--color-text);
 }
 
-.unsaved-dialog::backdrop {
+.unsaved-dialog::backdrop,
+.queue-confirm::backdrop {
   background: rgb(0 0 0 / 45%);
 }
 
-.unsaved-dialog h2 {
+.unsaved-dialog h2,
+.queue-confirm h2 {
   margin-block: 0 0.5rem;
   font-size: 1.1rem;
 }
@@ -1683,6 +1686,15 @@ button.nudged {
 
 .queue-head {
   justify-content: space-between;
+}
+
+.queue-actions button[aria-disabled="true"] {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.queue-status p {
+  margin: 0.35rem 0;
 }
 
 .queue-name,
