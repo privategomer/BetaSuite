@@ -26,7 +26,6 @@ async function wizard( probe: Probe = gpuProbe, status: SetupStatus = fresh, ove
   const start = vi.fn();
   const cancel = vi.fn();
   const finish = vi.fn( () => 5000 );
-  const install = vi.fn();
   const done = vi.fn();
   const models = modelsFixture( probe.recommended === 'gpu' );
   for ( const id of [ small, large, defaultPerson ] ) { models.setRow( id, 'installed' ); }
@@ -36,13 +35,13 @@ async function wizard( probe: Probe = gpuProbe, status: SetupStatus = fresh, ove
   ipc( {
     ...models.handlers, ...settings.handlers, ui_ready: vi.fn(), set_unsaved: vi.fn(),
     setup_probe: () => probe, setup_status: () => status, setup_start: start, setup_cancel: cancel, setup_finish: finish,
-    'engine_request/models.install': install, ...overrides,
+    ...overrides,
   } );
   const { FirstRun } = await import( '../../src/firstrun/FirstRun' );
   const host = await render( <FirstRun onDone={done} /> );
   const radio = ( set: PackageSet ) => host.querySelector<HTMLInputElement>( `input[value="${set}"]` )!;
   const press = ( name: string ) => click( button( host, name ) );
-  return { host, radio, press, start, cancel, finish, done, settings, models, install };
+  return { host, radio, press, start, cancel, finish, done, settings, models };
 }
 
 const progress = ( event: SetupProgress ) => send( 'setup-progress', event );
@@ -268,12 +267,13 @@ test( 'a setup result received during status recovery takes precedence over the 
 
 test( 'finish failure retries cleanup alone, clears old errors and keeps the saved choices', async () => {
   const pending = deferred<number>();
+  const install = vi.fn();
   const finish = vi.fn( () => Promise.resolve( 5000 ) )
     .mockRejectedValueOnce( { code: 'ui.setup.io_failed', params: { step: 'finish', os_error: 'permission denied' } } )
     .mockImplementationOnce( () => pending.promise );
-  const { host, press, settings, models, start, install } = await wizard( gpuProbe, {
+  const { host, press, settings, models, start } = await wizard( gpuProbe, {
     ...fresh, venv_ready: true, package_set: 'gpu',
-  }, { setup_finish: finish } );
+  }, { setup_finish: finish, 'engine_request/models.install': install } );
   await press( 'Skip: hide exposed breasts and vulvas' );
   const alert = () => host.querySelector( '[role="alert"]' )?.textContent;
   expect( alert() ).toContain( 'Setup could not write its files (permission denied)' );
@@ -298,15 +298,18 @@ test( 'finish failure retries cleanup alone, clears old errors and keeps the sav
 
 async function downloadingPerson() {
   const list = vi.fn<() => ModelsList | Promise<ModelsList>>();
-  const view = await wizard( gpuProbe, { ...fresh, running: true }, { 'engine_request/models.list': list } );
+  const install = vi.fn();
+  const view = await wizard( gpuProbe, { ...fresh, running: true }, {
+    'engine_request/models.list': list, 'engine_request/models.install': install,
+  } );
   const snapshot = view.models.handlers[ 'engine_request/models.list' ];
   list.mockImplementation( snapshot );
   view.models.setRow( defaultPerson, 'absent' );
   await result( { ok: true } );
-  expect( view.install ).toHaveBeenCalledExactlyOnceWith( expect.objectContaining( { data: { id: defaultPerson } } ) );
+  expect( install ).toHaveBeenCalledExactlyOnceWith( expect.objectContaining( { data: { id: defaultPerson } } ) );
   await view.press( 'Skip: hide exposed breasts and vulvas' );
   expect( view.finish ).not.toHaveBeenCalled();
-  return { ...view, list, snapshot };
+  return { ...view, list, snapshot, install };
 }
 
 test.each( [ 'rejected', 'downloading', 'installed' ] )( 'model list reports %s after the reverse-mode installed event', async observation => {
@@ -360,7 +363,10 @@ test( 'a late model status response cannot replace a download failure or its ret
 } );
 
 test( 'detector activation confirms the file even while the list still reports a download', async () => {
-  const { host, press, models, install, finish } = await wizard( gpuProbe, { ...fresh, running: true } );
+  const install = vi.fn();
+  const { host, press, models, finish } = await wizard( gpuProbe, { ...fresh, running: true }, {
+    'engine_request/models.install': install,
+  } );
   models.setRow( large, 'absent' );
   await result( { ok: true } );
   await press( 'Skip: hide exposed breasts and vulvas' );
