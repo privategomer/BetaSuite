@@ -62,8 +62,8 @@ class TempDir( unittest.TestCase ):
         self.path = os.path.join( self.dir, 'betaconfig_local.py' )
         # Never this machine's real ../resources file.
         self.legacy = os.path.join( self.dir, 'betaconfig_machine.py' )
-        saved = bu_local.LOADED
-        self.addCleanup( setattr, bu_local, 'LOADED', saved )
+        self.saved_loaded = bu_local.LOADED
+        self.addCleanup( setattr, bu_local, 'LOADED', self.saved_loaded )
 
     def write( self, text, path=None ):
         with open( path or self.path, 'w', encoding='utf-8' ) as handle:
@@ -80,17 +80,16 @@ class TempDir( unittest.TestCase ):
 class LiveConfig( TempDir ):
     """Applies a local file to the real betaconfig module, and puts it back."""
 
-    NAMES = ( 'detector_backend', 'render_workers', 'encode_video_codec', 'encode_preset', 'encode_crf',
-              'global_min_prob', 'console_palette', 'default_min_prob' )
-
     def setUp( self ):
         super().setUp()
-        self.saved = { name: copy.deepcopy( getattr( betaconfig, name ) ) for name in self.NAMES }
+        namespace = vars( betaconfig )
+        self.saved = copy.deepcopy( { name: namespace[name] for name in bu_local.known_names( namespace ) } )
         self.addCleanup( self._restore )
 
     def _restore( self ):
-        for name, value in self.saved.items():
-            setattr( betaconfig, name, value )
+        # Local overrides mutate nested dictionaries in place, even after a restore.
+        vars( betaconfig ).update( copy.deepcopy( self.saved ) )
+        bu_local.LOADED = self.saved_loaded
         bu_config.invalidate_config_caches()
 
     def apply_live( self, text ):
@@ -438,6 +437,44 @@ class TestPrecedence( LiveConfig ):
         self.apply_live( "render_workers = 6\n" )
         self.flags( '--video-censor-fps', '12' )
         self.assertEqual( betaconfig.render_workers, 6 )
+
+
+class TestLiveConfigRestoration( unittest.TestCase ):
+
+    def setUp( self ):
+        # Keep a restoration failure from changing the caller's config.
+        self.addCleanup( bu_config.invalidate_config_caches )
+        self.enterContext( mock.patch.multiple(
+            betaconfig,
+            detector_backend=copy.deepcopy( betaconfig.detector_backend ),
+            video_censor_fps=betaconfig.video_censor_fps ) )
+        self.fixture = TestPrecedence()
+        self.addCleanup( self.fixture.doCleanups )
+        self.fixture.setUp()
+
+    def test_repeated_restores_keep_the_nested_snapshot_intact( self ):
+        before = copy.deepcopy( betaconfig.detector_backend )
+        loaded_before = bu_local.LOADED
+        hits = before['nudenet_v3']['item_overrides']['exposed_breast']['min_track_hits']
+        override = 1 if hits != 1 else 2
+        update = ( "detector_backend = { 'nudenet_v3': { 'item_overrides': "
+                   "{ 'exposed_breast': { 'min_track_hits': %d } } } }\n" % override )
+        self.fixture._restore()
+        for _ in range( 2 ):
+            loaded = self.fixture.apply_live( update )
+            self.assertEqual( loaded.problems, [] )
+            self.assertNotEqual( betaconfig.detector_backend, before )
+            self.fixture._restore()
+            self.assertEqual( betaconfig.detector_backend, before )
+            self.assertIs( bu_local.LOADED, loaded_before )
+
+    def test_cleanup_restores_the_cli_fps( self ):
+        before = betaconfig.video_censor_fps
+        override = 12 if before != 12 else 13
+        self.fixture.flags( '--video-censor-fps', str( override ) )
+        self.assertEqual( betaconfig.video_censor_fps, override )
+        self.assertTrue( self.fixture.doCleanups() )
+        self.assertEqual( betaconfig.video_censor_fps, before )
 
 
 class TestCacheKeysAndStats( LiveConfig ):
