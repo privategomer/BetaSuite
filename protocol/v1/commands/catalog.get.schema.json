@@ -188,6 +188,27 @@
             }
           }
         },
+        "preview_files": {
+          "type": "array",
+          "description": "Available final video previews from retained run records. One entry per path, newest successful run first, even when the run is older than the returned history page.",
+          "items": {
+            "type": "object",
+            "required": [
+              "path",
+              "ended_at"
+            ],
+            "properties": {
+              "path": {
+                "type": "string",
+                "minLength": 1
+              },
+              "ended_at": {
+                "type": "number",
+                "description": "Unix seconds at the end of the latest successful preview run using this path."
+              }
+            }
+          }
+        },
         "history": {
           "type": "array",
           "maxItems": 50,

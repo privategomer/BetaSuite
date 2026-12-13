@@ -300,7 +300,7 @@ def _filters( data ):
         value = _string_list( raw, field, required=False, choices=choices, label='filter.' + field ) if field in raw else None
         if value is not None:
             filters[field] = value
-    for field in ( 'duplicates', 'pinned' ):
+    for field in ( 'duplicates', 'pinned', 'previews', 'done_today' ):
         if field in raw:
             if not isinstance( raw[field], bool ):
                 raise _bad_params( 'filter.' + field, bu_proto.REASON_TYPE )
@@ -347,7 +347,7 @@ def catalog_list( server, data ):
 
 
 def catalog_get( server, data ):
-    """One item with its locations and outputs."""
+    """One item with its locations, outputs, previews and history."""
     item = _item_id( data )
     return _call( catalog_for( server ).get, item )
 

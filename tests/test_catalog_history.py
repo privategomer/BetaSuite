@@ -267,10 +267,46 @@ class TestCommandLineRecords( BetaTvHarness ):
             [ bu_run_record.StatsLogSink(), bu_run_record.FailureLogSink(), self.cli.sink ],
             program='betatv', logger=self.logger )
 
-    def run_file( self, folder, fname='clip.mp4' ):
-        reporter = bu_job.FileReporter( None, 'cli', 0, self.recorder )
+    def run_file( self, folder, fname='clip.mp4', preview=False, recorder=None ):
+        reporter = bu_job.FileReporter( None, 'cli', 0, recorder or self.recorder )
         return betatv.process_one_video( folder, fname, self.censored, 0, 1, self.detector.get_session(),
-                                         False, 20, 'ultrafast', self.logger, reporter=reporter )
+                                         preview, 1 if preview else 20, 'ultrafast', self.logger, reporter=reporter )
+
+    def test_production_preview_render_and_cache_hit_stay_playable_beyond_the_history_page( self ):
+        from unittest.mock import patch
+        import betautils_video as bu_video
+
+        clip = os.path.join( self.uncensored, 'clip.mp4' )
+        _build_clip( clip, seconds=4 )
+        digest = bu_hash.md5_for_file( clip, 16, use_memo=False )
+        # Seed one output without a history sink so only the cache hit can discover it.
+        self.assertEqual( self.run_file( self.uncensored, preview=True, recorder=bu_run_record.RunRecorder( [] ) ),
+                          'processed' )
+        self.assertEqual( self.run_file( self.uncensored, preview=True ), 'skipped' )
+        with patch.object( betaconfig, 'preview_start_seconds', 1.5 ):
+            self.assertEqual( self.run_file( self.uncensored, preview=True ), 'processed' )
+        rendered, cached = self.cli.history.runs_of( digest )
+        self.assertEqual( ( rendered['outcome'], cached['outcome'], cached['reason'] ),
+                          ( 'processed', 'skipped', 'output.present' ) )
+        self.assertTrue( rendered['preview'] and cached['preview'] )
+        self.assertRegex( rendered['output'], r'-preview@1\.5s\+1\.0s\.mp4$' )
+        self.assertTrue( all( bu_video.probe_video_ok( run['output'] ) for run in ( rendered, cached ) ) )
+
+        for index in range( bu_history.HISTORY_LIMIT_DEFAULT + 1 ):
+            ended_at = rendered['ended_at'] + 1 + index
+            run = bu_run_record.RunRecord( clip, program='betatv', clock=lambda: ended_at )
+            run.hash = digest
+            self.cli.history.record( run.end( 'failed', 'file.failed' ) )
+        catalog = bu_catalog.Catalog( path=self.db_path, seed_folders=[], thumbnails=False )
+        self.addCleanup( catalog.close )
+        [ item ] = catalog.list( { 'previews': True, 'status': ['failed'] } )['items']
+        self.assertEqual( item['item'], digest )
+        detail = catalog.get( digest )
+        self.assertTrue( all( not run['preview'] for run in detail['history'] ) )
+        self.assertEqual( detail['output_files'], [] )
+        self.assertEqual( detail['preview_files'], [
+            { 'path': run['output'], 'ended_at': run['ended_at'] } for run in ( rendered, cached )
+        ] )
 
     def test_a_command_line_run_lands_in_the_history( self ):
         clip = os.path.join( self.uncensored, 'clip.mp4' )

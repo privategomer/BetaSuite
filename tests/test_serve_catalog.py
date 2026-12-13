@@ -3,6 +3,7 @@ The catalog.* commands and the catalog.changed event, in process: every
 message checked against its schema (tests.test_serve_job.Wire).
 """
 
+from datetime import datetime
 import io
 import json
 import logging
@@ -11,13 +12,17 @@ import shutil
 import tempfile
 import threading
 import unittest
+from unittest.mock import patch
 
+import betaconst
 import betautils_catalog as bu_catalog
 import betautils_catalog_store as bu_store
 import betautils_hash as bu_hash
+import betautils_run_record as bu_record
 import betautils_serve as bu_serve
 import betautils_serve_catalog as bu_serve_catalog
 
+from tests import protocol_schemas as schemas
 from tests.test_serve_job import Wire
 
 
@@ -79,6 +84,42 @@ class _ServeTest( unittest.TestCase ):
 
 
 class TestCommands( _ServeTest ):
+    def test_quick_filters_and_preview_paths_on_the_wire( self ):
+        catalog = bu_serve_catalog.catalog_for( self.server )
+        now = datetime( 2024, 3, 5, 12 ).timestamp()
+        digest = 'a' * 16
+        path = os.path.join( self.watched, 'source.mp4' )
+        with open( path, 'wb' ) as handle:
+            handle.write( b'source' )
+        output_root = os.path.join( self.tmp, 'results' )
+        os.makedirs( output_root )
+        preview = os.path.join( output_root, f'source-{digest}-640-10-da-cb-ec-preview+all.mp4' )
+        with open( preview, 'wb' ) as handle:
+            handle.write( b'preview' )
+        with patch.object( catalog.store, 'clock', return_value=now ), patch.object(
+                betaconst, 'video_path_censored', output_root ):
+            run = bu_record.RunRecord( path, program='engine', clock=lambda: now )
+            run.hash, run.preview, run.output = digest, True, preview
+            catalog.history.record( run.end( 'processed' ) )
+            request = { 'filter': { 'previews': True, 'done_today': True }, 'limit': 1 }
+            if schemas.HAVE_JSONSCHEMA:
+                schemas.validate_command_data( 'catalog.list', request )
+            self.assertEqual( self.ok( 'catalog.list', request )['total'], 0 )
+            run = bu_record.RunRecord( path, program='engine', clock=lambda: now )
+            run.hash = digest
+            catalog.history.record( run.end( 'processed' ) )
+            run = bu_record.RunRecord( path, program='engine', clock=lambda: now )
+            run.hash = digest
+            catalog.history.record( run.end( 'failed', 'file.failed' ) )
+            request['filter']['status'] = ['failed']
+            listed = self.ok( 'catalog.list', request )
+            self.assertEqual( ( listed['total'], [ item['item'] for item in listed['items'] ] ), ( 1, [ digest ] ) )
+            detail = self.ok( 'catalog.get', { 'item': digest } )
+            self.assertEqual( detail['preview_files'], [ { 'path': preview, 'ended_at': now } ] )
+            self.assertEqual( ( detail['status'], detail['output_files'] ), ( 'failed', [] ) )
+            pinned = self.ok( 'catalog.pin_type', { 'item': digest, 'type': None } )
+            self.assertEqual( pinned['preview_files'], detail['preview_files'] )
+
     def test_a_watched_folder_reports_its_files_and_lists_them( self ):
         path = self.write( 'a.mp4' )
         added = self.ok( 'catalog.add_folder', { 'path': self.watched, 'type_from_folder': True } )
@@ -170,6 +211,8 @@ class TestRefusals( _ServeTest ):
             ( 'catalog.list', { 'offset': -1 }, { 'field': 'offset', 'reason': 'value' } ),
             ( 'catalog.list', { 'filter': { 'status': [ 'odd' ] } }, { 'field': 'filter.status', 'reason': 'value' } ),
             ( 'catalog.list', { 'filter': { 'duplicates': 1 } }, { 'field': 'filter.duplicates', 'reason': 'type' } ),
+            ( 'catalog.list', { 'filter': { 'previews': 1 } }, { 'field': 'filter.previews', 'reason': 'type' } ),
+            ( 'catalog.list', { 'filter': { 'done_today': None } }, { 'field': 'filter.done_today', 'reason': 'type' } ),
             ( 'catalog.list', { 'filter': [] }, { 'field': 'filter', 'reason': 'type' } ),
         )
         for name, data, params in cases:

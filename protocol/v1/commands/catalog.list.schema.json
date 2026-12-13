@@ -52,6 +52,14 @@
             "duplicates": {
               "type": "boolean"
             },
+            "previews": {
+              "type": "boolean",
+              "description": "True keeps items with at least one available preview file from catalog.get. False or omitted imposes no restriction."
+            },
+            "done_today": {
+              "type": "boolean",
+              "description": "True keeps items with a new full render that ended on the engine's current local calendar date. Cache hits and preview runs do not qualify. False or omitted imposes no restriction."
+            },
             "pinned": {
               "type": "boolean"
             },
