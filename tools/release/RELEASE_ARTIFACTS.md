@@ -7,7 +7,7 @@ The three canonical asset names and optional release-body comment are defined in
 ## Trust and acquisition
 
 - Pull requests and ordinary dispatches run the installer checks with read-only permissions and keep binaries on the runner
-- Use a push from a reviewed merge onto the explicitly named protected installer milestone branch for private acceptance. The workflow checks the protected ref and exact commit and runs the installer checks. Each tested package is sealed for the pinned recipient before upload, even when its matching source is publicly available. Download the ciphertext from that exact run after the installer checks pass. Match the run ref, commit and attempt against the decrypted `provenance.json` before handing it to the kit verifier
+- Use a push from a reviewed merge onto protected `worktree-m16b-installer-release` or protected `worktree-mr-release-review` for private acceptance. The workflow checks the protected ref and exact commit and runs the installer checks. Each tested package is sealed for the pinned recipient before upload, even when its matching source is publicly available. Download the ciphertext from that exact run after the installer checks pass. Match the run ref, commit and attempt against the decrypted `provenance.json` before handing it to the kit verifier
 - After the workflow is on the default branch, the protected default branch can opt in to staging with `stage_release`. The stable tag path requires a protected tag matching `VERSION` and tag commit ancestry on the default branch. Only these two release modes can attest. The attestation job runs after all three installers pass, with OIDC and attestation permissions confined to that job
 - GitHub Actions artifacts in a public repository are downloadable by signed-in users with repository read access. Plaintext uploads require an owner-controlled release run and successful HTTPS verification of the matching source archive. The owner publishes the app from the stable tag run
 - Keep a single successful run attempt together. Use **Re-run all jobs** if needed. A partially rerun attempt cannot assemble a candidate release from different attempts
@@ -29,17 +29,17 @@ The protected milestone push stages encrypted NSIS, DEB and RPM candidates. Comm
 
 Each protected milestone job verifies the exact package and its reviewed source binding. With the pinned recipient certificate it seals the package, checksums and provenance using OpenSSL CMS with AES-256-GCM and RSA-OAEP SHA-256. The Windows archive also carries the unsigned shell and installer smoke record. GitHub receives only ciphertext in the corresponding `sealed-{nsis,deb,rpm}-ATTEMPT` artifact. The recipient can verify the matching source with the reviewed local ZIP for offline acceptance.
 
-Download the ciphertext from the expected protected branch run. Match its run, ref, commit and attempt, then decrypt on the private host. Abort on any OpenSSL error. The authenticated encryption protects the payload against changes. Trust in the build comes from selecting the protected workflow run and verifying its recorded commit and package digest.
+Download the ciphertext from the expected protected branch run. Match its run, ref, commit and attempt, then decrypt on the private host. Abort on any OpenSSL error. The authenticated encryption protects the payload against changes. Trust in the build comes from selecting the protected workflow run and verifying its recorded commit and package digest. Set `RUN_REF` to the exact full ref from that run (`refs/heads/worktree-m16b-installer-release` or `refs/heads/worktree-mr-release-review`).
 
 ```sh
 openssl cms -decrypt -binary -inform DER -in windows-candidate.cms \
   -recip PUBLIC_CERT.pem -inkey PRIVATE_KEY.pem -out candidate.zip
 python3 -m zipfile -e candidate.zip CANDIDATE_DIRECTORY
 python3 tools/release/release_artifacts.py usb CANDIDATE_DIRECTORY USB_DIRECTORY \
-  --commit COMMIT --ref refs/heads/worktree-m16b-installer-release --source-bundle VERIFIED_WINDOWS_SOURCE.zip
+  --commit COMMIT --ref "$RUN_REF" --source-bundle VERIFIED_WINDOWS_SOURCE.zip
 ```
 
-Use a fresh private directory for decryption and keep the verified source ZIP with the private transfer evidence. For either Linux package, select that format with `release_artifacts.py verify KIND CANDIDATE_DIRECTORY --commit COMMIT --ref refs/heads/worktree-m16b-installer-release --source-bundle VERIFIED_LINUX_SOURCE.zip` before the private Kubuntu or Fedora checks.
+Use a fresh private directory for decryption and keep the verified source ZIP with the private transfer evidence. For either Linux package, select that format with `release_artifacts.py verify KIND CANDIDATE_DIRECTORY --commit COMMIT --ref "$RUN_REF" --source-bundle VERIFIED_LINUX_SOURCE.zip` before the private Kubuntu or Fedora checks.
 
 ## Windows USB acceptance
 

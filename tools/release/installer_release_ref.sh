@@ -22,7 +22,8 @@ case "$GITHUB_EVENT_NAME:${GITHUB_REF_TYPE}" in
         mode=release
         ;;
     push:branch)
-        test "$GITHUB_REF" = refs/heads/worktree-m16b-installer-release
+        [[ "$GITHUB_REF" == refs/heads/worktree-m16b-installer-release ||
+           "$GITHUB_REF" == refs/heads/worktree-mr-release-review ]]
         mode=candidate
         ;;
     *)
