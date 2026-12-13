@@ -55,6 +55,7 @@ export function AllSettings( { initialQuery = '', onHelp }: AllSettingsProps ) {
 
   return (
     <div className="all-settings">
+      <p className="settings-intro">{t( 'settings.all_intro' )}</p>
       <div className="settings-filters" role="search">
         <label htmlFor={searchId} className="visually-hidden">{t( 'settings.search_label' )}</label>
         <input

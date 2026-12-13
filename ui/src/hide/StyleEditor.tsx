@@ -6,7 +6,9 @@
 // (preview.look, the value sent as a per-run override), so what is seen is
 // what a run renders.
 import { useId, useMemo } from 'react';
-import { hasMessage, msgKey, t } from '../i18n/format';
+import { t } from '../i18n/format';
+import { fieldStartingPoint, friendlyName, validValues } from '../settings/guidance';
+import { settingLabel, settingTip } from '../settings/text';
 import type { EditorProps } from '../settings/editors';
 import type { FieldSchema } from '../settings/model';
 import type { PreviewRequest } from './api';
@@ -30,11 +32,6 @@ function stylesOf( value: unknown ): Style[] {
   return isStyle( value ) ? [ value ] : [ NEW_STYLE ];
 }
 
-function fieldLabel( name: string, field: FieldSchema ): string {
-  const key = msgKey( 'setting.', field.label.replace( /^setting\./, '' ) );
-  return hasMessage( key ) ? t( key ) : name;
-}
-
 function hex( value: unknown ): string {
   const rgb = Array.isArray( value ) && value.length === 3 ? value.map( Number ) : [ 0, 0, 0 ];
   return `#${rgb.map( ( part ) => Math.max( 0, Math.min( 255, part ) ).toString( 16 ).padStart( 2, '0' ) ).join( '' )}`;
@@ -45,33 +42,34 @@ function rgb( text: string ): number[] {
 }
 
 interface FieldProps {
-  readonly name: string;
+  readonly styleType: string;
   readonly field: FieldSchema;
   readonly value: unknown;
   readonly disabled: boolean;
   readonly onChange: ( value: unknown ) => void;
 }
 
-function Field( { name, field, value, disabled, onChange }: FieldProps ) {
+function Field( { styleType, field, value, disabled, onChange }: FieldProps ) {
   const id = useId();
+  const hint = `${id}-hint`;
   let input;
   switch ( field.kind ) {
     case 'choice':
       input = (
-        <select id={id} value={typeof value === 'string' ? value : ''} disabled={disabled}
+        <select id={id} aria-describedby={hint} value={typeof value === 'string' ? value : ''} disabled={disabled}
           onChange={( event ) => { onChange( event.target.value === '' ? undefined : event.target.value ); }}>
           <option value="">{t( 'hide.editor.default' )}</option>
-          {( field.choices ?? [] ).map( ( choice ) => <option key={String( choice )} value={String( choice )}>{String( choice )}</option> )}
+          {( field.choices ?? [] ).map( ( choice ) => <option key={String( choice )} value={String( choice )}>{friendlyName( String( choice ) )}</option> )}
         </select>
       );
       break;
     case 'color':
-      input = <input id={id} type="color" value={hex( value )} disabled={disabled} onChange={( event ) => { onChange( rgb( event.target.value ) ); }} />;
+      input = <input id={id} aria-describedby={hint} type="color" value={hex( value )} disabled={disabled} onChange={( event ) => { onChange( rgb( event.target.value ) ); }} />;
       break;
     case 'int':
     case 'number':
       input = (
-        <input id={id} type="number" disabled={disabled}
+        <input id={id} aria-describedby={hint} type="number" disabled={disabled}
           step={field.kind === 'int' ? 1 : 'any'} // catalog-ignore: the HTML step token for any decimal, not text a user sees
           min={field.minimum} max={field.maximum}
           value={typeof value === 'number' ? value : ''}
@@ -80,7 +78,7 @@ function Field( { name, field, value, disabled, onChange }: FieldProps ) {
       break;
     case 'paths':
       input = (
-        <input id={id} type="text" disabled={disabled} value={Array.isArray( value ) ? value.join( ', ' ) : ''}
+        <input id={id} aria-describedby={hint} type="text" disabled={disabled} value={Array.isArray( value ) ? value.join( ', ' ) : ''}
           onChange={( event ) => {
             const parts = event.target.value.split( ',' ).map( ( part ) => part.trim() ).filter( ( part ) => part !== '' );
             onChange( parts.length === 0 ? undefined : parts );
@@ -89,14 +87,15 @@ function Field( { name, field, value, disabled, onChange }: FieldProps ) {
       break;
     default:
       input = (
-        <input id={id} type="text" disabled={disabled} value={typeof value === 'string' ? value : ''}
+        <input id={id} aria-describedby={hint} type="text" disabled={disabled} value={typeof value === 'string' ? value : ''}
           onChange={( event ) => { onChange( event.target.value === '' ? undefined : event.target.value ); }} />
       );
   }
   return (
     <div className="style-field">
-      <label htmlFor={id}>{fieldLabel( name, field )}</label>
+      <label htmlFor={id}>{settingLabel( field )}</label>
       {input}
+      <p id={hint} className="editor-hint">{settingTip( field )} {validValues( field )} {fieldStartingPoint( field, styleType )}</p>
     </div>
   );
 }
@@ -206,17 +205,17 @@ export function StyleEditor( props: EditorProps ) {
               <div className="style-field">
                 <label htmlFor={`${props.inputId}-type-${String( index )}`}>{t( 'hide.editor.type' )}</label>
                 <select id={`${props.inputId}-type-${String( index )}`} value={type} disabled={disabled} onChange={( event ) => { setType( index, event.target.value ); }}>
-                  {variant.types.map( ( choice ) => <option key={choice} value={choice}>{choice}</option> )}
+                  {variant.types.map( ( choice ) => <option key={choice} value={choice}>{friendlyName( choice )}</option> )}
                 </select>
               </div>
             )}
             {Object.entries( own ).map( ( [ name, field ] ) => (
-              <Field key={name} name={name} field={field} value={style[ name ]} disabled={disabled} onChange={( next ) => { setField( index, name, next ); }} />
+              <Field key={name} styleType={type} field={field} value={style[ name ]} disabled={disabled} onChange={( next ) => { setField( index, name, next ); }} />
             ) )}
             {[ ...variant.common, ...( many ? [ 'weight' ] : [] ) ].map( ( name ) => {
               const field = common[ name ];
               return field === undefined ? null
-                : <Field key={name} name={name} field={field} value={style[ name ]} disabled={disabled} onChange={( next ) => { setField( index, name, next ); }} />;
+                : <Field key={name} styleType={type} field={field} value={style[ name ]} disabled={disabled} onChange={( next ) => { setField( index, name, next ); }} />;
             } )}
             {styles.length > 1 && (
               <button type="button" disabled={disabled} onClick={() => { emit( styles.filter( ( _style, at ) => at !== index ) ); }}>

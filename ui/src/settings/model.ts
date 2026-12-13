@@ -120,6 +120,9 @@ export const EDITOR_FOR_KIND = {
 // A setting whose values need more than its kind's editor shows.
 export const EDITOR_FOR_PATH = {
   app_icon: 'icon_choice',
+  force_structure_profile: 'video_type',
+  'profile_by_source_dir.<folder>': 'video_type',
+  'detector_backend.<backend>.profiles.default': 'video_type',
 } as const;
 
 export type Kind = keyof typeof EDITOR_FOR_KIND;

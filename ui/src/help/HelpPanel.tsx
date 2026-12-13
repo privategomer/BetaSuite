@@ -5,6 +5,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent 
 import prepared from '../../build/help-bundle.json?raw';
 import { activeLocale, t } from '../i18n/format';
 import { log } from '../log';
+import { revealHelpOrigin } from './focus';
 import { HELP_HOME, type HelpLocation, type HelpRequest } from './location';
 import { helpArt, helpHtml, helpLink, helpSource, helpStart, type HelpBundle } from './render';
 import { useHelpArtStyle } from './useHelpArtStyle';
@@ -43,17 +44,16 @@ export function HelpPanel( { request, onClose }: HelpPanelProps ) {
   const markup = useMemo( () => ( { __html: helpHtml( bundle, page, source ) } ), [ page, source ] );
   const art = helpArt( bundle, useHelpArtStyle() );
 
-  // Focus Close when Help opens so keyboard users can leave it immediately.
-  // Return focus to the element they were using when the panel closes.
-  useEffect( () => {
-    const before = document.activeElement;
-    close.current?.focus();
-    return () => {
-      if ( before instanceof HTMLElement ) {
-        before.focus();
-      }
-    };
-  }, [] );
+  useLayoutEffect( () => {
+    const origin = request.origin;
+    const row = origin?.closest( '.setting-row' );
+    if ( origin?.isConnected === true ) {
+      row?.classList.add( 'help-origin' );
+      revealHelpOrigin( origin );
+    }
+    close.current?.focus( { preventScroll: true } );
+    return () => { row?.classList.remove( 'help-origin' ); };
+  }, [ request ] );
 
   // Swap only the image so a style change leaves the reader's place and focus intact.
   useLayoutEffect( () => {

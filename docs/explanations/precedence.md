@@ -27,11 +27,16 @@ overrides can change the look of a part set to **Hide inside**.
 ## Where to see the effective setting
 
 **Settings** groups controls by topic, including **Run**, **What to hide**,
-**Models**, **Library**, **Reverse mode**, **Resources**, and **Other**. Expand
-**More options** for advanced controls. **All settings** searches by name or
-key and can filter by tab, regeneration cost, and changed values. Check the
-row's source and whether it says the value is in effect. Use **Reset** to remove
-a saved override or **Learn more** to open the setting's Help panel. The
+**Models**, **Library**, **Reverse mode**, **Resources**, and **Other**. In
+**Other**, find app preferences, logging, and advanced detection and tracking
+controls. Each topic shows how many advanced settings you can expand.
+
+**All settings** searches every topic by name or key and can filter by tab,
+regeneration cost, and changed values. Each row shows what it accepts and where
+to start. Check the row's source and any note about when the value takes effect.
+Use **Reset** to remove a saved override or **Learn more** to read about the
+setting alongside its controls. Close Help or press Escape to return to the
+link that opened it. The
 [settings reference](../settings/README.md) is also available here.
 
 ## Which video type is used?

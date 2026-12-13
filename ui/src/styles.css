@@ -436,6 +436,10 @@ button.link {
   background: var(--color-surface);
 }
 
+.setting-row.help-origin {
+  border-color: var(--color-accent);
+}
+
 .setting-row.inactive .setting-label,
 .setting-row.inactive .setting-value {
   opacity: 0.6;
@@ -474,9 +478,27 @@ button.link {
 
 .setting-tip,
 .setting-note,
-.setting-layers {
+.setting-guidance {
   margin: 0;
   color: var(--color-text-muted);
+}
+
+.setting-guidance {
+  font-size: 0.875rem;
+}
+
+.settings-intro {
+  margin: 0;
+  color: var(--color-text-muted);
+}
+
+.settings-fold + .settings-fold {
+  margin-block-start: 1rem;
+}
+
+.settings-fold h3 {
+  margin-block: 0.75rem 0.35rem;
+  font-size: 1rem;
 }
 
 .setting-instance {
@@ -565,7 +587,7 @@ button.link {
 .rule {
   display: flex;
   flex-wrap: wrap;
-  align-items: flex-end;
+  align-items: flex-start;
   gap: 0.5rem 0.75rem;
   padding: 0.5rem;
   border: 1px solid var(--color-border);
@@ -577,6 +599,10 @@ button.link {
   flex-direction: column;
   gap: 0.15rem;
   font-size: 0.9rem;
+}
+
+.rule-field {
+  max-inline-size: min(100%, 20rem);
 }
 
 .rule-field input[type="number"] {
@@ -661,6 +687,22 @@ button.link {
   flex-direction: column;
   border-inline-start: 1px solid var(--color-border);
   background: var(--color-surface);
+}
+
+@media (max-width: 760px) {
+  .app-body:has(.help-panel) {
+    flex-direction: column;
+  }
+
+  .help-panel {
+    flex-basis: 42%;
+    border-inline-start: 0;
+    border-block-start: 1px solid var(--color-border);
+  }
+
+  .app-body:has(.help-panel) .settings-filters {
+    position: static;
+  }
 }
 
 .help-head {
@@ -1249,10 +1291,16 @@ button.link {
 }
 
 .style-field {
+  flex: 0 1 16rem;
+  min-inline-size: 0;
   display: flex;
   flex-direction: column;
   gap: 0.15rem;
   font-size: 0.85rem;
+}
+
+.style-field .editor-hint {
+  margin: 0;
 }
 
 .style-field input[type="number"] {

@@ -6,8 +6,9 @@ export interface HelpLocation {
 export interface HelpRequest {
   readonly topic: string;
   readonly legacyAnchor?: string;
+  readonly origin?: HTMLElement;
 }
 
-export type OpenHelp = ( topic: string, legacyAnchor?: string ) => void;
+export type OpenHelp = ( topic: string, legacyAnchor?: string, origin?: HTMLElement ) => void;
 
 export const HELP_HOME = 'docs/README.md';

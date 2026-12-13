@@ -3,8 +3,10 @@
 // row runs the change past the engine first and shows what it costs.
 import { useState, type ComponentType } from 'react';
 import { t } from '../i18n/format';
+import { typeName } from '../library/names';
+import { friendlyName } from './guidance';
 import { labelName } from '../i18n/labels';
-import type { EditorId, Schema, SettingSchema } from './model';
+import { placeholderValues, type EditorId, type Schema, type SettingSchema } from './model';
 import { GeometryActionEditor, ProfileMapEditor, PromotionEditor, RefusedPairsEditor, StyleSlot, SuppressionEditor } from './structured';
 import { IconPicker } from './IconPicker';
 import { noneMeaning } from './text';
@@ -25,6 +27,7 @@ export interface EditorProps {
   readonly path?: string;
   readonly onChange: ( value: unknown ) => void;
   readonly inputId: string;
+  readonly descriptionId?: string;
   readonly disabled: boolean;
 }
 
@@ -77,12 +80,13 @@ function NoneSwitch( { entry, value, onChange, disabled, fallback }: EditorProps
   );
 }
 
-function Toggle( { value, onChange, inputId, disabled }: EditorProps ) {
+function Toggle( { value, onChange, inputId, descriptionId, disabled }: EditorProps ) {
   return (
     <input
       id={inputId}
       type="checkbox"
       className="editor-toggle"
+      aria-describedby={descriptionId}
       checked={Boolean( value )}
       disabled={disabled}
       onChange={( event ) => { onChange( event.target.checked ); }}
@@ -91,7 +95,7 @@ function Toggle( { value, onChange, inputId, disabled }: EditorProps ) {
 }
 
 function NumberEditor( props: EditorProps ) {
-  const { entry, value, onChange, inputId, disabled } = props;
+  const { entry, value, onChange, inputId, descriptionId, disabled } = props;
   const [ text, setText ] = useDraftText( value, ( current ) => ( typeof current === 'number' ? String( current ) : '' ) );
   const isNone = showsNone( props );
   return (
@@ -106,6 +110,7 @@ function NumberEditor( props: EditorProps ) {
           min={entry.minimum}
           max={entry.maximum}
           value={text}
+          aria-describedby={descriptionId}
           disabled={disabled}
           onChange={( event ) => {
             setText( event.target.value );
@@ -127,7 +132,7 @@ function isBinary( choices: readonly unknown[] ): boolean {
 }
 
 function ChoiceEditor( props: EditorProps ) {
-  const { entry, value, onChange, inputId, disabled } = props;
+  const { entry, value, onChange, inputId, descriptionId, disabled } = props;
   const choices = entry.choices ?? [];
   if ( isBinary( choices ) ) {
     return <Toggle {...props} value={value === 1 || value === true} onChange={( on ) => { onChange( on === true ? 1 : 0 ); }} />;
@@ -139,12 +144,13 @@ function ChoiceEditor( props: EditorProps ) {
         <select
           id={inputId}
           value={index}
+          aria-describedby={descriptionId}
           disabled={disabled}
           onChange={( event ) => { onChange( choices[ Number( event.target.value ) ] ); }}
         >
           {index < 0 && <option value={-1}>{display( value )}</option>}
           {choices.map( ( choice, position ) => (
-            <option key={display( choice )} value={position}>{display( choice )}</option>
+            <option key={display( choice )} value={position}>{typeof choice === 'string' ? friendlyName( choice ) : display( choice )}</option>
           ) )}
         </select>
       )}
@@ -153,8 +159,29 @@ function ChoiceEditor( props: EditorProps ) {
   );
 }
 
+export function registeredProfiles( context: EditorContext, schema: Schema, backend: unknown = context.valueOf( 'detector_backend.selected' ) ): string[] {
+  return typeof backend === 'string'
+    ? placeholderValues( schema, context.paths, [ 'detector_backend', backend, 'profiles', 'variants' ], '<profile>' )
+    : [];
+}
+
+function VideoTypeEditor( { value, onChange, inputId, descriptionId, disabled, entry, context, schema, path }: EditorProps ) {
+  const current = typeof value === 'string' ? value : '';
+  const backend = path?.endsWith( '.profiles.default' ) === true ? path.split( '.' )[ 1 ] : undefined;
+  const profiles = registeredProfiles( context, schema, backend );
+  const blankLabel = entry.nullable === true ? typeName( null ) : t( 'settings.rules.pick' );
+  return (
+    <select id={inputId} aria-describedby={descriptionId} value={current} disabled={disabled}
+      onChange={( event ) => { onChange( event.target.value === '' ? null : event.target.value ); }}>
+      {( entry.nullable === true || current === '' ) && <option value="" disabled={entry.nullable !== true}>{blankLabel}</option>}
+      {current !== '' && !profiles.includes( current ) && <option value={current} disabled>{typeName( current )}</option>}
+      {profiles.map( ( profile ) => <option key={profile} value={profile}>{typeName( profile )}</option> )}
+    </select>
+  );
+}
+
 function TextEditor( props: EditorProps ) {
-  const { value, onChange, inputId, disabled } = props;
+  const { value, onChange, inputId, descriptionId, disabled } = props;
   return (
     <span className="editor-text">
       {!showsNone( props ) && (
@@ -162,6 +189,7 @@ function TextEditor( props: EditorProps ) {
           id={inputId}
           type="text"
           spellCheck={false}
+          aria-describedby={descriptionId}
           value={display( value )}
           disabled={disabled}
           onChange={( event ) => { onChange( event.target.value ); }}
@@ -173,29 +201,28 @@ function TextEditor( props: EditorProps ) {
 }
 
 function PathsEditor( props: EditorProps ) {
-  const { value, onChange, inputId, disabled } = props;
+  const { value, onChange, inputId, descriptionId, disabled } = props;
   const lines = Array.isArray( value ) ? value.map( display ) : [];
   return (
     <span className="editor-paths">
       {!showsNone( props ) && (
         <textarea
           id={inputId}
+          aria-describedby={descriptionId}
           rows={Math.max( 2, lines.length + 1 )}
           spellCheck={false}
           value={lines.join( '\n' )}
           disabled={disabled}
-          aria-describedby={`${inputId}-hint`}
           onChange={( event ) => { onChange( event.target.value.split( '\n' ).map( ( line ) => line.trim() ).filter( ( line ) => line !== '' ) ); }}
         />
       )}
-      <span id={`${inputId}-hint`} className="editor-hint">{t( 'settings.editor.one_per_line' )}</span>
       <NoneSwitch {...props} fallback={[]} />
     </span>
   );
 }
 
 function SizesEditor( props: EditorProps ) {
-  const { value, onChange, inputId, disabled } = props;
+  const { value, onChange, inputId, descriptionId, disabled } = props;
   const [ text, setText ] = useDraftText( value, ( current ) => ( Array.isArray( current ) ? current.join( ', ' ) : '' ) );
   return (
     <span className="editor-sizes">
@@ -206,7 +233,7 @@ function SizesEditor( props: EditorProps ) {
           inputMode="numeric"
           value={text}
           disabled={disabled}
-          aria-describedby={`${inputId}-hint`}
+          aria-describedby={descriptionId}
           onChange={( event ) => {
             setText( event.target.value );
             const parts = event.target.value.split( /[\s,]+/ ).filter( ( part ) => part !== '' );
@@ -217,7 +244,6 @@ function SizesEditor( props: EditorProps ) {
           }}
         />
       )}
-      <span id={`${inputId}-hint`} className="editor-hint">{t( 'settings.editor.sizes_hint' )}</span>
       <NoneSwitch {...props} fallback={[]} />
     </span>
   );
@@ -230,7 +256,7 @@ function LabelsEditor( props: EditorProps ) {
   return (
     <span className="editor-labels">
       {!showsNone( props ) && (
-        <span role="group" aria-labelledby={`${props.inputId}-label`} className="label-chips">
+        <span role="group" aria-labelledby={`${props.inputId}-label`} aria-describedby={props.descriptionId} className="label-chips">
           {all.map( ( label ) => (
             <label key={label} className="label-chip">
               <input
@@ -257,10 +283,10 @@ function LabelsEditor( props: EditorProps ) {
   );
 }
 
-function ColorEditor( { value, onChange, inputId, disabled }: EditorProps ) {
+function ColorEditor( { value, onChange, inputId, descriptionId, disabled }: EditorProps ) {
   const parts = Array.isArray( value ) && value.length === 3 ? value.map( Number ) : [ 0, 0, 0 ];
   return (
-    <span className="editor-color" role="group" aria-labelledby={`${inputId}-label`}>
+    <span className="editor-color" role="group" aria-labelledby={`${inputId}-label`} aria-describedby={descriptionId}>
       {parts.map( ( part, index ) => (
         <input
           // A color is three fixed positions, so the position is its identity.
@@ -301,4 +327,5 @@ export const EDITORS: Readonly<Record<EditorId, ComponentType<EditorProps>>> = {
   refused_pairs: RefusedPairsEditor,
   profile_map: ProfileMapEditor,
   icon_choice: IconPicker,
+  video_type: VideoTypeEditor,
 };
