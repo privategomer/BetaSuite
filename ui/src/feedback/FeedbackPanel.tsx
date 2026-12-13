@@ -7,7 +7,7 @@
 // library catalog on this computer. The player keys it by path, so a new
 // file starts it afresh. A photo has no timeline: its marks carry no time,
 // and nothing pauses or seeks.
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { isEngineError } from '../engine/client';
 import { errorText } from '../i18n/errors';
 import { t } from '../i18n/format';
@@ -71,6 +71,7 @@ export function FeedbackPanel( { path, now, pause, seek }: FeedbackPanelProps ) 
 
   // While the picker is open: focus its first choice; Escape closes it.
   const isAsking = asking !== null;
+  const actionsDisabled = isAsking || busy;
   useEffect( () => {
     if ( !isAsking ) {
       return;
@@ -80,12 +81,20 @@ export function FeedbackPanel( { path, now, pause, seek }: FeedbackPanelProps ) 
       if ( event.key === 'Escape' ) {
         event.preventDefault();
         setAsking( null );
-        opener.current?.focus();
       }
     };
     window.addEventListener( 'keydown', onKey );
     return () => { window.removeEventListener( 'keydown', onKey ); };
   }, [ isAsking ] );
+
+  useLayoutEffect( () => {
+    // Wait for React to re-enable the opener, including after an in-flight save.
+    if ( !actionsDisabled ) {
+      const button = opener.current;
+      opener.current = null;
+      button?.focus();
+    }
+  }, [ actionsDisabled ] );
 
   if ( marks === null || marks.result === null ) {
     return null;
@@ -106,7 +115,6 @@ export function FeedbackPanel( { path, now, pause, seek }: FeedbackPanelProps ) 
 
   const close = () => {
     setAsking( null );
-    opener.current?.focus();
   };
 
   const choose = ( label: string | null ) => {
@@ -139,9 +147,9 @@ export function FeedbackPanel( { path, now, pause, seek }: FeedbackPanelProps ) 
   return (
     <div className="feedback" role="group" aria-label={t( 'feedback.group' )}>
       <div className="feedback-actions">
-        <button type="button" disabled={busy || asking !== null}
+        <button type="button" disabled={actionsDisabled}
           onClick={( event ) => { ask( 'missed', event.currentTarget ); }}>{t( 'feedback.missed' )}</button>
-        <button type="button" disabled={busy || asking !== null}
+        <button type="button" disabled={actionsDisabled}
           onClick={( event ) => { ask( 'too_much', event.currentTarget ); }}>{t( 'feedback.too_much' )}</button>
         <span className="feedback-note">{t( 'feedback.note' )}</span>
         <span className="feedback-saved" role="status">{saved}</span>
