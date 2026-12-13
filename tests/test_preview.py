@@ -29,6 +29,7 @@ import betautils_log as bu_log
 import betautils_looks as bu_looks
 import betautils_preview as bu_preview
 import betautils_protocol as bu_proto
+import betautils_serve_config as bu_serve_config
 import betautils_serve_preview as bu_serve_preview
 import betautils_settings as bu_settings
 import betautils_still as bu_still
@@ -175,6 +176,10 @@ class PreviewOverProtocolTest( _EngineTest ):
 
 class LabelsFieldTest( unittest.TestCase ):
 
+    def setUp( self ):
+        self.enterContext( mock.patch.object( bu_serve_config, '_STORE', None ) )
+        bu_serve_config.store()
+
     def test_labels_render_a_label_that_is_switched_off( self ):
         server = mock.Mock( jobs=None )
         tile = { 'art': { 'style': 'flat', 'item': 'tile.exposed_vulva.female' } }
@@ -184,6 +189,19 @@ class LabelsFieldTest( unittest.TestCase ):
         original = cv2.imread( bu_art.art_item( 'flat', 'tile.exposed_vulva.female' )['path'] )
         self.assertTrue( np.array_equal( cv2.imread( off['path'] ), original ) )
         self.assertFalse( np.array_equal( cv2.imread( on['path'] ), original ) )
+
+    def test_invalid_live_strength_is_refused_before_rendering( self ):
+        server = mock.Mock( jobs=None )
+        data = { 'previews': [ { 'image': 'not-read.png', 'boxes': [] } ] }
+        overrides = { ( 'default_censor_style', ): { 'type': 'pixel', 'strength': 0 } }
+        with bu_store.overrides_applied( overrides ), \
+                mock.patch.object( bu_serve_preview, '_render_all', return_value=[ {} ] ) as render:
+            with self.assertRaises( bu_proto.ProtocolError ) as caught:
+                bu_serve_preview.preview_look( server, data )
+            render.assert_not_called()
+        self.assertEqual( caught.exception.error, { 'code': 'config.invalid', 'params': { 'problems': [
+            { 'code': 'config.invalid_strength', 'params': { 'path': 'default_censor_style.strength', 'received': '0' } },
+        ] } } )
 
 
 class BusyTest( unittest.TestCase ):

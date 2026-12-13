@@ -150,8 +150,21 @@ def _resets( data ):
     return paths
 
 
+def _render_live( overrides, entries ):
+    import betautils_config as bu_config
+    import betautils_config_store as bu_store
+    # The live config already includes the saved settings and may also have
+    # temporary changes that the store's baseline and local file miss.
+    with bu_store.overrides_applied( overrides ):
+        errors = [ error for error in bu_config._collect_validation_errors()
+                   if error.code == 'config.invalid_strength' ]
+        if errors:
+            raise bu_serve_config._invalid( errors )
+        return _render_all( entries )
+
+
 def _render_in( current, overrides, removals, entries ):
-    """Draw entries under the live settings with overrides and removals, refused as a run would refuse them."""
+    """Draw entries under candidate settings, refused as a run would refuse them."""
     import betautils_local as bu_local
     text = current.text()
     if removals and text:
@@ -185,15 +198,18 @@ def preview_look( server, data ):
     # render can draw); a reverse entry with it on. Each set is drawn under
     # its own settings, then put back in the order asked.
     normal_extra = REVERSE_OFF if _reverse_on( overrides ) else {}
-    current = bu_serve_config.store()
     drawn = {}
     for mode, extra in ( ( bu_preview.NORMAL, normal_extra ), ( bu_preview.REVERSE, REVERSE_ON ) ):
         chosen = [ ( index, entry ) for index, entry in enumerate( entries ) if entry[5] == mode ]
         if not chosen:
             continue
-        settings = dict( overrides )
-        settings.update( extra )
-        results = _render_in( current, settings, removals, [ entry for _index, entry in chosen ] )
+        batch = [ entry for _index, entry in chosen ]
+        if mode == bu_preview.NORMAL and not overrides and not removals:
+            results = _render_live( extra, batch )
+        else:
+            settings = dict( overrides )
+            settings.update( extra )
+            results = _render_in( bu_serve_config.store(), settings, removals, batch )
         drawn.update( zip( ( index for index, _entry in chosen ), results ) )
     return { 'previews': [ drawn[index] for index in range( len( entries ) ) ] }
 
