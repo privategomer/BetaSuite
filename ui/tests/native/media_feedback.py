@@ -13,13 +13,16 @@ import sys
 from driver import CATALOG, LOG, wait
 from editing import checked, focused, text_of, tile
 from library import Atspi, Input, app_session, close_session, messages, nodes, submit
-from media_fixture import MODEL, MODEL_ID, PHOTO_BAR_RGB, PHOTO_SOURCE_RGB, PREVIEW_OFFSET, STICKER_RGB, legacy_sticker
+from media_fixture import (
+    MODEL, MODEL_ID, PHOTO_BAR_RGB, PHOTO_SOURCE_RGB, PREVIEW_OFFSET, STICKER_RGB, legacy_sticker, solid_png,
+)
 from tools.release.installer_smoke import require
 
 ROOT = Path.cwd()
 CATALOG_DB = Path(os.environ['XDG_DATA_HOME']) / 'betasuite/data/catalog.sqlite'
 MOTION = ROOT / 'input/motion.mp4'
 PHOTO = ROOT / 'input/still.png'
+ADJACENT = ROOT / 'input/adjacent.png'
 LABEL = 'exposed_breast'
 LABEL_NAME = CATALOG[f'label.{LABEL}.name']
 
@@ -91,6 +94,8 @@ def mark(ui, verdict, label):
 
 
 def photo_flow(ui):
+    import_media(ui, ADJACENT)
+    adjacent = render_job(ui, ADJACENT)
     import_media(ui, PHOTO)
     result = render_job(ui, PHOTO)
     ui.click(PHOTO.name)
@@ -110,6 +115,45 @@ def photo_flow(ui):
     ui.click(CATALOG['photo.show_result'], None)
     ui.log(r'photo shown at ', log_at)
     wait(ui.app, 'rendered photo shows the bar again', lambda: bar_color in frame(ui, result_alt))
+    ui.click(CATALOG['photo.close'])
+    wait(ui.app, 'Close restores focus to View censored', lambda: focused(ui.named(CATALOG['library.view'])))
+
+    log_at = LOG.stat().st_size
+    since = len(messages())
+    ui.click(CATALOG['library.view_source'])
+    ui.log(r'photo shown at ', log_at)
+    wait(ui.app, 'View original opens the same comparison', lambda: source_color in frame(ui, original_alt))
+    require(not ui.find(lambda node: node.get_name() == CATALOG['feedback.missed']),
+            'an unseen censored result offered feedback')
+    close = ui.named(CATALOG['photo.close'], Atspi.Role.PUSH_BUTTON)
+    require(close.grab_focus(), 'the photo viewer must accept keyboard focus')
+    log_at = LOG.stat().st_size
+    ui.pointer.key('Right')
+    ui.log(r'photo shown at ', log_at)
+    adjacent_alt = CATALOG['photo.alt'].format(name=adjacent.name)
+    wait(ui.app, 'Right shows the next censored photo', lambda: bar_color in frame(ui, adjacent_alt))
+    require(not ui.find(lambda node: node.get_name() == CATALOG['photo.alt_original'].format(name=ADJACENT.name)),
+            'navigation revealed the next original')
+    require(not any(msg['name'] == 'catalog.thumbnail' and msg['kind'] == 'cmd' and msg['data']['reveal']
+                    for msg in messages()[since:]), 'the viewer requested a clear thumbnail')
+    log_at = LOG.stat().st_size
+    ui.pointer.key('Left')
+    ui.log(r'photo shown at ', log_at)
+    wait(ui.app, 'Left shows the previous censored photo', lambda: bar_color in frame(ui, result_alt))
+
+    index = len(messages())
+    opener = ui.named(CATALOG['feedback.missed'], Atspi.Role.PUSH_BUTTON)
+    ui.activate(opener)
+    first = ui.named(CATALOG['label.exposed_feet.name'])
+    wait(ui.app, 'first alphabetized label receives focus', lambda: focused(first))
+    not_sure = ui.named(CATALOG['feedback.not_sure']).get_extents(Atspi.CoordType.SCREEN)
+    cancel = ui.named(CATALOG['feedback.cancel'], Atspi.Role.PUSH_BUTTON)
+    require(cancel.get_extents(Atspi.CoordType.SCREEN).y >= not_sure.y + not_sure.height,
+            'Cancel shares a row with the label choices')
+    ui.activate(cancel)
+    wait(ui.app, 'Cancel restores feedback focus', lambda: focused(opener))
+    require(not any(msg['name'] == 'feedback.add' for msg in messages()[index:]), 'Cancel saved feedback')
+
     row = mark(ui, 'missed', LABEL)
     visible_text(ui, CATALOG['feedback.saved_still'])
     require(row['time'] is None and row['at_seconds'] is None, 'photo feedback has a timestamp')
@@ -397,7 +441,8 @@ def backup(*args, code=0):
 
 def run(binary):
     command = [binary, '--locale', 'en-US', '--log-level', 'trace', '--log-file', str(LOG.resolve())]
-    sources = {path: path.read_bytes() for path in (PHOTO, MOTION, ROOT / 'sticker.png', legacy_sticker(ROOT))}
+    solid_png(ADJACENT, (21, 74, 160), size=(192, 144))
+    sources = {path: path.read_bytes() for path in (PHOTO, ADJACENT, MOTION, ROOT / 'sticker.png', legacy_sticker(ROOT))}
     with ExitStack() as stack:
         pointer = Input()
         stack.callback(pointer.close)
