@@ -30,12 +30,15 @@
     { "$ref": "#/$defs/config.local_off" },
     { "$ref": "#/$defs/config.local_unparsable" },
     { "$ref": "#/$defs/config.local_unwritable" },
+    { "$ref": "#/$defs/config.local_changed" },
     { "$ref": "#/$defs/run.locked" },
     { "$ref": "#/$defs/config.busy" },
     { "$ref": "#/$defs/job.unknown" },
     { "$ref": "#/$defs/job.bad_state" },
     { "$ref": "#/$defs/job.no_such_file" },
     { "$ref": "#/$defs/job.nothing_to_render" },
+    { "$ref": "#/$defs/job.restart_pending" },
+    { "$ref": "#/$defs/job.restart_timeout" },
     { "$ref": "#/$defs/preview.unknown_art" },
     { "$ref": "#/$defs/preview.bad_image" },
     { "$ref": "#/$defs/engine.stopping" },
@@ -487,6 +490,13 @@
         }
       }
     },
+    "config.local_changed": {
+      "description": "The local settings file changed while a requeue was being checked. The engine kept the external edit.",
+      "properties": {
+        "code": { "const": "config.local_changed" },
+        "params": { "type": "object", "required": [], "properties": {}, "additionalProperties": false }
+      }
+    },
     "run.locked": {
       "description": "Another run (the command line or the engine) holds this library's run lock, so this one did not start. A param is null when the holder's record could not be read.",
       "properties": {
@@ -574,6 +584,30 @@
       "description": "The settings this job would run with censor nothing, so it would change no frame.",
       "properties": {
         "code": { "const": "job.nothing_to_render" },
+        "params": {
+          "type": "object",
+          "required": [],
+          "properties": {},
+          "additionalProperties": false
+        }
+      }
+    },
+    "job.restart_pending": {
+      "description": "Another settings restart is still in progress.",
+      "properties": {
+        "code": { "const": "job.restart_pending" },
+        "params": {
+          "type": "object",
+          "required": [],
+          "properties": {},
+          "additionalProperties": false
+        }
+      }
+    },
+    "job.restart_timeout": {
+      "description": "The engine did not reach a safe point before the settings restart timed out.",
+      "properties": {
+        "code": { "const": "job.restart_timeout" },
         "params": {
           "type": "object",
           "required": [],

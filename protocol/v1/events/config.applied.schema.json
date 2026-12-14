@@ -18,6 +18,7 @@
             "null"
           ]
         },
+        "restart_id": { "type": "string", "minLength": 1 },
         "moves": {
           "type": "array",
           "items": {
@@ -40,6 +41,9 @@
           },
           "uniqueItems": true
         }
+      },
+      "dependentSchemas": {
+        "restart_id": { "properties": { "id": { "type": "null" } } }
       }
     }
   }

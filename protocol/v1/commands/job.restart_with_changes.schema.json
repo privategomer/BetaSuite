@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://betasuite.invalid/protocol/v1/commands/job.restart_with_changes.schema.json",
   "title": "job.restart_with_changes",
-  "description": "Make a settings change now, while jobs run, by restarting the work around it. The change (values to set, resets to clear) is checked first, as config.set would. mode resume: the running job pauses at its next safe point, the change is written, and it resumes; the file in progress keeps its checkpoints where its keys did not move. mode requeue: every job is cancelled, the change is written, and each job's remaining files are queued again with its own overrides. Answers at once with the jobs it touched; config.applied says when the change is in. With no job, the change is written at once.",
+  "description": "Make a settings change now, while jobs run, by restarting the work around it. The change (values to set, resets to clear) is checked first, as config.set would. mode resume: the running job pauses at its next safe point, the change is written, and it resumes if the pause was for the change. mode requeue: at the safe point, validate the affected jobs against the proposed change and write it before replacing their remaining files in queue order. Overrides and checkpoints whose keys match carry forward. Acknowledges the affected job ids. config.applied or config.pending_failed with id null reports the outcome. With no job, the change is written at once. If another restart is pending, refuses with job.restart_pending.",
   "$defs": {
     "data": {
       "type": "object",
@@ -16,6 +16,7 @@
             "requeue"
           ]
         },
+        "restart_id": { "type": "string", "minLength": 1 },
         "values": {
           "type": "object"
         },
@@ -41,6 +42,7 @@
             "requeue"
           ]
         },
+        "restart_id": { "type": "string", "minLength": 1 },
         "jobs": {
           "type": "array",
           "items": {

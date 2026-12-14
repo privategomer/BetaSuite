@@ -69,9 +69,11 @@ Settings stay as they were while a job holds the queue, because a run reads them
 |---|---|
 | after the jobs | `config.set` or `config.reset` with `when: "after_jobs"`. The change is checked now and kept in the state folder (`pending_config.json`), so a restart keeps it, then written when the queue is idle or at the next engine start. `config.pending` lists what waits; `config.pending_discard` drops one (`id`) or all |
 | pause, apply, go on | `job.restart_with_changes` with `mode: "resume"`: the running job pauses at its next safe point, the change is written, and it resumes. The file in progress keeps its checkpoints where its keys did not move |
-| start again with it | `mode: "requeue"`: every job is cancelled, the change is written, and each job's remaining files are queued again with its own overrides |
+| start again with it | `mode: "requeue"`: the engine waits for a safe point and checks the affected jobs with the proposed settings. If the checks and write succeed, it replaces each affected job with its remaining files in queue order. Job overrides and reusable checkpoints carry forward. Work already cancelled stays cancelled |
 
-`config.applied` says when a change made this way is written. `config.pending_failed` says it was not, with the error `config.set` would have given (the config changed under it).
+`config.applied` reports success. `config.pending_failed` carries the reason a change could not be applied, including validation, a restart timeout or shutdown. For a restart, both events use `id: null`. A requeue refusal before the write keeps the original jobs. A second restart request while one is in progress is refused with `job.restart_pending`.
+
+A client may send a nonempty string `restart_id` to correlate an attempt. The engine echoes it in the acknowledgement and the terminal event. An idle write can emit its event before the acknowledgement. Use a different value for each attempt.
 
 A job is a list of files run one after another through the same pipeline as `betatv.py`, with settings overrides for that job only. The command line runs everything in its input folder as one job, through the same code.
 

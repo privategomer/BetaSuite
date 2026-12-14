@@ -20,13 +20,14 @@ Rather than lose what the user just chose, the app offers:
                          progress starts again from its checkpoints where
                          its keys did not move, and from the beginning
                          where they did
-  start again with it    mode requeue: every job is cancelled, the change
-                         is written, and each job's remaining files are
-                         queued again with its own overrides
+  start again with it    mode requeue: pause at a safe point and check
+                         the remaining files against the proposed change.
+                         Once written, replace the jobs in queue order
+                         with their remaining files and overrides
 
 Events: config.applied { id, moves, may_move } when a waiting or
-restart change is written; config.pending_failed { id, error } when a
-waiting change no longer passes (the config changed under it).
+restart change is written; config.pending_failed { id, error } when it
+could not be applied.
 """
 
 import json
@@ -88,9 +89,9 @@ def check( updates, removals ):
     return bu_serve_config._edit( { 'dry_run': True }, updates, removals, isolated=True )
 
 
-def write( updates, removals ):
+def write( updates, removals, *, check_candidate=None ):
     import betautils_serve_config as bu_serve_config
-    return bu_serve_config._edit( {}, updates, removals )
+    return bu_serve_config._edit( {}, updates, removals, check_candidate=check_candidate )
 
 
 class Pending:
@@ -206,39 +207,41 @@ def config_pending_discard( server, data ):
 
 def job_restart_with_changes( server, data ):
     """
-    data: { values?, resets?, mode: resume | requeue }. Checked first;
-    then the jobs are paused or cancelled, the change written and the
-    work carried on, in the background. Answers at once; config.applied
-    says when the change is in.
+    data: { values?, resets?, restart_id?, mode: resume | requeue }. Checked first;
+    then the queue pauses for the change and carries on in the background.
+    Answers at once; config.applied or config.pending_failed gives the result.
     """
     mode = data.get( 'mode' )
     if mode not in ( RESUME, REQUEUE ):
         raise _bad_params( 'mode', bu_proto.REASON_MISSING if mode is None else bu_proto.REASON_VALUE )
+    tag = {}
+    if 'restart_id' in data:
+        restart_id = data['restart_id']
+        if not isinstance( restart_id, str ):
+            raise _bad_params( 'restart_id', bu_proto.REASON_TYPE )
+        if not restart_id:
+            raise _bad_params( 'restart_id', bu_proto.REASON_VALUE )
+        tag['restart_id'] = restart_id
     updates, removals = parse_change( data )
+
+    def send( name, payload ):
+        server.send_event( name, { 'id': None, **payload, **tag } )
+
+    def apply( *, check_candidate=None ):
+        return write( updates, removals, check_candidate=check_candidate )
+
     import betautils_serve_config as bu_serve_config
     jobs = getattr( server, 'jobs', None )
     with bu_serve_config.config_access( server ):
+        if jobs is not None:
+            jobs.check_restart_locked()
         if jobs is None or jobs.busy_job_locked() is None:
-            answer = write( updates, removals )
-            server.send_event( 'config.applied', { 'id': None, 'moves': answer['moves'],
-                                                  'may_move': answer['may_move'] } )
-            return { 'mode': mode, 'jobs': [] }
+            answer = apply()
+            send( 'config.applied', { 'moves': answer['moves'], 'may_move': answer['may_move'] } )
+            return { 'mode': mode, 'jobs': [], **tag }
         check( updates, removals )
-        if mode == RESUME:
-            touched = jobs.restart_paused( server, lambda: _write_and_tell( server, updates, removals ) )
-        else:
-            touched = jobs.requeue_with( server, lambda: _write_and_tell( server, updates, removals ) )
-    return { 'mode': mode, 'jobs': touched }
-
-
-def _write_and_tell( server, updates, removals ):
-    try:
-        answer = write( updates, removals )
-    except bu_proto.ProtocolError as refused:
-        server.send_event( 'config.pending_failed', { 'id': None, 'error': refused.error } )
-        return False
-    server.send_event( 'config.applied', { 'id': None, 'moves': answer['moves'], 'may_move': answer['may_move'] } )
-    return True
+        touched = jobs.restart_with_changes( send, apply, mode )
+    return { 'mode': mode, 'jobs': touched, **tag }
 
 
 HANDLERS = {

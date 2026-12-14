@@ -23,6 +23,7 @@ import tempfile
 import threading
 from contextlib import contextmanager
 from pathlib import Path
+from types import SimpleNamespace
 from unittest import mock
 
 import cv2
@@ -440,6 +441,222 @@ class TestPendingFile( _ChangesTest ):
 
 class TestRestartWithChanges( _ChangesTest ):
 
+    def restart( self, mode='requeue', *, values=None, **fields ):
+        return self.ok( 'job.restart_with_changes', {
+            'mode': mode, 'values': { 'encode_crf': 21 } if values is None else values, **fields,
+        } )
+
+    def restart_result( self, event, **expected ):
+        return self.wire.wait_for(
+            lambda m: m.get( 'name' ) == event
+            and all( m['data'].get( key ) == value for key, value in expected.items() ), event
+        )['data']
+
+    def live_rows( self ):
+        return [ row for row in self.ok( 'job.list' )['jobs'] if row['position'] is not None ]
+
+    def hold_at_safe_point( self ):
+        entered, release = threading.Event(), threading.Event()
+        self.addCleanup( release.set )
+        real = self.pipeline.process_one_video
+
+        def held( *args, **kwargs ):
+            entered.set()
+            if not release.wait( WAIT ):
+                raise AssertionError( 'test did not release the worker' )
+            return real( *args, **kwargs )
+
+        self.pipeline.process_one_video = held
+        active = self.submit( 'a.mp4' )
+        self.assertTrue( entered.wait( WAIT ) )
+        return active, release
+
+    def test_requeue_refuses_the_batch_when_only_one_job_can_render( self ):
+        self.ok( 'config.set', { 'values': { 'items_to_censor': [ 'exposed_breast' ] } } )
+        before = self.local_text()
+        self.ok( 'job.pause_all' )
+        viable = self.submit( 'a.mp4', overrides={ 'items_to_censor': [ 'exposed_breast' ] } )
+        blocked = self.submit( 'b.mp4' )
+        rows = self.live_rows()
+        self.assertEqual( self.restart( values={ 'items_to_censor': [] }, restart_id='empty-selection' ),
+                          { 'mode': 'requeue', 'jobs': [ viable, blocked ], 'restart_id': 'empty-selection' } )
+        self.assertEqual( self.restart_result( 'config.pending_failed', restart_id='empty-selection' ),
+                          { 'id': None, 'restart_id': 'empty-selection',
+                            'error': { 'code': 'job.nothing_to_render', 'params': {} } } )
+        self.assertEqual( self.local_text(), before )
+        self.assertEqual( self.live_rows(), rows )
+        self.assertEqual( self.events_named( 'config.applied' ), [] )
+        self.assertEqual( self.pipeline.started, [] )
+
+    def test_requeue_write_failure_keeps_every_original( self ):
+        self.ok( 'job.pause_all' )
+        self.submit( 'a.mp4' )
+        self.submit( 'b.mp4' )
+        before = self.live_rows()
+        with mock.patch.object( bu_serve_config.store(), 'write', side_effect=PermissionError( 13, 'test' ) ):
+            self.restart()
+            failure = self.restart_result( 'config.pending_failed' )
+        self.assertEqual( failure, { 'id': None, 'error': { 'code': 'config.local_unwritable',
+                                                              'params': { 'reason': 'EACCES' } } } )
+        self.assertEqual( self.live_rows(), before )
+        self.assertEqual( self.local_text(), '' )
+        self.assertEqual( self.events_named( 'config.applied' ), [] )
+
+    def test_requeue_refuses_to_overwrite_an_external_edit_during_preflight( self ):
+        self.ok( 'config.set', { 'values': { 'items_to_censor': [ 'exposed_breast' ] } } )
+        self.ok( 'job.pause_all' )
+        self.submit( 'a.mp4' )
+        self.submit( 'b.mp4' )
+        rows = self.live_rows()
+        before = self.local_text()
+        external = before.replace( 'exposed_breast', 'covered_breast' )
+        self.assertNotEqual( before, external )
+        original = bu_serve_job.start_checks
+        checked = []
+
+        def save_during_preflight( overrides, files, *, text=None ):
+            self.assertIn( 'exposed_breast', text )
+            if not checked:
+                Path( self.local ).write_text( external, encoding='utf-8' )
+            checked.extend( files )
+            return original( overrides, files, text=text )
+
+        with mock.patch.object( bu_serve_job, 'start_checks', save_during_preflight ):
+            self.restart( restart_id='external-edit' )
+            failure = self.restart_result( 'config.pending_failed', restart_id='external-edit' )
+        self.assertEqual( checked, [ self.files['a.mp4'], self.files['b.mp4'] ] )
+        self.assertEqual( failure['error'], { 'code': 'config.local_changed', 'params': {} } )
+        self.assertEqual( self.local_text(), external )
+        self.assertEqual( self.live_rows(), rows )
+        self.assertEqual( self.events_named( 'config.applied' ), [] )
+
+    def test_restart_timeout_preserves_work_and_releases_its_pause( self ):
+        self.check_timeout( 'resume' )
+
+    def test_requeue_timeout_preserves_work_and_releases_its_pause( self ):
+        self.check_timeout( 'requeue' )
+
+    def check_timeout( self, mode ):
+        active, release = self.hold_at_safe_point()
+        waiting = self.submit( 'b.mp4' )
+        clock = SimpleNamespace( monotonic=mock.Mock( side_effect=[ 1, 601 ] ) )
+        with mock.patch.object( bu_serve_job, 'time', clock ):
+            self.restart( mode, restart_id='timeout' )
+            failure = self.restart_result( 'config.pending_failed', restart_id='timeout' )
+        self.assertEqual( failure, { 'id': None, 'restart_id': 'timeout',
+                                     'error': { 'code': 'job.restart_timeout', 'params': {} } } )
+        self.assertEqual( [ row['job'] for row in self.live_rows() ], [ active, waiting ] )
+        self.assertEqual( self.events_named( 'config.applied' ), [] )
+        self.assertEqual( self.local_text(), '' )
+        release.set()
+        self.wait_state( active, 'completed' )
+        self.wait_state( waiting, 'completed' )
+        self.assertIn( 'state:paused', self.story( active ) )
+
+    def test_requeue_preserves_positions_new_work_and_an_explicit_cancel( self ):
+        active, release = self.hold_at_safe_point()
+        first = self.submit( 'b.mp4' )
+        second = self.submit( 'c.mp4', overrides={ 'encode_crf': 19 } )
+        cancelled = self.submit( 'bad.mp4' )
+        self.ok( 'job.move', { 'job': second, 'position': 1 } )
+        self.assertEqual( self.restart( restart_id='ordered' )['jobs'], [ active, second, first, cancelled ] )
+        self.refused( 'job.restart_with_changes', { 'mode': 'resume', 'values': { 'encode_crf': 23 },
+                                                   'restart_id': 'concurrent' }, 'job.restart_pending' )
+        self.ok( 'job.cancel', { 'job': active } )
+        self.ok( 'job.cancel', { 'job': cancelled } )
+        self.ok( 'job.pause_all' )
+        new = self.submit( 'full.mp4' )
+        self.ok( 'job.move', { 'job': new, 'position': 2 } )
+        release.set()
+        self.restart_result( 'config.applied', restart_id='ordered' )
+        rows = self.live_rows()
+        self.assertEqual( [ ( Path( row['files'][0] ).name, row['position'] ) for row in rows ],
+                          [ ( 'c.mp4', 0 ), ( 'full.mp4', 1 ), ( 'b.mp4', 2 ) ] )
+        self.assertEqual( rows[0]['overrides'], { 'encode_crf': 19 } )
+        self.assertNotEqual( rows[0]['job'], second )
+        self.assertEqual( rows[1]['job'], new )
+        self.assertNotEqual( rows[2]['job'], first )
+        for original in ( active, cancelled ):
+            self.wait_state( original, 'cancelled' )
+        self.assertEqual( len( self.events_named( 'config.applied' ) ), 1 )
+        self.assertEqual( self.events_named( 'config.pending_failed' ), [] )
+
+    def test_requeue_keeps_the_active_pause_and_checkpoints( self ):
+        active, release = self.hold_at_safe_point()
+        waiting = self.submit( 'b.mp4' )
+        self.restart()
+        self.ok( 'job.pause', { 'job': active } )
+        with mock.patch( 'betautils_job.remove_partial_outputs' ) as remove:
+            release.set()
+            self.restart_result( 'config.applied' )
+            remove.assert_not_called()
+        replacement, next_row = self.live_rows()
+        self.assertEqual( ( replacement['files'], replacement['state'] ), ( [ self.files['a.mp4'] ], 'paused' ) )
+        self.assertNotEqual( replacement['job'], active )
+        self.wait_state( waiting, 'cancelled' )
+        self.assertEqual( next_row['files'], [ self.files['b.mp4'] ] )
+        self.assertEqual( self.pipeline.started.count( 'b.mp4' ), 0 )
+        self.ok( 'job.resume', { 'job': replacement['job'] } )
+        self.wait_state( next_row['job'], 'completed' )
+
+    def test_shutdown_reports_restart_failure_and_saves_unfinished_jobs( self ):
+        path = os.path.join( self.tmp, 'queue.json' )
+        self.server.jobs._store_path = path
+        active, release = self.hold_at_safe_point()
+        waiting = self.submit( 'b.mp4' )
+        self.restart( restart_id='shutdown' )
+        self.ok( 'shutdown' )
+        shutdown = threading.Thread( target=self.server.stop_jobs )
+        shutdown.start()
+        try:
+            failure = self.restart_result( 'config.pending_failed', restart_id='shutdown' )
+            self.assertEqual( failure, { 'id': None, 'restart_id': 'shutdown',
+                                         'error': { 'code': 'engine.stopping', 'params': {} } } )
+        finally:
+            release.set()
+            shutdown.join( WAIT )
+        self.assertFalse( shutdown.is_alive() )
+        self.assertEqual( [ row['job'] for row in bu_queue_store.load( path ) ], [ active, waiting ] )
+        self.assertEqual( self.local_text(), '' )
+
+    def test_requeue_leaves_restored_jobs_held( self ):
+        path = os.path.join( self.tmp, 'queue.json' )
+        self.server.jobs._store_path = path
+        self.ok( 'job.pause_all' )
+        held = self.submit( 'a.mp4', overrides={ 'encode_crf': 19 } )
+        self.server.stop_jobs()
+        self.server.jobs = bu_serve_job.JobQueue( self.server.send_event, self.logger,
+                                                 acquire_lock=self._lock, pipeline=self.pipeline, store_path=path )
+        before, = self.live_rows()
+        self.assertTrue( before['restored'] )
+        waiting = self.submit( 'b.mp4' )
+        self.assertEqual( self.restart()['jobs'], [ waiting ] )
+        self.restart_result( 'config.applied' )
+        replacement, current = self.live_rows()
+        self.assertNotEqual( replacement['job'], waiting )
+        self.assertEqual( current, { **before, 'position': 1 } )
+        self.assertEqual( [ row['job'] for row in bu_queue_store.load( path ) ], [ replacement['job'], held ] )
+
+    def test_tagged_restart_echoes_the_id_even_when_the_event_comes_first( self ):
+        for tag, crf in ( ( 'initial', 21 ), ( 'retry', 22 ) ):
+            self.assertEqual( self.restart( restart_id=tag, values={ 'encode_crf': crf } ),
+                              { 'mode': 'requeue', 'jobs': [], 'restart_id': tag } )
+            event = self.restart_result( 'config.applied', restart_id=tag )
+            self.assertEqual( event, { 'id': None, 'restart_id': tag, 'moves': [ 'encode' ], 'may_move': [] } )
+            self.assertLess( self.index_of( lambda m: m.get( 'data' ) == event ),
+                             self.index_of( lambda m: m['kind'] == 'result' and
+                                          m.get( 'data', {} ).get( 'restart_id' ) == tag ) )
+
+    def test_refuses_invalid_restart_ids( self ):
+        for tag, reason in ( ( '', 'value' ), ( None, 'type' ), ( 12, 'type' ) ):
+            with self.subTest( tag=tag ):
+                error = self.refused( 'job.restart_with_changes', {
+                    'mode': 'resume', 'values': { 'encode_crf': 21 }, 'restart_id': tag,
+                }, 'command.bad_params' )
+                self.assertEqual( error, { 'field': 'restart_id', 'reason': reason } )
+        self.assertEqual( self.local_text(), '' )
+        self.assertEqual( self.events_named( 'config.applied' ), [] )
+
     def step( self, count=1 ):
         for _ in range( count ):
             self.pipeline.release.release()
@@ -597,6 +814,9 @@ class TestRestartWithChanges( _ChangesTest ):
         self.assertEqual( self.ok( 'job.restart_with_changes', { 'mode': 'resume', 'values': { 'shot_cut_threshold': 0.5 } } ),
                           { 'mode': 'resume', 'jobs': [] } )
         self.assertIn( 'shot_cut_threshold = 0.5', self.local_text() )
+        applied, = self.events_named( 'config.applied' )
+        self.assertIsNone( applied['id'] )
+        self.assertEqual( set( applied ), { 'id', 'moves', 'may_move' } )
 
 
 class _PhotoChangesTest( _ChangesTest ):
@@ -1259,6 +1479,31 @@ class TestResumePhotoChecks( _PhotoChangesTest ):
 
 @schemas.needs_jsonschema
 class TestSchemas( _ChangesTest ):
+
+    def test_restart_id_is_a_nonempty_string_only_on_restart_messages( self ):
+        command = 'job.restart_with_changes'
+        data = { 'mode': 'resume', 'resets': [ 'encode_crf' ] }
+        reply = { 'mode': 'resume', 'jobs': [] }
+        events = {
+            'config.applied': { 'id': None, 'moves': [], 'may_move': [] },
+            'config.pending_failed': { 'id': None, 'error': { 'code': 'job.restart_timeout', 'params': {} } },
+        }
+        for tag in ( None, '', 4, 'attempt' ):
+            with self.subTest( tag=tag ):
+                for validate, name, payload in (
+                    ( schemas.validate_command_data, command, data ),
+                    ( schemas.validate_command_result, command, reply ),
+                    *( ( schemas.validate_event_data, name, event ) for name, event in events.items() ),
+                ):
+                    tagged = { **payload, 'restart_id': tag }
+                    if tag == 'attempt':
+                        validate( name, tagged )
+                    else:
+                        with self.assertRaises( schemas.jsonschema.ValidationError ):
+                            validate( name, tagged )
+        for name, event in events.items():
+            with self.assertRaises( schemas.jsonschema.ValidationError ):
+                schemas.validate_event_data( name, { **event, 'id': 'deferred', 'restart_id': 'attempt' } )
 
     def test_messages( self ):
         job = self.hold_running( 'a.mp4' )

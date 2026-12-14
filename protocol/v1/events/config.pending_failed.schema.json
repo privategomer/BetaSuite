@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://betasuite.invalid/protocol/v1/events/config.pending_failed.schema.json",
   "title": "config.pending_failed",
-  "description": "A settings change made while jobs ran was not written: it no longer passes the checks (the config changed under it). error is what config.set would have answered.",
+  "description": "A settings change made while jobs ran could not be applied. The id identifies a deferred change, or is null for job.restart_with_changes. error gives the reason, including a restart timeout, shutdown or replacement job refusal.",
   "$defs": {
     "data": {
       "type": "object",
@@ -17,9 +17,13 @@
             "null"
           ]
         },
+        "restart_id": { "type": "string", "minLength": 1 },
         "error": {
           "$ref": "https://betasuite.invalid/protocol/v1/errors.schema.json"
         }
+      },
+      "dependentSchemas": {
+        "restart_id": { "properties": { "id": { "type": "null" } } }
       }
     }
   }

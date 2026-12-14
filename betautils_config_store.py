@@ -32,6 +32,10 @@ CACHE_KEYS = bu_settings.CACHE_KEYS
 MISSING = bu_local.MISSING
 
 
+class ConfigChanged( RuntimeError ):
+    """The saved config changed while an edit was being checked."""
+
+
 def _get( values, path ):
     """The value at a path in a { setting name: value } dict, or MISSING."""
     node = values.get( path[0], MISSING )
@@ -290,7 +294,7 @@ class ConfigStore( object ):
     # --- the config.* commands -------------------------------------------------
 
     def edit( self, updates=None, removals=None, comment=None, section=None, dry_run=False, include_labels=False,
-              saved_text=None ):
+              saved_text=None, *, check_candidate=None ):
         """
         Set or remove local settings, if the result would pass validation.
 
@@ -300,6 +304,7 @@ class ConfigStore( object ):
             dry_run: Check and report, write nothing.
             include_labels: Resolve labels for the edited configuration.
             saved_text: A snapshot of the file for an isolated dry run.
+            check_candidate: Check the exact validated text before committing it.
 
         Returns:
             ( Evaluation, moved cache keys, written ). Nothing is written
@@ -338,9 +343,15 @@ class ConfigStore( object ):
         evaluation.before_values = current.values
         changes = moved( before, evaluation.keys )
         written = False
-        if evaluation.ok and not dry_run and new_text != self.text():
-            self.write( new_text )
-            written = True
+        if evaluation.ok and not dry_run:
+            if check_candidate is not None:
+                check_candidate( new_text )
+            on_disk = self.text()
+            if check_candidate is not None and on_disk != saved_text:
+                raise ConfigChanged()
+            if new_text != on_disk:
+                self.write( new_text )
+                written = True
         return evaluation, changes, written
 
     def sources( self, overrides=None ):

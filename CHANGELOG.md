@@ -117,6 +117,8 @@ This fork's releases. Versions follow [semantic versioning](https://semver.org/)
 
 ### Fixed
 
+- Restarting the queue with new settings keeps job order, overrides and reusable checkpoints. If the replacement jobs fail validation or the settings file cannot be written, the original work remains queued or resumes. The desktop receives the reason when a settings restart fails or times out
+
 - Desktop jobs use the saved settings and per-job overrides checked when they start or resume. Changes made through the local config tool take effect at the next dispatch, including for queued and restored jobs. Review outputs made with stale settings on an affected build. If an affected result is reused, reprocess the source into a fresh output folder
 
 - What to hide shows the active detector's availability and reasons while the queue is busy. The desktop refuses normal jobs whose selection cannot produce any censoring. If only video label promotion makes a mixed job viable, its photos report a failure and its videos continue. Saved choices and cache keys are unchanged
