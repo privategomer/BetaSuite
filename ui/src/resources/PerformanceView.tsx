@@ -2,14 +2,18 @@
 // overrides and its on/off switch; the machine live (processor, memory,
 // graphics card, disk); speed now; this PC and the settings its hardware
 // settles; what past runs measured, with nudges; and Optimize for this PC.
-import { useCallback, useEffect, useState } from 'react';
-import { engineRequest, isEngineError, type EngineError } from '../engine/client';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { isEngineError, type EngineError } from '../engine/client';
 import { useEngineStatus } from '../engine/status';
 import { errorText } from '../i18n/errors';
 import { t } from '../i18n/format';
 import { describeError, log } from '../log';
-import { setValues } from '../settings/api';
-import { CostNotice, refusal, type Check } from '../settings/SettingRow';
+import { onSettingsWritten, setValues } from '../settings/api';
+import { protect } from '../unsaved';
+import { useSettings } from '../settings/useSettings';
+import type { Draft } from '../settings/draft';
+import { CostNotice, DraftBar } from '../settings/DraftBar';
+import { refusal, type Check } from '../settings/draft';
 import {
   applyOptimize, cancelOptimize, clearFullSpeed, detectMachine, enableGovernor, evidence as loadEvidence,
   fullSpeed, optimize, type Evidence, type GovernorState, type Machine, type Nudge, type PlanStep, type Sample,
@@ -110,6 +114,12 @@ function Live( { samples }: { samples: readonly Sample[] } ) {
 function Governor( { governor }: { governor: GovernorState } ) {
   const [ working, setWorking ] = useState( false );
   const [ notice, setNotice ] = useState<Notice>( null );
+  const review = useRef<HTMLDialogElement>( null );
+  const [ proposed, setProposed ] = useState<boolean | null>( null );
+  useEffect( () => {
+    if ( proposed !== null ) { review.current?.showModal(); }
+  }, [ proposed ] );
+  const closeReview = () => { review.current?.close(); setProposed( null ); };
   const [ guardWarning, setGuardWarning ] = useState( false );
   const act = ( what: string, action: () => Promise<Notice> ) => {
     setWorking( true );
@@ -134,10 +144,21 @@ function Governor( { governor }: { governor: GovernorState } ) {
       <h3 id="perf-governor">{t( 'perf.governor.title' )}</h3>
       <p className="view-intro">{t( 'perf.governor.intro' )}</p>
       <label className="perf-switch">
-        <input type="checkbox" checked={governor.enabled} disabled={working}
-          onChange={( event ) => { toggle( event.target.checked ); }} />
+        <input type="checkbox" checked={governor.enabled} disabled={working} aria-controls="governor-confirm"
+          onChange={( event ) => { setProposed( event.target.checked ); }} />
         {t( 'perf.governor.enabled' )}
       </label>
+      <dialog id="governor-confirm" ref={review} onCancel={closeReview} className="unsaved-dialog" aria-labelledby="governor-choice" aria-describedby="governor-review">
+        {proposed !== null && <>
+          <h3 id="governor-choice">{proposed ? t( 'perf.governor.review_on' ) : t( 'perf.governor.review_off' )}</h3>
+          <p id="governor-review">{t( 'perf.governor.review' )}</p>
+          <div className="unsaved-actions">
+            <button type="button" onClick={closeReview}>{t( 'settings.cancel' )}</button>
+            <button type="button" className="primary" disabled={working || proposed === governor.enabled}
+              onClick={() => { closeReview(); toggle( proposed ); }}>{t( 'settings.apply' )}</button>
+          </div>
+        </>}
+      </dialog>
       <p className={`perf-state ${governor.throttled ? 'slowed' : 'full'}`} role="status">{decisionText( governor )}</p>
       {governor.reasons.length > 0 && governor.throttled && (
         <ul className="perf-reasons">
@@ -233,14 +254,11 @@ function SpeedNow() {
   );
 }
 
-function ThisPc( { machine, onChanged }: { machine: Machine; onChanged: () => void } ) {
-  const [ notice, setNotice ] = useState<Notice>( null );
-  const apply = ( setting: string, value: unknown ) => {
-    engineRequest( 'config.set', { values: { [ setting ]: value } } ).then(
-      () => { setNotice( { tone: 'ok', text: t( 'perf.pc.applied' ) } ); onChanged(); },
-      ( error: unknown ) => { setNotice( { tone: 'problem', text: failure( error ) } ); },
-    );
-  };
+function ThisPc( { machine, draft }: { machine: Machine; draft: Draft } ) {
+  const [ changed, setChanged ] = useState( false );
+  useEffect( () => onSettingsWritten( paths => {
+    if ( machine.safe_settings.some( pick => paths.includes( pick.setting ) ) ) { setChanged( true ); }
+  } ), [ machine ] );
   return (
     <section className="perf-section" aria-labelledby="perf-pc">
       <h3 id="perf-pc">{t( 'perf.pc.title' )}</h3>
@@ -258,15 +276,18 @@ function ThisPc( { machine, onChanged }: { machine: Machine; onChanged: () => vo
         <p key={pick.setting} className="models-notice">
           {pick.code === 'hw.gpu_usable' ? t( 'perf.pc.safe.gpu_usable' ) : t( 'perf.pc.safe.gpu_not_usable' )}
           {' '}
-          <button type="button" className="primary" onClick={() => { apply( pick.setting, pick.value ); }}>{t( 'perf.pc.safe.apply' )}</button>
+          <button type="button" className="primary" disabled={draft.locked} onClick={() => {
+            setChanged( false );
+            draft.edit( pick.setting, { set: pick.value } );
+          }}>{t( 'perf.pc.safe.apply' )}</button>
         </p>
       ) )}
-      {notice !== null && <p className={`models-result ${notice.tone}`} role={notice.tone === 'problem' ? 'alert' : 'status'}>{notice.text}</p>}
+      {changed && <p className="models-result ok" role="status">{t( 'perf.pc.applied' )}</p>}
     </section>
   );
 }
 
-function PastRuns( { found, onNudge, hidden }: { found: Evidence; onNudge: ( nudge: Nudge ) => void; hidden: ReadonlySet<string> } ) {
+function PastRuns( { found, onNudge, hidden, locked }: { locked: boolean; found: Evidence; onNudge: ( nudge: Nudge ) => void; hidden: ReadonlySet<string> } ) {
   return (
     <section className="perf-section" aria-labelledby="perf-runs">
       <h3 id="perf-runs">{t( 'perf.runs.title' )}</h3>
@@ -302,7 +323,7 @@ function PastRuns( { found, onNudge, hidden }: { found: Evidence; onNudge: ( nud
         <p key={nudge.code} className="models-notice">
           {nudgeText( nudge )}
           {' '}
-          <button type="button" className="primary" onClick={() => { onNudge( nudge ); }}>
+          <button type="button" className="primary" disabled={locked && nudge.action.kind === 'set'} onClick={() => { onNudge( nudge ); }}>
             {nudge.action.kind === 'set' ? t( 'perf.nudge.do_set' ) : t( 'perf.nudge.do_optimize' )}
           </button>
         </p>
@@ -401,7 +422,7 @@ function Optimize( { plan, onStart }: { plan: readonly PlanStep[] | null; onStar
                 </tbody>
               </table>
               <CostNotice check={check} />
-              <button type="button" className="primary" disabled={check.state !== 'ok'} onClick={apply}>
+              <button type="button" className="primary" disabled={check.state !== 'ok'} onClick={() => { protect( 'work', apply ); }}>
                 {t( 'perf.optimize.apply' )}
               </button>
             </>
@@ -414,6 +435,7 @@ function Optimize( { plan, onStart }: { plan: readonly PlanStep[] | null; onStar
 
 export function PerformanceView() {
   const engine = useEngineStatus();
+  const { draft } = useSettings();
   const { governor, changes } = useResources();
   const samples = useSamples();
   const [ machine, setMachine ] = useState<Machine | null>( null );
@@ -433,7 +455,9 @@ export function PerformanceView() {
     }
   }, [ engine.state, refresh ] );
 
-  const start = ( full: boolean, force: boolean, stages?: readonly string[] ) => {
+  useEffect( () => onSettingsWritten( refresh ), [ refresh ] );
+
+  const optimizeNow = ( full: boolean, force: boolean, stages?: readonly string[] ) => {
     setProblem( null );
     setBusyMachine( null );
     optimize( stages === undefined ? { full, force } : { full, force, stages } ).then(
@@ -448,11 +472,14 @@ export function PerformanceView() {
       },
     );
   };
+  const start = ( full: boolean, force: boolean, stages?: readonly string[] ) => {
+    protect( 'work', () => { optimizeNow( full, force, stages ); } );
+  };
   const onNudge = ( nudge: Nudge ) => {
     if ( nudge.action.kind === 'set' ) {
-      engineRequest( 'config.set', { values: nudge.action.values ?? {} } ).then( refresh, ( error: unknown ) => {
-        setProblem( isEngineError( error ) ? error : t( 'perf.request_failed' ) );
-      } );
+      for ( const [ path, value ] of Object.entries( nudge.action.values ?? {} ) ) {
+        draft.edit( path, { set: value } );
+      }
     } else {
       start( false, false, nudge.action.stages ?? undefined );
     }
@@ -467,10 +494,10 @@ export function PerformanceView() {
       <Live samples={samples} />
       <SpeedNow />
       <History changes={changes} />
-      {machine !== null && <ThisPc machine={machine} onChanged={refresh} />}
+      {machine !== null && <ThisPc machine={machine} draft={draft} />}
       {found !== null && (
         // The GPU fix is already offered under This computer; not twice.
-        <PastRuns found={found} onNudge={onNudge}
+        <PastRuns found={found} onNudge={onNudge} locked={draft.locked}
           hidden={new Set( machine?.safe_settings.some( ( pick ) => pick.setting === 'gpu_enabled' ) ? [ 'perf.gpu_off' ] : [] )} />
       )}
       <Optimize plan={plan} onStart={( full, force ) => { start( full, force ); }} />
@@ -483,6 +510,7 @@ export function PerformanceView() {
       {problem !== null && (
         <p className="models-result problem" role="alert">{typeof problem === 'string' ? problem : errorText( problem )}</p>
       )}
+      <DraftBar draft={draft} describe />
     </section>
   );
 }

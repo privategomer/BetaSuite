@@ -23,6 +23,21 @@
 5. Open the new result under **Results**, review the relevant area or
    time, and use **Save as...** if you need a separate copy
 
+## Review settings before a run
+
+Artwork, icon, tray, update checks and console or log display preferences save
+automatically. Check the save status and choose **Retry** if a save fails.
+
+For other settings, you can edit several values, including resets, on one
+page. Switching tabs within that page, searching and closing a fold keep
+your edits. Review what will be regenerated for the whole change, then
+choose **Apply**. **Discard** drops the pending edits.
+
+If you leave the page, close the app or start work with unsaved changes,
+choose **Stay** to keep editing. For **Censor** and **Preview**, **Apply**
+uses the new settings and **Discard** uses saved settings. Options specific
+to that job still take precedence.
+
 ## Apply settings during a job
 
 If **Keep this change?** appears, choose **Apply when the jobs finish** to keep

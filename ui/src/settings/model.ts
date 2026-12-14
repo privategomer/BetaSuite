@@ -35,6 +35,7 @@ export interface SettingSchema {
   readonly nullable?: true;
   readonly odd?: true;
   readonly app_only?: true;
+  readonly saving?: 'automatic' | 'reviewed';
   readonly choices?: readonly unknown[];
   readonly none?: string;
 }

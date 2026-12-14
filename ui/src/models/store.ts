@@ -34,10 +34,10 @@ type UseDone = ( result: UseResult | null, error: EngineError | null ) => void;
 // Recommended models being installed to be used: switched to when their
 // download finishes, here rather than in the view, so leaving the page
 // does not lose it.
-const useAfterInstall = new Map<string, { gpu: boolean; done: UseDone }>();
+const useAfterInstall = new Map<string, { gpu: boolean; done: UseDone; approved: () => boolean }>();
 
-export function installThenUse( id: string, gpu: boolean, done: UseDone ): void {
-  useAfterInstall.set( id, { gpu, done } );
+export function installThenUse( id: string, gpu: boolean, done: UseDone, approved = () => true ): void {
+  useAfterInstall.set( id, { gpu, done, approved } );
 }
 
 function followUp( id: string, state: string ): void {
@@ -47,6 +47,11 @@ function followUp( id: string, state: string ): void {
   }
   useAfterInstall.delete( id );
   if ( state !== 'installed' ) {
+    return;
+  }
+  if ( !pending.approved() ) {
+    log.info( 'model installed but settings changed during download, waiting for review' );
+    pending.done( null, null );
     return;
   }
   switchToModel( id, pending.gpu ).then(

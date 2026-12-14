@@ -183,19 +183,15 @@ function labelSet( value: unknown, fallback: readonly string[] ): Set<string> {
 // The roles as they would be with the held changes applied. censoredSaved
 // is reverse.censor.labels as saved (null: items_to_censor, given as items).
 export function reverseState( saved: SavedWindows, censoredSaved: unknown, items: readonly string[], held: HeldChanges ): ReverseState {
-  const windows = new Set( saved.keys() );
+  // A reset removes just one field. Other fields can still define a window.
+  const paths = new Set( [ ...saved.values() ].flat() );
   for ( const [ path, change ] of Object.entries( held ) ) {
-    const label = windowLabel( path );
-    if ( label !== null ) {
-      if ( 'set' in change ) {
-        windows.add( label );
-      } else {
-        windows.delete( label );
-      }
-    }
+    if ( 'set' in change ) { paths.add( path ); } else { paths.delete( path ); }
   }
-  const heldCensored = held[ CENSORED_PATH ];
-  return { windows, censored: labelSet( heldCensored !== undefined && 'set' in heldCensored ? heldCensored.set : censoredSaved, items ) };
+  const windows = new Set( savedWindows( paths ).keys() );
+  const edit = held[ CENSORED_PATH ];
+  const labels = edit === undefined ? censoredSaved : 'set' in edit ? edit.set : null;
+  return { windows, censored: labelSet( labels, items ) };
 }
 
 export function roleOf( label: string, state: ReverseState ): Role {
@@ -238,6 +234,7 @@ export function withRole( held: HeldChanges, label: string, role: Role, saved: S
   } else {
     censored.delete( label );
   }
+  if ( sameSet( censored, state.censored ) ) { return next; }
   // Sorted, so the same choice always writes the same list.
   return sameSet( censored, labelSet( censoredSaved, items ) ) ? without( next, CENSORED_PATH )
     : { ...next, [ CENSORED_PATH ]: { set: [ ...censored ].sort() } };

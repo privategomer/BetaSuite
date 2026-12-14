@@ -43,6 +43,7 @@ export interface Change {
   readonly may_move: readonly Cost[];
   readonly written: boolean;
   readonly dry_run: boolean;
+  readonly draft?: Values;
 }
 
 const writeListeners = new Set<( paths: readonly string[] ) => void>();
@@ -62,8 +63,9 @@ export async function getValues( options: { paths?: readonly string[]; overrides
 
 // resets are removed in the same change, so one that needs both (a label
 // moved from a reverse window to the censored labels) is checked whole.
-export async function setValues( values: Readonly<Record<string, unknown>>, dryRun: boolean, resets: readonly string[] = [] ): Promise<Change> {
+export async function setValues( values: Readonly<Record<string, unknown>>, dryRun: boolean, resets: readonly string[] = [], includeDraft = false ): Promise<Change> {
   const data: Record<string, unknown> = { values, dry_run: dryRun };
+  if ( dryRun && includeDraft ) { data[ 'include_draft' ] = true; }
   if ( resets.length > 0 ) {
     data[ 'resets' ] = resets;
   }
@@ -74,8 +76,8 @@ export async function setValues( values: Readonly<Record<string, unknown>>, dryR
   return change;
 }
 
-export async function resetValues( paths: readonly string[], dryRun: boolean ): Promise<Change> {
-  const change = await engineRequest( 'config.reset', { paths, dry_run: dryRun } ) as Change;
+export async function resetValues( paths: readonly string[], dryRun: boolean, includeDraft = false ): Promise<Change> {
+  const change = await engineRequest( 'config.reset', { paths, dry_run: dryRun, ...( dryRun && includeDraft ? { include_draft: true } : {} ) } ) as Change;
   if ( change.written ) {
     writeListeners.forEach( ( listener ) => { listener( paths ); } );
   }

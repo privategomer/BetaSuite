@@ -23,7 +23,7 @@ import { AllSettings } from './settings/AllSettings';
 import { SettingsView } from './settings/SettingsView';
 import { registerStyleEditor } from './settings/structured';
 import { uiReady, type StartupInfo } from './shell';
-import { closeWindow, getGuard, onCloseRequested, useGuard } from './unsaved';
+import { closeWindow, onCloseRequested, protect, stay, usePrompt } from './unsaved';
 
 interface AppProps {
   startup: StartupInfo | null;
@@ -64,8 +64,10 @@ export function App( { startup }: AppProps ) {
   useBackground();
   useAppIcon();
   const play = useCallback( ( path: string ) => {
-    setPlaying( ( current ) => ( { path, nonce: ( current?.nonce ?? 0 ) + 1 } ) );
-    setView( 'player' );
+    protect( 'leave', () => {
+      setPlaying( ( current ) => ( { path, nonce: ( current?.nonce ?? 0 ) + 1 } ) );
+      setView( 'player' );
+    } );
   }, [] );
   const [ help, setHelp ] = useState<HelpRequest | null>( () => (
     startup?.help_topic == null ? null : { topic: startup.help_topic }
@@ -82,38 +84,20 @@ export function App( { startup }: AppProps ) {
       origin.focus( { preventScroll: true } );
     }
   }, [ help ] );
-  // Where to go once the user has answered about unapplied changes: a view,
-  // or 'close' for the window.
-  const [ asking, setAsking ] = useState<View | 'close' | null>( null );
-  const guard = useGuard();
+  const prompt = usePrompt();
   const go = ( target: View ) => {
-    if ( target !== view && getGuard() !== null ) {
-      setAsking( target );
-    } else {
-      setView( target );
-    }
-  };
-  const answered = () => {
-    const target = asking;
-    setAsking( null );
-    if ( target === 'close' ) {
-      closeWindow().catch( ( error: unknown ) => { log.error( `close_window failed: ${describeError( error )}` ); } );
-    } else if ( target !== null ) {
-      setView( target );
-    }
+    if ( target !== view ) { protect( 'leave', () => { setView( target ); } ); }
   };
 
   useEffect( () => {
-    // The shell holds a window close while the page has unapplied changes.
-    const unlisten = onCloseRequested( () => {
-      if ( getGuard() !== null ) {
-        setAsking( 'close' );
-      } else if ( queueNow().busy ) {
+    const unlisten = onCloseRequested( () => { protect( 'close', () => {
+      const queue = queueNow();
+      if ( queue.busy || queue.submitting ) {
         setClosingRun( true );
       } else {
         closeWindow().catch( ( error: unknown ) => { log.error( `close_window failed: ${describeError( error )}` ); } );
       }
-    } );
+    } ); } );
     return () => { unlisten.then( ( stop ) => { stop(); }, () => undefined ); };
   }, [] );
 
@@ -184,8 +168,8 @@ export function App( { startup }: AppProps ) {
       )}
       </div>
       {startup?.native_updates === true && <UpdateDialog updates={updates} installed={startup.version} />}
-      {asking !== null && guard !== null && (
-        <UnsavedDialog guard={guard} closing={asking === 'close'} onDone={answered} onStay={() => { setAsking( null ); }} />
+      {prompt !== null && (
+        <UnsavedDialog guard={prompt.guard} intent={prompt.intent} onStay={stay} />
       )}
       {closingRun && (
         <RunCloseDialog

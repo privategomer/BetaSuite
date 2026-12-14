@@ -26,12 +26,12 @@ test.each( [
   expect( apply.disabled ).toBe( true );
   expect( set ).not.toHaveBeenCalled();
   await checkEdits();
-  const data = { values: { [ path ]: next }, dry_run: true };
+  const data = { values: { [ path ]: next }, dry_run: true, include_draft: true };
   expect( set ).toHaveBeenCalledExactlyOnceWith( expect.objectContaining( { data } ) );
   expect( setting.querySelector( '.cost-notice' )?.textContent ).toContain( cost );
   expect( local.size ).toBe( 0 );
   await click( apply );
-  expect( set ).toHaveBeenLastCalledWith( expect.objectContaining( { data: { ...data, dry_run: false } } ) );
+  expect( set ).toHaveBeenLastCalledWith( expect.objectContaining( { data: { values: data.values, dry_run: false } } ) );
   expect( row( host, path ).querySelector( '.source-local' )?.textContent ).toBe( 'Your settings' );
 } );
 
@@ -63,7 +63,7 @@ test( 'search and combined filters track local changes and remove a reset row fr
   await click( button( setting, 'Reset to default' ) );
   expect( button( setting, 'Reset' ).disabled ).toBe( true );
   await checkEdits();
-  expect( reset ).toHaveBeenCalledExactlyOnceWith( expect.objectContaining( { data: { paths: [ 'encode_crf' ], dry_run: true } } ) );
+  expect( reset ).toHaveBeenCalledExactlyOnceWith( expect.objectContaining( { data: { paths: [ 'encode_crf' ], dry_run: true, include_draft: true } } ) );
   expect( setting.querySelector( '.cost-notice' )?.textContent ).toContain( 'Every video is encoded again' );
   await click( button( setting, 'Reset' ) );
   expect( reset ).toHaveBeenLastCalledWith( expect.objectContaining( { data: { paths: [ 'encode_crf' ], dry_run: false } } ) );
@@ -88,7 +88,7 @@ test( 'an unmet parent is explained and an unset label input stays empty and sho
   await change( input, '0.95' );
   await checkEdits();
   expect( set ).toHaveBeenCalledExactlyOnceWith( expect.objectContaining( {
-    data: { dry_run: true, values: { 'reverse.censor.overrides.covered_anus.track_max_gap': 0.95 } },
+    data: { dry_run: true, include_draft: true, values: { 'reverse.censor.overrides.covered_anus.track_max_gap': 0.95 } },
   } ) );
   expect( unset.querySelector( '[role="alert"]' )?.textContent ).toContain( 'A reverse mode censor setting is for a label that is not censored there, so it never applies.' );
   expect( button( unset, 'Apply' ).disabled ).toBe( true );
@@ -108,15 +108,21 @@ test( 'every icon shows a live tray preview before save and sends the saved icon
   const radios = Array.from( rowIcon.querySelectorAll<HTMLInputElement>( 'input[type="radio"]' ) );
   expect( radios.map( radio => radio.value ) ).toEqual( choices );
   for ( const [ index, radio ] of radios.entries() ) {
+    radio.focus();
     await click( radio );
+    expect( document.activeElement ).toBe( radio );
     expect( radio.checked ).toBe( true );
     expect( Array.from( rowIcon.querySelectorAll<HTMLImageElement>( '.tray-preview img' ), node => node.src ) )
       .toEqual( [ 16, 22, 16, 22 ].map( size => `data:image/png;base64,${btoa( String.fromCharCode( index + 1, size ) )}` ) );
-    expect( icon ).toHaveBeenCalledTimes( Math.max( 1, index ) );
+    expect( icon ).toHaveBeenCalledTimes( index + 1 );
     expect( image ).toHaveBeenCalledWith( expect.objectContaining( { id: radio.value, size: 32 } ) );
     if ( index === 0 ) { continue; }
     await checkEdits();
-    await click( button( rowIcon, 'Apply' ) );
+    expect( set ).toHaveBeenCalledTimes( index * 2 );
+    expect( set ).toHaveBeenNthCalledWith( index * 2 - 1, expect.objectContaining( {
+      data: { values: { app_icon: radio.value }, dry_run: true, include_draft: true },
+    } ) );
+    expect( document.activeElement ).toBe( radio );
     expect( set ).toHaveBeenLastCalledWith( expect.objectContaining( { data: { values: { app_icon: radio.value }, dry_run: false } } ) );
     expect( local.get( 'app_icon' ) ).toBe( radio.value );
     expect( icon ).toHaveBeenLastCalledWith( expect.objectContaining( { id: radio.value } ) );
@@ -125,8 +131,8 @@ test( 'every icon shows a live tray preview before save and sends the saved icon
   const rowTray = row( host, 'tray_icon_shown' );
   await click( rowTray.querySelector( 'input' )! );
   await checkEdits();
-  expect( tray ).toHaveBeenCalledTimes( 1 );
-  await click( button( rowTray, 'Apply' ) );
+  expect( tray ).toHaveBeenCalledTimes( 2 );
+  expect( set ).toHaveBeenLastCalledWith( expect.objectContaining( { data: { values: { tray_icon_shown: false }, dry_run: false } } ) );
   expect( local.get( 'tray_icon_shown' ) ).toBe( false );
   expect( tray ).toHaveBeenLastCalledWith( expect.objectContaining( { shown: false } ) );
 } );
@@ -171,7 +177,7 @@ test( 'video types use the selected backend’s registered profiles and keep the
   await change( profile, 'compilation' );
   await checkEdits();
   expect( set ).toHaveBeenCalledExactlyOnceWith( expect.objectContaining( {
-    data: { values: { force_structure_profile: 'compilation' }, dry_run: true },
+    data: { values: { force_structure_profile: 'compilation' }, dry_run: true, include_draft: true },
   } ) );
   await change( host.querySelector<HTMLInputElement>( 'input[type="search"]' )!, 'profile_by_source_dir' );
   const [ folder, mapped ] = row( host, 'profile_by_source_dir.<folder>' ).querySelectorAll( 'select' );

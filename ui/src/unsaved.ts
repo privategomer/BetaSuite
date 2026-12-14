@@ -1,69 +1,90 @@
-// Unapplied changes a screen holds (the what-to-hide screen's pending
-// choices). While one is registered, leaving the screen or closing the
-// window first asks: apply, discard, or stay. The shell is told, so it
-// holds a window close and asks the page (src-tauri/src/unsaved.rs).
+// One continuation for the whole window. Clear it before running it, and
+// never keep a callback around after Stay, even if a write is still pending.
 import { invoke } from '@tauri-apps/api/core';
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 import { useSyncExternalStore } from 'react';
 import { describeError, log } from './log';
-import type { Check } from './settings/SettingRow';
+import type { Check } from './settings/draft';
 
 export interface Guard {
-  // How many changes, in the screen's own counting.
   readonly count: number;
-  // What applying costs (the screen's config.set dry run).
+  readonly writing: boolean;
+  readonly canApply: boolean;
   readonly check: Check;
-  // Resolves true once applied, false when the engine refused.
   readonly apply: () => Promise<boolean>;
   readonly discard: () => void;
 }
 
+type Intent = 'leave' | 'close' | 'work';
+interface Prompt {
+  readonly intent: Intent;
+  readonly guard: Guard;
+  readonly proceed: () => void;
+}
+
 let current: Guard | null = null;
-// A job is queued, running or paused: closing asks whether to keep it
-// running in the background or pause it (library/RunCloseDialog.tsx).
-let jobsHeld = false;
-let told: boolean | null = null;
+let editVersion = 0;
+
+// A download can outlive the page that approved the model and GPU choice.
+// Even if those later edits are already saved, the old choice is stale.
+export function settingsUnchanged() {
+  const version = editVersion;
+  return () => current === null && version === editVersion;
+}
+let prompt: Prompt | null = null;
 const listeners = new Set<() => void>();
 
-function tell(): void {
-  const held = current !== null || jobsHeld;
-  if ( held === told ) {
-    return;
-  }
-  told = held;
-  invoke( 'set_unsaved', { held } ).catch( ( error: unknown ) => {
-    log.warn( `set_unsaved failed: ${describeError( error )}` );
-  } );
+function publish( next: Prompt | null ) {
+  prompt = next;
+  listeners.forEach( notify => { notify(); } );
 }
 
-export function setGuard( guard: Guard | null ): void {
+export function protect( intent: Intent, proceed: () => void ) {
+  if ( prompt !== null ) { return; }
+  if ( current === null ) { proceed(); }
+  else { publish( { intent, proceed, guard: current } ); }
+}
+
+export function stay() { publish( null ); }
+
+export function cancelPendingWork() {
+  if ( prompt?.intent === 'work' ) { stay(); }
+}
+
+export function setGuard( guard: Guard | null ) {
+  if ( guard !== null ) { editVersion++; }
   current = guard;
-  tell();
-  listeners.forEach( ( listener ) => { listener(); } );
+  if ( prompt === null ) { return; }
+  if ( guard !== null ) {
+    publish( { ...prompt, guard } );
+  } else {
+    const { proceed } = prompt;
+    publish( null );
+    proceed();
+  }
 }
 
-export function setJobsHold( busy: boolean ): void {
-  jobsHeld = busy;
-  tell();
-}
-
-export function getGuard(): Guard | null {
-  return current;
-}
+export function getGuard(): Guard | null { return current; }
 
 function subscribe( listener: () => void ): () => void {
   listeners.add( listener );
   return () => { listeners.delete( listener ); };
 }
 
-export function useGuard(): Guard | null {
-  return useSyncExternalStore( subscribe, getGuard );
+export function usePrompt() {
+  return useSyncExternalStore( subscribe, () => prompt );
 }
 
 export function closeWindow(): Promise<void> {
   return invoke( 'close_window' );
 }
 
-export function onCloseRequested( handler: () => void ): Promise<UnlistenFn> {
-  return listen( 'close-requested', () => { handler(); } );
+export async function onCloseRequested( handler: () => void ): Promise<UnlistenFn> {
+  const stop = await listen( 'close-requested', () => { handler(); } );
+  // Hold native closes once the page can answer. Toggling this over IPC
+  // on each keystroke races the title bar and tray on the first edit.
+  await invoke( 'set_unsaved', { held: true } ).catch( ( error: unknown ) => {
+    log.error( `set_unsaved failed: ${describeError( error )}` );
+  } );
+  return stop;
 }

@@ -1254,6 +1254,18 @@ button.link {
   background: var(--color-surface);
 }
 
+.draft-bar {
+  flex: none;
+  max-block-size: 30vh;
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+
+.draft-bar .cost-notice {
+  flex: 1 1 16rem;
+  margin: 0;
+}
+
 .hide-more h3 {
   margin-block: 0.5rem;
   font-size: 1rem;

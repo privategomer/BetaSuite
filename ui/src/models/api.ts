@@ -1,6 +1,7 @@
 // The models.* engine commands, typed.
 // Shapes: protocol/v1/commands/models.*.schema.json and events/models.*.
 import { invoke } from '@tauri-apps/api/core';
+import type { Change } from '../settings/api';
 import { engineRequest } from '../engine/client';
 
 export type ModelKind = 'detector' | 'person';
@@ -25,12 +26,7 @@ export interface ModelsList {
   readonly gpu: { readonly usable: boolean; readonly enabled: boolean; readonly name: string | null };
 }
 
-export interface UseResult {
-  readonly moves: readonly string[];
-  readonly may_move: readonly string[];
-  readonly written: boolean;
-  readonly dry_run: boolean;
-}
+export type UseResult = Change;
 
 export async function listModels(): Promise<ModelsList> {
   return await engineRequest( 'models.list' ) as ModelsList;

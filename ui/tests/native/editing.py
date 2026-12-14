@@ -71,7 +71,9 @@ def exercise(ui):
     apply = wait(ui.app, 'guard Apply after the dry run', lambda: next((
         node for node in nodes(dialog) if node.get_name() == CATALOG['unsaved.apply']
         and node.get_state_set().contains(Atspi.StateType.SENSITIVE)), None))
-    require(apply.do_action(0), 'could not activate guard Apply')
+    require(apply.grab_focus(), 'could not focus guard Apply')
+    wait(ui.app, 'keyboard focus on reviewed Apply', lambda: focused(apply))
+    ui.pointer.key('Return')
     ui.named(CATALOG['settings.search_label'])
     ui.wire('config.set', lambda data: data['written'] and not data['dry_run'])
     require(Path('local.py').exists(), 'Apply did not write the scratch config')
@@ -104,19 +106,28 @@ def exercise(ui):
     caption = CATALOG['settings.icon.tray_preview'].format(name=CATALOG['app_icon.bars_shield'])
     wait(ui.app, 'tray preview for the selected icon', lambda: ui.find(lambda node: caption in text_of(node)))
     ui.wire('config.set', lambda data: data['dry_run'] and not data['written'], since=since)
-    ui.pointer.key('Tab')
-    wait(ui.app, 'Tab goes to icon Apply', lambda: ui.find(
-        lambda node: node.get_name() == CATALOG['settings.apply'] and focused(node)))
-    since = len(messages())
-    ui.pointer.key('Return')
-    ui.wire('config.set', lambda data: data['written'], since=since)
+    ui.wire('config.set', lambda data: data['written'] and not data['dry_run'], since=since)
     ui.log(r'app icon: bars_shield')
+    require(focused(next_icon) and checked(next_icon), 'automatic save lost icon selection or focus')
+    ui.named(CATALOG['settings.reset'])
+    ui.pointer.key('Tab')
+    wait(ui.app, 'Tab goes to icon Reset', lambda: ui.find(
+        lambda node: node.get_name() == CATALOG['settings.reset'] and focused(node)))
+    ui.pointer.key('Return')
+    ui.wire('config.reset', lambda data: data['dry_run'] and not data['written'], since=since)
+    ui.wire('config.reset', lambda data: data['written'] and not data['dry_run'], since=since)
+    wait(ui.app, 'automatic reset restores the original icon', lambda: checked(current))
 
     ui.click(hide)
     ui.wire('config.get', lambda data: any(
         row['path'] == 'items_to_censor' and set(row['value']) == set(labels) and row['source'] == 'local'
         for row in data['settings']), since=since)
     require(checked(tile(ui, target)), 'navigation lost the saved selection')
+    for name in ('config.set', 'config.reset'):
+        results = [msg['data'] for msg in messages()[since:]
+                   if msg['kind'] == 'result' and msg['name'] == name and msg.get('ok')]
+        require([data['dry_run'] for data in results] == [True, False],
+                f'{name} did not check and save the icon exactly once')
     ui.close()
 
 

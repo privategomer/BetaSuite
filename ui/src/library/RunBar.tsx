@@ -11,7 +11,9 @@ import { errorText } from '../i18n/errors';
 import { t } from '../i18n/format';
 import { describeError, log } from '../log';
 import { estimate, getItem, PREVIEW_SECONDS, type Estimate } from './api';
-import { canSubmit, submitBatch, useQueue } from './jobs';
+import { protect } from '../unsaved';
+import { onSettingsWritten } from '../settings/api';
+import { canSubmit, queueNow, submitBatch, useQueue } from './jobs';
 import { formatSeconds } from './names';
 
 interface RunBarProps {
@@ -61,6 +63,8 @@ export function RunBar( { items, onSubmitted }: RunBarProps ) {
   const queue = useQueue();
   const key = `${items.join( ',' )}#${String( generation )}`;
 
+  useEffect( () => onSettingsWritten( () => { setGeneration( value => value + 1 ); } ), [] );
+
   // A probe that ends makes the estimate worth asking again.
   useEffect( () => onEvent( 'job.probed', () => { setGeneration( ( value ) => value + 1 ); } ), [] );
 
@@ -101,6 +105,7 @@ export function RunBar( { items, onSubmitted }: RunBarProps ) {
     if ( paths === null || paths.length === 0 || !canSubmit( queue ) ) {
       return;
     }
+    if ( queueNow().connection !== queue.connection ) { return; }
     setProblem( null );
     submitBatch( paths, asPreview ).then( ( submitted ) => {
       if ( submitted > 0 ) {
@@ -121,14 +126,14 @@ export function RunBar( { items, onSubmitted }: RunBarProps ) {
     <div className="run-bar" role="region" aria-label={t( 'run.region' )}>
       <span className="run-count">{t( 'run.chosen', { count: items.length } )}</span>
       <div className="run-action">
-        <button type="button" className="primary" disabled={!canSubmit( queue ) || none} onClick={() => { run( false ); }}>
+        <button type="button" className="primary" disabled={!canSubmit( queue ) || none} onClick={() => { protect( 'work', () => { run( false ); } ); }}>
           {t( 'run.run' )}
         </button>
         <span className="run-estimate">{estimateText( full, failed )}</span>
       </div>
       {videos && (
         <div className="run-action">
-          <button type="button" className={nudge ? 'nudged' : undefined} disabled={!canSubmit( queue ) || none} onClick={() => { run( true ); }}>
+          <button type="button" className={nudge ? 'nudged' : undefined} disabled={!canSubmit( queue ) || none} onClick={() => { protect( 'work', () => { run( true ); } ); }}>
             {t( 'run.preview', { seconds: PREVIEW_SECONDS } )}
           </button>
           <span className="run-estimate">{estimateText( preview, failed )}</span>

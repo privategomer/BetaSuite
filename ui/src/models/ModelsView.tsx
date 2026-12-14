@@ -3,8 +3,14 @@
 // file". The detector recommended for this PC is marked and installs and
 // switches in one click, turning the GPU on when the PC has one it can use,
 // so the recommendation never runs on the slow path.
-import { useCallback, useEffect, useState } from 'react';
-import { engineRequest, isEngineError, type EngineError } from '../engine/client';
+import { useCallback, useEffect, useId, useState } from 'react';
+import { settingsUnchanged } from '../unsaved';
+import { useResources } from '../resources/store';
+import { refusal, type Check } from '../settings/draft';
+import { CostNotice, DraftBar } from '../settings/DraftBar';
+import { useSettings } from '../settings/useSettings';
+import { onSettingsWritten } from '../settings/api';
+import { isEngineError, type EngineError } from '../engine/client';
 import { useEngineStatus } from '../engine/status';
 import { errorText } from '../i18n/errors';
 import { msgKey, t } from '../i18n/format';
@@ -38,7 +44,47 @@ function asError( error: unknown ): EngineError | null {
   return isEngineError( error ) ? error : null;
 }
 
+// models.use cannot check a download until the engine verifies it.
+// Show the possible cost up front and the exact cost for installed models.
+function UseChoice( { row, gpu, disabled, onUse, label }: {
+  row: ModelRow; gpu: boolean; disabled: boolean; onUse: () => void; label: string;
+} ) {
+  const description = useId();
+  const [ answer, setAnswer ] = useState<{ row: ModelRow; gpu: boolean; check: Check } | null>( null );
+  const [ attempt, setAttempt ] = useState( 0 );
+  const installed = row.state === 'installed';
+  const check: Check = answer?.row === row && answer.gpu === gpu ? answer.check : { state: 'checking' };
+  useEffect( () => {
+    if ( !installed ) { return; }
+    let live = true;
+    switchToModel( row.id, gpu, true ).then( change => {
+      if ( !change.dry_run || change.written ) { throw new Error( 'Unexpected model review response' ); }
+      if ( live ) { setAnswer( { row, gpu, check: { state: 'ok', change } } ); }
+    } ).catch( ( error: unknown ) => {
+      if ( live ) { setAnswer( { row, gpu, check: refusal( error ) } ); }
+    } );
+    return () => { live = false; };
+  }, [ row, gpu, installed, attempt ] );
+  return (
+    <div>
+      <div className="model-note" id={description}>
+        <p>{t( 'models.review.choice' )}</p>
+        {gpu && <p>{t( 'models.review.gpu' )}</p>}
+        {installed ? <CostNotice check={check} /> : <p>{t( 'models.review.install' )}</p>}
+      </div>
+      {installed && check.state === 'refused' && (
+        <button type="button" disabled={disabled} onClick={() => { setAnswer( null ); setAttempt( previous => previous + 1 ); }}>
+          {t( 'settings.retry' )}
+        </button>
+      )}
+      <button type="button" aria-describedby={description} className="primary" onClick={onUse}
+        disabled={disabled || ( installed && check.state !== 'ok' )}>{label}</button>
+    </div>
+  );
+}
+
 interface RowProps {
+  reviewBlocked: boolean;
   row: ModelRow;
   inUse: boolean;
   recommended: boolean;
@@ -117,7 +163,7 @@ function ModelItem( props: RowProps ) {
         )}
         {installed && !inUse && (
           <>
-            <button type="button" className="primary" onClick={props.onUse} disabled={busy}>{t( 'models.action.use' )}</button>
+            <UseChoice row={row} gpu={false} onUse={props.onUse} disabled={busy || props.reviewBlocked} label={t( 'models.action.use' )} />
             <button type="button" onClick={props.onRemove} disabled={busy}>{t( 'models.action.remove' )}</button>
           </>
         )}
@@ -174,10 +220,9 @@ function Recommendation( { list, active, busy, onGo }: RecommendProps ) {
     <section className="models-recommend" aria-labelledby="models-recommend-title">
       <h3 id="models-recommend-title">{t( 'models.recommend.title', { name: modelName( id ) } )}</h3>
       <p>{reason}</p>
-      <button type="button" className="primary" onClick={onGo} disabled={busy || active}>
-        {active ? t( 'models.recommend.working' )
-          : row.state === 'installed' ? t( 'models.recommend.use' ) : t( 'models.recommend.install_and_use' )}
-      </button>
+      <UseChoice row={row} gpu={!gpuReady} onUse={onGo} disabled={busy || active}
+        label={active ? t( 'models.recommend.working' )
+          : row.state === 'installed' ? t( 'models.recommend.use' ) : t( 'models.recommend.install_and_use' )} />
     </section>
   );
 }
@@ -191,7 +236,11 @@ function groups(): readonly { kind: ModelKind; title: string; intro: string }[] 
 
 export function ModelsView() {
   const engine = useEngineStatus();
+  const { draft } = useSettings();
   const events = useModelEvents();
+  const { pending } = useResources();
+  const pendingGpu = pending.some( change => 'gpu_enabled' in change.values || change.resets.includes( 'gpu_enabled' ) );
+  const reviewBlocked = draft.count > 0 || pendingGpu;
   const [ list, setList ] = useState<ModelsList | null>( null );
   const [ loadError, setLoadError ] = useState<EngineError | null>( null );
   const [ busy, setBusy ] = useState( false );
@@ -247,10 +296,12 @@ export function ModelsView() {
     await removeModel( id );
     return { tone: 'ok', text: t( 'models.notice.removed', { name: modelName( id ) } ) };
   } );
-  const turnOnGpu = () => run( 'config.set', async () => {
-    await engineRequest( 'config.set', { values: { gpu_enabled: 1 } } );
-    return { tone: 'ok', text: t( 'models.notice.gpu_on' ) };
-  } );
+  useEffect( () => onSettingsWritten( paths => {
+    if ( paths.includes( 'gpu_enabled' ) ) {
+      setNotice( { tone: 'ok', text: t( 'models.notice.gpu_on' ) } );
+      refresh();
+    }
+  } ), [ refresh ] );
   const importFile = () => run( 'models.import', async () => {
     const path = await pickModelFile( t( 'models.import.dialog_title' ), t( 'models.import.filter' ) );
     if ( path === null ) {
@@ -279,12 +330,13 @@ export function ModelsView() {
       } );
     }
     return run( 'models.install', async () => {
+      const approved = settingsUnchanged();
       installThenUse( id, gpu, ( result, error ) => {
-        setNotice( error === null
-          ? { tone: 'ok', text: usedText( id, result?.moves ?? [] ) }
-          : { tone: 'problem', text: errorText( error ) } );
+        setNotice( error !== null ? { tone: 'problem', text: errorText( error ) }
+          : result === null ? { tone: 'problem', text: t( 'models.review.changed' ) }
+            : { tone: 'ok', text: usedText( id, result.moves ) } );
         refresh();
-      } );
+      }, approved );
       markQueued( id );
       await installModel( id );
       return null;
@@ -307,8 +359,12 @@ export function ModelsView() {
     <section className="view models-view" aria-labelledby="models-title">
       <h2 id="models-title" className="models-title">{t( 'models.title' )}</h2>
       <p className="view-intro">{t( 'models.intro' )}</p>
-      <GpuNotice list={list} busy={busy} onUseGpu={() => { void turnOnGpu(); }} />
-      <Recommendation list={list} busy={busy} active={events.active.has( recommendedId )}
+      <GpuNotice list={list} busy={busy || draft.locked || pendingGpu} onUseGpu={() => {
+        setNotice( null );
+        draft.edit( 'gpu_enabled', { set: 1 } );
+      }} />
+      {reviewBlocked && <p role="status">{t( 'models.review.pending' )}</p>}
+      <Recommendation list={list} busy={busy || reviewBlocked} active={events.active.has( recommendedId )}
         onGo={() => { void recommended( list ); }} />
       {notice !== null && (
         <p className={`models-result ${notice.tone}`} role={notice.tone === 'problem' ? 'alert' : 'status'}>{notice.text}</p>
@@ -326,7 +382,7 @@ export function ModelsView() {
           )}
           <ul className="models-list">
             {list.models.filter( ( row ) => row.kind === group.kind ).map( ( row ) => (
-              <ModelItem key={row.id} row={row} busy={busy}
+              <ModelItem reviewBlocked={reviewBlocked} key={row.id} row={row} busy={busy}
                 inUse={list.in_use[ group.kind ] === row.id}
                 recommended={row.id === recommendedId}
                 progress={events.active.get( row.id )}
@@ -339,6 +395,7 @@ export function ModelsView() {
           </ul>
         </section>
       ) )}
+      <DraftBar draft={draft} describe />
     </section>
   );
 }

@@ -3,40 +3,17 @@
 // on, or cancel the jobs and start them again with it. Shown wherever a
 // change meets config.busy (betautils_serve_changes in the engine).
 import { useState } from 'react';
-import { isEngineError } from '../engine/client';
-import { errorText } from '../i18n/errors';
 import { t } from '../i18n/format';
-import { describeError, log } from '../log';
-import { changeAfterJobs, restartWithChange, type SettingsChange } from '../resources/api';
-import { refreshPending } from '../resources/store';
 
 export type BusyOutcome = 'after_jobs' | 'resume' | 'requeue';
 
 interface BusyChoicesProps {
-  readonly change: SettingsChange;
-  // The change is taken care of: the caller can forget its pending edit.
-  readonly onDone: ( outcome: BusyOutcome ) => void;
+  readonly working: boolean;
+  readonly go: ( outcome: BusyOutcome ) => void;
 }
 
-export function BusyChoices( { change, onDone }: BusyChoicesProps ) {
-  const [ working, setWorking ] = useState( false );
+export function BusyChoices( { working, go }: BusyChoicesProps ) {
   const [ confirmRequeue, setConfirmRequeue ] = useState( false );
-  const [ problem, setProblem ] = useState<string | null>( null );
-
-  const go = ( outcome: BusyOutcome ) => {
-    setWorking( true );
-    setProblem( null );
-    const request = outcome === 'after_jobs' ? changeAfterJobs( change ) : restartWithChange( change, outcome );
-    log.info( `settings change while jobs run: ${outcome}` );
-    request.then(
-      () => { refreshPending(); onDone( outcome ); },
-      ( error: unknown ) => {
-        log.error( `settings change (${outcome}) failed: ${describeError( error )}` );
-        setProblem( isEngineError( error ) ? errorText( error ) : t( 'busy.failed' ) );
-      },
-    ).finally( () => { setWorking( false ); } );
-  };
-
   return (
     <div className="busy-choices" role="group" aria-label={t( 'busy.title' )}>
       <p className="busy-choices-title">{t( 'busy.title' )}</p>
@@ -59,7 +36,6 @@ export function BusyChoices( { change, onDone }: BusyChoicesProps ) {
           <button type="button" disabled={working} onClick={() => { setConfirmRequeue( false ); }}>{t( 'busy.requeue_back' )}</button>
         </div>
       )}
-      {problem !== null && <p className="busy-choices-problem" role="alert">{problem}</p>}
     </div>
   );
 }

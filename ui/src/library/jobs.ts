@@ -3,6 +3,7 @@
 // and kept current by job events. Progress per job comes from job.progress,
 // the only event that may be dropped, so it is a picture, never a count.
 import { useSyncExternalStore } from 'react';
+import { getGuard } from '../unsaved';
 import { onEvent } from '../engine/events';
 import { followEngineStatus } from '../engine/status';
 import { describeError, log } from '../log';
@@ -128,7 +129,7 @@ export function canSubmit( queue: Queue ): boolean {
 }
 
 export async function submitBatch( paths: readonly string[], preview: boolean ): Promise<number> {
-  if ( !canSubmit( current ) ) {
+  if ( getGuard() !== null || !canSubmit( current ) ) {
     return 0;
   }
   const submission = { stopped: false, inFlight: null as Promise<unknown> | null };

@@ -5,7 +5,6 @@ import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { t } from '../i18n/format';
 import { describeError, log } from '../log';
-import { setJobsHold } from '../unsaved';
 import { jobCommand } from './api';
 import { onQueueDrained, queueNow, useQueue, type Queue } from './jobs';
 import { useEffect } from 'react';
@@ -83,12 +82,11 @@ function start(): void {
   } );
 }
 
-// Mounted once by the app: keeps the close hold and the tray in step with the queue.
+// Mounted once by the app: keeps the tray in step with the queue.
 export function useBackground(): void {
   const queue = useQueue();
   useEffect( () => { start(); }, [] );
   useEffect( () => {
-    setJobsHold( queue.busy );
     if ( trayAvailable ) {
       invoke( 'tray_status', { tooltip: tooltip( queue ) } ).catch( ( error: unknown ) => {
         log.debug( `tray_status failed: ${describeError( error )}` );

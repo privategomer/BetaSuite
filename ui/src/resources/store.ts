@@ -69,9 +69,11 @@ export function refreshGovernor(): void {
   );
 }
 
+let pendingRead = 0;
 export function refreshPending(): void {
+  const read = ++pendingRead;
   pendingChanges().then(
-    ( answer ) => { publish( { pending: answer.pending } ); },
+    ( answer ) => { if ( read === pendingRead ) { publish( { pending: answer.pending } ); } },
     ( error: unknown ) => { log.warn( `config.pending failed: ${describeError( error )}` ); },
   );
 }

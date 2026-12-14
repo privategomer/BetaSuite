@@ -8,35 +8,29 @@
 // (left under the frame style). The figures and tiles are drawn in the
 // mode shown, by the engine's own code (preview.look).
 //
-// A change is held as pending until applied: the pictures show it at once
-// (preview.look with the pending values as per-run overrides, and removed
-// settings as resets) and the bar says what applying it costs (a config.set
-// dry run), as every setting does before it is written. The art style is
-// applied straight away, since it costs nothing.
+// Figures, tiles, reverse controls and registry rows share one draft.
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import type { OpenHelp } from '../help/location';
 import { t, hasMessage, msgKey } from '../i18n/format';
+import { DraftBar } from '../settings/DraftBar';
 import { errorText } from '../i18n/errors';
 import { labelName, unavailableText } from '../i18n/labels';
 import { describeError, log } from '../log';
 import { setValues } from '../settings/api';
 import type { EditorContext } from '../settings/editors';
-import { CostNotice, refusal, type Check } from '../settings/SettingRow';
+import { refusal, type Editing, type Loaded } from '../settings/draft';
 import { SettingsFold } from '../settings/SettingsFold';
-import { useSettings, type Loaded } from '../settings/useSettings';
-import { setGuard } from '../unsaved';
+import { useSettings } from '../settings/useSettings';
 import type { PreviewRequest } from './api';
 import {
   ART_STYLE_PATH, boxPercent, byPart, CENSORED_PATH, DEFAULT_ART_STYLE, dressFor, figureItem, FRAME_STYLE_PATH, heldResets, heldValues,
   ITEMS_PATH, matchingPreset, neighbour, presetsFor, nextRole, PERSON_WINDOWS_PATH, REVERSE_PATH, reverseState, roleOf, savedWindows, stylePath,
-  tileItem, tileSex, windowLabel, withLabel, without, withRole,
-  type Dress, type HeldChanges, type LabelInfo, type Preset, type Role, type Sex, type View,
+  tileItem, tileSex, withLabel, withRole,
+  type Dress, type LabelInfo, type Preset, type Role, type Sex, type View,
 } from './model';
 import { PersonWindows } from './PersonWindows';
 import { StyleEditor } from './StyleEditor';
 import { usePreviews, type Drawn } from './usePreviews';
-
-const DRY_RUN_DELAY_MS = 300;
 
 // kept: the user already had a choice, so nothing was written.
 export type FirstRunAnswer = 'chosen' | 'skipped' | 'kept';
@@ -243,9 +237,8 @@ function Tile( { label, index, active, drawn, missing, on, role, style, presets,
 }
 
 interface ScreenProps {
-  readonly data: Loaded;
+  readonly data: Editing;
   readonly onHelp: OpenHelp;
-  readonly reload: () => void;
   // The first run's version: no unsaved-changes guard, no mode switch, no
   // "More" fold, and Done and Skip instead of Apply. onDone runs once the
   // answer is written.
@@ -255,7 +248,9 @@ interface ScreenProps {
 // Paths the reverse panel shows itself, left out of its settings fold.
 const REVERSE_SHOWN = [ REVERSE_PATH, CENSORED_PATH, FRAME_STYLE_PATH, PERSON_WINDOWS_PATH ];
 
-function Screen( { data, onHelp, reload, firstRun }: ScreenProps ) {
+function Screen( { data, onHelp, firstRun }: ScreenProps ) {
+  const { draft } = data;
+  const pending = draft.reviewed;
   const labels = useMemo( () => labelsOf( data ), [ data ] );
   const presets = useMemo( () => [ ...( data.schema.presets ?? [] ) ], [ data ] );
   const groups = useMemo( () => byPart( labels ), [ labels ] );
@@ -268,39 +263,33 @@ function Screen( { data, onHelp, reload, firstRun }: ScreenProps ) {
   }, [ data ] );
   const windowsSaved = useMemo( () => savedWindows( data.values.keys() ), [ data ] );
   const saved = data.values.get( ART_STYLE_PATH )?.value;
-  const [ artStyle, setArtStyle ] = useState( typeof saved === 'string' ? saved : DEFAULT_ART_STYLE );
+  const artStyle = typeof saved === 'string' ? saved : DEFAULT_ART_STYLE;
   const [ sex, setSex ] = useState<Sex>( 'female' );
   const [ dress, setDress ] = useState<Dress>( 'unclothed' );
-  const [ pending, setPending ] = useState<HeldChanges>( (): HeldChanges => (
-    firstRun !== undefined
-      ? { [ ITEMS_PATH ]: { set: [ ...( data.schema.first_run_items ?? [] ) ] } } : {} ) );
   const [ firstRunError, setFirstRunError ] = useState<readonly string[] | null>( null );
   const [ active, setActive ] = useState( 0 );
   const [ focused, setFocused ] = useState<string | null>( null );
-  const [ answer, setAnswer ] = useState<{ readonly to: HeldChanges; readonly check: Check } | null>( null );
-  const [ applying, setApplying ] = useState( false );
+  const [ finishing, setApplying ] = useState( false );
+  const applying = draft.locked || finishing;
   const grid = useRef<HTMLDivElement>( null );
   const frameEditorId = useId();
 
   const values = useMemo( () => heldValues( pending ), [ pending ] );
   const resets = useMemo( () => heldResets( pending ), [ pending ] );
-  // A setting as it would be once the pending changes are applied.
-  const current = useCallback( ( path: string ): unknown => {
-    const held = pending[ path ];
-    return held !== undefined && 'set' in held ? held.set : data.values.get( path )?.value;
-  }, [ pending, data ] );
-
+  const current = ( path: string ) => data.values.get( path )?.value;
   const items = stringList( current( ITEMS_PATH ) );
   const hidden = useMemo( () => new Set( items ), [ items ] );
   const mode: Mode = current( REVERSE_PATH ) === true ? 'reverse' : 'normal';
   const censoredSaved = data.values.get( CENSORED_PATH )?.value ?? null;
-  const reverse = useMemo( () => reverseState( windowsSaved, censoredSaved, items, pending ), [ windowsSaved, censoredSaved, items, pending ] );
+  const reverse = useMemo( () => reverseState( windowsSaved, censoredSaved, items, {} ), [ windowsSaved, censoredSaved, items ] );
   const roleFor = ( label: string ): Role | undefined => ( mode === 'reverse' ? roleOf( label, reverse ) : undefined );
   const view = ( label: string ) => data.labels.get( label );
   const available = useCallback( ( label: string ) => data.labels.get( label )?.available !== false, [ data ] );
   const styleOf = ( label: string ) => {
     const held = pending[ stylePath( label ) ];
-    return held !== undefined && 'set' in held ? held.set : view( label )?.fields[ 'censor_style' ]?.value;
+    const resolved = view( label )?.fields[ 'censor_style' ];
+    if ( draft.effective !== null && resolved !== undefined ) { return resolved.value; }
+    return held !== undefined && 'set' in held ? held.set : resolved?.value;
   };
 
   const requests = useMemo( () => {
@@ -323,40 +312,7 @@ function Screen( { data, onHelp, reload, firstRun }: ScreenProps ) {
   }, [ artStyle, sex, dress, labels, styleChoices, mode ] );
   const previews = usePreviews( requests, values, true, resets );
 
-  // What applying the pending changes would cost, asked as a dry run.
-  useEffect( () => {
-    if ( Object.keys( pending ).length === 0 ) {
-      return undefined;
-    }
-    let live = true;
-    const timer = window.setTimeout( () => {
-      setValues( values, true, resets ).then(
-        ( change ) => { if ( live ) { setAnswer( { to: pending, check: { state: 'ok', change } } ); } },
-        ( error: unknown ) => { if ( live ) { setAnswer( { to: pending, check: refusal( error ) } ); } },
-      );
-    }, DRY_RUN_DELAY_MS );
-    return () => { live = false; window.clearTimeout( timer ); };
-  }, [ pending, values, resets ] );
-  // Counted in parts: each label switched or given another role, and each
-  // other setting changed.
-  const savedItems = new Set( stringList( data.values.get( ITEMS_PATH )?.value ) );
-  const savedReverse = reverseState( windowsSaved, censoredSaved, [ ...savedItems ], {} );
-  const roleChanges = Object.keys( pending ).some( ( path ) => path === CENSORED_PATH || windowLabel( path ) !== null )
-    ? labels.filter( ( label ) => roleOf( label.id, reverse ) !== roleOf( label.id, savedReverse ) ).length : 0;
-  const pendingCount = Object.keys( pending ).filter( ( path ) => path !== ITEMS_PATH && path !== CENSORED_PATH && windowLabel( path ) === null ).length
-    + ( ITEMS_PATH in pending ? [ ...new Set( [ ...savedItems, ...items ] ) ].filter( ( label ) => savedItems.has( label ) !== hidden.has( label ) ).length : 0 )
-    + roleChanges;
-  const check: Check = useMemo( () => ( Object.keys( pending ).length === 0 ? { state: 'idle' }
-    : answer?.to === pending ? answer.check : { state: 'checking' } ), [ answer, pending ] );
-
-  const change = ( path: string, value: unknown ) => {
-    setPending( ( previous ) => {
-      const held = path.startsWith( 'item_overrides.' ) ? view( path.split( '.' )[ 1 ] ?? '' )?.fields[ 'censor_style' ]?.value
-        : data.values.get( path )?.value;
-      // Back to what is saved: nothing pending for this path.
-      return JSON.stringify( held ) === JSON.stringify( value ) ? without( previous, path ) : { ...previous, [ path ]: { set: value } };
-    } );
-  };
+  const change = ( path: string, value: unknown ) => { draft.edit( path, { set: value } ); };
   const toggle = ( label: string ) => {
     if ( !available( label ) ) {
       return;
@@ -364,7 +320,11 @@ function Screen( { data, onHelp, reload, firstRun }: ScreenProps ) {
     if ( mode === 'reverse' ) {
       const role = nextRole( roleOf( label, reverse ) );
       log.info( `what to hide: ${label} ${role} in reverse mode (pending)` );
-      setPending( ( previous ) => withRole( previous, label, role, windowsSaved, censoredSaved, items ) );
+      const base = draft.saved;
+      if ( base !== null ) {
+        draft.replace( withRole( pending, label, role, savedWindows( base.values.keys() ),
+          base.values.get( CENSORED_PATH )?.value, items ) );
+      }
       return;
     }
     log.info( `what to hide: ${label} ${hidden.has( label ) ? 'off' : 'on'} (pending)` );
@@ -378,25 +338,6 @@ function Screen( { data, onHelp, reload, firstRun }: ScreenProps ) {
     log.info( `what to hide: ${next} mode (pending)` );
     change( REVERSE_PATH, next === 'reverse' );
   };
-  // Resolves true once written; false when the engine refused it.
-  const apply = useCallback( (): Promise<boolean> => {
-    setApplying( true );
-    log.info( `what to hide: applying ${Object.keys( pending ).join( ', ' )}` );
-    return setValues( values, false, resets ).then(
-      () => { setPending( {} ); reload(); return true; },
-      ( error: unknown ) => { setAnswer( { to: pending, check: refusal( error ) } ); return false; },
-    ).finally( () => { setApplying( false ); } );
-  }, [ pending, values, resets, reload ] );
-  const discard = useCallback( () => { setPending( {} ); }, [] );
-
-  // While changes are pending, leaving the screen or closing the window
-  // asks first (App, unsaved.ts).
-  useEffect( () => {
-    if ( firstRun === undefined ) {
-      setGuard( pendingCount > 0 ? { count: pendingCount, check, apply, discard } : null );
-    }
-  }, [ firstRun, pendingCount, check, apply, discard ] );
-  useEffect( () => () => { setGuard( null ); }, [] );
   // The first run's two ways out. Skip writes the default parts with the
   // shipped looks, whatever was changed on screen; Done writes the screen.
   const answerFirstRun = ( reply: FirstRunAnswer ) => {
@@ -416,18 +357,13 @@ function Screen( { data, onHelp, reload, firstRun }: ScreenProps ) {
       ( error: unknown ) => {
         log.warn( `first run, what to hide not saved: ${describeError( error )}` );
         const refused = refusal( error );
-        setFirstRunError( refused.state === 'refused' ? refused.lines : [ t( 'settings.request_failed' ) ] );
+        setFirstRunError( refused.lines );
         setApplying( false );
       },
     );
   };
   const chooseStyle = ( choice: string ) => {
-    setArtStyle( choice );
-    log.info( `art style: ${choice}` );
-    // Costs nothing (no cache key), so it is written straight away.
-    setValues( { [ ART_STYLE_PATH ]: choice }, false ).catch( ( error: unknown ) => {
-      log.warn( `art style not saved: ${describeError( error )}` );
-    } );
+    change( ART_STYLE_PATH, choice );
   };
 
   // Focusing a tile shows the figure that has its part and marks the part.
@@ -470,14 +406,14 @@ function Screen( { data, onHelp, reload, firstRun }: ScreenProps ) {
   const figureAlt = ( side: View ) => ( mode === 'reverse' ? t( 'hide.figure.alt_reverse', { sex, view: side, dress } )
     : t( 'hide.figure.alt', { sex, view: side, dress } ) );
   const frameEntry = data.schema.settings.find( ( setting ) => setting.path === FRAME_STYLE_PATH );
-  const editorContext: EditorContext = { paths: [ ...data.values.keys() ], valueOf: current };
+  const editorContext: EditorContext = { paths: [ ...data.values.keys() ], valueOf: current, overrides: values, resets };
   const figureState = ( label: string ) => {
     const role = roleFor( label );
     return role === undefined ? { on: hidden.has( label ) } : { on: role !== 'ignore', role };
   };
 
   return (
-    <div className="hide-screen">
+    <div className="hide-screen" inert={applying}>
       <p className="view-intro">{firstRun === undefined ? t( 'hide.intro' ) : t( 'firstrun.hide.intro' )}</p>
 
       {firstRun === undefined && <div className="hide-mode">
@@ -576,7 +512,7 @@ function Screen( { data, onHelp, reload, firstRun }: ScreenProps ) {
                 onChange={( value ) => { change( FRAME_STYLE_PATH, value ); }} />
             </div>
           )}
-          <SettingsFold screen="reverse" data={data} onHelp={onHelp} onChanged={reload} omit={REVERSE_SHOWN} folded />
+          <SettingsFold screen="reverse" data={data} onHelp={onHelp} omit={REVERSE_SHOWN} folded />
         </section>
       )}
 
@@ -584,26 +520,17 @@ function Screen( { data, onHelp, reload, firstRun }: ScreenProps ) {
         <div className="hide-pending firstrun-hide-actions" role="region" aria-label={t( 'firstrun.hide.region' )}>
           <span>{hidden.size === 0 ? t( 'firstrun.hide.none' ) : t( 'firstrun.hide.count', { count: hidden.size } )}</span>
           {firstRunError !== null && <span className="firstrun-error" role="alert">{firstRunError.join( ' ' )}</span>}
-          <button type="button" className="primary" disabled={applying} onClick={() => { answerFirstRun( 'chosen' ); }}>
+          <button type="button" className="primary" disabled={applying || draft.saving || draft.failed.size > 0} onClick={() => { answerFirstRun( 'chosen' ); }}>
             {t( 'firstrun.hide.done' )}
           </button>
-          <button type="button" disabled={applying} onClick={() => { answerFirstRun( 'skipped' ); }}>{t( 'firstrun.hide.skip' )}</button>
-        </div>
-      )}
-
-      {firstRun === undefined && pendingCount > 0 && (
-        <div className="hide-pending" role="region" aria-label={t( 'hide.pending.region' )}>
-          <span>{t( 'hide.pending.count', { count: pendingCount } )}</span>
-          <CostNotice check={check} change={{ values, resets }} onBusyDone={() => { setPending( {} ); reload(); }} />
-          <button type="button" className="primary" disabled={applying || check.state !== 'ok'} onClick={() => { void apply(); }}>{t( 'hide.pending.apply' )}</button>
-          <button type="button" disabled={applying} onClick={discard}>{t( 'hide.pending.discard' )}</button>
+          <button type="button" disabled={applying || draft.saving || draft.failed.size > 0} onClick={() => { answerFirstRun( 'skipped' ); }}>{t( 'firstrun.hide.skip' )}</button>
         </div>
       )}
 
       {firstRun === undefined && (
         <section className="hide-more" aria-labelledby="hide-more-title">
           <h3 id="hide-more-title">{t( 'hide.more.title' )}</h3>
-          <SettingsFold screen="what_to_hide" data={data} onHelp={onHelp} onChanged={reload} />
+          <SettingsFold screen="what_to_hide" data={data} onHelp={onHelp} />
         </section>
       )}
     </div>
@@ -611,27 +538,23 @@ function Screen( { data, onHelp, reload, firstRun }: ScreenProps ) {
 }
 
 export function WhatToHide( { onHelp }: { onHelp: OpenHelp } ) {
-  const { settings, reload } = useSettings();
-  const data = settings.state === 'ready' ? settings.data : settings.state === 'loading' ? settings.last : null;
+  const { data, draft } = useSettings();
   return (
     <section className="view hide-view" aria-labelledby="hide-title">
       <h2 id="hide-title" className="hide-title">{t( 'hide.title' )}</h2>
       {data === null
         ? (
-          <p className="settings-wait" role="status">
-            {settings.state === 'failed' ? ( settings.error === null ? t( 'settings.request_failed' ) : errorText( settings.error ) )
-              : t( 'settings.loading' )}
-          </p>
+          draft.loadError === null && <p className="settings-wait" role="status">{t( 'settings.loading' )}</p>
         )
-        : <Screen data={data} onHelp={onHelp} reload={reload} />}
+        : <Screen data={data} onHelp={onHelp} />}
+      <DraftBar draft={draft} />
     </section>
   );
 }
 
 // The first run's what-to-hide step: the same screen, answered once.
 export function FirstRunHide( { onDone }: { onDone: ( answer: FirstRunAnswer ) => void } ) {
-  const { settings, reload } = useSettings();
-  const data = settings.state === 'ready' ? settings.data : null;
+  const { data, draft } = useSettings( true );
   const hasSelection = data?.values.get( ITEMS_PATH )?.source === 'local';
   const firstRun = useMemo( () => ( { onDone } ), [ onDone ] );
   useEffect( () => {
@@ -647,12 +570,10 @@ export function FirstRunHide( { onDone }: { onDone: ( answer: FirstRunAnswer ) =
       <h2 id="firstrun-hide-title" className="hide-title">{t( 'firstrun.hide.title' )}</h2>
       {data === null
         ? (
-          <p className="settings-wait" role="status">
-            {settings.state === 'failed' ? ( settings.error === null ? t( 'settings.request_failed' ) : errorText( settings.error ) )
-              : t( 'settings.loading' )}
-          </p>
+          draft.loadError === null && <p className="settings-wait" role="status">{t( 'settings.loading' )}</p>
         )
-        : <Screen data={data} onHelp={() => undefined} reload={reload} firstRun={firstRun} />}
+        : <Screen data={data} onHelp={() => undefined} firstRun={firstRun} />}
+      <DraftBar draft={draft} firstRun />
     </section>
   );
 }
