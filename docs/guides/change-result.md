@@ -2,15 +2,17 @@
 
 # Change an existing result
 
-![Library details for a completed sample video. The censored copy is listed under Results with Play and Save as buttons.](../images/desktop-library-results.png)
+See the [annotated Results drawer](../quick-start.md#censor-and-play-the-video).
 
 1. In **Library**, select the file's name and open the existing copy under
-   **Results**. In **Player**, pause and move the position slider to the
-   part you want to check. For a photo, use
-   [Show original and Show censored](photos.md) if the source is available
+   **Results**. Use **Play** for video, then pause and move the position
+   slider to the moment you want to check. For a photo, choose
+   [View censored](photos.md), then **Show original** if the source is available
 2. If useful, choose **Missed something** or **Censored too much** on the
-   result. A video mark records the position, and selecting it jumps back
-   there. [Feedback](../glossary.md#feedback) records what you saw for later review
+   censored result. Pick a body part from the alphabetical list or
+   **Not sure**. **Cancel** or Escape returns to the mark button.
+   A video mark records the position, and selecting it jumps back there.
+   [Feedback](../glossary.md#feedback) records what you saw for later review
 3. Choose the change that fits the problem. For a stronger or different effect,
    [change the look](looks.md#choose-parts-and-a-look). For a part the current
    detector cannot find, [check Models](looks.md#change-models). For the
@@ -36,7 +38,8 @@ choose **Apply**. **Discard** drops the pending edits.
 If you leave the page, close the app or start work with unsaved changes,
 choose **Stay** to keep editing. For **Censor** and **Preview**, **Apply**
 uses the new settings and **Discard** uses saved settings. Options specific
-to that job still take precedence.
+to that job still take precedence. Inactive reverse window customizations
+have [their own recovery steps](looks.md#show-selected-parts-through-an-obscured-frame).
 
 ## Apply settings during a job
 

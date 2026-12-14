@@ -142,3 +142,41 @@ test( 'Markdown cannot send the webview to a remote URL or load a remote image',
   assert.equal( helpLink( bundle, looks, '#bad%zz' ), null );
   assert.equal( helpLink( bundle, looks, '//example.invalid/page.md' ), null );
 } );
+
+test( 'offline quick start keeps both instruction lists numbered through the illustrations', () => {
+  const { page } = follow( HELP_HOME, 'quick-start.md' );
+  const html = render( page );
+  for ( const [ anchor, count, images ] of [ [ 'install-and-set-up', 6, 1 ], [ 'censor-and-play-the-video', 5, 4 ] ] ) {
+    const section = html.split( `id="${anchor}"` )[1].split( '<h2' )[0];
+    const lists = section.match( /<ol(?:\s[^>]*)?>[\s\S]*?<\/ol>/gu ) ?? [];
+    assert.equal( lists.length, 1, anchor );
+    assert.equal( lists[0].match( /<li>/gu )?.length, count, anchor );
+    assert.equal( lists[0].match( /<img /gu )?.length, images, anchor );
+  }
+} );
+
+test( 'the walkthrough and advanced comparisons load their images from the offline bundle', () => {
+  for ( const [ href, folder, names ] of [
+    [ 'quick-start.md', 'quick-start', [
+      '01-setup', '02-what-to-hide', '03-add-files', '04-select-file', '05-preview-or-censor', '06-play-result',
+    ] ],
+    [ 'guides/mask-coverage.md', 'advanced', [ 'shape', 'padding' ] ],
+    [ 'guides/scaling-overlap.md', 'advanced', [ 'scaling', 'overlap' ] ],
+    [ 'guides/smoothing.md', 'advanced', [ 'jitter', 'pulsing', 'smoothing' ] ],
+  ] ) {
+    const html = render( follow( HELP_HOME, href ).page );
+    for ( const name of names ) {
+      const path = `docs/images/${folder}/${name}.png`;
+      const url = bundle.images[path]?.url;
+      assert.match( url ?? '', /^data:image\/png;base64,/u, path );
+      const image = html.match( /<img [^>]+>/gu )?.find( ( tag ) => tag.includes( `src="${url}"` ) );
+      assert.match( image ?? '', /alt="[^"]{20,}"/u, path );
+    }
+  }
+  const scaling = helpStart( bundle, { topic: 'censor_scale_strategy' } );
+  assert.deepEqual( follow( scaling.page, '../guides/scaling-overlap.md#compare-style-scaling' ),
+    { page: 'docs/guides/scaling-overlap.md', anchor: 'compare-style-scaling' } );
+  const overlap = helpStart( bundle, { topic: 'censor_overlap_strategy.<style_type>' } );
+  assert.deepEqual( follow( overlap.page, '../guides/scaling-overlap.md#compare-overlap-strategies' ),
+    { page: 'docs/guides/scaling-overlap.md', anchor: 'compare-overlap-strategies' } );
+} );

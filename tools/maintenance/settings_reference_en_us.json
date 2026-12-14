@@ -254,8 +254,11 @@
     "cache_dir": {
       "cost_note": "Switching to a folder without matching cached detections can require fresh ones. The setting applies after restart."
     },
+    "censor_overlap_strategy.<style_type>": {
+      "example_detail": "See [the overlap comparisons](../guides/scaling-overlap.md#compare-overlap-strategies)."
+    },
     "censor_scale_strategy": {
-      "example_detail": "See [the blur strength and frame dimming comparisons](../guides/mask-coverage.md#change-how-much-detail-shows-through)."
+      "example_detail": "See [feature, image and fixed scaling side by side](../guides/scaling-overlap.md#compare-style-scaling)."
     },
     "debug_mode": {
       "cost_condition": "the overlay switches on or off",
@@ -476,7 +479,10 @@
       "cost_note": "An unfinished render may need new chunks if their boundaries change."
     },
     "render_motion_interpolation": {
-      "example_detail": "See [the position and size comparisons](../guides/smoothing.md)."
+      "example_detail": "See [the comparison between samples](../guides/smoothing.md#compare-smooth-motion-between-samples)."
+    },
+    "render_motion_size_window_seconds": {
+      "example_detail": "See [how size hold relates to smooth motion](../guides/smoothing.md#compare-smooth-motion-between-samples)."
     },
     "reverse.censor.labels": {
       "effect": "Selects which labels remain censored while the reverse-mode frame style is active."

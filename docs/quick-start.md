@@ -2,9 +2,9 @@
 
 # Install BetaSuite and play your first censored video
 
-Use a short local MP4 you are comfortable opening and reviewing. For this
-walkthrough, the clip should contain a body part the app can detect and that you
-want to hide, such as a face.
+Use a short local MP4 you are comfortable opening and reviewing. Pick a clip
+with a part you want to hide, such as a face. The pictures below use bundled
+artwork and a generated test pattern.
 
 ## Install and set up
 
@@ -19,29 +19,51 @@ want to hide, such as a face.
    SmartScreen warning or if Windows Security reports a threat
 3. On Linux, open the package from your file manager with your distribution's
    graphical package installer and choose **Install**
-4. Open **BetaSuite** from your app launcher. On the setup screen, keep the
-   recommended **Engine packages** choice and select **Set up**. This step needs
-   an internet connection. The **Graphics card** option can take 20 minutes or
-   more to download and install
-5. On **What do you want hidden?**, choose the parts to hide. For a face in your
-   test clip, turn on the matching face tile and leave its look at **Blur**.
-   Choose **Done**. **Skip: hide exposed breasts and vulvas** saves that pair
-   instead. Setup also prepares the detection and reverse-mode models
+4. Open **BetaSuite** from your app launcher. Keep the option marked
+   **Recommended for this computer** (1) and select **Set up** (2).
+   This step needs an internet connection. The **Graphics card** option
+   can take 20 minutes or more
+
+   ![The setup screen marks the recommended Processor only option with 1 and the Set up button with 2.](images/quick-start/01-setup.png)
+
+5. On **What do you want hidden?**, choose the parts to hide. For a face in
+   your clip, turn on the matching face tile and choose **Blur**. Choose
+   **Done**. **Skip: hide exposed breasts and vulvas** saves those two
+   choices. Setup also prepares the detection and reverse-mode models
 6. When **BetaSuite is ready** appears, select **Start**. If setup stops or
    reports a problem, see [Setup could not finish](troubleshooting.md#setup-could-not-finish)
 
+## Check what will be hidden
+
+You can revisit the choices on **What to hide**. Select **Clothed** (1) to
+inspect the artwork, then check the matching tile (2). The figure previews
+your selection. Use **Go to larger tile controls** (3) to move focus to the
+tiles. If you make any changes, choose **Apply**.
+
+![What to hide details. Callout 1 marks Clothed, 2 marks the checked Male face tile with a blurred face, and 3 marks Go to larger tile controls.](images/quick-start/02-what-to-hide.png)
+
 ## Censor and play the video
 
-1. In **Library**, select **Add files...** and choose your MP4. Wait for its row
-   to appear
-2. Check the box beside the file, then select **Censor**. Follow the job in
-   **Queue** as it goes from finding parts to censoring the video
-3. When the job is **Done**, open the video's row by selecting its name. Under
-   **Results**, choose **Play** for the censored copy
-4. In **Player**, use **Play** if paused. Use the position slider to check where
-   the selected part appears. Use **Save as...** beside the result in
-   **Library** if you want a copy in another folder
+1. In **Library**, select **Add files...** (1) and choose your MP4
 
-You now have a censored video. Review it before sharing it, since the
-[detector](glossary.md#detector) can miss a part or hide the wrong one.
-To see how changing a look affects the result, [compare pixelation strengths](guides/looks.md#compare-pixelation-strength).
+   ![The Library toolbar with Add files marked as 1.](images/quick-start/03-add-files.png)
+2. Wait for the file's row, then check the box beside its name (1)
+
+   ![The sample video row with its selection checkbox marked as 1.](images/quick-start/04-select-file.png)
+3. Choose **Preview 20 s** (1) to try a short slice, or **Censor** (2) for the
+   full video. Follow the job in **Queue**. You can [play a preview from
+   Library or Queue](guides/video-preview.md) before committing to the full run
+
+   ![The Library's run controls with Preview 20 s marked as 1 and Censor marked as 2.](images/quick-start/05-preview-or-censor.png)
+4. When the full job is **Done**, select the video's name in **Library**.
+   Under **Results**, choose **Play** (1) for the censored copy
+
+   ![The completed video drawer with the censored copy under Results and its Play button marked as 1.](images/quick-start/06-play-result.png)
+5. In **Player**, press **Play** if paused and use the position slider to
+   check the result. Use **Save as...** beside the result in **Library** if
+   you want a copy in another folder
+
+Review the video before sharing it. The [detector](glossary.md#detector) can
+miss a part or hide the wrong one. To try another look,
+[compare pixelation strengths](guides/looks.md#compare-pixelation-strength).
+For still images, see [Censor and compare photos](guides/photos.md).
