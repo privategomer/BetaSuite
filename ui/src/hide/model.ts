@@ -151,6 +151,10 @@ export type HeldChanges = Readonly<Record<string, Held>> & {
   readonly [inheritLabels]?: true;
 };
 
+export function suspendedLabels( held: HeldChanges ): string[] {
+  return Array.from( held[ suspendedWindows ]?.keys() ?? [] );
+}
+
 export function heldValues( held: HeldChanges ): Record<string, unknown> {
   const out: Record<string, unknown> = {};
   for ( const [ path, change ] of Object.entries( held ) ) {
@@ -247,8 +251,11 @@ export function withRole( held: HeldChanges, label: string, role: Role, saved: S
         active.set( showPath( label ), { set: SHOW_STYLE } );
       }
     } else {
-      // Capture explicit resets before generating the removal resets.
-      if ( edits.length ) { suspended.set( label, edits ); }
+      // Show recreates a plain new window. Only keep actual customizations,
+      // including explicit resets, before generating the removal resets.
+      const customized = saved.has( label ) || edits.some( ( [ path, edit ] ) =>
+        path !== showPath( label ) || 'reset' in edit || canonical( edit.set ) !== canonical( SHOW_STYLE ) );
+      if ( edits.length && customized ) { suspended.set( label, edits ); }
       for ( const path of saved.get( label ) ?? [] ) { active.set( path, { reset: true } ); }
     }
   }

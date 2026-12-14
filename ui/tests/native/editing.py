@@ -222,8 +222,8 @@ def reverse_window(ui):
         wait(ui.app, name, lambda: focused(target))
         return target
 
-    def role(state):
-        return CATALOG['hide.tile.role_label'].format(label=CATALOG['label.face_masc.name'],
+    def role(state, label='face_masc'):
+        return CATALOG['hide.tile.role_label'].format(label=CATALOG[f'label.{label}.name'],
                                                        role=CATALOG[f'hide.role.{state}'])
 
     def resolved(data):
@@ -314,6 +314,54 @@ def reverse_window(ui):
             'redrawing the tiles hid the focused frame strength')
     require(field.y + field.height <= bar.y, 'the draft bar covered the focused frame strength')
     ui.click(CATALOG['hide.pending.discard'])
+
+    # A new window can have a recoverable customization with no active paths.
+    before = Path('local.py').read_bytes()
+    new_path = 'reverse.windows.face_femme.censor_style'
+    values = {new_path: {'type': 'show', 'feather': 0.25}}
+    focus(role('ignore', 'face_femme'))
+    ui.pointer.key('space')
+    focus('Feather')
+    since = len(messages())
+    for key in ('0', 'period', '2', '5'):
+        ui.pointer.key(key)
+    ui.wire('config.set', lambda data: data['dry_run'] and data['values'] == values, since=since, kind='cmd')
+    wait(ui.app, 'new window cost ready', lambda: ui.find(lambda n: n.get_name() == CATALOG['hide.pending.apply']
+         and n.get_state_set().contains(Atspi.StateType.SENSITIVE)))
+    ui.pointer.move(150, 150)
+    ui.pointer.resize('BetaSuite', 720, 480)
+    review = ui.named(CATALOG['hide.pending.region'], Atspi.Role.LANDMARK)
+    wait(ui.app, 'minimum review width', lambda: 0 < review.get_extents(Atspi.CoordType.SCREEN).width <= 720)
+    bounds = review.get_extents(Atspi.CoordType.SCREEN)
+    for action in ('apply', 'discard'):
+        button = ui.named(CATALOG[f'hide.pending.{action}'], Atspi.Role.PUSH_BUTTON)
+        box = button.get_extents(Atspi.CoordType.SCREEN)
+        require(bounds.y <= box.y and box.y + box.height <= bounds.y + bounds.height <= 480
+                and bounds.x <= box.x and box.x + box.width <= bounds.x + bounds.width <= 720,
+                f'clipped review action {action}')
+    ui.pointer.resize('BetaSuite', 1280, 800)
+
+    def suspend():
+        target = focus(role('show', 'face_femme'))
+        for state in ('hide', 'ignore'):
+            ui.pointer.key('space')
+            wait(ui.app, state, lambda: focused(target) and target.get_name() == role(state, 'face_femme'))
+
+    suspend()
+    ui.close()
+    dialog = ui.named(CATALOG['unsaved.suspended_title'], Atspi.Role.DIALOG)
+    require(not any(n.get_name() == CATALOG['unsaved.apply'] for n in nodes(dialog)), 'inactive Apply offered')
+    ui.click(CATALOG['unsaved.stay'])
+    focus(role('ignore', 'face_femme'))
+    since = len(messages())
+    ui.pointer.key('space')
+    ui.wire('config.set', lambda data: data['dry_run'] and data['values'] == values, since=since, kind='cmd')
+    suspend()
+    ui.click(CATALOG['nav.all_settings'])
+    ui.named(CATALOG['unsaved.suspended_title'], Atspi.Role.DIALOG)
+    ui.click(CATALOG['unsaved.discard'])
+    ui.named(CATALOG['settings.search_label'])
+    require(Path('local.py').read_bytes() == before, 'suspending or discarding a window wrote settings')
 
 
 def run(binary):

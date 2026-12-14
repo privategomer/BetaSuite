@@ -5,8 +5,9 @@ import { applyAppIcon } from '../appIcon';
 import type { BusyOutcome } from '../components/BusyChoices';
 import { isEngineError } from '../engine/client';
 import { onEvent } from '../engine/events';
-import { canonical, heldResets, heldValues, ITEMS_PATH, without, type Held, type HeldChanges } from '../hide/model';
+import { canonical, heldResets, heldValues, ITEMS_PATH, suspendedLabels, without, type Held, type HeldChanges } from '../hide/model';
 import { t } from '../i18n/format';
+import { labelName } from '../i18n/labels';
 import { describeError, log } from '../log';
 import { changeAfterJobs, restartWithChange } from '../resources/api';
 import { refreshPending } from '../resources/store';
@@ -115,6 +116,12 @@ export class Draft {
 
   reviewedKeys() { return [ ...Object.keys( this.reviewed ), ...this.invalid.keys() ]; }
   get count() { return Object.keys( this.reviewed ).length + this.invalid.size; }
+  get suspended() {
+    const labels = suspendedLabels( this.reviewed );
+    if ( !labels.length ) { return undefined; }
+    const parts = new Intl.ListFormat( document.documentElement.lang ).format( labels.map( labelName ) );
+    return this.count ? t( 'hide.pending.mixed', { parts } ) : t( 'hide.pending.suspended', { parts } );
+  }
   get saving() { return Object.keys( this.automatic ).some( path => !this.failed.has( path ) ); }
   get locked() { return this.writing || this.loading || this.loadError !== null; }
   get canApply() { return !this.locked && !this.refreshing && !this.saving && this.failed.size === 0 && this.check.state === 'ok'; }
@@ -122,8 +129,9 @@ export class Draft {
   private publish() {
     const count = Math.max( Number( this.writing ), this.count + Object.keys( this.automatic ).length );
     if ( !this.firstRun ) {
-      setGuard( count === 0 ? null : {
-        count, check: this.loadError ?? this.failed.values().next().value ?? this.check,
+      const suspended = this.suspended;
+      setGuard( count === 0 && suspended === undefined ? null : {
+        count, suspended, check: this.loadError ?? this.failed.values().next().value ?? this.check,
         writing: this.writing || this.saving, canApply: this.canApply,
         discard: this.discard, apply: this.apply,
       } );

@@ -1413,11 +1413,72 @@ button.link {
   background: var(--color-surface);
 }
 
-.draft-bar {
+.draft-bar,
+.suspended-notice {
   flex: none;
   max-block-size: 30vh;
-  overflow: auto;
   overflow-wrap: anywhere;
+  padding: 0.4rem 0.6rem;
+  flex-wrap: nowrap;
+  align-items: stretch;
+}
+
+.draft-panel {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-inline-size: 0;
+}
+
+.draft-details {
+  overflow: auto;
+  scroll-padding-block: 0.35rem;
+}
+
+.draft-content {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem 0.75rem;
+}
+
+.draft-scroll-hint {
+  border-block-start: 1px solid var(--color-border);
+  padding-block-start: 0.15rem;
+  font-size: 0.85rem;
+  color: var(--color-text-muted);
+}
+
+.draft-dialog[open] {
+  display: flex;
+  flex-direction: column;
+  overflow-wrap: anywhere;
+}
+
+.draft-dialog .draft-panel {
+  flex: 1 1 auto;
+  min-block-size: 0;
+}
+
+.draft-dialog p {
+  margin-block: 0;
+}
+
+.draft-actions {
+  display: flex;
+  gap: 0.4rem;
+  align-self: center;
+}
+
+@media (max-width: 900px) {
+  .draft-actions {
+    flex-direction: column;
+    max-inline-size: 35%;
+  }
+
+  .draft-actions button {
+    padding: 0.25em 0.6em;
+  }
 }
 
 .draft-bar .cost-notice {
