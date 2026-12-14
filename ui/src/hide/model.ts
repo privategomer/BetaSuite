@@ -141,7 +141,15 @@ export function nextRole( role: Role ): Role {
 
 // A held change: a value to set, or a setting to remove from the local config.
 export type Held = { readonly set: unknown } | { readonly reset: true };
-export type HeldChanges = Readonly<Record<string, Held>>;
+// Keep inactive edits on the reviewed draft, even when it has no active
+// paths. A symbol survives draft spreads but stays out of Object.keys,
+// Object.entries and JSON. Apply and Discard replace the whole draft.
+const suspendedWindows = Symbol();
+const inheritLabels = Symbol();
+export type HeldChanges = Readonly<Record<string, Held>> & {
+  readonly [suspendedWindows]?: ReadonlyMap<string, readonly [string, Held][]>;
+  readonly [inheritLabels]?: true;
+};
 
 export function heldValues( held: HeldChanges ): Record<string, unknown> {
   const out: Record<string, unknown> = {};
@@ -205,9 +213,19 @@ function sameSet( a: ReadonlySet<string>, b: ReadonlySet<string> ): boolean {
   return a.size === b.size && [ ...a ].every( ( item ) => b.has( item ) );
 }
 
-// The held changes without these paths.
-export function without( held: HeldChanges, ...paths: string[] ): Record<string, Held> {
-  return Object.fromEntries( Object.entries( held ).filter( ( [ path ] ) => !paths.includes( path ) ) );
+// Only string paths participate in validation, rendering and writes.
+function changes( active: ReadonlyMap<string, Held>, windows: HeldChanges[ typeof suspendedWindows ], inherit: boolean ): HeldChanges {
+  return {
+    ...Object.fromEntries( active ),
+    ...( windows?.size && { [suspendedWindows]: windows } ),
+    ...( inherit && { [inheritLabels]: true as const } ),
+  };
+}
+
+export function without( held: HeldChanges, ...paths: string[] ): HeldChanges {
+  const active = new Map( Object.entries( held ) );
+  for ( const path of paths ) { active.delete( path ); }
+  return changes( active, held[ suspendedWindows ], held[ inheritLabels ] === true && !paths.includes( CENSORED_PATH ) );
 }
 
 // The held changes with one label given a role. A change that brings a
@@ -215,17 +233,23 @@ export function without( held: HeldChanges, ...paths: string[] ): Record<string,
 export function withRole( held: HeldChanges, label: string, role: Role, saved: SavedWindows, censoredSaved: unknown,
   items: readonly string[] ): HeldChanges {
   const state = reverseState( saved, censoredSaved, items, held );
-  let next: Record<string, Held> = { ...held };
+  const active = new Map( Object.entries( held ) );
+  const suspended = new Map( held[ suspendedWindows ] );
   if ( ( role === 'show' ) !== state.windows.has( label ) ) {
-    // Whatever was held for this window goes; then what the role needs.
-    next = without( next, ...Object.keys( next ).filter( ( path ) => windowLabel( path ) === label ) );
-    const savedPaths = saved.get( label );
-    if ( role === 'show' && savedPaths === undefined ) {
-      next[ showPath( label ) ] = { set: SHOW_STYLE };
-    } else if ( role !== 'show' && savedPaths !== undefined ) {
-      for ( const path of savedPaths ) {
-        next[ path ] = { reset: true };
+    const edits = [ ...active ].filter( ( [ path ] ) => windowLabel( path ) === label );
+    for ( const [ path ] of edits ) { active.delete( path ); }
+    if ( role === 'show' ) {
+      const restore = suspended.get( label );
+      suspended.delete( label );
+      if ( restore ) {
+        for ( const [ path, change ] of restore ) { active.set( path, change ); }
+      } else if ( !saved.has( label ) ) {
+        active.set( showPath( label ), { set: SHOW_STYLE } );
       }
+    } else {
+      // Capture explicit resets before generating the removal resets.
+      if ( edits.length ) { suspended.set( label, edits ); }
+      for ( const path of saved.get( label ) ?? [] ) { active.set( path, { reset: true } ); }
     }
   }
   const censored = new Set( state.censored );
@@ -234,10 +258,22 @@ export function withRole( held: HeldChanges, label: string, role: Role, saved: S
   } else {
     censored.delete( label );
   }
-  if ( sameSet( censored, state.censored ) ) { return next; }
-  // Sorted, so the same choice always writes the same list.
-  return sameSet( censored, labelSet( censoredSaved, items ) ) ? without( next, CENSORED_PATH )
-    : { ...next, [ CENSORED_PATH ]: { set: [ ...censored ].sort() } };
+  // A temporary Hide inside needs an explicit list. Returning to the
+  // inherited selection must restore a pending reset.
+  let inherit = held[ inheritLabels ] === true;
+  if ( !sameSet( censored, state.censored ) ) {
+    const previous = active.get( CENSORED_PATH );
+    if ( previous && 'reset' in previous ) { inherit = true; }
+    if ( inherit && sameSet( censored, new Set( items ) ) ) {
+      active.set( CENSORED_PATH, { reset: true } );
+      inherit = false;
+    } else if ( sameSet( censored, labelSet( censoredSaved, items ) ) ) {
+      active.delete( CENSORED_PATH );
+    } else {
+      active.set( CENSORED_PATH, { set: [ ...censored ].sort() } );
+    }
+  }
+  return changes( active, suspended, inherit );
 }
 
 // The tile nearest in a direction, by where tiles sit on screen: the grid

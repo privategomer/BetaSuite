@@ -125,7 +125,7 @@ function Figure( { view, drawn, geometry, alt, stateOf, available, focused, onTo
               disabled={!available( box.label )}
               aria-pressed={state.role === undefined ? state.on : undefined}
               aria-label={state.role === undefined ? t( 'hide.figure.spot', { label: labelName( box.label ) } )
-                : t( 'hide.figure.spot_role', { label: labelName( box.label ), role: roleName( state.role ) } )}
+                : t( 'hide.figure.spot_role', { label: labelName( box.label ), role: roleName( state.role ), next: roleName( nextRole( state.role ) ) } )}
               onClick={() => { onToggle( box.label ); }}
             />
           );
@@ -199,7 +199,7 @@ function Tile( { label, index, active, drawn, missing, on, role, style, presets,
               data-tile-index={index}
               tabIndex={active ? 0 : -1}
               aria-disabled={unavailable !== undefined}
-              aria-describedby={why}
+              aria-describedby={why ?? `${id}-next`}
               aria-label={t( 'hide.tile.role_label', { label: name, role: roleName( role ) } )}
               aria-keyshortcuts="ArrowLeft ArrowRight ArrowUp ArrowDown Home End"
               onClick={onToggle}
@@ -207,6 +207,7 @@ function Tile( { label, index, active, drawn, missing, on, role, style, presets,
               onKeyDown={onKey}
             >
               {roleName( role )}
+              {unavailable === undefined && <span id={`${id}-next`}>{t( 'hide.tile.next', { role: roleName( nextRole( role ) ) } )}</span>}
             </button>
           </div>
         )}
@@ -486,6 +487,9 @@ function Screen( { data, onHelp, firstRun }: ScreenProps ) {
             <Segmented legend={t( 'hide.figure.dress' )} value={dress} onChange={setDress}
               options={[ { id: 'unclothed', label: t( 'hide.figure.unclothed' ) }, { id: 'clothed', label: t( 'hide.figure.clothed' ) } ]} />
           </div>
+          {selected && <button className="hide-go-tiles" type="button" onClick={() => { moveTo( active ); }}>
+            {t( 'hide.figure.tiles' )}
+          </button>}
           <div className="hide-figure-pair" aria-busy={previews.busy}>
             {VIEWS.map( ( side ) => (
               <Figure key={side} view={side} geometry={previews.geometry( `figure.${side}` )} drawn={previews.drawn.get( `figure.${side}` )} alt={figureAlt( side )}

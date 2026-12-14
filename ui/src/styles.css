@@ -1065,6 +1065,19 @@ button.link {
   gap: 0.75rem;
 }
 
+.hide-go-tiles {
+  align-self: center;
+  min-block-size: 44px;
+  max-inline-size: 100%;
+}
+
+/* The jump from the figures needs a visible destination even after a click. */
+.hide-tile-switch:focus-within,
+.hide-tile-role button:focus {
+  outline: 3px solid var(--color-focus);
+  outline-offset: 2px;
+}
+
 .segmented {
   display: inline-flex;
   gap: 0;
@@ -1233,6 +1246,17 @@ button.link {
   font-weight: 600;
 }
 
+.hide-tile-role button {
+  inline-size: 100%;
+  overflow-wrap: anywhere;
+}
+
+.hide-tile-role button span {
+  display: block;
+  font-size: 0.9em;
+  font-weight: 400;
+}
+
 .hide-mode {
   display: flex;
   flex-wrap: wrap;
@@ -1315,6 +1339,7 @@ button.link {
 
 .hide-tile-switch {
   display: flex;
+  min-block-size: 44px;
   align-items: center;
   gap: 0.35rem;
   font-weight: 600;

@@ -13,13 +13,14 @@ const art = { angular, cel, flat, ink };
 const labels = schema.labels!.map( label => label.id );
 const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aX1sAAAAASUVORK5CYII=';
 
-async function openHide( backend: 'nudenet_v3' | 'retinanet_v2' ) {
+async function openHide( backend: 'nudenet_v3' | 'retinanet_v2', saved: Record<string, unknown> = {} ) {
   vi.useFakeTimers();
   const fixture = settingsFixture( { items_to_censor: [], art_style: 'flat' }, labels.map( label => {
     const available = schema.backends![ backend ]!.labels.includes( label );
     return { label, available, rendered: false, window: false, fields: {},
       ...( available ? {} : { unavailable: { code: 'label.not_in_model', params: { backend } } } ) };
   } ) );
+  for ( const [ path, value ] of Object.entries( saved ) ) { fixture.local.set( path, value ); }
   let batch = 0;
   const preview = vi.fn( ( { data } ): unknown => {
     batch++;
@@ -170,6 +171,189 @@ test( 'reverse window, frame and person settings stay together across a mode cha
   expect( local.size ).toBe( 0 );
   await click( button( host.querySelector( '.draft-bar' )!, 'Apply' ) );
   expect( Object.fromEntries( local ) ).toEqual( values );
+} );
+
+const face = 'reverse.windows.face_masc.censor_style';
+const otherFace = 'reverse.windows.face_femme.censor_style';
+const shape = 'reverse.windows.face_masc.censor_shape';
+const feathered = { type: 'show', feather: 0.25 };
+
+async function reversePage( saved: Record<string, unknown> = {} ) {
+  const page = await openHide( 'nudenet_v3', { 'reverse.enabled': true, ...saved } );
+  const role = ( label = 'face_masc' ) => page.tile( label ).querySelector<HTMLButtonElement>( '[data-tile-index]' )!;
+  const advance = ( label?: string ) => click( role( label ) );
+  const editor = page.host.querySelector( '.hide-customize' )!;
+  const feather = () => editor.querySelector<HTMLInputElement>( 'input[type="number"]' )!;
+  const finish = ( action: string ) => click( button( page.host.querySelector( '.draft-bar' )!, action ) );
+  return { ...page, role, advance, editor, feather, finish };
+}
+
+test( 'cycling a saved window restores its pending look in the editor, preview, dry run and write', async () => {
+  const { role, advance, feather, request, set, local, finish } = await reversePage( { [ face ]: { type: 'show' } } );
+  await act( () => { role().focus(); } );
+  await change( feather(), '0.25' );
+  await checkEdits();
+  const values = { [ face ]: feathered };
+  expect( request().overrides ).toEqual( values );
+  await advance();
+  await checkEdits();
+  const hidden = { 'reverse.censor.labels': [ 'face_masc' ] };
+  expect( request() ).toEqual( { previews: expect.any( Array ), overrides: hidden, resets: [ face ] } );
+  expect( set ).toHaveBeenLastCalledWith( { name: 'config.set', data: {
+    values: hidden, resets: [ face ], dry_run: true, include_draft: true,
+  } } );
+  await advance();
+  await checkEdits();
+  expect( request() ).toEqual( { previews: expect.any( Array ), resets: [ face ] } );
+  expect( set ).toHaveBeenLastCalledWith( { name: 'config.reset', data: { paths: [ face ], dry_run: true, include_draft: true } } );
+  await advance();
+  expect( feather().value ).toBe( '0.25' );
+  await checkEdits();
+  expect( document.activeElement ).toBe( role() );
+  expect( feather().value ).toBe( '0.25' );
+  expect( request() ).toEqual( { previews: expect.arrayContaining( [
+    { art: { style: 'flat', item: 'tile.face_masc.male' }, mode: 'reverse', frame: 'on', seed: 0 },
+  ] ), overrides: values } );
+  expect( set ).toHaveBeenLastCalledWith( { name: 'config.set', data: { values, dry_run: true, include_draft: true } } );
+  expect( local.get( face ) ).toEqual( { type: 'show' } );
+  await finish( 'Apply' );
+  expect( set ).toHaveBeenLastCalledWith( { name: 'config.set', data: { values, dry_run: false } } );
+  expect( local.get( face ) ).toEqual( feathered );
+} );
+
+test( 'the figure shortcut focuses the active tile without editing and each role describes its next choice', async () => {
+  const { host, role, advance, set } = await reversePage();
+  const jump = button( host.querySelector( '.hide-figures' )!, 'Go to larger tile controls' );
+  await act( () => { role().focus(); jump.focus(); } );
+  await click( jump );
+  expect( document.activeElement ).toBe( role() );
+  expect( host.querySelectorAll( '[data-tile-index][tabindex="0"]' ) ).toHaveLength( 1 );
+  await checkEdits();
+  expect( set ).not.toHaveBeenCalled();
+  for ( const [ current, next ] of [ [ 'Ignore', 'Show' ], [ 'Show', 'Hide inside' ], [ 'Hide inside', 'Ignore' ] ] ) {
+    expect( role().getAttribute( 'aria-label' ) ).toBe( `Male face: ${current}. Press to change.` );
+    const hint = document.getElementById( role().getAttribute( 'aria-describedby' )! );
+    expect( hint?.textContent ).toBe( `Next: ${next}` );
+    expect( role().contains( hint ) ).toBe( true );
+    await advance();
+    expect( document.activeElement ).toBe( role() );
+  }
+  await act( () => { role().dispatchEvent( new KeyboardEvent( 'keydown', { key: 'Home', bubbles: true } ) ); } );
+  expect( document.activeElement ).toBe( host.querySelector( '[data-tile-index="0"]' ) );
+  expect( host.querySelector( '.draft-bar' ) ).toBeNull();
+} );
+
+test( 'cycling new windows through an empty draft keeps interleaved edits separate', async () => {
+  const { advance, feather, request, host, finish, set } = await reversePage();
+  await advance();
+  await change( feather(), '0.25' );
+  await advance();
+  await advance();
+  await checkEdits();
+  expect( host.querySelector( '.draft-bar' ) ).toBeNull();
+  expect( request().overrides ).toBeUndefined();
+  expect( set ).not.toHaveBeenCalled();
+  await advance( 'face_femme' );
+  expect( feather() ).toBeInstanceOf( HTMLInputElement );
+  expect( feather().value ).toBe( '' );
+  await change( feather(), '0' );
+  await advance( 'face_femme' );
+  await advance();
+  await checkEdits();
+  expect( request().overrides ).toEqual( { [ face ]: feathered, 'reverse.censor.labels': [ 'face_femme' ] } );
+  await advance( 'face_femme' );
+  await advance( 'face_femme' );
+  await checkEdits();
+  const values = { [ face ]: feathered, [ otherFace ]: { type: 'show', feather: 0 } };
+  expect( request().overrides ).toEqual( values );
+  await finish( 'Apply' );
+  expect( set ).toHaveBeenLastCalledWith( { name: 'config.set', data: { values, dry_run: false } } );
+} );
+
+test( 'canceling an unrelated edit keeps a suspended look, canceling the restored look ends it', async () => {
+  const { role, advance, feather, host, editor, request, set } = await reversePage( { [ face ]: { type: 'show' } } );
+  await act( () => { role().focus(); } );
+  await change( feather(), '0.25' );
+  await advance();
+  await advance();
+  const frame = host.querySelector( '.hide-frame' )!;
+  await change( frame.querySelector<HTMLInputElement>( 'input[type="number"]' )!, '19' );
+  await click( button( frame, 'Cancel' ) );
+  await advance();
+  expect( feather().value ).toBe( '0.25' );
+  await click( button( editor, 'Cancel' ) );
+  await advance();
+  await advance();
+  await advance();
+  await checkEdits();
+  expect( feather().value ).toBe( '' );
+  expect( request().overrides ).toBeUndefined();
+  expect( host.querySelector( '.draft-bar' ) ).toBeNull();
+  expect( set ).not.toHaveBeenCalled();
+} );
+
+test( 'cycling a window restores an explicit reset while keeping its other saved fields', async () => {
+  const { role, advance, editor, request, finish, set, local } = await reversePage( { [ face ]: feathered, [ shape ]: 'ellipse' } );
+  await act( () => { role().focus(); } );
+  await click( button( editor, 'Reset to default' ) );
+  await advance();
+  await checkEdits();
+  expect( request() ).toMatchObject( { resets: [ face, shape ] } );
+  await advance();
+  await advance();
+  await checkEdits();
+  expect( request() ).toEqual( { previews: expect.any( Array ), resets: [ face ] } );
+  await finish( 'Apply' );
+  expect( set ).toHaveBeenLastCalledWith( { name: 'config.reset', data: { paths: [ face ], dry_run: false } } );
+  expect( local.has( face ) ).toBe( false );
+  expect( local.get( shape ) ).toBe( 'ellipse' );
+} );
+
+test( 'cycling preserves a pending shape and a reset to inherited reverse labels', async () => {
+  const { host, role, advance, request, finish, set } = await reversePage( {
+    [ face ]: feathered, 'reverse.censor.labels': [ 'face_femme' ],
+  } );
+  await act( () => { role().focus(); } );
+  await click( button( host.querySelector( '.hide-tiles' )!, 'Reset to default' ) );
+  await click( host.querySelector<HTMLButtonElement>( '.hide-advanced > button' )! );
+  const field = host.querySelector<HTMLSelectElement>( '[data-path="reverse.windows.<label>.censor_shape"] select' )!;
+  await change( field, String( entry( 'reverse.windows.<label>.censor_shape' ).choices!.indexOf( 'ellipse' ) ) );
+  await checkEdits();
+  const values = { [ shape ]: 'ellipse' };
+  const resets = [ 'reverse.censor.labels' ];
+  expect( request() ).toMatchObject( { overrides: values, resets } );
+  await advance();
+  await checkEdits();
+  expect( request().overrides ).toEqual( { 'reverse.censor.labels': [ 'face_masc' ] } );
+  await advance();
+  await advance();
+  await checkEdits();
+  expect( request() ).toMatchObject( { overrides: values, resets } );
+  await finish( 'Apply' );
+  expect( set ).toHaveBeenLastCalledWith( { name: 'config.set', data: { values, resets, dry_run: false } } );
+} );
+
+test.each( [ 'Apply', 'Discard' ] )( '%s ends the lifetime of inactive window edits', async action => {
+  const { role, advance, feather, finish, request, set, local } = await reversePage( { [ face ]: { type: 'show' }, [ shape ]: 'ellipse' } );
+  await act( () => { role().focus(); } );
+  await change( feather(), '0.25' );
+  await advance();
+  await checkEdits();
+  await finish( action );
+  if ( action === 'Apply' ) {
+    expect( set ).toHaveBeenLastCalledWith( { name: 'config.set', data: {
+      values: { 'reverse.censor.labels': [ 'face_masc' ] }, resets: [ face, shape ], dry_run: false,
+    } } );
+    expect( local.has( face ) ).toBe( false );
+  } else {
+    expect( set ).toHaveBeenCalledTimes( 1 );
+    await advance();
+  }
+  await advance();
+  await advance();
+  await checkEdits();
+  expect( feather().value ).toBe( '' );
+  expect( request().overrides ).toEqual( action === 'Apply' ? { [ face ]: { type: 'show' }, 'reverse.censor.labels': [] } : undefined );
 } );
 
 test( 'a covered part selects clothed art and its live editor without applying', async () => {
