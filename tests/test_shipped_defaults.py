@@ -9,14 +9,23 @@ changes no output and no cache key.
 import ast
 import copy
 import os
+import random
 import re
 import unittest
 import unittest.mock
 
+import numpy as np
+
 import betaconfig
 import betautils_cache_paths as bu_cache
 import betautils_config as bu_config
+import betautils_photo as bu_photo
+import betautils_preview as bu_preview
+import betautils_reverse as bu_reverse
 import betautils_track as bu_track
+from betautils_still import still_boxes
+
+from tests import config_harness as harness
 
 REPO = os.path.dirname( os.path.dirname( os.path.abspath( __file__ ) ) )
 
@@ -334,19 +343,65 @@ class TestNothingToRender( unittest.TestCase ):
         bu_config.exit_if_nothing_to_render( unittest.mock.Mock() )
 
     def test_reverse_mode_runs_when_anything_can_change_a_frame( self ):
-        betaconfig.items_to_censor = []
-        betaconfig.reverse['enabled'] = True
-        bu_config.invalidate_config_caches()
-        self.assertIn( 'reverse mode', bu_config.nothing_to_render_reason() )
-        for change in ( lambda: betaconfig.reverse.update( empty_frame='obscure' ),
-                        lambda: betaconfig.reverse['trigger'].update( labels=[ 'exposed_breast' ] ),
-                        lambda: betaconfig.reverse['windows'].update(
-                            face_femme={ 'censor_style': { 'type': 'show' } } ) ):
-            betaconfig.reverse = copy.deepcopy( self.saved['reverse'] )
+        with harness.shipped():
+            betaconfig.items_to_censor = []
             betaconfig.reverse['enabled'] = True
-            change()
             bu_config.invalidate_config_caches()
-            self.assertIsNone( bu_config.nothing_to_render_reason() )
+            self.assertIn( 'reverse mode', bu_config.nothing_to_render_reason() )
+            baseline = copy.deepcopy( betaconfig.reverse )
+            trigger = dict( baseline['trigger'], labels=[ 'exposed_breast' ] )
+            window = { 'face_femme': { 'censor_style': { 'type': 'show' } } }
+            cases = (
+                ( 'obscure', { 'empty_frame': 'obscure' }, [] ),
+                ( 'trigger only', { 'trigger': trigger }, [ 'exposed_breast' ] ),
+                ( 'trigger with Show window', { 'trigger': trigger, 'windows': window },
+                  [ 'exposed_breast', 'face_femme' ] ),
+            )
+            for name, change, labels in cases:
+                with self.subTest( case=name ):
+                    betaconfig.reverse = dict( copy.deepcopy( baseline ), **change )
+                    bu_config.invalidate_config_caches()
+                    self.assertIsNone( bu_config.nothing_to_render_reason() )
+                    source, rendered, boxes = self.render_reverse_photo( labels, 1.0 )
+                    self.assertFalse( np.array_equal( source[:8, :8], rendered[:8, :8] ) )
+                    if 'windows' in change:
+                        window_box = self.check_show_window_box( boxes )
+                        x = window_box['x'] + window_box['w'] // 2
+                        y = window_box['y'] + window_box['h'] // 2
+                        np.testing.assert_array_equal( source[y, x], rendered[y, x] )
+                    else:
+                        self.assertEqual( [], boxes )
+
+    def test_show_window_alone_under_passthrough_preserves_the_frame( self ):
+        with harness.shipped():
+            betaconfig.items_to_censor = []
+            betaconfig.reverse.update( enabled=True, empty_frame='passthrough',
+                                       windows={ 'face_femme': { 'censor_style': { 'type': 'show' } } } )
+            betaconfig.reverse['censor']['labels'] = []
+            bu_config.invalidate_config_caches()
+            self.assertEqual( [], bu_reverse.censor_labels() )
+            self.assertEqual( set(), bu_reverse.trigger_labels() )
+            source, rendered, boxes = self.render_reverse_photo( [ 'exposed_breast', 'face_femme' ], 0.0 )
+            self.check_show_window_box( boxes )
+            np.testing.assert_array_equal( source, rendered )
+
+    def render_reverse_photo( self, labels, alpha ):
+        import betautils_detector as bu_detector
+
+        self.assertTrue( set( labels ).issubset( bu_detector.supported_labels( bu_detector.selected_backend_name() ) ) )
+        raw = bu_preview.raw_detections( [
+            dict( label=label, x=48 * index + 16, y=48, w=40, h=40 )
+            for index, label in enumerate( labels )
+        ], 128, 128 )
+        boxes = still_boxes( [ raw ], 128, 128, rng=random.Random( 0 ) )
+        self.assertEqual( alpha, bu_reverse.frame_alpha_for_still( raw, boxes ) )
+        source = np.random.default_rng( 0 ).integers( 0, 256, ( 128, 128, 3 ), dtype=np.uint8 )
+        return source, bu_photo.render( source.copy(), [ raw ], boxes, 128, 128 ), boxes
+
+    def check_show_window_box( self, boxes ):
+        self.assertEqual( [ 'face_femme' ], [ box['label'] for box in boxes ] )
+        self.assertEqual( 'show', boxes[0]['censor_style']['type'] )
+        return boxes[0]
 
     def test_all_nudenet_labels_are_valid_when_enabled_on_their_own( self ):
         import betautils_detector as bu_detector

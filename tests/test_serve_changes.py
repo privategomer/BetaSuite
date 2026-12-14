@@ -40,11 +40,13 @@ import betautils_photo as bu_photo
 import betautils_preview as bu_preview
 import betautils_protocol as bu_proto
 import betautils_queue_store as bu_queue_store
+import betautils_reverse as bu_reverse
 import betautils_serve_catalog as bu_serve_catalog
 import betautils_serve_changes as bu_changes
 import betautils_serve_config as bu_serve_config
 import betautils_serve_job as bu_serve_job
 import betautils_signals as bu_signals
+from betautils_still import still_boxes
 
 from tests import config_harness as harness
 from tests import protocol_schemas as schemas
@@ -198,7 +200,11 @@ class TestUnsupportedSelection( _ChangesTest ):
             with self.assertRaises( bu_proto.ProtocolError ) as error:
                 bu_serve_job.start_checks( { ( 'detector_backend', 'selected' ): 'nudenet_v3' } )
             self.assertEqual( 'job.nothing_to_render', error.exception.code )
-        bu_serve_job.start_checks( { ( 'reverse', 'enabled' ): True } )
+        evaluation = bu_serve_job.start_checks( {
+            ( 'reverse', 'enabled' ): True,
+            ( 'reverse', 'trigger', 'labels' ): [ 'exposed_breast' ],
+        } )
+        self.check_reverse_alpha( evaluation, { 'exposed_breast' }, 1.0 )
         bu_serve_job.start_checks( { ( 'debug_mode', ): 1 } )
         # A folder or video-type profile tunes the chosen backend's
         # per-label thresholds. It can neither remove a supported
@@ -206,6 +212,30 @@ class TestUnsupportedSelection( _ChangesTest ):
         profile = ( 'detector_backend', 'retinanet_v2', 'profiles', 'variants', 'jav',
                     'item_overrides', 'exposed_breast', 'min_prob' )
         bu_serve_job.start_checks( { ( 'items_to_censor', ): [ 'exposed_breast' ], profile: 0.4 } )
+
+    def test_reverse_with_only_unsupported_inherited_labels_leaves_the_frame_clear( self ):
+        store = bu_serve_config.store()
+        evaluation = store.evaluate( store.text(), { ( 'reverse', 'enabled' ): True } )
+        self.check_reverse_alpha( evaluation, set( self.unsupported ), 0.0 )
+
+    def check_reverse_alpha( self, evaluation, triggers, alpha ):
+        with bu_serve_config.store().evaluation_applied( evaluation ):
+            self.assertTrue( bu_reverse.enabled() )
+            self.assertEqual( 'passthrough', bu_reverse.settings()['empty_frame'] )
+            self.assertEqual( 'retinanet_v2', bu_detector.selected_backend_name() )
+            self.assertEqual( sorted( self.unsupported ), bu_reverse.censor_labels() )
+            self.assertEqual( triggers, bu_reverse.trigger_labels() )
+            supported = bu_detector.supported_labels( 'retinanet_v2' )
+            self.assertTrue( supported.isdisjoint( self.unsupported ) )
+            self.assertIn( 'exposed_breast', supported )
+            # Offer every label this detector can emit, including the explicit trigger.
+            raw = bu_preview.raw_detections( [
+                dict( label=label, x=16 + 56 * ( index % 4 ), y=16 + 56 * ( index // 4 ), w=40, h=40 )
+                for index, label in enumerate( sorted( supported ) )
+            ], 256, 256 )
+            boxes = still_boxes( [ raw ], 256, 256, rng=random.Random( 0 ) )
+            self.assertEqual( [], boxes )
+            self.assertEqual( alpha, bu_reverse.frame_alpha_for_still( raw, boxes ) )
 
     def test_promotion_requires_a_video_and_detectable_raw_evidence( self ):
         import betautils_track as bu_track
