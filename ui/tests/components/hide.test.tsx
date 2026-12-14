@@ -14,7 +14,7 @@ const art = { angular, cel, flat, ink };
 const labels = schema.labels!.map( label => label.id );
 const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aX1sAAAAASUVORK5CYII=';
 
-async function openHide( backend: 'nudenet_v3' | 'retinanet_v2', saved: Record<string, unknown> = {} ) {
+async function openHide( backend: 'nudenet_v3' | 'retinanet_v2', saved: Record<string, unknown> = {}, missingLabels = false ) {
   vi.useFakeTimers();
   const fixture = settingsFixture( { items_to_censor: [], art_style: 'flat' }, labels.map( label => {
     const available = schema.backends![ backend ]!.labels.includes( label );
@@ -35,7 +35,9 @@ async function openHide( backend: 'nudenet_v3' | 'retinanet_v2', saved: Record<s
       return { key, path: `/scratch/look_previews/${key}.png`, cached: false, width, height, boxes: item.boxes };
     } ) };
   } );
-  ipc( { ...fixture.handlers, 'engine_request/preview.look': preview,
+  ipc( { ...fixture.handlers, ...( missingLabels ? {
+    'engine_request/config.get': () => ( { ...fixture.handlers['engine_request/config.get'](), labels: undefined } ),
+  } : {} ), 'engine_request/preview.look': preview,
     'engine_request/models.list': () => ( { in_use: { person: null }, custom: {}, models: [] } ),
     set_unsaved: vi.fn(), look_image: () => Array.from( atob( png ), char => char.charCodeAt( 0 ) ) } );
   const { WhatToHide } = await import( '../../src/hide/WhatToHide' );
@@ -148,6 +150,27 @@ test.each( [ 'retinanet_v2', 'nudenet_v3' ] as const )( '%s exposes the correct 
       data: { values: { items_to_censor: [ 'covered_armpits', 'covered_anus' ] }, dry_run: true, include_draft: true },
     } ) );
   }
+} );
+
+test.each( [ false, true ] )( 'reverse controls preserve unsupported saved roles with missing labels %s', async missing => {
+  const { tile, set, local } = await openHide( 'retinanet_v2', {
+    'reverse.enabled': true, 'reverse.censor.labels': [ 'covered_anus' ],
+  }, missing );
+  for ( const label of [ 'covered_anus', 'covered_armpits' ] ) {
+    const control = tile( label ).querySelector<HTMLButtonElement>( 'button[data-tile-index]' )!;
+    const name = control.getAttribute( 'aria-label' );
+    const reason = document.getElementById( control.getAttribute( 'aria-describedby' )! );
+    expect( control.getAttribute( 'aria-disabled' ) ).toBe( 'true' );
+    expect( reason?.textContent ).toContain( missing ? 'could not check' : 'retinanet_v2' );
+    await act( () => { control.focus(); } );
+    expect( document.activeElement ).toBe( control );
+    await click( control );
+    expect( control.getAttribute( 'aria-label' ) ).toBe( name );
+  }
+  await checkEdits();
+  expect( set ).not.toHaveBeenCalled();
+  expect( local.get( 'reverse.censor.labels' ) ).toEqual( [ 'covered_anus' ] );
+  expect( tile( 'exposed_breast' ).querySelector( 'button[data-tile-index]' )?.getAttribute( 'aria-disabled' ) ).toBe( 'false' );
 } );
 
 test( 'reverse window, frame and person settings stay together across a mode change', async () => {

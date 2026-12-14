@@ -38,6 +38,7 @@ import betaconst
 import betautils_cache_paths as bu_cache
 import betautils_catalog_index as bu_index
 import betautils_censor as bu_censor
+import betautils_config as bu_config
 import betautils_detector as bu_detector
 import betautils_estimate as bu_estimate
 import betautils_hash as bu_hash
@@ -190,6 +191,14 @@ def process_one_photo( root, fname, censored_folder, file_index, total_files, se
     run = recorder.start( path, job=reporter.job_id )
     started_at = time.perf_counter()
     try:
+        # A mixed job may have passed startup on the strength of video
+        # promotion. Stills use only the detector's original labels.
+        if bu_config.normal_selection_cannot_render( video_remaining=False ):
+            logger.warning( "failed %d/%d: the selected detector cannot censor any selected part in this photo: %s",
+                            number, total_files, fname )
+            reporter.error( 'job.nothing_to_render' )
+            recorder.record( run.end( 'failed', 'job.nothing_to_render' ) )
+            return 'failed'
         try:
             run.hash = bu_hash.md5_for_file( path, 16 )
         except OSError as err:

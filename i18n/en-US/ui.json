@@ -245,6 +245,7 @@
  "hide.title": "What to hide",
  "hide.unavailable.label.not_in_model": "The selected detection model ({backend}) cannot find this, so it cannot be hidden. Choose another model on the Models page.",
  "hide.unavailable.other": "This cannot be hidden with the current settings.",
+ "hide.unavailable.unknown_availability": "The app could not check whether the selected model can find this part.",
  "history.all_time_only": "This has no dates, so it is always cleared completely.",
  "history.amount": "({amount})",
  "history.backups_kept": "Library backups you saved yourself are kept.",

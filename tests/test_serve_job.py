@@ -885,11 +885,11 @@ class TestRaces( _QueueTest ):
         release = threading.Event()
         real = bu_serve_job.start_checks
 
-        def slow_checks( overrides ):
+        def slow_checks( overrides, files ):
             if threading.current_thread().name == 'job-worker':
                 checking.set()
                 release.wait( WAIT )
-            return real( overrides )
+            return real( overrides, files )
 
         with mock.patch.object( bu_serve_job, 'start_checks', slow_checks ):
             job = self.submit( 'a.mp4' )

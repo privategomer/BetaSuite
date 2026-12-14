@@ -445,7 +445,7 @@ class JobQueue:
                 raise bu_proto.ProtocolError( 'config.busy', { 'job': self.busy_job_locked() } )
             return self.estimate_context
 
-    def _become_busy_locked( self, server, overrides ):
+    def _become_busy_locked( self, overrides, files ):
         """
         When the queue is idle, a job about to join it is checked against
         the live config (nothing reads it now), the run lock is taken and
@@ -453,10 +453,10 @@ class JobQueue:
         """
         if self._busy_locked():
             return
-        start_checks( overrides )
-        self._capture_settings_locked( server )
+        start_checks( overrides, files )
+        self._capture_settings_locked()
 
-    def _capture_settings_locked( self, server ):
+    def _capture_settings_locked( self ):
         """Take the run lock and capture the settings of a newly busy queue."""
         import betautils_runlock as bu_runlock
         try:
@@ -464,9 +464,7 @@ class JobQueue:
         except bu_runlock.RunLocked as locked:
             raise bu_proto.ProtocolError( locked.error()['code'], locked.error()['params'] )
         try:
-            self.snapshot = bu_serve_config.config_get( server, {} )['settings']
-            import betautils_serve_estimate as bu_serve_estimate
-            self.estimate_context = bu_serve_estimate.context()
+            self._refresh_settings_locked()
         except BaseException:
             self._idle_locked()
             raise
@@ -497,7 +495,7 @@ class JobQueue:
         with self._cond:
             if self._stopping:
                 raise bu_proto.ProtocolError( 'engine.stopping', {} )
-            self._become_busy_locked( server, overrides )
+            self._become_busy_locked( overrides, files )
             job = bu_job.Job( uuid.uuid4().hex, [ bu_job.JobFile( path, bu_job.output_folder_for( path ) )
                                                   for path in files ], overrides )
             job.announced = False
@@ -548,7 +546,7 @@ class JobQueue:
                 # A restored job joins the queue, checked and locked as a new one is.
                 if self._stopping:
                     raise bu_proto.ProtocolError( 'engine.stopping', {} )
-                self._become_busy_locked( server, job.overrides )
+                self._become_busy_locked( job.overrides, job.remaining_paths() )
                 self._held.remove( job.id )
                 job.restored = False
                 self._waiting.append( job.id )
@@ -632,7 +630,7 @@ class JobQueue:
                     raise bu_proto.ProtocolError( 'perf.optimize_running', {} )
             take_lock = bool( self._held ) and not self._busy_locked()
             if take_lock:
-                self._capture_settings_locked( server )
+                self._capture_settings_locked()
             try:
                 if self._paused or self._held:
                     self._write_queue_locked( self._kept_locked(), paused=False )
@@ -682,12 +680,11 @@ class JobQueue:
 
     # --- settings changed while jobs run (betautils_serve_changes) ---
 
-    def _refresh_snapshot_locked( self, server ):
-        """After a change written mid-queue: config.get and job.estimate answer from the new settings."""
-        if self._busy_locked():
-            self.snapshot = bu_serve_config.config_get( server, {} )['settings']
-            import betautils_serve_estimate as bu_serve_estimate
-            self.estimate_context = bu_serve_estimate.context()
+    def _refresh_settings_locked( self ):
+        """Capture config.get and job.estimate data while the worker is quiescent."""
+        import betautils_serve_estimate as bu_serve_estimate
+        self.snapshot = bu_serve_config.saved_snapshot()
+        self.estimate_context = bu_serve_estimate.context()
 
     def restart_paused( self, server, write, wait=None ):
         """
@@ -711,8 +708,8 @@ class JobQueue:
                     while not self._stopping:
                         job = self.active
                         if not self._in_flight:
-                            if write():
-                                self._refresh_snapshot_locked( server )
+                            if write() and self._busy_locked():
+                                self._refresh_settings_locked()
                             if ( job is not None and job.state == bu_job.PAUSED and job.id in paused_here
                                  and not self._paused and not self._cancelling ):
                                 job.resume_requested = True
@@ -753,8 +750,7 @@ class JobQueue:
                 if ( job.state in bu_job.FINAL or job.id in self._held
                      or ( self._cancelling and job is self.active ) ):
                     continue
-                start = job.next_index
-                files = [ entry.path for entry in job.files[start:] ]
+                files = job.remaining_paths()
                 overrides = { '.'.join( path ): value for path, value in job.overrides.items() }
                 plans.append( ( job.id, files, overrides ) )
             for job_id, _files, _overrides in plans:
@@ -890,7 +886,7 @@ class JobQueue:
         import betautils_signals as bu_signals
         try:
             try:
-                start_checks( job.overrides )
+                start_checks( job.overrides, job.remaining_paths() )
             except bu_proto.ProtocolError as refused:
                 with self._cond:
                     # A cancel or shutdown during validation still takes effect
@@ -956,25 +952,29 @@ class JobQueue:
 
 # --- Checks a job must pass to start --------------------------------------------
 
-def start_checks( overrides ):
+def start_checks( overrides, files=() ):
     """
     Raise the ProtocolError that keeps a job with these overrides from
-    starting, checked as betatv.py checks a run: config.invalid,
-    job.nothing_to_render.
+    starting or resuming its remaining files: config.invalid, job.nothing_to_render.
+    With no file list supplied, allow for video.
     Changes the live config for a moment, so it runs only while no job
     reads it.
     """
     import betaconfig as _betaconfig   # noqa: F401  (the store's module)
     import betautils_config as bu_config
+    from betautils_photo import is_photo_name
 
-    def extra( module ):
-        return { 'nothing': bu_config.nothing_to_render_reason() is not None }
+    video_remaining = not files or any( not is_photo_name( path ) for path in files )
+
+    def extra( _module ):
+        return ( bu_config.nothing_to_render_reason() is not None
+                 or bu_config.normal_selection_cannot_render( video_remaining=video_remaining ) )
 
     store = bu_serve_config.store()
     evaluation = store.evaluate( store.text(), overrides, extra=extra )
     if not evaluation.ok:
         raise bu_serve_config._invalid( evaluation.errors )
-    if evaluation.extra['nothing']:
+    if evaluation.extra:
         raise bu_proto.ProtocolError( 'job.nothing_to_render', {} )
 
 
@@ -1058,17 +1058,18 @@ def config_get( server, data ):
         busy = _busy( server )
         if busy is None:
             return bu_serve_config.config_get( server, data )
-        if data.get( 'overrides' ):
+        prefixes, want_labels = bu_serve_config.get_options( data )
+        overrides = data.get( 'overrides', {} )
+        if not isinstance( overrides, dict ):
+            raise _bad_params( 'overrides', bu_proto.REASON_TYPE )
+        if overrides:
             raise bu_proto.ProtocolError( 'config.busy', { 'job': busy } )
-        prefixes = data.get( 'paths' )
-        if prefixes is not None and ( not isinstance( prefixes, list )
-                                      or not all( isinstance( prefix, str ) for prefix in prefixes ) ):
-            raise _bad_params( 'paths', bu_proto.REASON_TYPE )
-        snapshot = server.jobs.snapshot or []
-    rows = [ dict( row ) for row in snapshot
-             if not prefixes or any( row['path'] == prefix or row['path'].startswith( prefix + '.' )
-                                     for prefix in prefixes ) ]
-    return { 'settings': rows }
+        snapshot = server.jobs.snapshot or {}
+    result = { 'settings': [ row for row in snapshot.get( 'settings', [] )
+                             if bu_serve_config.matches_prefix( row['path'], prefixes ) ] }
+    if want_labels and 'labels' in snapshot:
+        result['labels'] = snapshot['labels']
+    return result
 
 
 def _set_after_jobs( server, data, handler ):

@@ -395,4 +395,6 @@ test( 'errorText supplies missing codes and keeps catalog messages for valid err
     .toBe( 'Something went wrong (code ui.setup.disk_full). The app log has details.' );
   expect( errorText( { code: 'ui.engine.hello_failed', params: { code: 'protocol.unsupported_version' } } ) )
     .toContain( 'The engine started but would not connect (protocol.unsupported_version)' );
+  expect( errorText( { code: 'job.nothing_to_render', params: {} } ) )
+    .toContain( 'In What to hide, choose at least one part the selected model can find' );
 } );

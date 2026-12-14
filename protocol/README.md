@@ -57,7 +57,7 @@ A change that would fail validation answers `config.invalid`, listing every prob
 
 `config.get` returns a saved nonfinite blur or pixel strength as text such as `"inf"`. This lets the client read other settings and reset or replace the invalid look.
 
-Settings must not change while a job runs. While any job is queued, running or paused, `config.set` and `config.reset` answer `config.busy` and write nothing, and `config.get` answers from the values taken when the queue became busy (with `overrides`, `config.busy`). `config.schema` is always answered.
+Settings must not change while a job runs. While any job is queued, running or paused, `config.set` and `config.reset` answer `config.busy` and write nothing. `config.get` returns saved settings and requested label views captured together when the queue became busy or settings changed at a job restart. A nonempty `overrides` object returns `config.busy`. `paths` filters only settings rows. The snapshot can omit label views when saved settings cannot be resolved, such as when a job needs an override to repair an invalid value. `config.schema` is always answered.
 
 ## Jobs
 
@@ -96,7 +96,7 @@ Pause all preserves order and checkpoints. Its hold survives restart and remains
 
 **Kept across restarts.** Every job that has not ended is written to `queue.json` in the state folder each time the queue changes, and so is a job stopped only because the engine shut down. The next engine reads them back held: `paused`, `restored` in `job.list`, after the waiting jobs. A held job runs nothing and holds nothing (no run lock; settings stay writable; a command-line run is not refused) until `job.resume` puts it back in the queue. It then continues from the file it had reached, its detection checkpoints and finished render chunks being on disk already. `job.cancel` drops a held job; it cannot be moved or paused. A saved job whose settings no longer validate is dropped, with a warning in the log.
 
-A job's checks (`config.invalid`, `job.nothing_to_render`) refuse `job.submit` when the queue is idle. A job submitted behind another is checked when it starts, and stops with that code if it fails.
+A job's checks (`config.invalid`, `job.nothing_to_render`) refuse `job.submit` when the queue is idle. A job submitted behind another is checked when it starts, and stops with that code if it fails. In normal mode an empty selection or a selection the job cannot censor returns `job.nothing_to_render`. If only video label promotion makes a mixed job viable, each photo reports a per-file `job.nothing_to_render` error and a failed outcome. The videos continue.
 
 ### Job events
 

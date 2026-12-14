@@ -117,6 +117,8 @@ This fork's releases. Versions follow [semantic versioning](https://semver.org/)
 
 ### Fixed
 
+- What to hide shows the active detector's availability and reasons while the queue is busy. The desktop refuses normal jobs whose selection cannot produce any censoring. If only video label promotion makes a mixed job viable, its photos report a failure and its videos continue. Saved choices and cache keys are unchanged
+
 - The engine now rechecks settings before resuming a job, including jobs restored after a restart. If the settings leave nothing to censor, the job stops before writing any results. Review photos saved by resumed jobs on an affected build if all parts were cleared while the job was paused
 
 - Deferred settings changes and restarting jobs with changes now validate without disrupting active censoring. Settings reads, estimates and look previews also keep replacement jobs from starting during evaluation. Review outputs made while changing settings on an affected build. Use fresh output and cache folders when reprocessing affected media to prevent reuse of earlier results

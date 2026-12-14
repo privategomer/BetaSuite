@@ -394,6 +394,49 @@ def nothing_to_render_reason():
     return "items_to_censor is empty, so nothing would be censored"
 
 
+def normal_selection_cannot_render( *, video_remaining ):
+    """Whether the detector leaves a nonempty normal selection with no possible boxes."""
+    selected = betaconfig.items_to_censor
+    # ConfigStore also calls this for candidates that may fail validation.
+    if ( bu_reverse.enabled() or not isinstance( selected, list ) or not selected
+         or not all( isinstance( label, str ) for label in selected ) ):
+        return False
+    backend = bu_detector.selected_backend_name()
+    if backend not in bu_detector.registered_backend_names():
+        return False
+    supported = bu_detector.supported_labels( backend )
+    if supported.intersection( selected ) or ( isinstance( betaconfig.debug_mode, int ) and betaconfig.debug_mode & 1 ):
+        return False
+    if not video_remaining:
+        return True
+
+    # Video promotion can turn a supported raw detection into a selected
+    # label absent from the model. It runs once on raw boxes. Type profiles
+    # can tune those boxes but cannot add labels or change the backend.
+    promotions = bu_detector.get_class_promotion( backend )
+    if not isinstance( promotions, dict ):
+        return False
+    for label in selected:
+        rules = promotions.get( label, [] )
+        for rule in rules if isinstance( rules, list ) else [ rules ]:
+            if _promotion_has_model_inputs( rule, supported ):
+                return False
+    return True
+
+
+def _promotion_has_model_inputs( rule, supported ):
+    source = rule.get( 'from' ) if isinstance( rule, dict ) else None
+    if not isinstance( source, str ) or source not in supported:
+        return False
+    requires = rule.get( 'requires' ) or []
+    if not isinstance( requires, list ):
+        return False
+    evidence = ( item.get( 'label' ) if isinstance( item, dict ) else None for item in requires )
+    possible = ( isinstance( label, str ) and label in supported for label in evidence )
+    combine = all if rule.get( 'requires_mode' ) == 'all' else any
+    return not requires or combine( possible )
+
+
 def exit_if_nothing_to_render( logger ):
     """Stop before any detection when the run would change no frame (exit 0: nothing failed)."""
     reason = nothing_to_render_reason()
