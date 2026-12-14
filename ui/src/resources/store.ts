@@ -119,10 +119,12 @@ function onEvent( name: string, data: Readonly<Record<string, unknown>> ): void 
       return;
     }
     case 'config.applied':
+      if ( data[ 'id' ] === null ) { return; } // Settings owns restart results.
       publish( { lastChange: { applied: true, error: null } } );
       refreshPending();
       return;
     case 'config.pending_failed': {
+      if ( data[ 'id' ] === null ) { return; }
       const error = data[ 'error' ] as EngineError | undefined;
       publish( { lastChange: { applied: false, error: error ?? null } } );
       refreshPending();

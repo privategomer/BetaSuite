@@ -29,7 +29,7 @@
  "error.engine.stopping": "The engine is shutting down. Restart it to run the job again; it continues from where it stopped.",
  "error.file.failed": "This file could not be processed ({exception_type}, during {stage}). The rest of the job carried on. The engine log has details.",
  "error.job.bad_state": "That job cannot do this now: it is {state, select, queued {waiting in the queue} running {running} paused {paused} completed {finished} cancelled {cancelled} other {stopped}}.",
- "error.job.no_such_file": "File {index, number} of the job could not be found, so the job was not started.",
+ "error.job.no_such_file": "File {index, number} of the job could not be found. Restore the file or locate it in Library, then try again.",
  "error.job.nothing_to_render": "This job has nothing it can hide. In What to hide, choose at least one part the selected model can find. In Reverse mode, choose a detectable part to hide or trigger the frame look, or obscure the frame even without a trigger.",
  "error.job.restart_pending": "Another settings restart is in progress. Wait for it to finish, then try again.",
  "error.job.restart_timeout": "The engine did not reach a safe point in time to apply the settings. Try again after the current step finishes.",

@@ -173,6 +173,8 @@ export async function changeAfterJobs( change: SettingsChange ): Promise<'now' |
 }
 
 // A change met config.busy: pause and apply, or cancel and start again with it.
-export const restartWithChange = async ( change: SettingsChange, mode: 'resume' | 'requeue' ) =>
-  await engineRequest( 'job.restart_with_changes', { mode, values: change.values ?? {}, resets: change.resets ?? [] } ) as
-    { mode: string; jobs: readonly string[] };
+export const restartWithChange = async ( change: SettingsChange, mode: 'resume' | 'requeue', restartId?: string ) =>
+  await engineRequest( 'job.restart_with_changes', {
+    mode, values: change.values ?? {}, resets: change.resets ?? [],
+    ...( restartId === undefined ? {} : { restart_id: restartId } ),
+  } ) as { mode: string; jobs: readonly string[]; restart_id?: string };

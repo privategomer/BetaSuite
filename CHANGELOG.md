@@ -117,6 +117,8 @@ This fork's releases. Versions follow [semantic versioning](https://semver.org/)
 
 ### Fixed
 
+- Queue shows failed and partially failed jobs, with file outcomes when available. Settings keeps the draft and allows an explicit retry when a queue restart cannot be confirmed. A missing source during requeue is shown as a file position within the remaining work
+
 - Restarting the queue with new settings keeps job order, overrides and reusable checkpoints. If the replacement jobs fail validation or the settings file cannot be written, the original work remains queued or resumes. The desktop receives the reason when a settings restart fails or times out
 
 - Desktop jobs use the saved settings and per-job overrides checked when they start or resume. Changes made through the local config tool take effect at the next dispatch, including for queued and restored jobs. Review outputs made with stale settings on an affected build. If an affected result is reused, reprocess the source into a fresh output folder

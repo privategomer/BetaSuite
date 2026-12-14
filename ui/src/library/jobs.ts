@@ -3,6 +3,7 @@
 // and kept current by job events. Progress per job comes from job.progress,
 // the only event that may be dropped, so it is a picture, never a count.
 import { useSyncExternalStore } from 'react';
+import type { EngineError } from '../engine/client';
 import { getGuard } from '../unsaved';
 import { onEvent } from '../engine/events';
 import { followEngineStatus } from '../engine/status';
@@ -20,9 +21,17 @@ export interface Progress {
   readonly rate: number;
 }
 
+export type FileOutcome = 'processed' | 'skipped' | 'failed';
+
+interface JobDetails {
+  readonly files: Readonly<Record<number, { outcome?: FileOutcome; error?: EngineError }>>;
+  readonly error?: EngineError;
+}
+
 export interface Queue {
   readonly rows: readonly JobRow[];
   readonly progress: Readonly<Record<string, Progress>>;
+  readonly details: Readonly<Record<string, JobDetails>>;
   // Videos each job wrote or found already there, from its job.file events.
   // A preview's output is not an item's result in the catalog, so this is
   // where it can be played.
@@ -42,7 +51,7 @@ export interface Queue {
 const ACTIVE: readonly JobState[] = [ 'queued', 'running', 'paused' ];
 
 let current: Queue = {
-  rows: [], progress: {}, outputs: {}, busy: false, loaded: false, loadFailed: false, online: false,
+  rows: [], progress: {}, details: {}, outputs: {}, busy: false, loaded: false, loadFailed: false, online: false,
   connection: 0, controls: false, state: null, pending: null, submitting: false,
 };
 const listeners = new Set<() => void>();
@@ -91,7 +100,8 @@ async function readSnapshot( connection: Connection ): Promise<void> {
     const progress = Object.fromEntries( Object.entries( current.progress ).filter( ( [ job ] ) => live.has( job ) ) );
     const known = new Set( rows.map( ( row ) => row.job ) );
     const outputs = Object.fromEntries( Object.entries( current.outputs ).filter( ( [ job ] ) => known.has( job ) ) );
-    publish( { ...current, rows, state, progress, outputs, busy: rows.some( holdsQueue ), loaded: true, loadFailed: false } );
+    const details = Object.fromEntries( Object.entries( current.details ).filter( ( [ job ] ) => known.has( job ) ) );
+    publish( { ...current, rows, state, progress, outputs, details, busy: rows.some( holdsQueue ), loaded: true, loadFailed: false } );
   } catch ( error: unknown ) {
     if ( session === connection ) {
       log.warn( `job.list failed: ${describeError( error )}` );
@@ -211,17 +221,29 @@ function start(): void {
     }
   } );
   onEvent( 'job.file', ( data ) => {
-    if ( session === null ) {
-      return;
+    const { job, file, state, output } = data;
+    if ( session === null || typeof job !== 'string' ) { return; }
+    if ( typeof file === 'number' && ( state === 'processed' || state === 'skipped' || state === 'failed' ) ) {
+      const details = current.details[ job ] ?? { files: {} };
+      const files: JobDetails['files'] = { ...details.files, [ file ]: { ...details.files[ file ], outcome: state } };
+      publish( { ...current, details: { ...current.details, [ job ]: { ...details, files } } } );
     }
-    const job = data[ 'job' ];
-    const output = data[ 'output' ];
-    if ( typeof job === 'string' && typeof output === 'string' ) {
+    if ( typeof output === 'string' ) {
       const paths = current.outputs[ job ] ?? [];
       if ( !paths.includes( output ) ) {
         publish( { ...current, outputs: { ...current.outputs, [ job ]: [ ...paths, output ] } } );
       }
     }
+    refreshRows();
+  } );
+  onEvent( 'job.error', ( { job, file, code, params } ) => {
+    if ( session === null || typeof job !== 'string' || typeof code !== 'string' ) { return; }
+    const error = { code, params: ( params ?? {} ) as EngineError['params'] };
+    const details = current.details[ job ] ?? { files: {} };
+    const next = typeof file === 'number'
+      ? { ...details, files: { ...details.files, [ file ]: { ...details.files[ file ], error } } }
+      : { ...details, error };
+    publish( { ...current, details: { ...current.details, [ job ]: next } } );
     refreshRows();
   } );
   onEvent( 'job.progress', ( data ) => {
