@@ -9,16 +9,34 @@
    move between tiles, Space changes a part, and Tab reaches its look
 2. Choose a **Look**, such as **Blur**, **Pixelate**, **Bars**, or **Mixed**.
    **Custom** appears when the current look differs from the presets.
-   Use [All settings to adjust shape or strength](mask-coverage.md) or
-   [edit the weighted effects in a look](matching-pairs.md)
-3. Review the figure and tile previews while editing. Use **Clothing** and
-   **Figure** to switch the examples. If a tile says the selected
+   Tab again to **Customize**. Adjust [strength or shape](mask-coverage.md)
+   or choose **Add a look** to [mix effects by weight](matching-pairs.md)
+3. Choose **Expand and compare** on a figure to see the saved and proposed
+   selections on the same artwork. For example, switch on **Covered breasts**
+   and choose **Bars**. Look at the clothed front figure. A tile always
+   samples its look, even with the switch off. If a tile says the selected
    [detector](../glossary.md#detector) cannot find that part, go to
    [Models](#change-models) to try a detector that supports it
 4. Read the cost next to the pending changes and choose **Apply** to save them,
    or **Discard** to return to the saved choices
 
 ![What to hide with the clothed figure selected. The Male face tile is checked and previews custom pixelation. The unchecked Female face tile previews blur.](../images/desktop-what-to-hide.png)
+
+## Customize a part
+
+Choose **Part** to edit another part without changing its switch. Expand the
+scope beside the selection status for the exact source. Editing an inherited
+look gives that part its own look. **Back to tile** returns to its switch.
+
+Use **Advanced** inside a look for blur method, overlap and padding. For
+multiple looks, choose one under **Edit look** and adjust its **Weight**.
+The sample repeats a fixed draw. It can stay the same when you edit a look
+that the renderer did not pick.
+
+The page's **Advanced** section holds shared settings. The renderer checks
+shape on the individual look, then its style type, then the part, then the
+global default. For example, a bar can keep its box even when the part uses
+an ellipse. [Box padding](mask-coverage.md) resolves separately for each axis.
 
 ## Compare pixelation strength
 
@@ -42,14 +60,17 @@ In **Library**, check one video and choose **Preview 20 s**. Open **Play preview
 in the finished job to review a short censored slice of that video. Select
 **Censor** when you want the full result. A [video preview](../glossary.md#preview)
 uses your actual video and detector. The figures use drawn boxes to show how the
-effect looks. If a job holds the queue, the figure previews update once it clears.
+effect looks. If a job holds the queue, choose **Retry** once it clears.
 
 ## Show selected parts through an obscured frame
 
 In **What to hide**, switch to **Reverse mode**. Set a part to **Show** for a clear
 [window](../glossary.md#window), **Hide inside** to trigger the obscured frame
 and apply a look to that part, or **Ignore** to leave the part under the frame
-effect. Adjust **How the picture is obscured** to set the frame effect.
+effect. **Customize** edits the window or the reverse-only look for that part.
+Adjust **How the picture is obscured** to set the frame effect. Frame and tile
+comparisons force the frame on for both samples. The full figures follow each
+side's mode, switches and frame triggers.
 
 **Show men's whole bodies** uses a separate person outline model. The figure
 previews show the frame and label windows. Use a video preview to check

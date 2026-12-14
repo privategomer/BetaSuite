@@ -128,7 +128,67 @@ def exercise(ui):
                    if msg['kind'] == 'result' and msg['name'] == name and msg.get('ok')]
         require([data['dry_run'] for data in results] == [True, False],
                 f'{name} did not check and save the icon exactly once')
+    covered_look(ui)
     ui.close()
+
+
+def covered_look(ui):
+    # Focusing a covered part must switch to the clothed art. A preset
+    # changes the preview immediately, then Apply refreshes the saved side.
+    label = 'covered_breast'
+    path = f'item_overrides.{label}.censor_style'
+    target = tile(ui, CATALOG[f'label.{label}.name'])
+    since = len(messages())
+    require(not checked(target) and target.grab_focus(), 'could not focus the unchecked covered tile')
+
+    def pixels(batch, i):
+        # The cache key includes the switch list, even for an identical tile.
+        return Path(batch['previews'][i]['path']).read_bytes()
+
+    def clothed(data):
+        return len(data['previews']) >= 18 and any(box['label'] == label for box in data['previews'][0]['boxes'])
+
+    before = ui.wire('preview.look', clothed, since=since)
+    since = len(messages())
+    ui.pointer.key('space')
+    wait(ui.app, 'covered selection', lambda: checked(target))
+    enabled = ui.wire('preview.look', clothed, since=since)
+    require(pixels(before, 0) != pixels(enabled, 0), 'selection reused the off figure')
+    since = len(messages())
+    preset_start = since
+    ui.pointer.key('Tab')
+    wait(ui.app, 'preset focus', lambda: ui.find(lambda n: focused(n) and n.get_role() == Atspi.Role.COMBO_BOX))
+    for char in CATALOG['look.preset.bars'][:2].lower():
+        ui.pointer.key(char)
+    change = ui.wire('preview.look', lambda data: data.get('overrides', {}).get(path, {}).get('type') == 'bar',
+                     since=since, kind='cmd')
+    drawn = ui.wire('preview.look', clothed, since=since)
+    index = next(i for i, entry in enumerate(change['previews']) if entry['art']['item'] == f'tile.{label}.female')
+    for i in (0, index):
+        require(pixels(drawn, i) != pixels(enabled, i), 'preset reused the previous look')
+    ui.pointer.key('Tab')
+    wait(ui.app, 'Customize on the active tile', lambda: ui.find(
+        lambda n: focused(n) and n.get_name() == CATALOG['hide.customize.go'].format(label=CATALOG[f'label.{label}.name'])))
+    ui.pointer.key('Return')
+    panel = ui.named(CATALOG['hide.customize'], Atspi.Role.LANDMARK)
+    compare = next(node for node in nodes(panel) if node.get_name() == CATALOG['hide.preview.compare'])
+    require(compare.grab_focus(), 'comparison is not keyboard accessible')
+    since = len(messages())
+    ui.pointer.key('Return')
+
+    def sample(data):
+        return len(data['previews']) == 1 and data['previews'][0]['boxes'][0]['label'] == label
+
+    saved = ui.wire('preview.look', sample, since=since)
+    require(pixels(saved, 0) == pixels(before, index) == pixels(enabled, index), 'saved look includes a pending preset')
+    ui.wire('config.set', lambda data: data['dry_run'] and any(
+        row['path'] == path and row['value']['type'] == 'bar' for row in data['draft']['settings']), since=preset_start)
+    since = len(messages())
+    ui.click(CATALOG['hide.pending.apply'])
+    ui.wire('config.get', lambda data: any(row['path'] == path and row['source'] == 'local'
+            and row['value']['type'] == 'bar' for row in data['settings']), since=since)
+    refreshed = ui.wire('preview.look', sample, since=since)
+    require(pixels(refreshed, 0) == pixels(drawn, index), 'saved sample did not refresh')
 
 
 def run(binary):

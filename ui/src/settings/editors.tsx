@@ -14,6 +14,8 @@ import { noneMeaning } from './text';
 // What an editor may need beyond its own value: the setting paths the
 // config holds (to list profiles) and any setting's current value.
 export interface EditorContext {
+  readonly baseline?: object;
+  readonly labels?: ReadonlyMap<string, import( './api' ).LabelView>;
   readonly paths: readonly string[];
   readonly overrides?: Readonly<Record<string, unknown>>;
   readonly resets?: readonly string[];

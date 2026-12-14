@@ -8,7 +8,8 @@ may be no visible difference when the tracks share a choice.
 
 1. In **All settings**, open the [per-part Look](../settings/item_overrides.by-label.censor_style.md)
    and choose the part under **For**. Use **Add a look** to give it two
-   different effects. Set their **Weight** values and choose **Apply**.
+   different effects. Select each under **Edit look**, open **Advanced**,
+   set its **Weight** and choose **Apply** after both edits.
    Run a [preview with a fixed start](video-preview.md#preview-a-specific-moment)
    that includes both parts and their entrances
 2. In **All settings**, search for **Matching pairs**. Use the row's **For**

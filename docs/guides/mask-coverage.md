@@ -32,8 +32,9 @@ This default applies where a more specific value is unset. Use the
 [width](../settings/detector_backend.by-backend.item_overrides.by-label.width_area_safety.md)
 or [height](../settings/detector_backend.by-backend.item_overrides.by-label.height_area_safety.md)
 row for the active detector and part to adjust just one dimension.
-**Style padding** on the resolved effect can override the corresponding
-axis. A value of 0.4 adds 40 percent to that dimension, split across both
+In a look, open **Advanced**. **Horizontal padding** overrides the width
+and **Vertical padding** overrides the height. Leave either blank to inherit
+that axis. A value of 0.4 adds 40 percent to that dimension, split across both
 edges before clipping at the frame boundary. Negative values trim the box.
 
 ![Two clothed portraits with the same blur in a rectangular mask. With zero padding on the left, the mask just covers the face. With 0.4 padding on the right, the same blur extends farther around the face on all sides.](../images/video/box-padding.png)

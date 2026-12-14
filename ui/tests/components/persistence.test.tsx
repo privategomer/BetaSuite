@@ -257,15 +257,22 @@ test( 'edited and inherited label fields follow the engine draft, including a re
   const editor = row( host, pattern );
   await change( editor.querySelector( 'select' )!, path );
   expect( editor.textContent ).toContain( 'is not hidden' );
+  const source = () => editor.querySelector<HTMLDetailsElement>( '.label-status details' )!;
+  expect( source().open ).toBe( false );
+  expect( source().querySelector( 'summary' )?.textContent ).toBe( 'Part look' );
+  expect( source().querySelector( 'code' )?.textContent ).toBe( path );
   const tile = host.querySelector( '[data-label="covered_belly"]' )!;
   await click( tile.querySelector( 'input' )! );
   await click( button( editor, 'Reset to default' ) );
+  // A quick subsequent edit must not bring back the removed look.
+  expect( editor.querySelector<HTMLInputElement>( 'input[type="number"]' )!.value ).toBe( '13' );
   await checkEdits();
   expect( check ).toHaveBeenCalledExactlyOnceWith( { name: 'config.set', data: {
     values: { items_to_censor: [ 'covered_belly' ] }, resets: [ path ], dry_run: true, include_draft: true,
   } } );
   expect( editor.textContent ).not.toContain( 'is not hidden' );
   expect( editor.querySelector( '.label-status' )?.textContent ).toContain( 'default_censor_style' );
+  expect( source().querySelector( 'summary' )?.textContent ).toBe( 'Inherited global look' );
   expect( editor.querySelector<HTMLInputElement>( 'input[type="number"]' )!.value ).toBe( '13' );
   expect( preview ).toHaveBeenCalledWith( { name: 'preview.look', data: {
     previews: expect.any( Array ), overrides: { items_to_censor: [ 'covered_belly' ] }, resets: [ path ],

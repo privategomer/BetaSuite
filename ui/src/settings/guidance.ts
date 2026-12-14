@@ -23,15 +23,20 @@ function family( field: ValueSchema ): string {
   return field.label.replace( /^setting\.|\.label$/gu, '' );
 }
 
-export function numericGuidance( field: ValueSchema ): string {
+export function numericLimits( field: ValueSchema ): string {
   const { minimum, maximum, min_open, max_open } = field;
-  const kind = field.kind === 'int' ? ( 'odd' in field && field.odd === true ? 'odd' : 'whole' ) : 'decimal';
-  const unit = Object.entries( NUMERIC_UNITS ).find( ( [ , pattern ] ) => pattern.test( family( field ) ) )?.[ 0 ]
-    ?? ( minimum === 0 && maximum === 1 ? 'fraction' : 'none' );
-  const limits = minimum === undefined
+  return minimum === undefined
     ? ( maximum === undefined ? '' : t( 'settings.guidance.maximum', { maximum, open: max_open ? 'open' : 'closed' } ) )
     : ( maximum === undefined ? t( 'settings.guidance.minimum', { minimum, open: min_open ? 'open' : 'closed' } )
       : t( 'settings.guidance.range', { minimum, maximum, ends: `${min_open ? 'open' : 'closed'}_${max_open ? 'open' : 'closed'}` } ) );
+}
+
+export function numericGuidance( field: ValueSchema ): string {
+  const { minimum, maximum } = field;
+  const kind = field.kind === 'int' ? ( 'odd' in field && field.odd === true ? 'odd' : 'whole' ) : 'decimal';
+  const unit = Object.entries( NUMERIC_UNITS ).find( ( [ , pattern ] ) => pattern.test( family( field ) ) )?.[ 0 ]
+    ?? ( minimum === 0 && maximum === 1 ? 'fraction' : 'none' );
+  const limits = numericLimits( field );
   return t( 'settings.guidance.numeric', { kind, unit, limits } ).trim();
 }
 
