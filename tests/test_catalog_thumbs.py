@@ -9,13 +9,16 @@ back, and no image of a source is larger than the blurred size.
 """
 
 import base64
+import errno
 import os
+from pathlib import Path
 import shutil
 import subprocess
 import sys
 import tempfile
 import threading
 import unittest
+from unittest import mock
 
 import betautils_catalog as bu_catalog
 import betautils_catalog_index as bu_index
@@ -310,6 +313,171 @@ class TestNoClearImageOfASourceIsWritten( BetaTvHarness ):
             size = _size_of( path )
             self.assertIsNotNone( size, path )
             self.assertLessEqual( max( size ), bu_thumbs.BLUR_SIZE, 'a clear image was written: %s'%( path, ) )
+
+
+def _windows_error( code ):
+    error = PermissionError( errno.EACCES, 'simulated Windows error' )
+    error.winerror = code
+    return error
+
+
+class TestAtomicCacheWrite( unittest.TestCase ):
+    def setUp( self ):
+        root = Path( self.enterContext( tempfile.TemporaryDirectory() ) )
+        self.path = root / 'thumbnails' / 'item.png'
+        self.path.parent.mkdir()
+        self.replace = os.replace
+
+    def test_overlapping_writers_each_publish_their_own_bytes( self ):
+        publications = []
+
+        def replace( candidate, target ):
+            candidate = Path( candidate )
+            self.assertEqual( candidate.parent, self.path.parent )
+            self.assertFalse( self.path.exists() )
+            publications.append( ( candidate, candidate.read_bytes() ) )
+            if len( publications ) == 1:
+                # Pause the first writer just before publication and run a second one.
+                bu_thumbs._write_atomic( str( self.path ), b'second' )
+                self.assertEqual( self.path.read_bytes(), b'second' )
+                self.assertEqual( candidate.read_bytes(), b'first' )
+            self.replace( candidate, target )
+
+        with mock.patch( 'os.replace', side_effect=replace ):
+            bu_thumbs._write_atomic( str( self.path ), b'first' )
+        self.assertEqual( [ data for _, data in publications ], [ b'first', b'second' ] )
+        self.assertNotEqual( publications[0][0], publications[1][0] )
+        self.assertEqual( self.path.read_bytes(), b'first' )
+        self.assertEqual( list( self.path.parent.iterdir() ), [ self.path ] )
+
+    def test_reader_keeps_complete_old_data_until_windows_allows_replace( self ):
+        self.path.write_bytes( b'old complete data' )
+        with self.path.open( 'rb' ) as reader:
+            def replace( candidate, target ):
+                self.assertEqual( Path( candidate ).read_bytes(), b'new complete data' )
+                if not reader.closed:
+                    self.assertEqual( reader.read(), b'old complete data' )
+                    raise _windows_error( 32 )
+                self.replace( candidate, target )
+
+            with mock.patch( 'os.replace', side_effect=replace ) as publish, \
+                    mock.patch( 'time.sleep', side_effect=lambda _seconds: reader.close() ) as pause:
+                bu_thumbs._write_atomic( str( self.path ), b'new complete data' )
+            self.assertEqual( publish.call_count, 2 )
+            pause.assert_called_once()
+
+        self.assertEqual( self.path.read_bytes(), b'new complete data' )
+        self.assertEqual( list( self.path.parent.iterdir() ), [ self.path ] )
+
+    def test_persistent_windows_errors_preserve_the_destination_and_raise( self ):
+        self.path.write_bytes( b'old complete data' )
+        for code in ( 5, 32 ):
+            with self.subTest( winerror=code ):
+                error = _windows_error( code )
+                failures = [ error ] * 5 + [ AssertionError( 'replacement exceeded its retry budget' ) ]
+                with mock.patch( 'os.replace', side_effect=failures ) as publish, mock.patch( 'time.sleep' ) as pause:
+                    with self.assertRaises( PermissionError ) as raised:
+                        bu_thumbs._write_atomic( str( self.path ), b'new complete data' )
+                self.assertIs( raised.exception, error )
+                self.assertEqual( publish.call_count, 5 )
+                delays = [ mock.call( seconds ) for seconds in ( 0.01, 0.02, 0.04, 0.08 ) ]
+                self.assertEqual( pause.call_args_list, delays )
+                self.assertEqual( self.path.read_bytes(), b'old complete data' )
+                self.assertEqual( list( self.path.parent.iterdir() ), [ self.path ] )
+
+    def test_other_replace_errors_propagate_without_retry_and_remove_the_temp( self ):
+        for error in ( _windows_error( 19 ), PermissionError( errno.EACCES, 'access denied' ),
+                       OSError( errno.ENOSPC, 'disk full' ) ):
+            with self.subTest( error=repr( error ) ):
+                with mock.patch( 'os.replace', side_effect=error ) as publish, mock.patch( 'time.sleep' ) as pause:
+                    with self.assertRaises( OSError ) as raised:
+                        bu_thumbs._write_atomic( str( self.path ), b'data' )
+                self.assertIs( raised.exception, error )
+                publish.assert_called_once()
+                pause.assert_not_called()
+                self.assertEqual( list( self.path.parent.iterdir() ), [] )
+
+    def test_partial_write_is_cleaned_up_without_publishing( self ):
+        self.path.write_bytes( b'old complete data' )
+        real_fdopen = os.fdopen
+        error = OSError( errno.ENOSPC, 'disk full' )
+
+        def open_candidate( *args, **kwargs ):
+            handle = real_fdopen( *args, **kwargs )
+            real_write = handle.write
+
+            def write( data ):
+                real_write( data[:4] )
+                raise error
+
+            handle.write = write
+            return handle
+
+        with mock.patch( 'os.fdopen', side_effect=open_candidate ) as open_temp, \
+                mock.patch( 'os.replace' ) as publish:
+            with self.assertRaises( OSError ) as raised:
+                bu_thumbs._write_atomic( str( self.path ), b'new complete data' )
+        self.assertIs( raised.exception, error )
+        open_temp.assert_called_once()
+        publish.assert_not_called()
+        self.assertEqual( self.path.read_bytes(), b'old complete data' )
+        self.assertEqual( list( self.path.parent.iterdir() ), [ self.path ] )
+
+    def test_cleanup_error_is_reported_without_masking_the_replace_error( self ):
+        error = OSError( errno.ENOSPC, 'disk full' )
+        with mock.patch( 'os.replace', side_effect=error ), \
+                mock.patch( 'os.remove', side_effect=PermissionError( 'temporary file locked' ) ):
+            with self.assertRaises( OSError ) as raised:
+                bu_thumbs._write_atomic( str( self.path ), b'data' )
+        self.assertIs( raised.exception, error )
+        self.assertIn( 'temporary file locked', raised.exception.__notes__[0] )
+
+    def test_strip_publishes_the_image_and_then_the_layout_after_sharing_errors( self ):
+        import cv2
+        import numpy
+        import betautils_catalog_strip as bu_strip
+        source = self.path.parent.parent / 'source.mp4'
+        source.touch()
+        cache = source.parent / 'strips'
+        facts = { 'width': 160, 'height': 90, 'duration': 2.0 }
+        frames = [ ( 0.0, numpy.zeros( ( 90, 160, 3 ), dtype=numpy.uint8 ) ) ]
+        attempts = []
+
+        def replace( candidate, target ):
+            target = Path( target )
+            attempts.append( target.suffix )
+            if attempts.count( target.suffix ) == 1:
+                self.assertIsNone( bu_strip.read( key ) )
+                raise _windows_error( 5 )
+            self.replace( candidate, target )
+
+        with mock.patch.object( bu_strip, 'folder', return_value=str( cache ) ), \
+                mock.patch.object( bu_strip, 'decode', return_value=frames ), \
+                mock.patch( 'os.replace', side_effect=replace ), mock.patch( 'time.sleep' ):
+            key = bu_strip.key_for( str( source ), bu_strip.KEYFRAMES, True )
+            layout = bu_strip.build( str( source ), bu_strip.KEYFRAMES, True, facts )
+            self.assertEqual( layout, bu_strip.read( key ) )
+        self.assertEqual( attempts, [ '.jpg', '.jpg', '.json', '.json' ] )
+        self.assertEqual( layout['frames'], [ 0.0 ] )
+        self.assertTrue( layout['blurred'] )
+        self.assertEqual( cv2.imread( layout['image'] ).shape[:2], ( 14, 24 ) )
+        self.assertEqual( sorted( path.suffix for path in cache.iterdir() ), [ '.jpg', '.json' ] )
+
+    @unittest.skipUnless( os.name == 'nt', 'requires Windows file sharing' )
+    def test_windows_replacement_retries_while_the_destination_is_open( self ):
+        self.path.write_bytes( b'old complete data' )
+        with self.path.open( 'rb' ) as reader:
+            with self.assertRaises( PermissionError ) as raised:
+                other = self.path.with_suffix( '.tmp' )
+                other.write_bytes( b'candidate' )
+                self.replace( other, self.path )
+            self.assertIn( raised.exception.winerror, ( 5, 32 ) )
+            other.unlink()
+            with mock.patch( 'time.sleep', side_effect=lambda _seconds: reader.close() ) as pause:
+                bu_thumbs._write_atomic( str( self.path ), b'new complete data' )
+            pause.assert_called_once()
+        self.assertEqual( self.path.read_bytes(), b'new complete data' )
+        self.assertEqual( list( self.path.parent.iterdir() ), [ self.path ] )
 
 
 if __name__ == '__main__':
