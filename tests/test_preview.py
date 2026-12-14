@@ -122,7 +122,9 @@ class PreviewEqualsPhotoTest( _CacheDir ):
 class PreviewOverProtocolTest( _EngineTest ):
 
     def test_engine_preview_equals_the_photo_pipeline( self ):
-        engine = self.start()
+        cache_dir = os.path.join( self.tmp, 'cache' )
+        with mock.patch.dict( os.environ, { 'BETASUITE_CACHE_DIR': cache_dir } ):
+            engine = self.start()
         self.hello( engine )
         overrides = { 'items_to_censor': LABELS }
         for label in LABELS:
@@ -133,6 +135,7 @@ class PreviewOverProtocolTest( _EngineTest ):
         self.assertTrue( result['ok'], result )
         entry = result['data']['previews'][0]
         self.assertFalse( entry['cached'] )
+        self.assertEqual( os.path.commonpath( [ cache_dir, entry['path'] ] ), cache_dir )
         self.assertEqual( entry['boxes'], bu_art.art_item( *FIGURE )['boxes'] )
         served = cv2.imread( entry['path'], cv2.IMREAD_COLOR )
         _art_entry, image, raw = _art( *FIGURE )
