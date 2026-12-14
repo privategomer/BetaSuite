@@ -26,6 +26,7 @@ import unittest
 from unittest import mock
 
 import betaconfig
+import betautils_local as bu_local
 import betautils_protocol as bu_proto
 import betautils_runlock as bu_runlock
 import betautils_serve as bu_serve
@@ -33,6 +34,7 @@ import betautils_serve_config as bu_serve_config
 import betautils_serve_job as bu_serve_job
 import betautils_signals as bu_signals
 
+from tests import config_harness as harness
 from tests import protocol_schemas as schemas
 
 WAIT = 10
@@ -1105,12 +1107,13 @@ class TestRunLock( _QueueTest ):
 class TestSettingsWhileBusy( _QueueTest ):
 
     def setUp( self ):
+        # Register restoration before queue setup so cleanup joins the worker first.
+        self.enterContext( harness.preserved() )
+        self.enterContext( mock.patch.object( bu_serve_config, '_STORE', None ) )
         super().setUp()
         self.local = os.path.join( self.tmp, 'betaconfig_local.py' )
-        bu_serve_config.reset_store_for_tests()
         import betautils_config_store as bu_store
         bu_serve_config._STORE = bu_store.ConfigStore( path=self.local )
-        self.addCleanup( bu_serve_config.reset_store_for_tests )
         self.pipeline.auto = False
 
     def test_set_and_reset_are_refused_and_write_nothing_then_accepted( self ):
@@ -1160,6 +1163,41 @@ class TestSettingsWhileBusy( _QueueTest ):
         self.pipeline.auto = True
         for _ in range( 5 ):
             self.pipeline.release.release()
+
+
+class TestSettingsFixtureCleanup( unittest.TestCase ):
+
+    def test_restores_preexisting_settings_after_stopping_the_worker( self ):
+        self.enterContext( harness.preserved() )
+        self.enterContext( mock.patch.object( bu_serve_config, '_STORE', mock.sentinel.previous_store ) )
+        saved_loaded = bu_local.LocalConfig( 'previous.py' )
+        for teardown_fails in ( False, True ):
+            with self.subTest( teardown_fails=teardown_fails ):
+                betaconfig.encode_crf = 24
+                bu_local.LOADED = saved_loaded
+                saved_settings = harness.snapshot()
+                fixture = TestSettingsWhileBusy( 'test_set_is_accepted_as_soon_as_the_last_job_reports_completed' )
+                stopped_with = []
+                stop = fixture._stop
+
+                def record_stop():
+                    stop()
+                    stopped_with.append( ( getattr( bu_serve_config._STORE, 'path', None ),
+                                           betaconfig.encode_crf, getattr( bu_local.LOADED, 'path', None ) ) )
+
+                with mock.patch.object( fixture, '_stop', side_effect=record_stop ), \
+                     mock.patch.object( fixture, 'tearDown',
+                                        side_effect=RuntimeError( 'teardown failed' ) if teardown_fails else None ):
+                    result = fixture.run()
+
+                self.assertEqual( result.failures, [] )
+                self.assertEqual( len( result.errors ), int( teardown_fails ), result.errors )
+                if teardown_fails:
+                    self.assertIn( 'RuntimeError: teardown failed', result.errors[0][1] )
+                self.assertEqual( stopped_with, [ ( fixture.local, 20, fixture.local ) ] )
+                self.assertEqual( harness.snapshot(), saved_settings )
+                self.assertIs( bu_local.LOADED, saved_loaded )
+                self.assertIs( bu_serve_config._STORE, mock.sentinel.previous_store )
 
 
 class TestEvents( unittest.TestCase ):
