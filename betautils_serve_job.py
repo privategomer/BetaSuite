@@ -963,19 +963,21 @@ def start_checks( overrides, files=() ):
     """
     import betaconfig as _betaconfig   # noqa: F401  (the store's module)
     import betautils_config as bu_config
+    import betautils_log as bu_log
     from betautils_photo import is_photo_name
 
     video_remaining = not files or any( not is_photo_name( path ) for path in files )
 
-    def extra( _module ):
-        return ( bu_config.nothing_to_render_reason() is not None
-                 or bu_config.normal_selection_cannot_render( video_remaining=video_remaining ) )
-
     store = bu_serve_config.store()
-    evaluation = store.evaluate( store.text(), overrides, extra=extra )
+    evaluation = store.evaluate( store.text(), overrides )
     if not evaluation.ok:
         raise bu_serve_config._invalid( evaluation.errors )
-    if evaluation.extra:
+    with store.evaluation_applied( evaluation ):
+        reason = bu_config.nothing_to_render_reason( video_remaining=video_remaining )
+        if reason is None and bu_config.normal_selection_cannot_render( video_remaining=video_remaining ):
+            reason = "the selected detector cannot supply any selected part for the remaining media"
+    if reason is not None:
+        bu_log.get_logger().info( "job cannot start: %s", reason )
         raise bu_proto.ProtocolError( 'job.nothing_to_render', {} )
     return evaluation
 

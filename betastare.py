@@ -50,7 +50,7 @@ def _parse_cli_args_and_validate_config():
     parser = bu_cli.build_arg_parser( "BetaStare: censor photos",
                                       include_preview=False, include_logging=False )
     args = parser.parse_args()
-    bu_cli.ensure_censor_selection( args )
+    bu_cli.ensure_censor_selection( args, video_remaining=False )
     bu_cli.apply_cli_overrides( betaconfig, args )
 
     logger = bu_log.get_logger()
@@ -60,7 +60,7 @@ def _parse_cli_args_and_validate_config():
         betaconst.picture_path_uncensored, betaconst.picture_path_censored ) )
 
     bu_config.validate_config()
-    bu_config.exit_if_nothing_to_render( bu_log.get_logger() )
+    bu_config.exit_if_nothing_to_render( bu_log.get_logger(), video_remaining=False )
 
 
 # ---------------------------------------------------------------------------
