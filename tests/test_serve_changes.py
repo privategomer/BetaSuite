@@ -651,6 +651,10 @@ class TestResumePhotoChecks( _ChangesTest ):
         self.assertEqual( self.original, self.photo.read_bytes() )
 
     def test_uninterrupted_mixed_job_reports_failed_photo_and_keeps_both_videos( self ):
+        import betautils_run_record as bu_run_record
+
+        sink = mock.Mock()
+        self.server.jobs.runner.recorder = bu_run_record.RunRecorder( [ sink ] )
         self.release.set()
         self.set_promotion_selection( [ 'covered_anus' ] )
         job = self.submit( 'a.mp4', self.photo.name, 'b.mp4' )
@@ -661,6 +665,10 @@ class TestResumePhotoChecks( _ChangesTest ):
         self.assertEqual( self.original, self.photo.read_bytes() )
         self.assertEqual( [], list( self.output.rglob( '*' ) ) )
         self.detect.assert_not_called()
+        sink.record.assert_called_once()
+        record = sink.record.call_args.args[0]
+        self.assertEqual( bu_hash.md5_for_file( str( self.photo ), 16 ), record.hash )
+        self.assertEqual( ( 'failed', 'job.nothing_to_render', None ), ( record.outcome, record.reason, record.output ) )
         error, = [ event for event in self.events_named( 'job.error' ) if event['job'] == job ]
         self.assertEqual( { 'job': job, 'file': 1, 'code': 'job.nothing_to_render', 'params': {} }, error )
         schemas.validate_event_data( 'job.error', error )
