@@ -1,0 +1,149 @@
+{
+  "queue": {
+    "jobs": [
+      {
+        "job": "ca2f7b7f986b4d578fd40d3e6327d74b",
+        "state": "completed",
+        "position": null,
+        "files": [
+          "/fixtures/bad.mp4"
+        ],
+        "counts": {
+          "total": 1,
+          "processed": 0,
+          "skipped": 0,
+          "failed": 1
+        },
+        "overrides": {}
+      }
+    ],
+    "queue": {
+      "paused": false,
+      "cancelling": false
+    }
+  },
+  "events": [
+    {
+      "v": 1,
+      "kind": "event",
+      "name": "job.state",
+      "data": {
+        "job": "ca2f7b7f986b4d578fd40d3e6327d74b",
+        "state": "queued",
+        "counts": {
+          "total": 1,
+          "processed": 0,
+          "skipped": 0,
+          "failed": 0
+        }
+      }
+    },
+    {
+      "v": 1,
+      "kind": "event",
+      "name": "job.state",
+      "data": {
+        "job": "ca2f7b7f986b4d578fd40d3e6327d74b",
+        "state": "running",
+        "counts": {
+          "total": 1,
+          "processed": 0,
+          "skipped": 0,
+          "failed": 0
+        }
+      }
+    },
+    {
+      "v": 1,
+      "kind": "event",
+      "name": "job.file",
+      "data": {
+        "job": "ca2f7b7f986b4d578fd40d3e6327d74b",
+        "file": 0,
+        "state": "started"
+      }
+    },
+    {
+      "v": 1,
+      "kind": "event",
+      "name": "job.decision",
+      "data": {
+        "job": "ca2f7b7f986b4d578fd40d3e6327d74b",
+        "file": 0,
+        "code": "structure.profile",
+        "params": {
+          "profile": null,
+          "rule": "disabled",
+          "sample_fps": 5
+        }
+      }
+    },
+    {
+      "v": 1,
+      "kind": "event",
+      "name": "job.progress",
+      "data": {
+        "job": "ca2f7b7f986b4d578fd40d3e6327d74b",
+        "file": 0,
+        "stage": "detect",
+        "done": 1,
+        "total": 3,
+        "rate": 0.0,
+        "size": 320
+      }
+    },
+    {
+      "v": 1,
+      "kind": "event",
+      "name": "job.progress",
+      "data": {
+        "job": "ca2f7b7f986b4d578fd40d3e6327d74b",
+        "file": 0,
+        "stage": "detect",
+        "done": 3,
+        "total": 3,
+        "rate": 1905.06,
+        "size": 320
+      }
+    },
+    {
+      "v": 1,
+      "kind": "event",
+      "name": "job.error",
+      "data": {
+        "job": "ca2f7b7f986b4d578fd40d3e6327d74b",
+        "file": 0,
+        "code": "file.failed",
+        "params": {
+          "exception_type": "RuntimeError",
+          "stage": "detect"
+        }
+      }
+    },
+    {
+      "v": 1,
+      "kind": "event",
+      "name": "job.file",
+      "data": {
+        "job": "ca2f7b7f986b4d578fd40d3e6327d74b",
+        "file": 0,
+        "state": "failed"
+      }
+    },
+    {
+      "v": 1,
+      "kind": "event",
+      "name": "job.state",
+      "data": {
+        "job": "ca2f7b7f986b4d578fd40d3e6327d74b",
+        "state": "completed",
+        "counts": {
+          "total": 1,
+          "processed": 0,
+          "skipped": 0,
+          "failed": 1
+        }
+      }
+    }
+  ]
+}

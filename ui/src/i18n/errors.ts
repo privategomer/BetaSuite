@@ -14,6 +14,10 @@ function values( params: EngineError[ 'params' ] ): MessageValues {
 
 export function errorText( error: EngineError ): string {
   const key = msgKey( 'error.', error.code );
-  const text = hasMessage( key ) ? t( key, { code: error.code, ...values( error.params ) } ) : key;
+  const index = error.params[ 'index' ];
+  const params = error.code === 'job.no_such_file' && typeof index === 'number'
+    ? { ...error.params, index: index + 1 }
+    : error.params;
+  const text = hasMessage( key ) ? t( key, { code: error.code, ...values( params ) } ) : key;
   return text === key ? t( 'error.unknown', { code: error.code } ) : text;
 }

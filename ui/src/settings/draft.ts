@@ -6,7 +6,7 @@ import type { BusyOutcome } from '../components/BusyChoices';
 import { isEngineError } from '../engine/client';
 import { onEvent } from '../engine/events';
 import { canonical, heldResets, heldValues, ITEMS_PATH, suspendedLabels, without, type Held, type HeldChanges } from '../hide/model';
-import { t } from '../i18n/format';
+import { msgKey, t } from '../i18n/format';
 import { labelName } from '../i18n/labels';
 import { describeError, log } from '../log';
 import { changeAfterJobs, restartWithChange } from '../resources/api';
@@ -33,8 +33,15 @@ export type Check =
   | { readonly state: 'ok'; readonly change: Change }
   | { readonly state: 'refused'; readonly lines: readonly string[]; readonly busy: boolean };
 
-export function refusal( error: unknown ): Extract<Check, { state: 'refused' }> {
+export function refusal( error: unknown, requeue = false ): Extract<Check, { state: 'refused' }> {
+  if ( error instanceof RestartUnconfirmed ) {
+    log.warn( error.message );
+    return { state: 'refused', busy: false, lines: [ t( msgKey( 'settings.restart_', error.reason ) ) ] };
+  }
   if ( isEngineError( error ) ) {
+    if ( requeue && error.code === 'job.no_such_file' && typeof error.params[ 'index' ] === 'number' ) {
+      return { state: 'refused', busy: false, lines: [ t( 'settings.requeue_missing', { position: error.params[ 'index' ] + 1 } ) ] };
+    }
     return { state: 'refused', lines: failureLines( error ), busy: error.code === 'config.busy' };
   }
   log.error( `settings request failed: ${describeError( error )}` );
@@ -82,7 +89,24 @@ function reflected( edits: HeldChanges, values: ReadonlyMap<string, ValueRow> ) 
 }
 
 const CHECK_DELAY_MS = 300;
+// Allow the engine's 600-second safe-point wait plus time for IPC and readback.
+const RESTART_WAIT_MS = 660_000;
 type Failure = ReturnType<typeof refusal>;
+
+class RestartUnconfirmed extends Error {
+  constructor(
+    readonly reason: 'unconfirmed' | 'disconnected' | 'already_saved',
+    detail: Error,
+  ) { super( detail.message, { cause: detail } ); }
+}
+
+interface RestartAttempt {
+  readonly id: string | undefined;
+  readonly edits: HeldChanges;
+  readonly path: string | undefined;
+  readonly finish: ( error: unknown ) => void;
+  readonly interrupt: ( error: RestartUnconfirmed ) => void;
+}
 
 export class Draft {
   saved: Loaded | null = null;
@@ -97,7 +121,11 @@ export class Draft {
   writing = false;
   loading = true;
   loadError: Failure | null = null;
-  private finishRestart?: ( failure: unknown ) => void;
+  private restartAttempt?: RestartAttempt;
+  private canTagRestart = false;
+  private requireRestartId = false;
+  private readonly uncertainEdits = new Set<string>();
+  private interruptedCheck?: Failure;
   private refreshing = false;
   private sending: string | null = null;
   private connection = 0;
@@ -140,26 +168,44 @@ export class Draft {
     this.listeners.forEach( ( notify ) => { notify(); } );
   }
 
-  connect( ready: boolean ) {
+  connect( ready: boolean, canTagRestart: boolean ) {
     this.loading = true;
     this.writing = false;
+    this.canTagRestart = canTagRestart;
     if ( this.sending !== null ) {
       this.failed.set( this.sending, refusal( { code: 'ui.engine.not_ready', params: {} } ) );
       this.sending = null;
     }
     if ( ready ) { void this.reload(); } else { this.publish(); }
+    const finish = ( data: Readonly<Record<string, unknown>>, error: unknown ) => {
+      const attempt = this.restartAttempt;
+      if ( data[ 'id' ] === null && attempt !== undefined && data[ 'restart_id' ] === attempt.id ) {
+        attempt.finish( error );
+      }
+    };
     const stop = onEvent( 'config.applied', data => {
-      if ( data[ 'id' ] === null ) { this.finishRestart?.( null ); }
-      if ( ready && !this.writing && this.sending === null ) { void this.reload(); }
+      if ( data[ 'id' ] === null ) { finish( data, null ); }
+      else if ( ready && !this.writing && this.sending === null ) { void this.reload(); }
     } );
     const stopFailure = onEvent( 'config.pending_failed', data => {
-      if ( data[ 'id' ] === null ) { this.finishRestart?.( data[ 'error' ] ?? new Error( 'Restart failed' ) ); }
+      finish( data, data[ 'error' ] ?? new Error( 'Restart failed' ) );
     } );
     return () => {
       stop();
       stopFailure();
-      this.finishRestart?.( new Error( 'Engine disconnected' ) );
-      this.finishRestart = undefined;
+      const attempt = this.restartAttempt;
+      if ( attempt !== undefined ) {
+        const error = new RestartUnconfirmed( 'disconnected', new Error( 'Engine disconnected during settings restart' ) );
+        const failure = refusal( error );
+        this.uncertainEdits.add( canonical( attempt.edits ) );
+        this.requireRestartId = true;
+        if ( attempt.path === undefined ) {
+          this.check = failure;
+          this.interruptedCheck = failure;
+        } else { this.failed.set( attempt.path, failure ); }
+        attempt.interrupt( error );
+        this.restartAttempt = undefined;
+      }
       this.connection++;
       this.read++;
       this.revision++;
@@ -192,7 +238,12 @@ export class Draft {
     this.refreshing = false;
     this.loading = false;
     if ( this.writing ) { return; }
-    this.evaluate();
+    if ( this.interruptedCheck === undefined ) { this.evaluate(); }
+    else {
+      this.check = this.interruptedCheck;
+      this.interruptedCheck = undefined;
+      this.publish();
+    }
     void this.sendNext();
   };
 
@@ -283,15 +334,19 @@ export class Draft {
     this.publish();
     try {
       log.info( `automatic settings: ${path}` );
-      await request( { [ path ]: edit }, true );
+      const edits = { [ path ]: edit };
+      await this.checkUncertain( edits );
+      if ( connection !== this.connection ) { return; }
+      if ( canonical( this.automatic[ path ] ) === canonical( edit ) ) { await request( edits, true ); }
       if ( connection !== this.connection ) { return; }
       if ( canonical( this.automatic[ path ] ) !== canonical( edit ) ) {
         this.sending = null;
         void this.sendNext();
         return;
       }
-      await request( { [ path ]: edit }, false );
+      await request( edits, false );
       if ( connection !== this.connection ) { return; }
+      this.uncertainEdits.delete( canonical( edits ) );
       await this.reload();
       if ( connection !== this.connection ) { return; }
       if ( canonical( this.automatic[ path ] ) === canonical( edit ) ) {
@@ -367,19 +422,79 @@ export class Draft {
 
   // The restart reply acknowledges the command. The event reports the
   // eventual write. Subscribe before sending since either can arrive first.
-  private async restart( edits: HeldChanges, mode: 'resume' | 'requeue' ) {
-    const completed = new Promise<unknown>( resolve => { this.finishRestart = resolve; } );
-    const connection = this.connection;
-    try {
-      await restartWithChange( { values: heldValues( edits ), resets: heldResets( edits ) }, mode );
-      if ( connection !== this.connection ) { return; }
-      const current = await getValues();
-      if ( !reflected( edits, valuesByPath( current.settings ) ) ) {
-        const error = await completed;
-        if ( error !== null ) { throw Object.assign( new Error( 'Restart failed' ), error ); }
+  private async restart( edits: HeldChanges, mode: 'resume' | 'requeue', path?: string ): Promise<Values> {
+    // The desktop may run on a custom WebKit scheme without randomUUID.
+    const id = this.canTagRestart || this.requireRestartId
+      ? Array.from( crypto.getRandomValues( new Uint32Array( 4 ) ), word => word.toString( 16 ).padStart( 8, '0' ) ).join( '' )
+      : undefined;
+    let terminal: { error: unknown } | undefined;
+    let complete!: ( value: { error: unknown } ) => void;
+    let interrupt!: ( error: RestartUnconfirmed ) => void;
+    const completed = new Promise<{ error: unknown }>( resolve => { complete = resolve; } );
+    const interrupted = new Promise<never>( ( _resolve, reject ) => { interrupt = reject; } );
+    const attempt: RestartAttempt = {
+      id, edits, path, interrupt,
+      finish: error => {
+        terminal ??= { error };
+        complete( terminal );
+      },
+    };
+    this.restartAttempt = attempt;
+    const unconfirmed = ( reason: Error ) => new RestartUnconfirmed( 'unconfirmed', reason );
+    const timeout = window.setTimeout( () => {
+      attempt.interrupt( unconfirmed( new Error( 'Settings restart did not finish within the UI wait' ) ) );
+    }, RESTART_WAIT_MS );
+    const run = async () => {
+      await this.checkUncertain( edits );
+      if ( this.restartAttempt !== attempt ) { throw new Error( 'Settings restart ended before sending' ); }
+      let reply;
+      try {
+        reply = await restartWithChange( { values: heldValues( edits ), resets: heldResets( edits ) }, mode, id );
+      } catch ( error ) {
+        if ( isEngineError( error ) && ![ 'ui.engine.request_timeout', 'ui.engine.exited', 'ui.engine.write_failed' ].includes( error.code ) ) {
+          throw error;
+        }
+        throw unconfirmed( new Error( `Settings restart acknowledgement uncertain: ${describeError( error )}` ) );
       }
+      if ( reply.mode !== mode || reply.restart_id !== id ) {
+        throw unconfirmed( new Error( 'Settings restart acknowledgement did not match the request' ) );
+      }
+      if ( this.restartAttempt !== attempt ) { throw new Error( 'Settings restart ended before readback' ); }
+      // Older untagged sessions can confirm an immediate write by readback.
+      if ( id === undefined && this.saved !== null && !reflected( edits, this.saved.values ) ) {
+        const values = await getValues( { labels: true } );
+        if ( terminal === undefined && reflected( edits, valuesByPath( values.settings ) ) ) { return values; }
+      }
+      const { error } = await completed;
+      if ( error !== null ) { throw Object.assign( new Error( 'Settings restart failed' ), error ); }
+      if ( this.restartAttempt !== attempt ) { throw new Error( 'Settings restart ended before readback' ); }
+      try {
+        const values = await getValues( { labels: true } );
+        if ( reflected( edits, valuesByPath( values.settings ) ) ) { return values; }
+        throw new Error( 'Saved settings did not match the draft' );
+      } catch ( error ) {
+        throw unconfirmed( new Error( `Could not confirm the saved settings: ${describeError( error )}` ) );
+      }
+    };
+    try {
+      return await Promise.race( [ run(), interrupted ] );
+    } catch ( error ) {
+      if ( this.restartAttempt === attempt && error instanceof RestartUnconfirmed ) {
+        this.uncertainEdits.add( canonical( edits ) );
+        this.requireRestartId = true;
+      }
+      throw error;
     } finally {
-      if ( connection === this.connection ) { this.finishRestart = undefined; }
+      window.clearTimeout( timeout );
+      if ( this.restartAttempt === attempt ) { this.restartAttempt = undefined; }
+    }
+  }
+
+  private async checkUncertain( edits: HeldChanges ) {
+    if ( !this.uncertainEdits.has( canonical( edits ) ) ) { return; }
+    const values = await getValues();
+    if ( reflected( edits, valuesByPath( values.settings ) ) ) {
+      throw new RestartUnconfirmed( 'already_saved', new Error( 'Saved settings already match the unconfirmed restart' ) );
     }
   }
 
@@ -391,22 +506,32 @@ export class Draft {
       log.info( `settings: ${outcome ?? 'apply'} ${Object.keys( edits ).join( ', ' )}` );
       const change = { values: heldValues( edits ), resets: heldResets( edits ) };
       let deferred = false;
+      let restarted: Values | undefined;
+      if ( outcome === undefined || outcome === 'after_jobs' ) {
+        await this.checkUncertain( edits );
+        if ( connection !== this.connection ) { return false; }
+      }
       if ( outcome === undefined ) {
         await request( edits, false );
       } else {
         if ( outcome === 'after_jobs' ) { deferred = await changeAfterJobs( change ) === 'after_jobs'; }
-        else { await this.restart( edits, outcome ); }
+        else { restarted = await this.restart( edits, outcome, path ); }
         if ( connection !== this.connection ) { return false; }
         // Scheduling a change does not mean a new job can already use it.
         if ( deferred ) { cancelPendingWork(); }
         refreshPending();
       }
       if ( connection !== this.connection ) { return false; }
-      await this.reload();
+      if ( restarted === undefined ) { await this.reload(); }
+      else if ( this.saved !== null ) {
+        this.saved = resolved( this.saved.schema, restarted );
+        applyAppIcon( key => this.saved?.values.get( key )?.value );
+      }
       if ( connection !== this.connection ) { return false; }
       if ( !deferred && ( this.loadError !== null || this.saved === null || !reflected( edits, this.saved.values ) ) ) {
         throw new Error( 'Could not confirm the saved settings' );
       }
+      if ( !deferred ) { this.uncertainEdits.delete( canonical( edits ) ); }
       if ( path === undefined ) { this.reviewed = {}; }
       else {
         this.automatic = without( this.automatic, path );
@@ -418,8 +543,9 @@ export class Draft {
     } catch ( error ) {
       if ( connection !== this.connection ) { return false; }
       this.writing = false;
-      if ( path === undefined ) { this.check = refusal( error ); }
-      else { this.failed.set( path, refusal( error ) ); }
+      const failure = refusal( error, outcome === 'requeue' );
+      if ( path === undefined ) { this.check = failure; }
+      else { this.failed.set( path, failure ); }
       this.publish();
       return false;
     }

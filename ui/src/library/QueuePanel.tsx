@@ -9,7 +9,7 @@ import { msgKey, t } from '../i18n/format';
 import { describeError, log } from '../log';
 import { protect } from '../unsaved';
 import { jobCommand, moveJob, type JobRow, type QueueCommand } from './api';
-import { controlQueue, queueNow, refreshJobs, stageSecondsLeft, useQueue, type Progress } from './jobs';
+import { controlQueue, queueNow, refreshJobs, stageSecondsLeft, useQueue, type Progress, type Queue } from './jobs';
 import { formatSeconds } from './names';
 
 const REQUEST_TEXT = {
@@ -30,6 +30,43 @@ function jobName( row: JobRow ): string {
 
 function isPreview( row: JobRow ): boolean {
   return row.overrides[ 'preview_mode_enabled' ] === true;
+}
+
+function jobStatus( row: JobRow ): string {
+  const { failed, processed, skipped } = row.counts;
+  if ( row.state === 'completed' ) {
+    if ( failed > 0 ) { return processed + skipped > 0 ? t( 'queue.partial_failure' ) : t( 'queue.failed' ); }
+    if ( processed === 0 && skipped > 0 ) { return t( 'queue.file.skipped' ); }
+  }
+  return t( msgKey( 'queue.state.', row.state ) );
+}
+
+function JobResults( { row, details }: { row: JobRow; details: Queue['details'][string] | undefined } ) {
+  const { failed, processed, skipped } = row.counts;
+  const files = Object.entries( details?.files ?? {} );
+  const error = details?.error ?? ( row.code === undefined ? undefined : { code: row.code, params: row.params ?? {} } );
+  const hasFileError = files.some( ( [ , file ] ) => file.error?.code === error?.code && file.error !== undefined );
+  const notice = failed > 0 || error !== undefined;
+  return (
+    <>
+      {notice && <p role="alert">
+        {failed > 0 && t( 'queue.file_failures', { failed, processed, skipped } )}
+        {error !== undefined && !hasFileError && <> {errorText( error )}</>}
+      </p>}
+      {files.length > 0 && <details>
+        <summary>{t( 'queue.file_results' )}</summary>
+        <ul>
+          {files.map( ( [ index, file ] ) => (
+            <li key={index} className="queue-name">
+              {t( 'queue.file_name', { number: Number( index ) + 1, name: baseName( row.files[ Number( index ) ] ?? '' ) } )}
+              {file.outcome !== undefined && <> {t( msgKey( 'queue.file.', file.outcome ) )}</>}
+              {file.error !== undefined && <> {errorText( file.error )}</>}
+            </li>
+          ))}
+        </ul>
+      </details>}
+    </>
+  );
 }
 
 function ProgressLine( { row, progress }: { row: JobRow; progress: Progress | undefined } ) {
@@ -80,6 +117,7 @@ export function QueuePanel( { onPlay }: { onPlay: ( path: string ) => void } ) {
   const [ confirming, setConfirming ] = useState<number | null>( null );
   const live = queue.rows.filter( ( row ) => row.position !== null );
   const ended = queue.rows.filter( ( row ) => row.position === null );
+  const endedWithProblems = ended.filter( row => row.counts.failed > 0 || row.code !== undefined || queue.details[ row.job ]?.error !== undefined ).length;
   const waiting = live.filter( ( row ) => row.state === 'queued' );
   const rowActionsDisabled = !queue.loaded || queue.pending !== null || queue.state?.cancelling === true;
   const unavailable = rowActionsDisabled || queue.state === null;
@@ -151,7 +189,7 @@ export function QueuePanel( { onPlay }: { onPlay: ( path: string ) => void } ) {
             <div className="queue-head">
               <span className="queue-name">{jobName( row )}</span>
               <span className="queue-tags">
-                <span>{t( msgKey( 'queue.state.', row.state ) )}</span>
+                <span>{jobStatus( row )}</span>
                 {isPreview( row ) && <span>{t( 'queue.preview' )}</span>}
                 {row.restored === true && <span>{t( 'queue.restored' )}</span>}
               </span>
@@ -182,23 +220,29 @@ export function QueuePanel( { onPlay }: { onPlay: ( path: string ) => void } ) {
               )}
               <button type="button" disabled={rowActionsDisabled} onClick={() => { rowAction( jobCommand( 'job.cancel', row.job ), 'job.cancel' ); }}>{t( 'queue.cancel' )}</button>
             </div>
+            <JobResults row={row} details={queue.details[ row.job ]} />
           </li>
         ) )}
       </ol>
       {problem?.connection === queue.connection && <p className="run-problem" role="alert">{errorText( problem.error )}</p>}
       {ended.length > 0 && (
         <details className="queue-ended">
-          <summary>{t( 'queue.ended', { count: ended.length } )}</summary>
+          <summary>
+            {t( 'queue.ended', { count: ended.length } )}
+            {endedWithProblems > 0 && <> {t( 'queue.ended_problems', { count: endedWithProblems } )}</>}
+          </summary>
           <ul>
             {ended.map( ( row ) => (
-              <li key={row.job} className="queue-tags">
-                <span>{jobName( row )}</span>
-                <span>{t( msgKey( 'queue.state.', row.state ) )}</span>
-                {row.code !== undefined && <span>{errorText( { code: row.code, params: row.params ?? {} } )}</span>}
-                {( queue.outputs[ row.job ] ?? [] ).map( ( output ) => (
-                  <button key={output} type="button" aria-label={t( 'queue.play_label', { name: baseName( output ) } )}
-                    onClick={() => { onPlay( output ); }}>{isPreview( row ) ? t( 'queue.play_preview' ) : t( 'queue.play' )}</button>
-                ) )}
+              <li key={row.job}>
+                <div className="queue-tags">
+                  <span>{jobName( row )}</span>
+                  <span>{jobStatus( row )}</span>
+                  {( queue.outputs[ row.job ] ?? [] ).map( ( output ) => (
+                    <button key={output} type="button" aria-label={t( 'queue.play_label', { name: baseName( output ) } )}
+                      onClick={() => { onPlay( output ); }}>{isPreview( row ) ? t( 'queue.play_preview' ) : t( 'queue.play' )}</button>
+                  ) )}
+                </div>
+                <JobResults row={row} details={queue.details[ row.job ]} />
               </li>
             ) )}
           </ul>
