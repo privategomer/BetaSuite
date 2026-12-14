@@ -14,16 +14,31 @@ What each test prevents:
 """
 
 import os
+import random
 import shutil
 import tempfile
 import threading
+from contextlib import contextmanager
+from pathlib import Path
 from unittest import mock
 
+import cv2
+import numpy as np
+
 import betaconfig
+import betaconst
+import betautils_cache_paths as bu_cache
 import betautils_config_store as bu_store
+import betautils_hash as bu_hash
+import betautils_photo as bu_photo
+import betautils_preview as bu_preview
+import betautils_protocol as bu_proto
+import betautils_queue_store as bu_queue_store
+import betautils_serve_catalog as bu_serve_catalog
 import betautils_serve_changes as bu_changes
 import betautils_serve_config as bu_serve_config
 import betautils_serve_job as bu_serve_job
+import betautils_signals as bu_signals
 
 from tests import config_harness as harness
 from tests import protocol_schemas as schemas
@@ -384,6 +399,213 @@ class TestRestartWithChanges( _ChangesTest ):
         self.assertEqual( self.ok( 'job.restart_with_changes', { 'mode': 'resume', 'values': { 'shot_cut_threshold': 0.5 } } ),
                           { 'mode': 'resume', 'jobs': [] } )
         self.assertIn( 'shot_cut_threshold = 0.5', self.local_text() )
+
+
+class TestResumePhotoChecks( _ChangesTest ):
+
+    def setUp( self ):
+        super().setUp()
+        self.photo = Path( self.tmp, 'source.png' )
+        self.files[self.photo.name] = str( self.photo )
+        self.image = np.random.default_rng( 78 ).integers( 0, 256, ( 256, 256, 3 ), dtype=np.uint8 )
+        self.assertTrue( cv2.imwrite( str( self.photo ), self.image ) )
+        self.original = self.photo.read_bytes()
+        self.output = Path( self.tmp, 'photo-output' )
+        self.entered, self.release = threading.Event(), threading.Event()
+        self.enterContext( mock.patch.multiple(
+            betaconst, picture_path_censored=str( self.output ),
+            look_preview_dir=os.path.join( self.tmp, 'preview' ), run_key_dir=os.path.join( self.tmp, 'run_keys' ),
+            file_hash_cache_path=os.path.join( self.tmp, 'file_hashes.json' ) ) )
+        self.enterContext( mock.patch.object( bu_cache, 'PIC_HASH_DIR', os.path.join( self.tmp, 'detections' ) ) )
+        self.enterContext( mock.patch.object( bu_cache, '_recorded_run_keys', set() ) )
+        self.enterContext( mock.patch.multiple( bu_hash, _file_hash_memo=None, _file_hash_memo_dirty=False ) )
+        self.enterContext( mock.patch.object( bu_serve_catalog, '_open_quietly', return_value=None ) )
+        store = bu_serve_config.store()
+        store.base['log_path'] = os.path.join( self.tmp, 'engine.log' )
+        store.base['stats_path'] = os.path.join( self.tmp, 'stats.jsonl' )
+        raw = bu_preview.raw_detections(
+            [ dict( x=60, y=50, w=50, h=38, label='exposed_breast' ) ], 256, 256 )
+        self.detect = self.enterContext( mock.patch.object(
+            bu_photo, 'raw_boxes_for_all_sizes', return_value=( [ raw ], False ) ) )
+        self.worker_errors = self.enterContext( mock.patch.object( self.logger, 'error', wraps=self.logger.error ) )
+        self.addCleanup( random.setstate, random.getstate() )
+        random.seed( 77 )
+        self.addCleanup( self.finish_worker )
+        self.server.jobs._load_session_override = self.hold_session
+        self.ok( 'config.set', { 'values': { 'items_to_censor': [ 'exposed_breast' ] } } )
+
+    def finish_worker( self ):
+        self.release.set()
+        self.server.stop_jobs()
+        self.worker_errors.assert_not_called()
+
+    def hold_session( self ):
+        self.entered.set()
+        if not self.release.wait( WAIT ):
+            raise AssertionError( "the test did not release the detector session" )
+        return 'session'
+
+    def start_photo( self, overrides=None ):
+        job = self.submit( self.photo.name, overrides=overrides )
+        self.assertTrue( self.entered.wait( WAIT ) )
+        return job
+
+    def apply_empty_selection( self, **extra ):
+        self.ok( 'job.restart_with_changes', {
+            'mode': 'resume', 'values': { 'items_to_censor': [], **extra } } )
+
+    def wait_applied( self ):
+        self.wire.wait_for( lambda m: m.get( 'name' ) == 'config.applied', 'config.applied' )
+
+    def final_state( self, job ):
+        return self.wire.wait_for(
+            lambda m: m.get( 'name' ) == 'job.state' and m['data']['job'] == job
+            and m['data']['state'] in ( 'completed', 'cancelled', 'stopped' ), 'final job state' )['data']
+
+    def pause_all_and_change( self, overrides=None, **values ):
+        job = self.start_photo( overrides )
+        self.ok( 'job.pause_all' )
+        self.release.set()
+        self.wait_state( job, 'paused' )
+        self.apply_empty_selection( **values )
+        self.wait_applied()
+        return job
+
+    def assert_refused_before_output( self, job ):
+        final = self.final_state( job )
+        self.assertEqual( self.refused( 'job.submit', { 'files': [ str( self.photo ) ] },
+                                       'job.nothing_to_render' ), {} )
+        self.assertFalse( self.output.exists(), final )
+        self.assertEqual( self.photo.read_bytes(), self.original )
+        self.detect.assert_not_called()
+        self.assertEqual( final['code'], 'job.nothing_to_render' )
+        self.assertEqual( final['counts'], { 'total': 1, 'processed': 0, 'skipped': 0, 'failed': 0 } )
+        self.assertEqual( self.story( job ), [ 'state:queued', 'state:running', 'state:paused',
+                                              'state:running', 'error:job.nothing_to_render', 'state:stopped' ] )
+
+    def test_resume_all_rejects_the_photo_before_writing_an_output( self ):
+        job = self.pause_all_and_change()
+        self.ok( 'job.resume_all' )
+        self.assert_refused_before_output( job )
+
+    def test_individual_resume_rechecks_the_changed_settings( self ):
+        job = self.start_photo()
+        self.ok( 'job.pause', { 'job': job } )
+        self.release.set()
+        self.wait_state( job, 'paused' )
+        self.apply_empty_selection()
+        self.wait_applied()
+        self.ok( 'job.resume', { 'job': job } )
+        self.assert_refused_before_output( job )
+
+    def test_restart_with_changes_rechecks_before_automatic_resume( self ):
+        job = self.start_photo()
+        stopping = threading.Event()
+        request_stop = bu_signals.request_stop
+
+        def observe_stop( reason ):
+            request_stop( reason )
+            if reason == bu_signals.PAUSE:
+                stopping.set()
+
+        with mock.patch.object( bu_signals, 'request_stop', observe_stop ):
+            self.apply_empty_selection()
+            self.assertTrue( stopping.wait( WAIT ) )
+            self.release.set()
+            self.wait_applied()
+        self.assert_refused_before_output( job )
+
+    def test_resume_uses_the_jobs_label_override_over_the_changed_base( self ):
+        job = self.pause_all_and_change( { 'items_to_censor': [ 'exposed_breast' ] } )
+        self.assert_resume_renders( job )
+        self.refused( 'job.submit', { 'files': [ str( self.photo ) ] }, 'job.nothing_to_render' )
+
+    def test_resume_renders_a_reverse_only_photo( self ):
+        job = self.pause_all_and_change( **{ 'reverse.enabled': True, 'reverse.empty_frame': 'obscure' } )
+        self.assert_resume_renders( job )
+
+    def assert_resume_renders( self, job ):
+        self.ok( 'job.resume_all' )
+        self.assertEqual( self.final_state( job )['state'], 'completed' )
+        ( output, ) = self.output.iterdir()
+        rendered = cv2.imread( str( output ) )
+        self.assertEqual( rendered.shape, self.image.shape )
+        self.assertTrue( np.any( rendered != self.image ) )
+
+    @contextmanager
+    def hold_refused_dispatch( self ):
+        refused, proceed = threading.Event(), threading.Event()
+        start_checks = bu_serve_job.start_checks
+
+        def hold_refusal( overrides ):
+            try:
+                start_checks( overrides )
+            except bu_proto.ProtocolError:
+                refused.set()
+                if not proceed.wait( WAIT ):
+                    raise AssertionError( "the test did not release validation" )
+                raise
+
+        with mock.patch.object( bu_serve_job, 'start_checks', hold_refusal ):
+            try:
+                self.ok( 'job.resume_all' )
+                self.assertTrue( refused.wait( WAIT ) )
+                yield
+            finally:
+                proceed.set()
+
+    def test_cancel_wins_during_a_refused_resume( self ):
+        job = self.pause_all_and_change()
+        with self.hold_refused_dispatch():
+            self.ok( 'job.cancel', { 'job': job } )
+        self.assertEqual( self.final_state( job )['state'], 'cancelled' )
+        self.assertEqual( self.story( job ), [ 'state:queued', 'state:running', 'state:paused', 'state:cancelled' ] )
+        self.assertFalse( self.output.exists() )
+
+    def test_shutdown_keeps_the_job_recoverable_during_a_refused_resume( self ):
+        self.assert_shutdown_during_refusal( cancel_all=False )
+
+    def test_cancel_all_wins_over_shutdown_during_a_refused_resume( self ):
+        self.assert_shutdown_during_refusal( cancel_all=True )
+
+    def assert_shutdown_during_refusal( self, cancel_all ):
+        path = os.path.join( self.tmp, 'queue.json' )
+        self.server.jobs._store_path = path
+        job = self.pause_all_and_change()
+        stopping = threading.Event()
+        queue = self.server.jobs
+        notify_all = queue._cond.notify_all
+
+        def observe_shutdown():
+            if queue._stopping:
+                stopping.set()
+            notify_all()
+
+        stopper = threading.Thread( target=self.server.stop_jobs )
+        with mock.patch.object( queue._cond, 'notify_all', observe_shutdown ):
+            try:
+                with self.hold_refused_dispatch():
+                    if cancel_all:
+                        self.assertTrue( self.ok( 'job.cancel_all' )['cancelling'] )
+                        # A stronger stop signal cannot restore work already
+                        # removed from the saved queue by Cancel all.
+                        bu_signals.request_interrupt()
+                    stopper.start()
+                    self.assertTrue( stopping.wait( WAIT ) )
+            finally:
+                if stopper.ident is not None:
+                    stopper.join( WAIT )
+        self.assertFalse( stopper.is_alive() )
+        final = self.final_state( job )
+        if cancel_all:
+            self.assertEqual( final['state'], 'cancelled' )
+        else:
+            self.assertEqual( final['state'], 'stopped' )
+            self.assertEqual( final['code'], 'engine.stopping' )
+        self.assertEqual( self.story( job ), [ 'state:queued', 'state:running', 'state:paused',
+                                              'state:' + final['state'] ] )
+        self.assertEqual( [ row['job'] for row in bu_queue_store.load( path ) ], [] if cancel_all else [ job ] )
+        self.assertFalse( self.output.exists() )
 
 
 @schemas.needs_jsonschema

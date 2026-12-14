@@ -30,8 +30,8 @@ SETTINGS WHILE BUSY
     So while any job is queued, running or paused: config.set and
     config.reset answer config.busy and write nothing; config.get answers
     from the values taken when the queue became busy, and config.busy
-    when it is given overrides. A job submitted while another one runs
-    is checked when it starts.
+    when it is given overrides. The worker checks the effective config
+    each time a job starts or resumes.
 
 EVENTS
     job.progress is coalesced: the latest count per stage, at most one
@@ -643,7 +643,6 @@ class JobQueue:
             while self._held:
                 job = self.jobs[self._held.popleft()]
                 job.restored = False
-                job.check_before_run = True
                 self._waiting.append( job.id )
             # Resume can arrive before the worker reports PAUSED. Leave
             # the stop in place and let the same job resume at that boundary.
@@ -888,21 +887,26 @@ class JobQueue:
 
     def _run( self, job ):
         bu_job = self._bu_job
+        import betautils_signals as bu_signals
         try:
-            refused = None
-            if job.state == bu_job.QUEUED or getattr( job, 'check_before_run', False ):
-                job.check_before_run = False
-                try:
-                    start_checks( job.overrides )
-                except bu_proto.ProtocolError as err:
-                    refused = err
+            try:
+                start_checks( job.overrides )
+            except bu_proto.ProtocolError as refused:
+                with self._cond:
+                    # A cancel or shutdown during validation still takes effect
+                    # when the runner would otherwise stop on the refusal.
+                    if self._cancelling or bu_signals.stop_reason() == bu_signals.CANCEL:
+                        self.runner.cancel_idle( job )
+                    elif self._stopping:
+                        self.runner.set_state( job, bu_job.STOPPED, 'engine.stopping' )
+                    else:
+                        self.logger.info( "job %s cannot start: %s"%( job.id, refused.code ) )
+                        self.runner.set_state( job, bu_job.RUNNING )
+                        self.runner.stop( job, refused.code, refused.error['params'] )
+                return
             with self._cond:
                 if self._cancelling:
                     self.runner.cancel_idle( job )
-                    return
-                if refused is not None:
-                    self.runner.set_state( job, bu_job.RUNNING )
-                    self.runner.stop( job, refused.code, refused.error['params'] )
                     return
             self.runner.run( job )
         except BaseException as err:   # noqa: BLE001  the worker must outlive any job
