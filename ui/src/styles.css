@@ -1704,11 +1704,18 @@ button.link {
 
 .library-head,
 .library-actions,
+.library-quick-filters,
 .library-filters {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 0.5rem;
+}
+
+.library-quick-filters button[aria-pressed="true"] {
+  border-color: var(--color-accent);
+  box-shadow: inset 0 -2px 0 var(--color-accent);
+  font-weight: 600;
 }
 
 .library-head {

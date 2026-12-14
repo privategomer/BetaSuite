@@ -1,5 +1,5 @@
 import { mockWindows } from '@tauri-apps/api/mocks';
-import { act } from 'react';
+import { act, useState } from 'react';
 import { expect, test, vi } from 'vitest';
 import type { Item, JobRow } from '../../src/library/api';
 import { button, click } from './editing-controls';
@@ -249,4 +249,168 @@ test( 'the library asks for size order and combines status with the selected hid
   checkPage();
   await select( 'Hidden part', 'exposed_breast' );
   checkPage();
+} );
+
+test( 'quick filters combine on the wire, reset pagination and ignore an older reply', async () => {
+  vi.useFakeTimers();
+  const beforeMidnight = new Date( 0 );
+  beforeMidnight.setHours( 23, 59, 59, 0 );
+  vi.setSystemTime( beforeMidnight );
+  const row: Item = {
+    item: 'slice', name: 'slice.mp4', kind: 'video', size: 1, status: 'failed', availability: 'missing',
+    copies: 0, pin: null, type: { profile: null, params: {}, rule: null, when: 'at_run' },
+    censors: [], outputs: 0, outputs_missing: 0, added_at: 0,
+  };
+  const stale = { ...row, item: 'stale', name: 'stale.mp4' };
+  let finish!: ( page: { items: Item[]; total: number; pending: number } ) => void;
+  const list = vi.fn( ( { data } ) => {
+    const request = data as { filter: { previews?: boolean; done_today?: boolean }; limit: number };
+    if ( request.filter.previews && !request.filter.done_today ) {
+      return new Promise( resolve => { finish = resolve; } );
+    }
+    return { items: [ row ], total: request.filter.done_today ? 1 : 205, pending: 0 };
+  } );
+  ipc( {
+    engine_status: () => ( { state: 'ready', pid: 42 } ),
+    'engine_request/catalog.list': list,
+    'engine_request/catalog.thumbnail': () => ( { mime: 'image/png', data: 'YQ==' } ),
+    'engine_request/config.get': () => ( { settings: [] } ),
+    'engine_request/config.schema': () => ( { settings: [], screens: [] } ),
+    'engine_request/job.list': () => ( { jobs: [] } ),
+  } );
+  mockWindows( 'main' );
+  const { LibraryView } = await import( '../../src/library/LibraryView' );
+  const host = await render( <LibraryView onPlay={vi.fn()} onHelp={vi.fn()} refreshMs={null} /> );
+  await click( button( host, 'Show more (204 left)' ) );
+  expect( list ).toHaveBeenLastCalledWith( expect.objectContaining( { data: expect.objectContaining( { limit: 200 } ) } ) );
+  const filters = host.querySelector( '[aria-label="Quick filters"]' )!;
+  const check = ( filter: object ) => {
+    expect( list ).toHaveBeenLastCalledWith( { name: 'catalog.list', data: {
+      filter, descending: true, sort: 'added_at', offset: 0, limit: 100,
+    } } );
+  };
+
+  const kind = host.querySelector<HTMLSelectElement>( '.library-filters select' )!;
+  await act( () => {
+    kind.value = 'video';
+    kind.dispatchEvent( new Event( 'change', { bubbles: true } ) );
+  } );
+  await click( button( filters, 'Previews' ) );
+  check( { kind: [ 'video' ], previews: true } );
+  expect( host.querySelector( 'tbody tr' ) ).toBeNull();
+  await click( button( filters, 'Done today' ) );
+  await click( button( filters, 'Failed' ) );
+  const combined = { kind: [ 'video' ], previews: true, done_today: true, status: [ 'failed' ] };
+  check( combined );
+  expect( button( filters, 'Failed' ).getAttribute( 'aria-pressed' ) ).toBe( 'true' );
+  const status = host.querySelectorAll<HTMLSelectElement>( '.library-filters select' )[ 1 ]!;
+  expect( status.value ).toBe( 'failed' );
+  await act( () => { finish( { items: [ stale ], total: 1, pending: 0 } ); } );
+  expect( host.querySelector( 'tbody .link' )?.textContent ).toBe( row.name );
+  const calls = list.mock.calls.length;
+  await act( () => vi.advanceTimersByTimeAsync( 1000 ) );
+  expect( list ).toHaveBeenCalledTimes( calls + 1 );
+  check( combined );
+  await act( () => {
+    status.value = 'done';
+    status.dispatchEvent( new Event( 'change', { bubbles: true } ) );
+  } );
+  check( { ...combined, status: [ 'done' ] } );
+  expect( button( filters, 'Failed' ).getAttribute( 'aria-pressed' ) ).toBe( 'false' );
+  await click( button( filters, 'Previews' ) );
+  await click( button( filters, 'Failed' ) );
+  await click( button( filters, 'Failed' ) );
+  check( { kind: [ 'video' ], done_today: true } );
+} );
+
+test( 'preview slices use catalog detail paths independently of source, history and full results', async () => {
+  const previewFiles = [ { path: '/output/latest.mp4', ended_at: 100 }, { path: '/output/earlier.mp4', ended_at: 50 } ];
+  const detail = {
+    name: 'slice.mp4', kind: 'video', status: 'failed', locations: [ { path: '/missing.mp4', availability: 'missing' } ],
+    pin: null, type: { profile: null, params: {}, rule: null, when: 'at_run' },
+    preview_files: previewFiles, output_files: [ { path: '/output/deleted.mp4', present: false } ],
+    history: [], censors: [],
+  };
+  let finish!: ( found: typeof detail ) => void;
+  let refresh!: ( found: typeof detail ) => void;
+  const get = vi.fn()
+    .mockImplementationOnce( () => new Promise( resolve => { finish = resolve; } ) )
+    .mockReturnValueOnce( detail )
+    .mockImplementationOnce( () => new Promise( resolve => { refresh = resolve; } ) )
+    .mockReturnValueOnce( { ...detail, preview_files: undefined, output_files: [] } )
+    .mockReturnValueOnce( { ...detail, preview_files: [], output_files: [ { path: '/output/full.mp4', present: true } ] } );
+  ipc( {
+    'engine_request/catalog.get': get,
+    'engine_request/config.get': () => ( { settings: [] } ),
+  } );
+  const { ItemDrawer } = await import( '../../src/library/ItemDrawer' );
+  const play = vi.fn();
+  const host = await render( <ItemDrawer item="slice" active onClose={vi.fn()} onPlay={play} /> );
+  await send( 'engine-event', { name: 'catalog.changed', data: { items: [ 'slice' ] } } );
+  await act( () => { finish( { ...detail, preview_files: [] } ); } );
+  const previews = host.querySelector( '[aria-labelledby="item-previews-title"]' )!;
+  expect( Array.from( previews.querySelectorAll( 'button' ), control => control.textContent ) )
+    .toEqual( [ 'Play preview 1', 'Play preview 2' ] );
+  await click( button( previews, 'Play preview 2' ) );
+  await click( button( previews, 'Play preview 1' ) );
+  expect( play.mock.calls ).toEqual( [ [ previewFiles[ 1 ]!.path ], [ previewFiles[ 0 ]!.path ] ] );
+  expect( host.textContent ).toContain( 'Deleted' );
+  expect( host.querySelector( '.item-locations button' ) ).toBeNull();
+  await send( 'engine-event', { name: 'catalog.changed', data: { all: true } } );
+  expect( button( previews, 'Play preview 1' ).disabled ).toBe( true );
+  await act( () => { refresh( { ...detail, output_files: [] } ); } );
+  expect( button( previews, 'Play preview 1' ).disabled ).toBe( false );
+  expect( host.textContent ).toContain( 'No full result yet.' );
+  expect( host.textContent ).not.toContain( 'Not censored yet.' );
+  await send( 'engine-event', { name: 'catalog.changed', data: { all: true } } );
+  expect( host.textContent ).toContain( 'No preview slices available.' );
+  expect( host.textContent ).toContain( 'Not censored yet.' );
+  expect( host.querySelector( '[aria-labelledby="item-previews-title"] button' ) ).toBeNull();
+  await send( 'engine-event', { name: 'catalog.changed', data: { all: true } } );
+  expect( button( host, 'Save as...' ) ).toBeDefined();
+  await click( button( host, 'Play' ) );
+  expect( play ).toHaveBeenLastCalledWith( '/output/full.mp4' );
+} );
+
+test( 'opening the same preview again restarts the video element', async () => {
+  const playable = { path: '/output/slice.mp4', name: 'slice.mp4', file_url: 'file:///output/slice.mp4' };
+  const open = vi.fn( () => playable );
+  const original = Object.getOwnPropertyDescriptor( HTMLVideoElement.prototype, 'requestVideoFrameCallback' );
+  Object.defineProperty( HTMLVideoElement.prototype, 'requestVideoFrameCallback', {
+    configurable: true, value: vi.fn( () => 1 ),
+  } );
+  ipc( {
+    open_video: open,
+    'engine_request/catalog.strip': () => ( { ready: false, building: false } ),
+    'engine_request/feedback.list': () => ( { result: null, labels: [], records: [] } ),
+    ui_log: vi.fn(),
+  } );
+  try {
+    const { Player } = await import( '../../src/components/Player' );
+    function ReplayFixture() {
+      const [ nonce, setNonce ] = useState( 0 );
+      return <>
+        <button type="button" onClick={() => { setNonce( value => value + 1 ); }}>Play slice</button>
+        <Player openAtStart={null} openError={null} request={nonce === 0 ? null : { nonce, path: playable.path }} />
+      </>;
+    }
+    const host = await render( <ReplayFixture /> );
+    const play = button( host, 'Play slice' );
+    await click( play );
+    const first = host.querySelector( 'video' )!;
+    first.currentTime = 2;
+    await click( play );
+    const replay = host.querySelector( 'video' )!;
+    expect( replay ).not.toBe( first );
+    expect( replay.src ).toBe( playable.file_url );
+    expect( replay.currentTime ).toBe( 0 );
+    expect( replay.autoplay ).toBe( true );
+    expect( open.mock.calls ).toHaveLength( 2 );
+  } finally {
+    if ( original === undefined ) {
+      Reflect.deleteProperty( HTMLVideoElement.prototype, 'requestVideoFrameCallback' );
+    } else {
+      Object.defineProperty( HTMLVideoElement.prototype, 'requestVideoFrameCallback', original );
+    }
+  }
 } );

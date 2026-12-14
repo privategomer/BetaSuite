@@ -3,7 +3,7 @@
 // photo) and Save as, and its runs. A result has a friendly
 // name here and when saved; its keyed file name stays underneath as the
 // cache identity (spec section 4).
-import { useEffect, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { isEngineError, type EngineError } from '../engine/client';
 import { onEvent } from '../engine/events';
 import { errorText } from '../i18n/errors';
@@ -15,6 +15,7 @@ import { lookName, statusName, typeHint, typeName, typeWhy } from './names';
 
 interface ItemDrawerProps {
   readonly item: string;
+  readonly active: boolean;
   readonly onPlay: ( path: string ) => void;
   readonly onClose: () => void;
 }
@@ -30,11 +31,19 @@ function dateText( seconds: number ): string {
     .format( new Date( seconds * 1000 ) );
 }
 
-export function ItemDrawer( { item, onPlay, onClose }: ItemDrawerProps ) {
+export function ItemDrawer( { item, active, onPlay, onClose }: ItemDrawerProps ) {
+  const heading = useRef<HTMLHeadingElement>( null );
+  useLayoutEffect( () => { heading.current?.focus( { preventScroll: true } ); }, [] );
   const [ detail, setDetail ] = useState<ItemDetail | null>( null );
   const [ problem, setProblem ] = useState<EngineError | null>( null );
   const [ saved, setSaved ] = useState<string | null>( null );
   const [ generation, setGeneration ] = useState( 0 );
+  const [ verifiedGeneration, setVerifiedGeneration ] = useState<number | null>( null );
+  const [ wasActive, setWasActive ] = useState( active );
+  if ( wasActive !== active ) {
+    setWasActive( active );
+    setVerifiedGeneration( null );
+  }
   const [ types, setTypes ] = useState<readonly string[]>( [] );
 
   useEffect( () => {
@@ -49,19 +58,22 @@ export function ItemDrawer( { item, onPlay, onClose }: ItemDrawerProps ) {
   } ), [ item ] );
 
   useEffect( () => {
+    if ( !active ) { return; }
     let live = true;
     getItem( item ).then( ( found ) => {
       if ( live ) {
         setDetail( found );
+        setVerifiedGeneration( generation );
       }
     }, ( error: unknown ) => {
       log.warn( `catalog.get failed: ${describeError( error )}` );
-      if ( live && isEngineError( error ) ) {
-        setProblem( error );
+      if ( live ) {
+        setDetail( null );
+        setProblem( isEngineError( error ) ? error : { code: 'unknown', params: {} } );
       }
     } );
     return () => { live = false; };
-  }, [ item, generation ] );
+  }, [ active, item, generation ] );
 
   const fail = ( what: string ) => ( error: unknown ) => {
     log.warn( `${what} failed: ${describeError( error )}` );
@@ -75,6 +87,7 @@ export function ItemDrawer( { item, onPlay, onClose }: ItemDrawerProps ) {
 
   const source = detail?.locations.find( ( location ) => location.availability === 'present' )?.path ?? null;
   const photo = detail?.kind === 'photo';
+  const previews = detail?.preview_files ?? [];
 
   const save = ( output: string ) => {
     const { stem, ext } = stemAndExtension( source ?? detail?.name ?? output );
@@ -87,7 +100,7 @@ export function ItemDrawer( { item, onPlay, onClose }: ItemDrawerProps ) {
   return (
     <aside className="item-drawer" aria-labelledby="item-drawer-title">
       <div className="item-drawer-head">
-        <h3 id="item-drawer-title">{detail?.name ?? t( 'library.loading' )}</h3>
+        <h3 id="item-drawer-title" ref={heading} tabIndex={-1}>{detail?.name ?? t( 'library.loading' )}</h3>
         <button type="button" onClick={onClose}>{t( 'library.close_details' )}</button>
       </div>
       {problem !== null && <p className="run-problem" role="alert">{errorText( problem )}</p>}
@@ -119,8 +132,27 @@ export function ItemDrawer( { item, onPlay, onClose }: ItemDrawerProps ) {
             </label>
           )}
 
+          {!photo && (
+            <section aria-labelledby="item-previews-title">
+              <h4 id="item-previews-title">{t( 'library.previews' )}</h4>
+              {previews.length === 0 && <p>{t( 'library.no_previews' )}</p>}
+              {previews.length > 0 && <ul className="item-results">
+                {previews.map( ( preview, index ) => (
+                  <li key={preview.path}>
+                    <button type="button" disabled={verifiedGeneration !== generation}
+                      onClick={() => { onPlay( preview.path ); }}>
+                      {t( 'library.play_preview', { number: index + 1 } )}
+                    </button>
+                    <span>{dateText( preview.ended_at )}</span>
+                  </li>
+                ) )}
+              </ul>}
+            </section>
+          )}
           <h4>{t( 'library.results' )}</h4>
-          {detail.output_files.length === 0 && <p>{t( 'library.no_results' )}</p>}
+          {detail.output_files.length === 0 && (
+            <p>{previews.length > 0 ? t( 'library.no_full_result' ) : t( 'library.no_results' )}</p>
+          )}
           <ul className="item-results">
             {detail.output_files.map( ( output ) => (
               <li key={output.path}>

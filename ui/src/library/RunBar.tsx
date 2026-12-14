@@ -73,7 +73,7 @@ export function RunBar( { items, onSubmitted }: RunBarProps ) {
     const chosen = key.split( '#' )[ 0 ] ?? '';
     const load = async (): Promise<Measured> => {
       const { paths: found, videos } = await presentPaths( chosen === '' ? [] : chosen.split( ',' ) );
-      if ( found.length === 0 ) {
+      if ( !state.live || found.length === 0 ) {
         return { key, paths: found, videos, full: null, preview: null, failed: false };
       }
       const [ wholeRun, slice ] = await Promise.all( [ estimate( found, false ), videos ? estimate( found, true ) : null ] );

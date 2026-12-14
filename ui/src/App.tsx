@@ -57,6 +57,7 @@ function startView( view: StartupInfo[ 'view' ] | undefined, opening: boolean ):
 
 export function App( { startup }: AppProps ) {
   const [ view, setView ] = useState<View>( startView( startup?.view, startup?.open !== null && startup?.open !== undefined ) );
+  const [ libraryVisited, setLibraryVisited ] = useState( view === 'library' );
   // A library video to play: the path, and a count so the same one plays again.
   const [ playing, setPlaying ] = useState<{ path: string; nonce: number } | null>( null );
   const [ closingRun, setClosingRun ] = useState( false );
@@ -86,7 +87,12 @@ export function App( { startup }: AppProps ) {
   }, [ help ] );
   const prompt = usePrompt();
   const go = ( target: View ) => {
-    if ( target !== view ) { protect( 'leave', () => { setView( target ); } ); }
+    if ( target !== view ) {
+      protect( 'leave', () => {
+        if ( target === 'library' ) { setLibraryVisited( true ); }
+        setView( target );
+      } );
+    }
   };
 
   useEffect( () => {
@@ -149,7 +155,7 @@ export function App( { startup }: AppProps ) {
         <div className="view" hidden={view !== 'player'}>
           <Player openAtStart={startup?.open ?? null} openError={startup?.open_error ?? null} request={playing} measureScrub={startup?.measure_scrub ?? false} measureScrubOnce={startup?.measure_scrub_once ?? false} />
         </div>
-        {view === 'library' && <LibraryView onPlay={play} onHelp={onHelp} refreshMs={startup?.measure_library_scroll ?? null} />}
+        {libraryVisited && <LibraryView active={view === 'library'} onPlay={play} onHelp={onHelp} refreshMs={startup?.measure_library_scroll ?? null} />}
         {view === 'what_to_hide' && <WhatToHide onHelp={onHelp} />}
         {view === 'models' && <ModelsView />}
         {view === 'stickers' && <StickersView />}
