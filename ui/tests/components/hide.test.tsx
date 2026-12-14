@@ -1,4 +1,4 @@
-import { act } from 'react';
+import { act, useState } from 'react';
 import { expect, test, vi } from 'vitest';
 import angular from '../../../assets/art/angular/style.json';
 import cel from '../../../assets/art/cel/style.json';
@@ -6,7 +6,8 @@ import flat from '../../../assets/art/flat/style.json';
 import ink from '../../../assets/art/ink/style.json';
 import type { PreviewRequest } from '../../src/hide/api';
 import { button, change, checkEdits, click } from './editing-controls';
-import { ipc, render } from './harness';
+import { ipc, render, send } from './harness';
+import { defaultPerson, modelsFixture } from './models-fixture';
 import { entry, schema, settingsFixture } from './settings-fixture';
 
 const art = { angular, cel, flat, ink };
@@ -171,6 +172,56 @@ test( 'reverse window, frame and person settings stay together across a mode cha
   expect( local.size ).toBe( 0 );
   await click( button( host.querySelector( '.draft-bar' )!, 'Apply' ) );
   expect( Object.fromEntries( local ) ).toEqual( values );
+} );
+
+test( 'only a direct frame edit reveals its focused field, leaving later scroll and focus alone', async () => {
+  const { host } = await openHide( 'nudenet_v3' );
+  await click( host.querySelector<HTMLInputElement>( '.hide-mode input[value="reverse"]' )! );
+  const strength = host.querySelector<HTMLInputElement>( '.hide-frame input[type="number"]' )!;
+  const reveal = vi.fn();
+  strength.scrollIntoView = reveal;
+  strength.focus();
+  await change( strength, '42' );
+  expect( reveal ).toHaveBeenCalledExactlyOnceWith( { block: 'nearest', inline: 'nearest' } );
+  await checkEdits();
+  expect( reveal ).toHaveBeenCalledTimes( 1 );
+  await change( strength, '43' );
+  const help = button( host.querySelector( '.hide-frame' )!, 'Learn more' );
+  help.focus();
+  await checkEdits();
+  expect( document.activeElement ).toBe( help );
+  expect( reveal ).toHaveBeenCalledTimes( 2 );
+} );
+
+test( 'a failed person download puts retry beside the checked switch and keeps the explanation', async () => {
+  const models = modelsFixture();
+  const install = vi.fn( () => ( { id: defaultPerson, queued: true } ) );
+  ipc( { ...models.handlers, 'engine_request/models.install': install } );
+  const { PersonWindows } = await import( '../../src/hide/PersonWindows' );
+  function Panel() {
+    const [ on, setOn ] = useState( false );
+    return <PersonWindows on={on} disabled={false} onChange={setOn} />;
+  }
+  const host = await render( <Panel /> );
+  const control = host.querySelector( 'input' )!;
+  const hint = document.getElementById( control.getAttribute( 'aria-describedby' )! )!;
+  control.focus();
+  await click( control );
+  expect( install ).toHaveBeenCalledExactlyOnceWith( expect.objectContaining( { data: { id: defaultPerson } } ) );
+  models.setRow( defaultPerson, 'partial' );
+  await send( 'engine-event', { name: 'models.state', data: {
+    id: defaultPerson, state: 'failed', code: 'model.download_failed', params: { reason: 'network' },
+  } } );
+  const retry = button( host, 'Try the download again' );
+  expect( control.closest( 'label' )!.nextElementSibling ).toBe( retry );
+  expect( document.activeElement ).toBe( control );
+  expect( control.checked ).toBe( true );
+  expect( hint.isConnected ).toBe( true );
+  expect( host.querySelector( '[role="status"]' )?.textContent ).toContain( 'not downloaded yet' );
+  expect( host.querySelector( '[role="alert"]' )?.textContent ).toContain( 'connection was lost' );
+  await click( retry );
+  expect( install ).toHaveBeenCalledTimes( 2 );
+  expect( control.checked ).toBe( true );
 } );
 
 const face = 'reverse.windows.face_masc.censor_style';

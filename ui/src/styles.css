@@ -815,6 +815,7 @@ button.link {
   min-block-size: 0;
   container-type: size;
   overflow-y: auto;
+  scroll-padding-block-end: min(7rem, 30%);
 }
 
 .hide-scroll .hide-title {
@@ -1293,6 +1294,13 @@ button.link {
   gap: 0.35rem;
 }
 
+.person-windows-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem 0.75rem;
+}
+
 .person-windows-switch {
   display: flex;
   align-items: center;
@@ -1315,6 +1323,9 @@ button.link {
 
 .hide-tile-art {
   inline-size: min(100%, 7rem);
+  /* Keep the grid tall while previews are replaced. Otherwise WebKit can
+     clamp the scroll position and hide the focused controls below it. */
+  aspect-ratio: 1;
   align-self: center;
 }
 
@@ -1492,8 +1503,19 @@ button.link {
   border-radius: 6px;
 }
 
+.style-preview {
+  --preview-width: 11rem;
+}
+
+/* In a narrow window the square sample stacks above the editor. Reserve
+   its row during a redraw so the controls below stay in place. */
+.hide-customize .style-preview figure {
+  display: grid;
+  grid-template-rows: auto minmax(var(--preview-width), auto);
+}
+
 .style-preview img {
-  max-inline-size: 11rem;
+  max-inline-size: var(--preview-width);
   max-block-size: 15rem;
 }
 

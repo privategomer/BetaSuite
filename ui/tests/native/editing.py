@@ -6,7 +6,7 @@ import subprocess
 import sys
 
 from driver import CATALOG, Child, LOG, wait
-from library import Atspi, Desktop, Input, messages, nodes
+from library import Atspi, Desktop, GLib, Input, messages, nodes
 from tools.release.installer_smoke import require
 
 
@@ -281,6 +281,39 @@ def reverse_window(ui):
     ui.wire('config.set', lambda data: data == {'values': {path: look}, 'dry_run': False}, since=since, kind='cmd')
     ui.wire('config.get', resolved, since=since)
     require(sample(since, {}) == edited, 'the saved sample differs from the restored preview')
+
+    # Replacing the tile images during a redraw must not scroll the focused
+    # controls below the grid out of view. Start with the images present.
+    alt = CATALOG['hide.tile.alt'].format(label=CATALOG['label.face_masc.name'])
+
+    def tile_drawn():
+        try:
+            return any(n.get_name() == alt and n.get_role() == Atspi.Role.IMAGE for n in nodes(root))
+        except GLib.Error:
+            return False  # WebKit replaces the placeholder during traversal.
+
+    wait(ui.app, 'saved tile drawn', tile_drawn)
+    # Enter the section at its switch. WebKit can report focus on an
+    # offscreen number field without scrolling to it.
+    switch = focus(CATALOG['hide.person.switch'])
+    require(switch.get_state_set().contains(Atspi.StateType.SHOWING), 'person switch is out of view')
+    strength = focus('Strength')
+    require(strength.get_state_set().contains(Atspi.StateType.SHOWING), 'frame strength is out of view before editing')
+    since = len(messages())
+    ui.pointer.key('Up')
+    ui.wire('config.set', lambda data: data['dry_run'] and 'reverse.frame_style' in data['values'],
+            since=since, kind='cmd')
+    ui.wire('config.set', lambda data: data['dry_run'] and not data['written'], since=since)
+    ui.wire('preview.look', lambda data: len(data['previews']) >= 18, since=since)
+    wait(ui.app, 'frame edit reviewed', lambda: ui.find(lambda n: n.get_name() == CATALOG['hide.pending.apply']
+         and n.get_state_set().contains(Atspi.StateType.SENSITIVE)))
+    wait(ui.app, 'tile redrawn after frame edit', tile_drawn)
+    bar = ui.named(CATALOG['hide.pending.region'], Atspi.Role.LANDMARK).get_extents(Atspi.CoordType.SCREEN)
+    field = strength.get_extents(Atspi.CoordType.SCREEN)
+    require(focused(strength) and strength.get_state_set().contains(Atspi.StateType.SHOWING),
+            'redrawing the tiles hid the focused frame strength')
+    require(field.y + field.height <= bar.y, 'the draft bar covered the focused frame strength')
+    ui.click(CATALOG['hide.pending.discard'])
 
 
 def run(binary):
