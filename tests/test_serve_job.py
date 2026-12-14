@@ -809,12 +809,12 @@ class TestQueueControls( _QueueTest ):
         runner = self.server.jobs.runner
         real = runner.run
 
-        def hold_resume( job ):
+        def hold_resume( job, **kwargs ):
             if job.state == 'paused':
                 claimed.set()
                 if not start_resume.wait( WAIT ):
                     raise AssertionError( "test did not release the resumed job" )
-            return real( job )
+            return real( job, **kwargs )
 
         with mock.patch.object( runner, 'run', hold_resume ):
             job = self.submit( 'a.mp4' )
@@ -907,8 +907,8 @@ class TestRaces( _QueueTest ):
         self.pipeline.auto = False
         real_run = self.server.jobs.runner.run
 
-        def cancel_after_pausing( running_job ):
-            state = real_run( running_job )
+        def cancel_after_pausing( running_job, **kwargs ):
+            state = real_run( running_job, **kwargs )
             if state == 'paused':
                 # The cancel arrives after the runner took the pause, before
                 # the worker looked again: the job is paused, the request
@@ -1063,8 +1063,8 @@ class TestRunLock( _QueueTest ):
         real_run = self.server.jobs.runner.run
         later = []
 
-        def submit_in_the_gap( job ):
-            state = real_run( job )
+        def submit_in_the_gap( job, **kwargs ):
+            state = real_run( job, **kwargs )
             if not later:
                 later.append( self.submit( 'b.mp4' ) )
             return state

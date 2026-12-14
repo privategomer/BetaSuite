@@ -13,9 +13,12 @@ What each test prevents:
   - answers and events drifting from protocol/v1's schemas
 """
 
+import json
 import os
 import random
 import shutil
+import subprocess
+import sys
 import tempfile
 import threading
 from contextlib import contextmanager
@@ -28,8 +31,11 @@ import numpy as np
 import betaconfig
 import betaconst
 import betautils_cache_paths as bu_cache
+import betautils_config as bu_config
 import betautils_config_store as bu_store
+import betautils_detector as bu_detector
 import betautils_hash as bu_hash
+import betautils_local as bu_local
 import betautils_photo as bu_photo
 import betautils_preview as bu_preview
 import betautils_protocol as bu_proto
@@ -563,7 +569,7 @@ class TestRestartWithChanges( _ChangesTest ):
         self.assertIn( 'shot_cut_threshold = 0.5', self.local_text() )
 
 
-class TestResumePhotoChecks( _ChangesTest ):
+class _PhotoChangesTest( _ChangesTest ):
 
     def setUp( self ):
         super().setUp()
@@ -585,10 +591,11 @@ class TestResumePhotoChecks( _ChangesTest ):
         store = bu_serve_config.store()
         store.base['log_path'] = os.path.join( self.tmp, 'engine.log' )
         store.base['stats_path'] = os.path.join( self.tmp, 'stats.jsonl' )
-        raw = bu_preview.raw_detections(
+        self.raw = bu_preview.raw_detections(
             [ dict( x=60, y=50, w=50, h=38, label='exposed_breast' ) ], 256, 256 )
+        self.real_detections = bu_photo.raw_boxes_for_all_sizes
         self.detect = self.enterContext( mock.patch.object(
-            bu_photo, 'raw_boxes_for_all_sizes', return_value=( [ raw ], False ) ) )
+            bu_photo, 'raw_boxes_for_all_sizes', return_value=( [ self.raw ], False ) ) )
         self.worker_errors = self.enterContext( mock.patch.object( self.logger, 'error', wraps=self.logger.error ) )
         self.addCleanup( random.setstate, random.getstate() )
         random.seed( 77 )
@@ -611,6 +618,202 @@ class TestResumePhotoChecks( _ChangesTest ):
         job = self.submit( self.photo.name, overrides=overrides )
         self.assertTrue( self.entered.wait( WAIT ) )
         return job
+
+    def final_state( self, job ):
+        return self.wire.wait_for(
+            lambda m: m.get( 'name' ) == 'job.state' and m['data']['job'] == job
+            and m['data']['state'] in ( 'completed', 'cancelled', 'stopped' ), 'final job state' )['data']
+
+
+class TestDispatchSettings( _PhotoChangesTest ):
+
+    SELECTION = 'items_to_censor'
+    SELECTED = [ 'exposed_breast' ]
+    OTHER = [ 'covered_breast' ]
+    LOOK = 'item_overrides.exposed_breast.censor_style'
+
+    def setUp( self ):
+        super().setUp()
+        random.seed( 701 )
+
+    def edit_externally( self, *assignments ):
+        tool = Path( __file__ ).resolve().parents[1] / 'tools' / 'setup' / 'local_config.py'
+        result = subprocess.run( [ sys.executable, str( tool ), '--path', self.local,
+                                   '--log-file', os.path.join( self.tmp, 'local_config.log' ),
+                                   'set', *assignments ],
+                                 capture_output=True, text=True, timeout=WAIT )
+        self.assertEqual( result.returncode, 0, ( result.stdout, result.stderr ) )
+
+    def select_externally( self, labels ):
+        self.edit_externally( '%s=%r'%( self.SELECTION, labels ) )
+
+    def select_in_engine( self, labels ):
+        return self.ok( 'config.set', { 'values': { self.SELECTION: labels } } )
+
+    def assert_saved_selection( self, labels ):
+        result = self.ok( 'config.get', { 'paths': [ self.SELECTION ], 'labels': True } )
+        row, = result['settings']
+        self.assertEqual( ( row['path'], row['value'], row['source'] ), ( self.SELECTION, labels, 'local' ) )
+        self.assertEqual( labels, [ label['label'] for label in result['labels'] if label['rendered'] ] )
+
+    def result_path( self, job, outcome='processed' ):
+        final = self.final_state( job )
+        self.assertEqual( 'completed', final['state'], final )
+        self.assertEqual( 1, final['counts'][outcome], final )
+        row, = [ event for event in self.events_named( 'job.file' ) if event['job'] == job and 'output' in event ]
+        result = Path( row['output'] )
+        self.assertEqual( self.output, result.parent )
+        self.assertEqual( self.original, self.photo.read_bytes() )
+        return result
+
+    def assert_censored( self, job ):
+        output = self.result_path( job )
+        rendered = cv2.imread( str( output ) )
+        self.assertEqual( self.image.shape, rendered.shape )
+        self.assertTrue( np.any( rendered != self.image ) )
+        return output
+
+    def test_external_selection_before_submit( self ):
+        bu_serve_config.store().base[self.SELECTION] = []
+        self.select_in_engine( [] )
+        self.refused( 'job.submit', { 'files': [ str( self.photo ) ] }, 'job.nothing_to_render' )
+        self.select_externally( self.SELECTED )
+        self.assert_saved_selection( self.SELECTED )
+        self.release.set()
+        self.assert_censored( self.submit( self.photo.name ) )
+
+    def test_same_value_save_keeps_the_external_selection( self ):
+        self.select_in_engine( self.OTHER )
+        self.select_externally( self.SELECTED )
+        saved = self.local_text()
+        self.assertFalse( self.select_in_engine( self.SELECTED )['written'] )
+        self.release.set()
+        self.assert_censored( self.submit( self.photo.name ) )
+        self.assertEqual( saved, self.local_text() )
+
+    def test_external_selection_before_resume( self ):
+        self.select_in_engine( self.OTHER )
+        job = self.start_photo()
+        self.ok( 'job.pause_all' )
+        self.release.set()
+        self.wait_state( job, 'paused' )
+        self.detect.assert_not_called()
+        self.select_externally( self.SELECTED )
+        self.ok( 'job.resume_all' )
+        self.assert_censored( job )
+
+    def test_external_selection_before_restored_dispatch( self ):
+        self.select_in_engine( self.OTHER )
+        path = os.path.join( self.tmp, 'queue.json' )
+        self.server.jobs._store_path = path
+        self.ok( 'job.pause_all' )
+        job = self.submit( self.photo.name )
+        self.server.stop_jobs()
+        self.wire.messages.clear()
+        self.server.jobs = bu_serve_job.JobQueue(
+            self.server.send_event, self.logger, pipeline=self.pipeline,
+            acquire_lock=self._lock, load_session=self.hold_session, store_path=path )
+        self.assertTrue( self.server.jobs.jobs[job].restored )
+        self.select_externally( self.SELECTED )
+        self.release.set()
+        self.ok( 'job.resume_all' )
+        self.assert_censored( job )
+
+    def test_edit_after_validation_affects_the_next_dispatch_and_deferred_write( self ):
+        self.select_in_engine( self.OTHER )
+        self.ok( 'job.pause_all' )
+        first = self.submit( self.photo.name )
+        second = self.submit( self.photo.name )
+        self.edit_externally( "items_to_censor=['exposed_breast']", 'global_min_prob=0.13' )
+        validated, proceed = threading.Event(), threading.Event()
+        start_checks = bu_serve_job.start_checks
+        seen = []
+
+        def hold_after_check( overrides, files ):
+            evaluation = start_checks( overrides, files )
+            # Populate the resolved-label cache for the live settings in the gap.
+            bu_config.get_parts_to_blur()
+            validated.set()
+            if not proceed.wait( WAIT ):
+                raise AssertionError( 'the test did not release dispatch after validation' )
+            return evaluation
+
+        def observe_detection( *_args ):
+            seen.append( ( betaconfig.items_to_censor, sorted( bu_local.LOADED.overridden_names() ) ) )
+            return [ self.raw ], False
+
+        self.detect.side_effect = observe_detection
+        self.release.set()
+        # The dispatch scope must unwind before callbacks apply current saved changes.
+        betaconfig.stats_enabled = False
+        before = harness.snapshot()
+        loaded = bu_local.LOADED
+        idle = []
+        self.server.jobs.when_idle( 'observe', lambda: idle.append( ( harness.snapshot(), bu_local.LOADED ) ) )
+        with mock.patch.object( bu_serve_job, 'start_checks', hold_after_check ):
+            try:
+                self.ok( 'job.resume_all' )
+                self.assertTrue( validated.wait( WAIT ) )
+                self.select_externally( [] )
+                self.assert_saved_selection( self.OTHER )
+                self.ok( 'config.set', { 'values': { 'encode_crf': 23 }, 'when': 'after_jobs' } )
+            finally:
+                proceed.set()
+            self.assert_censored( first )
+            final = self.final_state( second )
+        self.assertEqual( ( 'stopped', 'job.nothing_to_render', 0 ),
+                          ( final['state'], final.get( 'code' ), final['counts']['processed'] ) )
+        self.assertEqual( [ ( self.SELECTED, [ 'global_min_prob', self.SELECTION ] ) ], seen )
+        self.assertEqual( [ ( before, loaded ) ], idle )
+        self.assert_saved_selection( [] )
+        self.assertIn( 'encode_crf = 23', self.local_text() )
+        self.assertEqual( [], self.ok( 'config.pending' )['pending'] )
+
+    def test_last_job_restores_settings_before_the_deferred_write( self ):
+        self.select_in_engine( self.OTHER )
+        self.select_externally( self.SELECTED )
+        before = harness.snapshot()
+        loaded = bu_local.LOADED
+        job = self.start_photo()
+        idle = []
+        self.server.jobs.when_idle( 'observe', lambda: idle.append( ( harness.snapshot(), bu_local.LOADED ) ) )
+        result = self.ok( 'config.set', { 'values': { 'encode_crf': 23 }, 'when': 'after_jobs' } )
+        self.release.set()
+        self.assert_censored( job )
+        self.assertEqual( [ ( before, loaded ) ], idle )
+        self.assertEqual( [ result['id'] ], [ event['id'] for event in self.events_named( 'config.applied' ) ] )
+        self.assertEqual( 23, betaconfig.encode_crf )
+        self.assertEqual( self.SELECTED, betaconfig.items_to_censor )
+
+    def test_render_override_and_latest_saved_detection_share_only_raw_cache( self ):
+        self.select_in_engine( self.OTHER )
+        self.edit_externally( "items_to_censor=['exposed_breast']", 'global_min_prob=0.13',
+                              "item_overrides={'exposed_breast': {'censor_style': {'type': 'bar', 'color': [0, 0, 0]}}}" )
+        self.release.set()
+        self.detect.side_effect = self.real_detections
+        saved = self.local_text()
+        overrides = { self.LOOK: { 'type': 'bar', 'color': [ 255, 255, 255 ] } }
+        with mock.patch.object( bu_detector.get_detector(), 'raw_boxes_for_img', return_value=self.raw ) as detect:
+            overridden = self.assert_censored( self.submit( self.photo.name, overrides=overrides ) )
+            repeat = self.submit( self.photo.name, overrides=overrides )
+            self.assertEqual( overridden, self.result_path( repeat, 'skipped' ) )
+            normal = self.assert_censored( self.submit( self.photo.name ) )
+        self.assertNotEqual( overridden.read_bytes(), normal.read_bytes() )
+        self.assertEqual( saved, self.local_text() )
+        run_keys = Path( betaconst.run_key_dir )
+        overridden_keys = bu_cache.parse_picture_output_basename( overridden.stem )
+        normal_keys = bu_cache.parse_picture_output_basename( normal.stem )
+        self.assertEqual( len( normal_keys['sizes'] ), detect.call_count )
+        self.assertEqual( overridden_keys['detection_key'], normal_keys['detection_key'] )
+        self.assertNotEqual( overridden_keys['censor_key'], normal_keys['censor_key'] )
+        manifest = json.loads( ( run_keys / ( 'detection-%s.json'%normal_keys['detection_key'] ) ).read_text() )
+        self.assertEqual( 0.13, manifest['identity']['global_min_prob'] )
+        for keys in ( overridden_keys, normal_keys ):
+            manifest = json.loads( ( run_keys / ( 'censor-%s.json'%keys['censor_key'] ) ).read_text() )
+            self.assertEqual( keys['censor_key'], bu_hash.dictionary_hash( manifest['identity'], betaconst.censor_key_len ) )
+
+
+class TestResumePhotoChecks( _PhotoChangesTest ):
 
     def set_promotion_selection( self, labels ):
         self.ok( 'config.set', { 'values': {
@@ -697,11 +900,6 @@ class TestResumePhotoChecks( _ChangesTest ):
 
     def wait_applied( self ):
         self.wire.wait_for( lambda m: m.get( 'name' ) == 'config.applied', 'config.applied' )
-
-    def final_state( self, job ):
-        return self.wire.wait_for(
-            lambda m: m.get( 'name' ) == 'job.state' and m['data']['job'] == job
-            and m['data']['state'] in ( 'completed', 'cancelled', 'stopped' ), 'final job state' )['data']
 
     def pause_all_and_change( self, overrides=None, **values ):
         job = self.start_photo( overrides )
