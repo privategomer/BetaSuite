@@ -60,10 +60,15 @@ class Installer:
         self._clock = clock
         self._cond = threading.Condition()
         self._queue = collections.deque()
+        self._events = collections.deque()
+        self._publishing = False
+        self._worker_done = False
         self._current = None
         self._stop_ids = set()
         self._closing = False
+        self._publisher = threading.Thread( target=self._publish, name='models-events', daemon=True )
         self._thread = threading.Thread( target=self._run, name='models-install', daemon=True )
+        self._publisher.start()
         self._thread.start()
 
     # --- what the commands see -------------------------------------------
@@ -83,12 +88,10 @@ class Installer:
     def add( self, model_id ):
         """Queue an install. False when it is already queued or downloading."""
         with self._cond:
-            if model_id == self._current or model_id in self._queue:
+            if self._closing or model_id == self._current or model_id in self._queue:
                 return False
-            self._stop_ids.discard( model_id )
             self._queue.append( model_id )
-            self._cond.notify()
-        self._send( 'models.state', { 'id': model_id, 'state': QUEUED } )
+            self._enqueue( 'models.state', { 'id': model_id, 'state': QUEUED } )
         return True
 
     def cancel( self, model_id ):
@@ -96,15 +99,16 @@ class Installer:
         with self._cond:
             if model_id in self._queue:
                 self._queue.remove( model_id )
-                queued = True
+                self._enqueue( 'models.state', { 'id': model_id, 'state': STOPPED } )
             elif model_id == self._current:
                 self._stop_ids.add( model_id )
-                return True
             else:
                 return False
-        if queued:
-            self._send( 'models.state', { 'id': model_id, 'state': STOPPED } )
         return True
+
+    def removed( self, model_id ):
+        with self._cond:
+            self._enqueue( 'models.state', { 'id': model_id, 'state': REMOVED } )
 
     def stop( self, timeout=10.0 ):
         """Stop at engine shutdown: the download in progress keeps its partial file."""
@@ -113,28 +117,72 @@ class Installer:
             self._queue.clear()
             if self._current:
                 self._stop_ids.add( self._current )
-            self._cond.notify()
-        self._thread.join( timeout )
+            self._cond.notify_all()
+        # An event callback may request shutdown while the worker needs it to return.
+        if threading.current_thread() not in ( self._thread, self._publisher ):
+            deadline = time.monotonic() + timeout
+            self._thread.join( timeout )
+            self._publisher.join( max( 0, deadline - time.monotonic() ) )
+
+    # --- event delivery ----------------------------------------------------
+
+    def _enqueue( self, name, data, sent=None ):
+        # Called under _cond so installs and cancellations set their event order
+        # at the same time as their state. Sending may block or call back into us.
+        self._events.append( ( name, data, sent ) )
+        self._cond.notify_all()
+
+    def _publish( self ):
+        while True:
+            with self._cond:
+                self._cond.wait_for( lambda: self._events or self._worker_done )
+                if not self._events:
+                    return
+                name, data, sent = self._events.popleft()
+                self._publishing = True
+            try:
+                self._send( name, data )
+            except Exception:
+                self._logger.error( "could not send %s for model %s", name, data['id'], exc_info=True )
+            finally:
+                with self._cond:
+                    self._publishing = False
+                    self._cond.notify_all()
+                if sent is not None:
+                    sent.set()
+
+    def _send_and_wait( self, name, data ):
+        sent = threading.Event()
+        with self._cond:
+            self._enqueue( name, data, sent )
+        sent.wait()
 
     # --- the worker ---------------------------------------------------------
 
     def _run( self ):
-        while True:
-            with self._cond:
-                while not self._closing and not self._queue:
-                    self._cond.wait()
-                if self._closing:
-                    return
-                model_id = self._current = self._queue.popleft()
-            try:
-                self._one( model_id )
-            finally:
+        try:
+            while True:
                 with self._cond:
+                    # A pending queued event must reach the client before the
+                    # install can advance to downloading.
+                    self._cond.wait_for( lambda: self._closing or
+                                         ( self._queue and not self._events and not self._publishing ) )
+                    if self._closing:
+                        return
+                    model_id = self._current = self._queue.popleft()
+                terminal = self._one( model_id )
+                with self._cond:
+                    # A client can list or retry as soon as it sees a terminal event.
                     self._current = None
                     self._stop_ids.discard( model_id )
+                    self._enqueue( 'models.state', terminal )
+        finally:
+            with self._cond:
+                self._worker_done = True
+                self._cond.notify_all()
 
     def _one( self, model_id ):
-        self._send( 'models.state', { 'id': model_id, 'state': DOWNLOADING } )
+        self._send_and_wait( 'models.state', { 'id': model_id, 'state': DOWNLOADING } )
         last = { 'at': None }
 
         def progress( done, total ):
@@ -142,7 +190,7 @@ class Installer:
             if done < total and last['at'] is not None and now - last['at'] < PROGRESS_INTERVAL:
                 return
             last['at'] = now
-            self._send( 'models.progress', { 'id': model_id, 'bytes': done, 'total': total } )
+            self._send_and_wait( 'models.progress', { 'id': model_id, 'bytes': done, 'total': total } )
 
         def should_stop():
             with self._cond:
@@ -151,18 +199,17 @@ class Installer:
         try:
             self._install( model_id, progress=progress, should_stop=should_stop )
         except bu_models.Stopped:
-            self._send( 'models.state', { 'id': model_id, 'state': STOPPED } )
+            return { 'id': model_id, 'state': STOPPED }
         except bu_models.ModelError as err:
             self._logger.warning( "model %s not installed: %s %s"%( model_id, err.code, err.params ) )
-            self._send( 'models.state', { 'id': model_id, 'state': FAILED, 'code': err.code,
-                                          'params': dict( err.params ) } )
+            return { 'id': model_id, 'state': FAILED, 'code': err.code, 'params': dict( err.params ) }
         except Exception as err:
             self._logger.error( "model %s install failed"%( model_id, ), exc_info=True )
-            self._send( 'models.state', { 'id': model_id, 'state': FAILED, 'code': 'engine.internal',
-                                          'params': { 'exception_type': type( err ).__name__ } } )
+            return { 'id': model_id, 'state': FAILED, 'code': 'engine.internal',
+                     'params': { 'exception_type': type( err ).__name__ } }
         else:
             self._logger.info( "model %s installed"%( model_id, ) )
-            self._send( 'models.state', { 'id': model_id, 'state': INSTALLED } )
+            return { 'id': model_id, 'state': INSTALLED }
 
 
 def installer_for( server ):
@@ -266,7 +313,10 @@ def models_remove( server, data ):
         bu_models.remove( row['id'] )
     except bu_models.ModelError as err:
         raise _protocol_error( err )
-    server.send_event( 'models.state', { 'id': row['id'], 'state': REMOVED } )
+    if installer is None:
+        server.send_event( 'models.state', { 'id': row['id'], 'state': REMOVED } )
+    else:
+        installer.removed( row['id'] )
     return { 'id': row['id'] }
 
 
