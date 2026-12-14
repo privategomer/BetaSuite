@@ -26,7 +26,7 @@ import type { PreviewRequest, PreviewResult } from './api';
 import {
   ART_STYLE_PATH, boxPercent, byPart, CENSORED_PATH, DEFAULT_ART_STYLE, dressFor, figureItem, FRAME_STYLE_PATH, heldResets, heldValues,
   ITEMS_PATH, matchingPreset, neighbour, presetsFor, nextRole, PERSON_WINDOWS_PATH, REVERSE_PATH, reverseState, roleOf, savedWindows, stylePath,
-  SHOW_STYLE, tileItem, tileSex, withLabel, withRole,
+  SHOW_STYLE, tileItem, tileSex, unavailableReason, withLabel, withRole,
   type Dress, type LabelInfo, type Preset, type Role, type Sex, type View,
 } from './model';
 import { PersonWindows } from './PersonWindows';
@@ -310,7 +310,7 @@ function Screen( { data, onHelp, firstRun }: ScreenProps ) {
   const reverse = useMemo( () => reverseState( windowsSaved, censoredSaved, items, {} ), [ windowsSaved, censoredSaved, items ] );
   const roleFor = ( label: string ): Role | undefined => ( mode === 'reverse' ? roleOf( label, reverse ) : undefined );
   const view = ( label: string ) => data.labels.get( label );
-  const available = useCallback( ( label: string ) => data.labels.get( label )?.available !== false, [ data ] );
+  const available = useCallback( ( label: string ) => unavailableReason( data, label ) === undefined, [ data ] );
   const styleOf = ( label: string ) => {
     const role = roleFor( label );
     const path = lookPath( label, role );
@@ -530,7 +530,6 @@ function Screen( { data, onHelp, firstRun }: ScreenProps ) {
                 <div className="hide-grid">
                   {group.labels.map( ( label ) => {
                     const index = position.get( label.id ) ?? 0;
-                    const labelView = view( label.id );
                     return (
                       <Tile
                         key={label.id}
@@ -543,7 +542,7 @@ function Screen( { data, onHelp, firstRun }: ScreenProps ) {
                         role={roleFor( label.id )}
                         style={styleOf( label.id )}
                         presets={presetsFor( presets, label.id )}
-                        unavailable={labelView?.available === false ? labelView.unavailable ?? { code: 'other', params: {} } : undefined}
+                        unavailable={unavailableReason( data, label.id )}
                         onToggle={() => { toggle( label.id ); }}
                         onPreset={( preset ) => { pickPreset( label.id, preset ); }}
                         customize={firstRun === undefined ? () => { customize( index ); } : undefined}

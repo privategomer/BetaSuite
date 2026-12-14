@@ -251,6 +251,39 @@ class TestRestored( _Kept ):
 
 class TestQueueControlRecovery( _Kept ):
 
+    def test_released_queue_captures_saved_labels_and_checks_remaining_photos( self ):
+        self.enterContext( harness.shipped() )
+        store = bu_store.ConfigStore( path=os.path.join( self.tmp, 'betaconfig_local.py' ) )
+        self.enterContext( mock.patch.object( bu_serve_config, '_STORE', store ) )
+        self.ok( 'config.set', { 'values': {
+            'detector_backend.selected': 'retinanet_v2', 'items_to_censor': [ 'covered_anus' ],
+            'detector_backend.retinanet_v2.class_promotion': { 'covered_anus': { 'from': 'exposed_breast' } },
+        } } )
+        photo = os.path.join( self.tmp, 'input.jpg' )
+        with open( photo, 'wb' ) as handle:
+            handle.write( b'synthetic' )
+        self.restart( [
+            { 'job': 'photo_left', 'files': [ self.files['a.mp4'], photo ],
+              'next_index': 1, 'counts': { 'processed': 1 } },
+            { 'job': 'video_left', 'files': [ self.files['b.mp4'] ] },
+        ] )
+        self.refused( 'job.resume', { 'job': 'photo_left' }, 'job.nothing_to_render' )
+        self.assertEqual( [], self.lock_calls )
+        self.pipeline.auto = False
+        self.ok( 'job.resume_all' )
+        stopped = self.wait_state( 'photo_left', 'stopped' )
+        self.assertEqual( 'job.nothing_to_render', stopped['code'] )
+        self.assertEqual( 1, stopped['counts']['processed'] )
+        self.wait_state( 'video_left', 'running' )
+        views = self.ok( 'config.get', { 'labels': True } )['labels']
+        selected = next( view for view in views if view['label'] == 'covered_anus' )
+        self.assertTrue( selected['rendered'] )
+        self.assertFalse( selected['available'] )
+        self.pipeline.auto = True
+        self.pipeline.release.release()
+        self.wait_state( 'video_left', 'completed' )
+        self.assertEqual( [ 'b.mp4' ], self.pipeline.started )
+
     def test_individually_released_jobs_are_checked_when_the_busy_queue_dispatches_them( self ):
         self.enterContext( harness.shipped() )
         store = bu_store.ConfigStore( path=os.path.join( self.tmp, 'betaconfig_local.py' ) )

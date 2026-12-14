@@ -8,7 +8,7 @@ import { matches } from '../settings/model';
 import { SettingRow } from '../settings/SettingRow';
 import { SettingRows } from '../settings/SettingsFold';
 import { Comparison, type Sample } from './Comparison';
-import { ART_STYLE_PATH, ITEMS_PATH, showPath, stylePath, type LabelInfo, type Role } from './model';
+import { ART_STYLE_PATH, ITEMS_PATH, showPath, stylePath, unavailableReason, type LabelInfo, type Role } from './model';
 import { StyleEditor } from './StyleEditor';
 
 export function lookPath( label: string, role?: Role ): string {
@@ -57,6 +57,7 @@ export function Customize( { data, labels, label, role, hidden, context, sample,
   const path = lookPath( label, role );
   const entry = data.schema.settings.find( item => item.path === pattern );
   const view = data.labels.get( label );
+  const unavailable = unavailableReason( data, label );
   const name = labelName( label );
   const source = view?.fields[ 'censor_style' ]?.source;
   const working = draft.count > 0 && draft.effective === null;
@@ -74,7 +75,7 @@ export function Customize( { data, labels, label, role, hidden, context, sample,
       </div>
       <div className="label-status">
         <span role="status">
-          {view?.available === false ? unavailableText( view.unavailable ?? { code: 'other', params: {} } )
+          {unavailable !== undefined ? unavailableText( unavailable )
             : role !== undefined ? t( 'hide.customize.reverse', { role } )
               : hidden ? t( 'hide.customize.hidden' ) : t( 'hide.customize.off' )}
         </span>
@@ -90,7 +91,7 @@ export function Customize( { data, labels, label, role, hidden, context, sample,
       {role === 'ignore' ? <Comparison sample={sample} alt={t( 'hide.tile.alt', { label: name } )} /> : entry && (
         <>
           <StyleEditor key={path} entry={entry} schema={data.schema} context={context} value={value} sample={sample}
-            path={path} inputId={id} disabled={draft.locked || view?.available === false}
+            path={path} inputId={id} disabled={draft.locked || unavailable !== undefined}
             onChange={next => { draft.edit( path, { set: next } ); }} />
           <SettingActions data={data} path={path} onHelp={onHelp} />
         </>

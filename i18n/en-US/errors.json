@@ -29,7 +29,7 @@
  "error.file.failed": "This file could not be processed ({exception_type}, during {stage}). The rest of the job carried on. The engine log has details.",
  "error.job.bad_state": "That job cannot do this now: it is {state, select, queued {waiting in the queue} running {running} paused {paused} completed {finished} cancelled {cancelled} other {stopped}}.",
  "error.job.no_such_file": "File {index, number} of the job could not be found, so the job was not started.",
- "error.job.nothing_to_render": "Nothing is chosen to hide, so the job would change nothing. Choose what to hide first.",
+ "error.job.nothing_to_render": "This job has nothing it can hide. In What to hide, choose at least one part the selected model can find.",
  "error.job.unknown": "That job is no longer known to the engine.",
  "error.model.busy": "This model is downloading. Cancel the download before removing it.",
  "error.model.download_failed": "{reason, select, network {The download stopped because the connection was lost or not available. Install again to continue where it stopped.} http {The download server refused the request. Try again later.} other {The download returned a web page instead of the model file. Try again later, or use a file you already have.}}",

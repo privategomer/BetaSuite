@@ -81,6 +81,168 @@ class _ChangesTest( _QueueTest ):
             self.pipeline.release.release()
 
 
+class TestBusyLabels( _ChangesTest ):
+
+    def test_snapshot_preserves_saved_labels_through_queue_states( self ):
+        self.ok( 'config.set', { 'values': {
+            'detector_backend.selected': 'retinanet_v2', 'items_to_censor': [ 'exposed_breast' ],
+        } } )
+        query = { 'paths': [ 'detector_backend.selected', 'reverse.trigger' ], 'labels': True }
+        saved = self.ok( 'config.get', query )
+        self.assertEqual( { 'covered_armpits', 'covered_anus' },
+                          { view['label'] for view in saved['labels'] if not view['available'] } )
+        self.pipeline.auto = False
+        self.addCleanup( self.let_run )
+        self.ok( 'job.pause_all' )
+        job = self.submit( 'a.mp4', overrides={
+            'detector_backend.selected': 'nudenet_v3', 'items_to_censor': [ 'covered_anus' ],
+        } )
+        for state in ( 'queued', 'running', 'paused' ):
+            self.wait_state( job, state )
+            with mock.patch.object( bu_store.ConfigStore, 'evaluate',
+                                    side_effect=AssertionError( 'busy reads must use saved settings' ) ):
+                result = self.ok( 'config.get', query )
+                schemas.validate_command_result( 'config.get', result )
+                self.assertEqual( saved, result )
+                for opts in ( {}, { 'labels': False, 'paths': [] } ):
+                    self.assertNotIn( 'labels', self.ok( 'config.get', opts ) )
+                for field, value in ( ( 'labels', 1 ), ( 'labels', None ),
+                                      ( 'paths', 'reverse' ), ( 'overrides', [] ) ):
+                    self.assertEqual( { 'field': field, 'reason': 'type' },
+                                      self.refused( 'config.get', { field: value }, 'command.bad_params' ) )
+                self.assertEqual( { 'job': job }, self.refused(
+                    'config.get', { 'labels': True, 'overrides': { 'encode_crf': 30 } }, 'config.busy' ) )
+            if state == 'queued':
+                self.ok( 'job.resume_all' )
+            elif state == 'running':
+                self.ok( 'job.pause', { 'job': job } )
+                self.pipeline.release.release()
+
+    def test_restart_refreshes_the_reverse_label_snapshot( self ):
+        self.ok( 'config.set', { 'values': {
+            'detector_backend.selected': 'retinanet_v2', 'items_to_censor': [ 'exposed_breast' ],
+        } } )
+        self.addCleanup( self.let_run )
+        job = self.hold_running( 'a.mp4' )
+        changes = { 'reverse.enabled': True, 'reverse.censor.labels': [ 'exposed_vulva' ] }
+        self.ok( 'job.restart_with_changes', { 'mode': 'resume', 'values': changes } )
+        self.pipeline.release.release()
+        self.wire.wait_for( lambda m: m.get( 'name' ) == 'config.applied', 'restarted settings' )
+        view = self.ok( 'config.get', { 'paths': [ 'reverse.enabled' ], 'labels': True } )
+        self.assertTrue( view['settings'][0]['value'] )
+        self.assertEqual( { 'exposed_vulva' }, { v['label'] for v in view['labels'] if v['rendered'] } )
+        self.assertEqual( { 'covered_armpits', 'covered_anus' },
+                          { v['label'] for v in view['labels'] if not v['available'] } )
+        self.let_run()
+        self.wait_state( job, 'completed' )
+
+    def test_deferred_choices_show_up_in_the_next_snapshot( self ):
+        self.ok( 'config.set', { 'values': {
+            'detector_backend.selected': 'retinanet_v2', 'items_to_censor': [ 'covered_anus', 'exposed_breast' ],
+        } } )
+        self.ok( 'job.pause_all' )
+        first = self.submit( 'a.mp4' )
+        original = self.ok( 'config.get', { 'labels': True } )['labels']
+        applied = self.ok( 'config.set', { 'values': {
+            'items_to_censor': [ 'covered_anus', 'exposed_vulva' ],
+        }, 'when': 'after_jobs' } )
+        self.assertEqual( original, self.ok( 'config.get', { 'labels': True } )['labels'] )
+        self.ok( 'job.cancel', { 'job': first } )
+        self.wire.wait_for( lambda m: m.get( 'name' ) == 'config.applied'
+                            and m['data']['id'] == applied['id'], 'deferred settings' )
+        self.submit( 'b.mp4' )
+        views = { v['label']: v for v in self.ok( 'config.get', { 'labels': True } )['labels'] }
+        self.assertEqual( { 'covered_anus', 'exposed_vulva' }, { label for label, v in views.items() if v['rendered'] } )
+        self.assertFalse( views['covered_anus']['available'] )
+
+
+class TestUnsupportedSelection( _ChangesTest ):
+
+    def setUp( self ):
+        super().setUp()
+        self.unsupported = [ 'covered_armpits', 'covered_anus' ]
+        self.ok( 'config.set', { 'values': {
+            'detector_backend.selected': 'retinanet_v2', 'items_to_censor': self.unsupported,
+        } } )
+
+    def test_refuses_idle_and_queued_jobs_without_discarding_the_selection( self ):
+        before = self.local_text()
+        self.refused( 'job.submit', { 'files': [ self.files['a.mp4'] ] }, 'job.nothing_to_render' )
+        self.assertEqual( [], self.lock_calls )
+        self.assertEqual( [], self.pipeline.started )
+        self.ok( 'job.pause_all' )
+        allowed = self.submit( 'b.mp4', overrides={ 'items_to_censor': self.unsupported + [ 'exposed_breast' ] } )
+        refused = self.submit( 'a.mp4' )
+        switched = self.submit( 'c.mp4', overrides={ 'detector_backend.selected': 'nudenet_v3' } )
+        self.ok( 'job.resume_all' )
+        self.wait_state( allowed, 'completed' )
+        error = self.wait_state( refused, 'stopped' )
+        self.assertEqual( 'job.nothing_to_render', error['code'] )
+        schemas.validate_event_data( 'job.state', error )
+        self.assertEqual( [ 'state:queued', 'state:running', 'error:job.nothing_to_render', 'state:stopped' ],
+                          self.story( refused ) )
+        self.wait_state( switched, 'completed' )
+        self.assertEqual( [ 'b.mp4', 'c.mp4' ], self.pipeline.started )
+        self.assertEqual( before, self.local_text() )
+
+    def test_effective_backend_and_nonstandard_render_paths( self ):
+        with mock.patch.dict( os.environ, { 'BETASUITE_DETECTOR_BACKEND_OVERRIDE': 'nudenet_v3' } ):
+            bu_serve_job.start_checks( { ( 'detector_backend', 'selected' ): 'retinanet_v2' } )
+        with mock.patch.dict( os.environ, { 'BETASUITE_DETECTOR_BACKEND_OVERRIDE': 'retinanet_v2' } ):
+            with self.assertRaises( bu_proto.ProtocolError ) as error:
+                bu_serve_job.start_checks( { ( 'detector_backend', 'selected' ): 'nudenet_v3' } )
+            self.assertEqual( 'job.nothing_to_render', error.exception.code )
+        bu_serve_job.start_checks( { ( 'reverse', 'enabled' ): True } )
+        bu_serve_job.start_checks( { ( 'debug_mode', ): 1 } )
+        # A folder or video-type profile tunes the chosen backend's
+        # per-label thresholds. It can neither remove a supported
+        # selection here nor add a new source of raw labels.
+        profile = ( 'detector_backend', 'retinanet_v2', 'profiles', 'variants', 'jav',
+                    'item_overrides', 'exposed_breast', 'min_prob' )
+        bu_serve_job.start_checks( { ( 'items_to_censor', ): [ 'exposed_breast' ], profile: 0.4 } )
+
+    def test_promotion_requires_a_video_and_detectable_raw_evidence( self ):
+        import betautils_track as bu_track
+
+        promotion = 'detector_backend.retinanet_v2.class_promotion'
+        photo = Path( self.tmp ) / 'input.jpg'
+        photo.write_bytes( b'synthetic' )
+        video = self.files['a.mp4']
+        supported = { 'label': 'face_femme', 'overlap': 'anywhere' }
+        unavailable = { 'label': 'covered_armpits', 'overlap': 'anywhere' }
+        self.ok( 'job.pause_all' )
+        for mode, evidence, possible in ( ( 'any', [ unavailable ], False ),
+                                          ( 'all', [ supported, unavailable ], False ),
+                                          ( 'any', [ supported, unavailable ], True ),
+                                          ( 'all', [ supported ], True ),
+                                          ( 'any', [], True ) ):
+            with self.subTest( mode=mode, evidence=evidence ):
+                rules = { 'covered_anus': {
+                    'from': 'exposed_breast', 'require_rendered_target': True,
+                    'requires': evidence, 'requires_mode': mode,
+                } }
+                self.ok( 'config.set', { 'values': { promotion: rules } } )
+                self.refused( 'job.submit', { 'files': [ str( photo ) ] }, 'job.nothing_to_render' )
+                if possible:
+                    job = self.ok( 'job.submit', { 'files': [ str( photo ), video ] } )['job']
+                    self.ok( 'job.cancel', { 'job': job } )
+                else:
+                    self.refused( 'job.submit', { 'files': [ video ] }, 'job.nothing_to_render' )
+        # The actual video path can promote this raw detection. A photo's
+        # still_boxes path sees the original, unselected source label.
+        from betautils_still import still_boxes
+        raw = { 'class_id': 'exposed_breast', 'score': 0.99, 'x': 20, 'y': 20,
+                'w': 40, 'h': 40, 't': 0, 'size': 640 }
+        current = bu_serve_config.store()
+
+        def check_boxes( _config ):
+            self.assertEqual( [], still_boxes( [ [ raw ] ], 100, 100 ) )
+            boxes, _ = bu_track.prepare_tracking_inputs( [ raw ], 100, 100 )
+            self.assertEqual( [ 'covered_anus' ], [ box['label'] for box in boxes ] )
+
+        self.assertTrue( current.evaluate( current.text(), extra=check_boxes ).ok )
+
+
 class TestAfterTheJobs( _ChangesTest ):
 
     def test_a_draft_is_refused_while_busy_even_with_after_jobs( self ):
@@ -450,6 +612,85 @@ class TestResumePhotoChecks( _ChangesTest ):
         self.assertTrue( self.entered.wait( WAIT ) )
         return job
 
+    def set_promotion_selection( self, labels ):
+        self.ok( 'config.set', { 'values': {
+            'detector_backend.selected': 'retinanet_v2', 'items_to_censor': labels,
+            'detector_backend.retinanet_v2.class_promotion': {
+                'covered_anus': { 'from': 'exposed_breast', 'require_rendered_target': True },
+            },
+        } } )
+
+    def test_active_mixed_job_cannot_resume_photo_with_video_only_promotion( self ):
+        self.release.set()
+        self.set_promotion_selection( [ 'exposed_breast' ] )
+        entered, release = threading.Event(), threading.Event()
+        self.addCleanup( release.set )
+
+        def hold_photo( *_args, **_kwargs ):
+            entered.set()
+            self.assertTrue( release.wait( WAIT ) )
+            bu_signals.check()
+            self.fail( 'the paused photo must not render' )
+
+        with mock.patch.object( bu_photo, 'process_one_photo', side_effect=hold_photo ) as process:
+            job = self.submit( 'a.mp4', self.photo.name )
+            self.assertTrue( entered.wait( WAIT ) )
+            self.ok( 'job.pause_all' )
+            release.set()
+            self.wait_state( job, 'paused' )
+            self.ok( 'job.restart_with_changes', { 'mode': 'resume', 'values': {
+                'items_to_censor': [ 'covered_anus' ],
+            } } )
+            self.wait_applied()
+            self.ok( 'job.resume_all' )
+            final = self.final_state( job )
+        self.assertEqual( 'job.nothing_to_render', final['code'] )
+        self.assertEqual( 1, final['counts']['processed'] )
+        process.assert_called_once()
+        self.assertEqual( [], list( self.output.rglob( '*' ) ) )
+        self.assertEqual( self.original, self.photo.read_bytes() )
+
+    def test_uninterrupted_mixed_job_reports_failed_photo_and_keeps_both_videos( self ):
+        import betautils_run_record as bu_run_record
+
+        sink = mock.Mock()
+        self.server.jobs.runner.recorder = bu_run_record.RunRecorder( [ sink ] )
+        self.release.set()
+        self.set_promotion_selection( [ 'covered_anus' ] )
+        job = self.submit( 'a.mp4', self.photo.name, 'b.mp4' )
+        result = self.final_state( job )
+        self.assertEqual( 'completed', result['state'] )
+        self.assertEqual( { 'total': 3, 'processed': 2, 'failed': 1, 'skipped': 0 }, result['counts'] )
+        self.assertEqual( [ 'a.mp4', 'b.mp4' ], self.pipeline.started )
+        self.assertEqual( self.original, self.photo.read_bytes() )
+        self.assertEqual( [], list( self.output.rglob( '*' ) ) )
+        self.detect.assert_not_called()
+        sink.record.assert_called_once()
+        record = sink.record.call_args.args[0]
+        self.assertEqual( bu_hash.md5_for_file( str( self.photo ), 16 ), record.hash )
+        self.assertEqual( ( 'failed', 'job.nothing_to_render', None ), ( record.outcome, record.reason, record.output ) )
+        error, = [ event for event in self.events_named( 'job.error' ) if event['job'] == job ]
+        self.assertEqual( { 'job': job, 'file': 1, 'code': 'job.nothing_to_render', 'params': {} }, error )
+        schemas.validate_event_data( 'job.error', error )
+        self.assertEqual( [
+            'state:queued', 'state:running', 'file0:started', 'decision:structure.profile', 'file0:processed',
+            'file1:started', 'error:job.nothing_to_render', 'file1:failed',
+            'file2:started', 'decision:structure.profile', 'file2:processed', 'state:completed',
+        ], self.story( job ) )
+
+    def test_supported_mixed_job_still_renders_the_photo( self ):
+        self.release.set()
+        self.set_promotion_selection( [ 'covered_anus' ] )
+        job = self.submit( 'a.mp4', self.photo.name, 'b.mp4',
+                           overrides={ 'items_to_censor': [ 'exposed_breast', 'covered_anus' ] } )
+        result = self.final_state( job )
+        self.assertEqual( 'completed', result['state'] )
+        self.assertEqual( { 'total': 3, 'processed': 3, 'failed': 0, 'skipped': 0 }, result['counts'] )
+        self.assertEqual( [ 'a.mp4', 'b.mp4' ], self.pipeline.started )
+        self.assertEqual( self.original, self.photo.read_bytes() )
+        rendered, = self.output.glob( '*.png' )
+        self.assertTrue( np.any( cv2.imread( str( rendered ) ) != self.image ) )
+
     def apply_empty_selection( self, **extra ):
         self.ok( 'job.restart_with_changes', {
             'mode': 'resume', 'values': { 'items_to_censor': [], **extra } } )
@@ -537,9 +778,9 @@ class TestResumePhotoChecks( _ChangesTest ):
         refused, proceed = threading.Event(), threading.Event()
         start_checks = bu_serve_job.start_checks
 
-        def hold_refusal( overrides ):
+        def hold_refusal( overrides, files ):
             try:
-                start_checks( overrides )
+                start_checks( overrides, files )
             except bu_proto.ProtocolError:
                 refused.set()
                 if not proceed.wait( WAIT ):

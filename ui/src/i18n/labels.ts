@@ -1,6 +1,7 @@
 // A detection label's name, for every screen that shows one. A label with
 // no name in the catalog (one a newer model added) shows its id.
 import { hasMessage, msgKey, t } from './format';
+import type { LabelView } from '../settings/api';
 
 export function labelName( id: string ): string {
   const key = msgKey( 'label.', `${id}.name` );
@@ -17,7 +18,8 @@ export function instanceName( path: string, labels: readonly string[] ): string 
 
 // Why a label cannot be hidden, from the code config.get gives it
 // (label.not_in_model: the selected backend does not report it).
-export function unavailableText( reason: { readonly code: string; readonly params: Readonly<Record<string, unknown>> } ): string {
+export function unavailableText( reason: NonNullable<LabelView['unavailable']> ): string {
+  if ( reason.code === 'unknown_availability' ) { return t( 'hide.unavailable.unknown_availability' ); }
   const key = msgKey( 'hide.unavailable.', reason.code );
   const backend = reason.params[ 'backend' ];
   return hasMessage( key ) ? t( key, { backend: typeof backend === 'string' ? backend : '' } ) : t( 'hide.unavailable.other' );

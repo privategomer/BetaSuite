@@ -3,6 +3,21 @@
 // config.get), so a newer model's labels, a new preset or a new art style
 // shows up here with no code change. Pure functions only.
 
+import type { LabelView } from '../settings/api';
+import type { Loaded } from '../settings/draft';
+
+// Some older engines omit label views while busy. The saved backend row
+// can differ from the effective backend when the engine has an override.
+export function unavailableReason( data: Loaded, label: string ): LabelView['unavailable'] {
+  const view = data.labels.get( label );
+  if ( view?.available === true ) { return undefined; }
+  if ( view?.available === false ) { return view.unavailable ?? { code: 'other', params: {} }; }
+  if ( Object.values( data.schema.backends ?? {} ).some( backend => !backend.labels.includes( label ) ) ) {
+    return { code: 'unknown_availability', params: {} };
+  }
+  return undefined;
+}
+
 export type Sex = 'female' | 'male';
 export type View = 'front' | 'back';
 export type Dress = 'unclothed' | 'clothed';

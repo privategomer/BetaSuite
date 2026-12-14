@@ -121,6 +121,9 @@ class Job:
         data.update( self.counts )
         return data
 
+    def remaining_paths( self ):
+        return [ entry.path for entry in self.files[self.next_index:] ]
+
 
 def can_change( current, wanted ):
     return wanted in TRANSITIONS.get( current, () )

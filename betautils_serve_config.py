@@ -109,6 +109,22 @@ def _problem( error ):
 
 # --- commands -----------------------------------------------------------------
 
+def get_options( data ):
+    """Parse the read options shared by live and snapshot responses."""
+    prefixes = data.get( 'paths' )
+    if prefixes is not None and ( not isinstance( prefixes, list )
+                                  or not all( isinstance( prefix, str ) for prefix in prefixes ) ):
+        raise _bad_params( 'paths', bu_proto.REASON_TYPE )
+    want_labels = data.get( 'labels', False )
+    if not isinstance( want_labels, bool ):
+        raise _bad_params( 'labels', bu_proto.REASON_TYPE )
+    return prefixes, want_labels
+
+
+def matches_prefix( path, prefixes ):
+    return not prefixes or any( path == prefix or path.startswith( prefix + '.' ) for prefix in prefixes )
+
+
 def config_schema( _server, _data ):
     import betautils_settings as bu_settings
     return bu_settings.schema()
@@ -130,13 +146,7 @@ def config_get( _server, data ):
     adds every label as a run resolves it, with where each value comes from.
     """
     import betautils_config as bu_config
-    prefixes = data.get( 'paths' )
-    if prefixes is not None and ( not isinstance( prefixes, list )
-                                  or not all( isinstance( prefix, str ) for prefix in prefixes ) ):
-        raise _bad_params( 'paths', bu_proto.REASON_TYPE )
-    want_labels = data.get( 'labels', False )
-    if not isinstance( want_labels, bool ):
-        raise _bad_params( 'labels', bu_proto.REASON_TYPE )
+    prefixes, want_labels = get_options( data )
     overrides = _overrides( data )
     current = store()
     evaluation = current.evaluate( current.text(), overrides,
@@ -144,6 +154,13 @@ def config_get( _server, data ):
     if overrides and not evaluation.ok:
         raise _invalid( evaluation.errors )
     return _settings_view( current, evaluation, overrides, prefixes, evaluation.extra )
+
+
+def saved_snapshot():
+    """Capture the saved rows and labels from one evaluation before a worker reads config."""
+    current = store()
+    evaluation = current.evaluate( current.text(), include_labels=True )
+    return _settings_view( current, evaluation, {}, labels=evaluation.labels )
 
 
 def _settings_view( current, evaluation, overrides, prefixes=None, labels=None ):
@@ -158,8 +175,7 @@ def _settings_view( current, evaluation, overrides, prefixes=None, labels=None )
         if entry is None or len( entry.path ) != len( path ):
             continue
         dotted = '.'.join( str( part ) for part in path )
-        if prefixes and not any( dotted == prefix or dotted.startswith( prefix + '.' )
-                                 for prefix in prefixes ):
+        if not matches_prefix( dotted, prefixes ):
             continue
         row = { 'path': dotted, 'value': _jsonable( value ),
                 'source': bu_store.source_of( path, sources ) }
