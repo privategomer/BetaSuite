@@ -24,6 +24,19 @@ def focused(node):
     return node.get_state_set().contains(Atspi.StateType.FOCUSED)
 
 
+def guard_apply(node):
+    if (node.get_role() != Atspi.Role.PUSH_BUTTON or node.get_name() != CATALOG['unsaved.apply']
+            or not node.get_state_set().contains(Atspi.StateType.SENSITIVE)):
+        return False
+    parent = node.get_parent()
+    while parent is not None:
+        if parent.get_role() == Atspi.Role.DIALOG:
+            return (parent.get_name() == CATALOG['unsaved.title']
+                    and parent.get_state_set().contains(Atspi.StateType.SHOWING))
+        parent = parent.get_parent()
+    return False
+
+
 def tile(ui, name):
     # The grid extends below the viewport. AT-SPI can focus an offscreen tile.
     root = ui.named(CATALOG['nav.what_to_hide'], Atspi.Role.PUSH_BUTTON)
@@ -66,16 +79,17 @@ def exercise(ui):
     require(toggle.grab_focus(), 'could not refocus the tile after Discard')
     ui.pointer.key('space')
     wait(ui.app, 'Space restores the pending selection', lambda: checked(toggle))
+    since = len(messages())
     ui.click(settings)
-    dialog = ui.named(guard, Atspi.Role.DIALOG)
-    apply = wait(ui.app, 'guard Apply after the dry run', lambda: next((
-        node for node in nodes(dialog) if node.get_name() == CATALOG['unsaved.apply']
-        and node.get_state_set().contains(Atspi.StateType.SENSITIVE)), None))
+    ui.named(guard, Atspi.Role.DIALOG)
+    # The dry-run cost notice can replace an AT-SPI child between polls.
+    apply = wait(ui.app, 'guard Apply after the dry run', lambda: ui.find(guard_apply))
     require(apply.grab_focus(), 'could not focus guard Apply')
-    wait(ui.app, 'keyboard focus on reviewed Apply', lambda: focused(apply))
+    wait(ui.app, 'keyboard focus on reviewed Apply', lambda: ui.find(
+        lambda node: guard_apply(node) and focused(node)))
     ui.pointer.key('Return')
     ui.named(CATALOG['settings.search_label'])
-    ui.wire('config.set', lambda data: data['written'] and not data['dry_run'])
+    ui.wire('config.set', lambda data: data['written'] and not data['dry_run'], since=since)
     require(Path('local.py').exists(), 'Apply did not write the scratch config')
 
     quality_help = 'quality target as CRF for software encoding'
