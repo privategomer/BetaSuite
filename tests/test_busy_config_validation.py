@@ -18,6 +18,7 @@ import betautils_preview as bu_preview
 import betautils_protocol as bu_proto
 import betautils_serve_catalog as bu_serve_catalog
 import betautils_serve_config as bu_serve_config
+import betautils_serve_job as bu_serve_job
 
 from tests import protocol_schemas as schemas
 from tests.test_serve_changes import _ChangesTest, WAIT
@@ -81,6 +82,19 @@ class TestBusyConfigValidation( _ChangesTest ):
             thread.join( WAIT )
             self.assertFalse( thread.is_alive() )
 
+    def queue_threads( self, gate_requeue=None ):
+        def make_thread( *args, **kwargs ):
+            if gate_requeue is not None and kwargs.get( 'name' ) == 'betarequeue':
+                kwargs['target'] = gate_requeue( kwargs['target'] )
+            work = threading.Thread( *args, **kwargs )
+            if work.name in ( 'betarestart', 'betarequeue' ):
+                self.settings_threads.append( work )
+            return work
+
+        # Windows subprocess.communicate starts its own pipe reader threads.
+        queue_threading = mock.Mock( wraps=threading, Thread=make_thread )
+        return mock.patch.object( bu_serve_job, 'threading', queue_threading )
+
     def assert_censored_and_reusable( self, job ):
         self.wait_state( job, 'completed' )
         [ processed ] = [ event for event in self.events_named( 'job.file' )
@@ -100,7 +114,6 @@ class TestBusyConfigValidation( _ChangesTest ):
         job = self.submit( 'photo', overrides=self.overrides )
         self.assertTrue( self.detecting.wait( WAIT ) )
         collect, run = bu_config._collect_validation_errors, subprocess.run
-        thread = threading.Thread
         command_thread = threading.current_thread()
         overlapped = threading.Event()
 
@@ -120,14 +133,9 @@ class TestBusyConfigValidation( _ChangesTest ):
                 render_during_check()
             return run( args, *pos, **kwargs )
 
-        def track_settings_thread( *, target, name, daemon ):
-            work = thread( target=target, name=name, daemon=daemon )
-            self.settings_threads.append( work )
-            return work
-
         with mock.patch.object( bu_config, '_collect_validation_errors', in_process ), \
                 mock.patch.object( subprocess, 'run', child ), \
-                mock.patch.object( threading, 'Thread', track_settings_thread ):
+                self.queue_threads():
             if refused:
                 result = self.refused( command, data, 'config.invalid' )
             else:
@@ -179,10 +187,10 @@ class TestBusyConfigValidation( _ChangesTest ):
         queue = self.server.jobs
         release_requeue, tried_dispatch = threading.Event(), threading.Event()
         could_dispatch = []
-        thread, evaluate, collect = threading.Thread, self.current.evaluate, bu_config._collect_validation_errors
+        evaluate, collect = self.current.evaluate, bu_config._collect_validation_errors
         command_thread = threading.current_thread()
 
-        def gated_requeue( *, target, name, daemon ):
+        def gate_requeue( target ):
             def run():
                 if not release_requeue.wait( WAIT ):
                     return
@@ -192,9 +200,7 @@ class TestBusyConfigValidation( _ChangesTest ):
                 could_dispatch.append( unlocked )
                 tried_dispatch.set()
                 target()
-            work = thread( target=run, name=name, daemon=daemon )
-            self.settings_threads.append( work )
-            return work
+            return run
 
         def evaluate_as_requeue_starts( *args, **kwargs ):
             if threading.current_thread() is command_thread and not release_requeue.is_set():
@@ -213,7 +219,7 @@ class TestBusyConfigValidation( _ChangesTest ):
             return collect()
 
         try:
-            with mock.patch.object( threading, 'Thread', gated_requeue ):
+            with self.queue_threads( gate_requeue ):
                 self.ok( 'job.restart_with_changes', { 'values': { 'encode_crf': 21 }, 'mode': 'requeue' } )
             self.wait_state( original_job, 'cancelled' )
             self.ok( 'job.resume_all' )
