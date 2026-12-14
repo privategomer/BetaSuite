@@ -24,6 +24,8 @@ import base64
 import hashlib
 import os
 import subprocess
+import tempfile
+import time
 
 FRAME_AT = 0.10
 BLUR_SIZE = 24
@@ -31,6 +33,9 @@ REVEAL_SIZE = 320
 REVEAL_QUALITY = 85
 FOLDER_NAME = 'thumbnails'
 FFMPEG_TIMEOUT_SECONDS = 60
+# MoveFileExW can report access denied (5) or a sharing violation (32) for an open file.
+WINDOWS_REPLACE_RETRY_ERRORS = ( 5, 32 )
+REPLACE_RETRY_SECONDS = ( 0.01, 0.02, 0.04, 0.08 )
 
 
 class ThumbnailError( Exception ):
@@ -122,17 +127,31 @@ def _encode( image, extension, params=() ):
 
 
 def _write_atomic( path, data ):
-    os.makedirs( os.path.dirname( path ), exist_ok=True )
-    temporary = '%s.%d.tmp'%( path, os.getpid() )
+    directory = os.path.dirname( path )
+    os.makedirs( directory, exist_ok=True )
+    fd, temporary = tempfile.mkstemp( dir=directory, prefix=os.path.basename( path ) + '.', suffix='.tmp' )
     try:
-        with open( temporary, 'wb' ) as handle:
+        with os.fdopen( fd, 'wb' ) as handle:
             handle.write( data )
-        os.replace( temporary, path )
-    except BaseException:
+        # An open reader on Windows can briefly prevent replacement. Keep the
+        # finished candidate and leave the current file available to readers.
+        delays = iter( REPLACE_RETRY_SECONDS )
+        while True:
+            try:
+                os.replace( temporary, path )
+                return
+            except OSError as err:
+                delay = next( delays, None )
+                if getattr( err, 'winerror', None ) not in WINDOWS_REPLACE_RETRY_ERRORS or delay is None:
+                    raise
+                time.sleep( delay )
+    except BaseException as err:
         try:
             os.remove( temporary )
-        except OSError:
+        except FileNotFoundError:
             pass
+        except OSError as cleanup:
+            err.add_note( 'Could not remove thumbnail cache temporary file: %s'%( cleanup, ) )
         raise
 
 
