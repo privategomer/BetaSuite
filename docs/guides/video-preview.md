@@ -4,8 +4,9 @@
 
 1. Apply your settings, then check one source video in **Library**. Choose
    **Preview 20 s** and follow its **Preview** job in **Queue**
-2. Expand the finished jobs list if it is closed. Choose **Play preview**
-   on the job. In **Player**, pause and move the position slider through
+2. Turn on **Previews** in **Library**, choose **View previews**, and select a
+   preview to play. The most recent preview appears first. You can also use
+   **Play preview** in the finished jobs list. In **Player**, pause and move the position slider through
    the moment you want to check. The slider starts at the beginning of the
    preview. A moment at 48 s in the source is about 3 s into a slice that
    starts at 45 s

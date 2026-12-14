@@ -85,6 +85,7 @@ interface PlayerProps {
 
 export function Player( { openAtStart, openError, request, measureScrub = false, measureScrubOnce = false }: PlayerProps ) {
   const [ video, setVideo ] = useState<PlayableVideo | null>( openAtStart );
+  const [ playbackNonce, setPlaybackNonce ] = useState( 0 );
   const [ autoPlay, setAutoPlay ] = useState( openAtStart !== null );
   // Only --open starts muted: it plays with no one having asked.
   const [ muted, setMuted ] = useState( openAtStart !== null );
@@ -102,6 +103,7 @@ export function Player( { openAtStart, openError, request, measureScrub = false,
         setAutoPlay( true );
         setMuted( false );
         setVideo( playable );
+        setPlaybackNonce( request.nonce );
       }
     }, ( reason: unknown ) => {
       log.warn( `open_video failed: ${describeError( reason )}` );
@@ -136,7 +138,7 @@ export function Player( { openAtStart, openError, request, measureScrub = false,
         node.removeEventListener( step, onStep );
       }
     };
-  }, [ video ] );
+  }, [ video, playbackNonce ] );
 
   const open = () => {
     pickVideo( t( 'player.dialog_title' ), t( 'player.dialog_filter' ), MEDIA_EXTENSIONS ).then(
@@ -283,7 +285,7 @@ export function Player( { openAtStart, openError, request, measureScrub = false,
       node.removeEventListener( 'pause', onPause );
       node.removeEventListener( 'seeked', onSeeked );
     };
-  }, [ video ] );
+  }, [ video, playbackNonce ] );
 
   const togglePlay = () => {
     const node = element.current;
@@ -393,7 +395,7 @@ export function Player( { openAtStart, openError, request, measureScrub = false,
           <div className="player-frame">
             {/* eslint-disable-next-line jsx-a11y-x/media-has-caption -- the user's own files come with no caption track */}
             <video
-              key={video.path}
+              key={`${video.path}:${String( playbackNonce )}`}
               ref={element}
               src={source( video )}
               autoPlay={autoPlay}

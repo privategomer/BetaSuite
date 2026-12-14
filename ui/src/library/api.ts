@@ -63,6 +63,7 @@ export interface ItemDetail extends Item {
   readonly locations: readonly { readonly path: string; readonly folder: number | null; readonly availability: Availability }[];
   readonly output_files: readonly OutputFile[];
   readonly history: readonly Run[];
+  readonly preview_files?: readonly { readonly path: string; readonly ended_at: number }[];
 }
 
 export interface Filters {
@@ -75,6 +76,8 @@ export interface Filters {
   folder?: number;
   pinned?: boolean;
   duplicates?: boolean;
+  previews?: boolean;
+  done_today?: boolean;
 }
 
 export interface ListPage {
