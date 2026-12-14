@@ -17,10 +17,13 @@ import threading
 import time
 from unittest import mock
 
+import betautils_config_store as bu_store
 import betautils_queue_store as bu_queue_store
+import betautils_serve_config as bu_serve_config
 import betautils_serve_job as bu_serve_job
 import betautils_signals as bu_signals
 
+from tests import config_harness as harness
 from tests.test_serve_job import _QueueTest, WAIT
 
 
@@ -247,6 +250,32 @@ class TestRestored( _Kept ):
 
 
 class TestQueueControlRecovery( _Kept ):
+
+    def test_individually_released_jobs_are_checked_when_the_busy_queue_dispatches_them( self ):
+        self.enterContext( harness.shipped() )
+        store = bu_store.ConfigStore( path=os.path.join( self.tmp, 'betaconfig_local.py' ) )
+        self.enterContext( mock.patch.object( bu_serve_config, '_STORE', store ) )
+        labels = [ 'exposed_breast' ]
+        self.ok( 'config.set', { 'values': { 'items_to_censor': labels } } )
+        self.restart( [
+            { 'job': 'empty', 'files': [ self.files['b.mp4'] ] },
+            { 'job': 'bad', 'files': [ self.files['c.mp4'] ], 'overrides': { 'encode_crf': 'invalid' } },
+        ] )
+        self.ok( 'config.set', { 'values': { 'items_to_censor': [] } } )
+        self.ok( 'job.pause_all' )
+        fresh = self.submit( 'a.mp4', overrides={ 'items_to_censor': labels } )
+        self.ok( 'job.resume', { 'job': 'empty' } )
+        self.ok( 'job.resume', { 'job': 'bad' } )
+        self.ok( 'job.resume_all' )
+        self.wait_state( fresh, 'completed' )
+        for job, code in ( ( 'empty', 'job.nothing_to_render' ), ( 'bad', 'config.invalid' ) ):
+            stopped = self.wire.wait_for(
+                lambda m: m.get( 'name' ) == 'job.state' and m['data']['job'] == job
+                and m['data']['state'] in ( 'completed', 'stopped' ), 'final job state' )['data']
+            self.assertEqual( stopped.get( 'code' ), code )
+            self.assertEqual( self.story( job ), [ 'state:running', 'error:' + code, 'state:stopped' ] )
+        self.assertEqual( self.pipeline.started, [ 'a.mp4' ] )
+        self.assertEqual( self.saved(), [] )
 
     def test_bulk_pause_survives_restart_and_resume_all_releases_restored_in_order( self ):
         self.ok( 'job.pause_all' )

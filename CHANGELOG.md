@@ -117,6 +117,8 @@ This fork's releases. Versions follow [semantic versioning](https://semver.org/)
 
 ### Fixed
 
+- The engine now rechecks settings before resuming a job, including jobs restored after a restart. If the settings leave nothing to censor, the job stops before writing any results. Review photos saved by resumed jobs on an affected build if all parts were cleared while the job was paused
+
 - Deferred settings changes and restarting jobs with changes now validate without disrupting active censoring. Settings reads, estimates and look previews also keep replacement jobs from starting during evaluation. Review outputs made while changing settings on an affected build. Use fresh output and cache folders when reprocessing affected media to prevent reuse of earlier results
 
 - The engine's settings commands failed with an internal error (`TypeError`) when the local config gave a label `item_overrides` that `betaconfig.py` has none of, which choosing a look for most labels in the desktop app does. Rebuilding `betaconfig.py`'s own values put the added label back as a stray "not set" marker instead of removing it, because that marker did not survive being copied. Upgrade cost: none
