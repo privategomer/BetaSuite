@@ -21,7 +21,7 @@ async function openHide( backend: 'nudenet_v3' | 'retinanet_v2' ) {
       ...( available ? {} : { unavailable: { code: 'label.not_in_model', params: { backend } } } ) };
   } ) );
   let batch = 0;
-  const preview = vi.fn( ( { data } ) => {
+  const preview = vi.fn( ( { data } ): unknown => {
     batch++;
     return { previews: ( data as { previews: PreviewRequest[] } ).previews.map( ( { art: request }, index ) => {
       const style = art[ request.style as keyof typeof art ];
@@ -170,4 +170,210 @@ test( 'reverse window, frame and person settings stay together across a mode cha
   expect( local.size ).toBe( 0 );
   await click( button( host.querySelector( '.draft-bar' )!, 'Apply' ) );
   expect( Object.fromEntries( local ) ).toEqual( values );
+} );
+
+test( 'a covered part selects clothed art and its live editor without applying', async () => {
+  const { host, tile, toggle, local } = await openHide( 'nudenet_v3' );
+  await click( toggle( 'covered_belly' ) );
+  const panel = host.querySelector<HTMLElement>( '.hide-customize' )!;
+  expect( panel ).not.toBeNull();
+  const selected = panel.querySelector( 'select' )!;
+  expect( selected.value ).toBe( 'item_overrides.covered_belly.censor_style' );
+  expect( panel.textContent ).not.toContain( 'is not hidden' );
+  await change( tile( 'covered_breast' ).querySelector( 'select' )!, 'pixelate' );
+  expect( selected.value ).toBe( 'item_overrides.covered_breast.censor_style' );
+  expect( panel.textContent ).toContain( 'is not hidden' );
+  expect( host.querySelector<HTMLInputElement>( 'input[value="clothed"]' )?.checked ).toBe( true );
+  await checkEdits();
+  await click( host.querySelector<HTMLButtonElement>( '.hotspot[aria-label$="Covered breasts"]' )! );
+  expect( toggle( 'covered_breast' ).checked ).toBe( true );
+  const strength = panel.querySelector<HTMLInputElement>( 'input[type="number"]' )!;
+  expect( strength.value ).toBe( '20' );
+  await act( () => { strength.focus(); } );
+  await change( strength, '31' );
+  await checkEdits();
+  expect( document.activeElement ).toBe( strength );
+  expect( tile( 'covered_breast' ).querySelector( 'select' )!.value ).toBe( '' );
+  expect( local.size ).toBe( 0 );
+} );
+
+test.each( [ 'normal', 'reverse' ] as const )( 'full figures compare the saved %s mode and selection, then refresh after Apply', async savedMode => {
+  const { host, preview, local, tile, toggle } = await openHide( 'nudenet_v3' );
+  const other = savedMode === 'normal' ? 'reverse' : 'normal';
+  const choose = ( mode: string ) => click( host.querySelector<HTMLInputElement>( `.hide-mode input[value="${mode}"]` )! );
+  const apply = async () => {
+    await checkEdits();
+    await click( button( host.querySelector( '.draft-bar' )!, 'Apply' ) );
+    await checkEdits();
+  };
+  if ( savedMode === 'reverse' ) { await choose( savedMode ); await apply(); }
+  await choose( other );
+  if ( other === 'normal' ) { await click( toggle( 'covered_belly' ) ); }
+  else { await click( tile( 'covered_belly' ).querySelector( 'button' )! ); }
+  await click( button( host.querySelector( '.figure-compare' )!, 'Expand and compare' ) );
+  await checkEdits();
+  const requests = () => preview.mock.calls.map( ( [ args ] ) => args.data as { previews: PreviewRequest[]; overrides?: Record<string, unknown> } );
+  const saved = () => requests().filter( data => data.previews.length === 1 && data.previews[ 0 ]!.frame === undefined && data.previews[ 0 ]!.art.item.startsWith( 'figure.' ) );
+  const proposed = requests().findLast( data => data.previews.length > 1 && data.overrides !== undefined )!;
+  const art = { style: 'flat', item: 'figure.female.front.clothed' };
+  expect( saved().at( -1 ) ).toEqual( { previews: [ { art, seed: 0, mode: savedMode } ] } );
+  expect( proposed.previews[ 0 ] ).toEqual( { art, seed: 0, mode: other } );
+  expect( proposed.overrides ).toEqual( { 'reverse.enabled': other === 'reverse', ...( other === 'normal'
+    ? { items_to_censor: [ 'covered_belly' ] } : { 'reverse.windows.covered_belly.censor_style': { type: 'show' } } ) } );
+  expect( local.has( 'items_to_censor' ) ).toBe( false );
+  const count = saved().length;
+  await apply();
+  expect( saved() ).toHaveLength( count + 1 );
+  expect( saved().at( -1 ) ).toEqual( { previews: [ { art, seed: 0, mode: other } ] } );
+  expect( host.querySelectorAll( '.figure-compare .comparison-pair img' ) ).toHaveLength( 2 );
+} );
+
+test( 'off tiles force a labelled sample while full figures follow the actual switches', async () => {
+  const { host, tile, toggle, preview, local } = await openHide( 'nudenet_v3' );
+  await change( tile( 'covered_breast' ).querySelector( 'select' )!, 'bars' );
+  const editor = host.querySelector( '.hide-customize' )!;
+  const figures = host.querySelector( '.figure-compare' )!;
+  await click( button( editor, 'Expand and compare' ) );
+  await click( button( figures, 'Expand and compare' ) );
+  await checkEdits();
+  expect( editor.textContent ).toContain( 'even when switched off' );
+  expect( toggle( 'covered_breast' ).checked ).toBe( false );
+  const saved = () => preview.mock.calls.map( ( [ args ] ) => args.data as { previews: PreviewRequest[] } )
+    .filter( data => data.previews.length === 1 );
+  const sample = { art: { style: 'flat', item: 'tile.covered_breast.female' }, seed: 0, labels: [ 'covered_breast' ] };
+  const figure = { art: { style: 'flat', item: 'figure.female.front.clothed' }, seed: 0, mode: 'normal' };
+  expect( saved() ).toEqual( expect.arrayContaining( [ { previews: [ sample ] }, { previews: [ figure ] } ] ) );
+  await click( toggle( 'covered_breast' ) );
+  await checkEdits();
+  const data = preview.mock.lastCall![ 0 ].data;
+  expect( data.previews ).toContainEqual( sample );
+  expect( data.previews[ 0 ] ).toEqual( figure );
+  expect( data.overrides.items_to_censor ).toEqual( [ 'covered_breast' ] );
+  expect( local.size ).toBe( 0 );
+  const count = saved().length;
+  await click( button( host.querySelector( '.draft-bar' )!, 'Apply' ) );
+  await checkEdits();
+  expect( saved() ).toHaveLength( count + 2 );
+  expect( saved().slice( -2 ) ).toEqual( expect.arrayContaining( [ { previews: [ sample ] }, { previews: [ figure ] } ] ) );
+} );
+
+test( 'Advanced keeps axes and weights separate and Choose has one set of switches', async () => {
+  const { host, tile, request } = await openHide( 'nudenet_v3' );
+  await change( tile( 'face_masc' ).querySelector( 'select' )!, 'blur' );
+  const editor = host.querySelector( '.hide-customize' )!;
+  const more = editor.querySelector<HTMLDetailsElement>( 'details.look-advanced' )!;
+  expect( more.open ).toBe( false );
+  expect( more.textContent ).toContain( 'Blur method' );
+  expect( more.textContent ).toContain( 'Overlap handling' );
+  const field = ( name: string ) => Array.from( editor.querySelectorAll( '.style-field label' ) )
+    .find( label => label.textContent === name )!.parentElement!;
+  expect( field( 'Feather' ).textContent?.match( /0 to 1/g ) ).toHaveLength( 1 );
+  await click( button( editor, 'Add a look' ) );
+  await click( more.querySelector( 'summary' )! );
+  expect( more.open ).toBe( true );
+  for ( const [ name, value ] of [ [ 'Horizontal padding', '0' ], [ 'Vertical padding', '0.2' ], [ 'Weight', '3' ] ] as const ) {
+    const input = field( name ).querySelector( 'input' )!;
+    expect( more.contains( input ) ).toBe( true );
+    await change( input, value );
+  }
+  const advanced = host.querySelector( '.hide-advanced' )!;
+  const reveal = advanced.querySelector( 'button' )!;
+  expect( reveal.getAttribute( 'aria-expanded' ) ).toBe( 'false' );
+  await click( reveal );
+  for ( const path of [ 'art_style', 'items_to_censor' ] ) {
+    expect( host.querySelector( `[data-path="${path}"]` ) ).toBeNull();
+  }
+  for ( const path of [ 'default_censor_shape', 'item_overrides.<label>.censor_shape', 'censor_scale_strategy',
+    'type_default_shapes.<style_type>', 'censor_overlap_strategy.<style_type>', 'default_censor_style' ] ) {
+    expect( advanced.querySelectorAll( `[data-path="${path}"]` ) ).toHaveLength( 1 );
+  }
+  await checkEdits();
+  expect( request().overrides ).toEqual( { 'item_overrides.face_masc.censor_style': [
+    { type: 'blur', method: 'triple_box', strength: 65, weight: 1 },
+    { type: 'blur', method: 'triple_box', strength: 65, weight: 3, width_area_safety: 0, height_area_safety: 0.2 },
+  ] } );
+} );
+
+test( 'reverse frame and window compare matching forced samples with separate saved and proposed settings', async () => {
+  const { host, tile, preview } = await openHide( 'nudenet_v3' );
+  await click( host.querySelector<HTMLInputElement>( '.hide-mode input[value="reverse"]' )! );
+  await click( tile( 'face_masc' ).querySelector( 'button' )! );
+  const editor = host.querySelector( '.hide-customize' )!;
+  const frame = host.querySelector( '.hide-frame' )!;
+  await change( frame.querySelector<HTMLInputElement>( 'input[type="number"]' )!, '19' );
+  await change( editor.querySelector<HTMLInputElement>( 'input[type="number"]' )!, '0.25' );
+  for ( const panel of [ editor, frame ] ) {
+    expect( panel.textContent ).toContain( 'force the frame on' );
+    await click( button( panel, 'Expand and compare' ) );
+  }
+  await checkEdits();
+  const data = preview.mock.calls.map( ( [ args ] ) => args.data );
+  const overrides = { 'reverse.enabled': true, 'reverse.windows.face_masc.censor_style': { type: 'show', feather: 0.25 },
+    'reverse.frame_style': { type: 'blur', method: 'triple_box', dim: 0.4, strength: 19 } };
+  for ( const item of [ 'tile.face_masc.male', 'figure.female.front.clothed' ] ) {
+    const sample = { art: { style: 'flat', item }, mode: 'reverse', frame: 'on', seed: 0 };
+    expect( data ).toContainEqual( { previews: [ sample ] } );
+    expect( data ).toContainEqual( { previews: expect.arrayContaining( [ sample ] ), overrides } );
+  }
+  await click( tile( 'face_masc' ).querySelector( 'button' )! );
+  await change( tile( 'face_masc' ).querySelector( 'select' )!, 'bars' );
+  await checkEdits();
+  const latest = preview.mock.calls.map( ( [ args ] ) => args.data ).findLast( data => data.previews.length > 1 );
+  expect( latest.overrides[ 'reverse.censor.overrides.face_masc.censor_style' ].type ).toBe( 'bar' );
+  expect( latest.overrides[ 'item_overrides.face_masc.censor_style' ] ).toBeUndefined();
+} );
+
+test( 'late replies and failed batches never show outdated art as proposed', async () => {
+  const { host, preview, toggle } = await openHide( 'nudenet_v3' );
+  const pair = host.querySelector( '.hide-customize' )!;
+  await click( button( pair, 'Expand and compare' ) );
+  await checkEdits();
+  const pictures = () => pair.querySelectorAll( '.comparison-pair img' );
+  expect( pictures() ).toHaveLength( 2 );
+  let finish!: () => void;
+  preview.mockImplementationOnce( () => new Promise( resolve => { finish = () => { resolve( { previews: [] } ); }; } ) );
+  await click( toggle( 'face_femme' ) );
+  expect( pictures() ).toHaveLength( 1 );
+  await checkEdits();
+  await click( toggle( 'face_femme' ) );
+  await checkEdits();
+  expect( pictures() ).toHaveLength( 2 );
+  await act( async () => { finish(); } );
+  expect( pictures() ).toHaveLength( 2 );
+  preview.mockImplementationOnce( () => { throw { code: 'config.busy', params: {} }; } );
+  await click( toggle( 'face_femme' ) );
+  await checkEdits();
+  expect( pictures() ).toHaveLength( 1 );
+  expect( pair.textContent ).toContain( 'Retry after it finishes' );
+  await click( button( pair, 'Retry' ) );
+  await checkEdits();
+  expect( pictures() ).toHaveLength( 2 );
+  preview.mockImplementationOnce( () => ( { previews: [] } ) );
+  await click( toggle( 'face_femme' ) );
+  await checkEdits();
+  expect( pictures() ).toHaveLength( 1 );
+  expect( pair.textContent ).toContain( 'could not be drawn' );
+} );
+
+test.each( [ 'skip', 'done', 'kept' ] )( 'first run preserves defaults and explicit empty lists on %s', async answer => {
+  vi.useFakeTimers();
+  const fixture = settingsFixture( { items_to_censor: [] } );
+  if ( answer === 'kept' ) { fixture.local.set( 'items_to_censor', [] ); }
+  ipc( fixture.handlers );
+  const done = vi.fn();
+  const { FirstRunHide } = await import( '../../src/hide/WhatToHide' );
+  const host = await render( <FirstRunHide onDone={done} /> );
+  if ( answer === 'kept' ) {
+    expect( done ).toHaveBeenCalledWith( 'kept' );
+    expect( fixture.set ).not.toHaveBeenCalled();
+    return;
+  }
+  expect( host.querySelector( '.hide-customize' ) ).toBeNull();
+  const enabled = Array.from( host.querySelectorAll<HTMLInputElement>( '.hide-tile input:checked' ) );
+  expect( enabled.map( input => input.closest<HTMLElement>( '.hide-tile' )?.dataset[ 'label' ] ).sort() )
+    .toEqual( [ 'exposed_breast', 'exposed_vulva' ] );
+  for ( const input of enabled ) { await click( input ); }
+  await click( button( host, answer === 'skip' ? 'Skip: hide exposed breasts and vulvas' : 'Done' ) );
+  expect( done ).toHaveBeenCalledWith( answer === 'skip' ? 'skipped' : 'chosen' );
+  expect( fixture.local.get( 'items_to_censor' ) ).toEqual( answer === 'skip' ? schema.first_run_items : [] );
 } );

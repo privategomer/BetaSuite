@@ -13,7 +13,8 @@ import { useCallback, useEffect, useId, useMemo, useRef, useState, type Keyboard
 import type { OpenHelp } from '../help/location';
 import { t, hasMessage, msgKey } from '../i18n/format';
 import { DraftBar } from '../settings/DraftBar';
-import { errorText } from '../i18n/errors';
+import { Comparison, PreviewError } from './Comparison';
+import { Advanced, Customize, lookPath, SettingActions } from './Customize';
 import { labelName, unavailableText } from '../i18n/labels';
 import { describeError, log } from '../log';
 import { setValues } from '../settings/api';
@@ -21,11 +22,11 @@ import type { EditorContext } from '../settings/editors';
 import { refusal, type Editing, type Loaded } from '../settings/draft';
 import { SettingsFold } from '../settings/SettingsFold';
 import { useSettings } from '../settings/useSettings';
-import type { PreviewRequest } from './api';
+import type { PreviewRequest, PreviewResult } from './api';
 import {
   ART_STYLE_PATH, boxPercent, byPart, CENSORED_PATH, DEFAULT_ART_STYLE, dressFor, figureItem, FRAME_STYLE_PATH, heldResets, heldValues,
   ITEMS_PATH, matchingPreset, neighbour, presetsFor, nextRole, PERSON_WINDOWS_PATH, REVERSE_PATH, reverseState, roleOf, savedWindows, stylePath,
-  tileItem, tileSex, withLabel, withRole,
+  SHOW_STYLE, tileItem, tileSex, withLabel, withRole,
   type Dress, type LabelInfo, type Preset, type Role, type Sex, type View,
 } from './model';
 import { PersonWindows } from './PersonWindows';
@@ -96,6 +97,7 @@ function Segmented<T extends string>( { legend, value, options, onChange }: Togg
 
 interface FigureProps {
   readonly view: View;
+  readonly geometry?: PreviewResult;
   readonly drawn: Drawn | undefined;
   readonly alt: string;
   // A label's state on the figure: on (hidden) or off in normal mode, its role in reverse mode.
@@ -105,12 +107,12 @@ interface FigureProps {
   readonly onToggle: ( label: string ) => void;
 }
 
-function Figure( { view, drawn, alt, stateOf, available, focused, onToggle }: FigureProps ) {
+function Figure( { view, drawn, geometry, alt, stateOf, available, focused, onToggle }: FigureProps ) {
   return (
     <figure className="hide-figure" data-view={view}>
       <div className="hide-figure-frame">
         {drawn === undefined ? <div className="hide-figure-placeholder" /> : <img src={drawn.url} alt={alt} />}
-        {drawn?.result.boxes.map( ( box ) => {
+        {geometry?.boxes.map( ( box ) => {
           const state = stateOf( box.label );
           return (
             // The tiles are the keyboard path; these spots are for the pointer.
@@ -119,7 +121,7 @@ function Figure( { view, drawn, alt, stateOf, available, focused, onToggle }: Fi
               type="button"
               tabIndex={-1}
               className={`hotspot${state.on ? ' on' : ''}${state.role !== undefined ? ` role-${state.role}` : ''}${focused === box.label ? ' focused' : ''}`}
-              style={boxPercent( box, drawn.result.width, drawn.result.height )}
+              style={boxPercent( box, geometry.width, geometry.height )}
               disabled={!available( box.label )}
               aria-pressed={state.role === undefined ? state.on : undefined}
               aria-label={state.role === undefined ? t( 'hide.figure.spot', { label: labelName( box.label ) } )
@@ -148,11 +150,12 @@ interface TileProps {
   readonly unavailable: { code: string; params: Readonly<Record<string, unknown>> } | undefined;
   readonly onToggle: () => void;
   readonly onPreset: ( preset: Preset ) => void;
+  readonly customize?: () => void;
   readonly onFocusTile: ( index: number ) => void;
   readonly onKey: ( event: KeyboardEvent<HTMLElement> ) => void;
 }
 
-function Tile( { label, index, active, drawn, missing, on, role, style, presets, unavailable, onToggle, onPreset, onFocusTile, onKey }: TileProps ) {
+function Tile( { label, index, active, drawn, missing, on, role, style, presets, unavailable, onToggle, onPreset, customize, onFocusTile, onKey }: TileProps ) {
   const id = useId();
   const name = labelName( label.id );
   const preset = matchingPreset( style, presets );
@@ -231,6 +234,10 @@ function Tile( { label, index, active, drawn, missing, on, role, style, presets,
           </select>
         </label>
       )}
+      {customize && unavailable === undefined && (
+        <button type="button" className="link tile-customize" tabIndex={active ? 0 : -1}
+          aria-label={t( 'hide.customize.go', { label: name } )} onClick={customize}>{t( 'hide.customize' )}</button>
+      )}
       {unavailable !== undefined && <p id={why} className="hide-tile-note">{unavailableText( unavailable )}</p>}
     </div>
   );
@@ -246,7 +253,11 @@ interface ScreenProps {
 }
 
 // Paths the reverse panel shows itself, left out of its settings fold.
-const REVERSE_SHOWN = [ REVERSE_PATH, CENSORED_PATH, FRAME_STYLE_PATH, PERSON_WINDOWS_PATH ];
+const REVERSE_SHOWN = [ REVERSE_PATH, CENSORED_PATH, FRAME_STYLE_PATH, PERSON_WINDOWS_PATH,
+  ...[ 'show', 'hide' ].flatMap( role => {
+    const path = lookPath( '<label>', role as Role );
+    return [ path, path.replace( '.censor_style', '.censor_shape' ) ];
+  } ) ];
 
 function Screen( { data, onHelp, firstRun }: ScreenProps ) {
   const { draft } = data;
@@ -273,6 +284,9 @@ function Screen( { data, onHelp, firstRun }: ScreenProps ) {
   const applying = draft.locked || finishing;
   const grid = useRef<HTMLDivElement>( null );
   const frameEditorId = useId();
+  const picker = useRef<HTMLSelectElement>( null );
+  const selected = ordered[ active ]?.id;
+  const [ side, setSide ] = useState<View>( 'front' );
 
   const values = useMemo( () => heldValues( pending ), [ pending ] );
   const resets = useMemo( () => heldResets( pending ), [ pending ] );
@@ -286,37 +300,50 @@ function Screen( { data, onHelp, firstRun }: ScreenProps ) {
   const view = ( label: string ) => data.labels.get( label );
   const available = useCallback( ( label: string ) => data.labels.get( label )?.available !== false, [ data ] );
   const styleOf = ( label: string ) => {
-    const held = pending[ stylePath( label ) ];
+    const role = roleFor( label );
+    const path = lookPath( label, role );
     const resolved = view( label )?.fields[ 'censor_style' ];
-    if ( draft.effective !== null && resolved !== undefined ) { return resolved.value; }
-    return held !== undefined && 'set' in held ? held.set : resolved?.value;
+    if ( resolved && ( draft.count === 0 || draft.effective !== null ) ) { return resolved.value; }
+    // Until the engine responds, read the overlaid values. The saved
+    // resolution can still contain a look that was just reset.
+    if ( role === 'show' ) { return current( path ) ?? SHOW_STYLE; }
+    return current( path ) ?? current( stylePath( label ) ) ?? current( 'default_censor_style' );
   };
 
   const requests = useMemo( () => {
     const out = new Map<string, PreviewRequest>();
-    const reverseDrawn = mode === 'reverse' ? { mode: 'reverse' as const } : {};
+    const reverseDrawn = { mode };
     for ( const side of VIEWS ) {
-      out.set( `figure.${side}`, { art: { style: artStyle, item: figureItem( sex, side, dress ) }, ...reverseDrawn } );
+      out.set( `figure.${side}`, { seed: 0, art: { style: artStyle, item: figureItem( sex, side, dress ) }, ...reverseDrawn } );
     }
     for ( const label of labels ) {
       // In reverse mode a tile shows its part inside an obscured frame, as
       // its role leaves it: clear, in its look, or under the frame style.
       out.set( `tile.${label.id}`, mode === 'reverse'
-        ? { art: { style: artStyle, item: tileItem( label, sex ) }, mode: 'reverse', frame: 'on' }
-        : { art: { style: artStyle, item: tileItem( label, sex ) }, labels: [ label.id ] } );
+        ? { seed: 0, art: { style: artStyle, item: tileItem( label, sex ) }, mode: 'reverse', frame: 'on' }
+        : { seed: 0, art: { style: artStyle, item: tileItem( label, sex ) }, labels: [ label.id ] } );
     }
     for ( const choice of styleChoices ) {
-      out.set( `style.${choice}`, { art: { style: choice, item: figureItem( sex, 'front', dress ) } } );
+      out.set( `style.${choice}`, { art: { style: choice, item: figureItem( sex, 'front', dress ) }, ...reverseDrawn } );
     }
     return out;
   }, [ artStyle, sex, dress, labels, styleChoices, mode ] );
-  const previews = usePreviews( requests, values, true, resets );
+  const baseline = draft.saved ?? undefined;
+  const previews = usePreviews( requests, values, true, resets, baseline );
+  const sample = ( id: string ) => ( { id, request: requests.get( id ) as PreviewRequest, proposed: previews, baseline } );
+
+  // With labels and frame omitted, the engine decides what is visible
+  // from each side's own switches and trigger rules, including empty lists.
+  const figure = sample( `figure.${side}` );
+  const savedMode: Mode = baseline?.values.get( REVERSE_PATH )?.value === true ? 'reverse' : 'normal';
+  const savedRequest = { ...figure.request, mode: savedMode };
 
   const change = ( path: string, value: unknown ) => { draft.edit( path, { set: value } ); };
   const toggle = ( label: string ) => {
     if ( !available( label ) ) {
       return;
     }
+    focusTile( position.get( label ) ?? active );
     if ( mode === 'reverse' ) {
       const role = nextRole( roleOf( label, reverse ) );
       log.info( `what to hide: ${label} ${role} in reverse mode (pending)` );
@@ -332,7 +359,8 @@ function Screen( { data, onHelp, firstRun }: ScreenProps ) {
   };
   const pickPreset = ( label: string, preset: Preset ) => {
     log.info( `what to hide: ${label} look ${preset.id} (pending)` );
-    change( stylePath( label ), preset.style );
+    focusTile( position.get( label ) ?? active );
+    change( lookPath( label, roleFor( label ) ), preset.style );
   };
   const chooseMode = ( next: Mode ) => {
     log.info( `what to hide: ${next} mode (pending)` );
@@ -374,6 +402,7 @@ function Screen( { data, onHelp, firstRun }: ScreenProps ) {
     }
     setActive( index );
     setFocused( label.id );
+    setSide( label.view === 'back' ? 'back' : 'front' );
     setDress( ( currentDress ) => dressFor( label, currentDress ) );
     setSex( ( currentSex ) => tileSex( label, currentSex ) );
   };
@@ -402,11 +431,15 @@ function Screen( { data, onHelp, firstRun }: ScreenProps ) {
     moveTo( to );
   };
 
-  const busy = previews.error !== null && previews.error !== 'unknown' && previews.error.code === 'config.busy';
+  const customize = ( index: number ) => {
+    focusTile( index );
+    picker.current?.focus( { preventScroll: true } );
+    picker.current?.closest( 'section' )?.scrollIntoView( { block: 'start' } );
+  };
   const figureAlt = ( side: View ) => ( mode === 'reverse' ? t( 'hide.figure.alt_reverse', { sex, view: side, dress } )
     : t( 'hide.figure.alt', { sex, view: side, dress } ) );
   const frameEntry = data.schema.settings.find( ( setting ) => setting.path === FRAME_STYLE_PATH );
-  const editorContext: EditorContext = { paths: [ ...data.values.keys() ], valueOf: current, overrides: values, resets };
+  const editorContext: EditorContext = { baseline, labels: data.labels, paths: [ ...data.values.keys() ], valueOf: current, overrides: values, resets };
   const figureState = ( label: string ) => {
     const role = roleFor( label );
     return role === undefined ? { on: hidden.has( label ) } : { on: role !== 'ignore', role };
@@ -414,12 +447,17 @@ function Screen( { data, onHelp, firstRun }: ScreenProps ) {
 
   return (
     <div className="hide-screen" inert={applying}>
+      {firstRun === undefined && <div className="setting-head">
+        <h3>{t( 'hide.choose' )}</h3>
+        {selected && <button type="button" onClick={() => { customize( active ); }}>{t( 'hide.customize.go', { label: labelName( selected ) } )}</button>}
+      </div>}
       <p className="view-intro">{firstRun === undefined ? t( 'hide.intro' ) : t( 'firstrun.hide.intro' )}</p>
 
       {firstRun === undefined && <div className="hide-mode">
         <Segmented legend={t( 'hide.mode.legend' )} value={mode} onChange={chooseMode}
           options={[ { id: 'normal', label: t( 'hide.mode.normal' ) }, { id: 'reverse', label: t( 'hide.mode.reverse' ) } ]} />
         <p className="hide-hint">{mode === 'reverse' ? t( 'hide.mode.reverse_about' ) : t( 'hide.mode.normal_about' )}</p>
+        <SettingActions data={data} path={REVERSE_PATH} onHelp={onHelp} />
       </div>}
 
       <fieldset className="art-styles">
@@ -434,13 +472,10 @@ function Screen( { data, onHelp, firstRun }: ScreenProps ) {
             </label>
           );
         } )}
+        {firstRun === undefined && <SettingActions data={data} path={ART_STYLE_PATH} onHelp={onHelp} />}
       </fieldset>
 
-      {( busy || previews.error !== null ) && (
-        <p className="hide-notice" role="status">
-          {busy ? t( 'hide.preview.busy' ) : previews.error === 'unknown' ? t( 'hide.preview.failed' ) : errorText( previews.error )}
-        </p>
-      )}
+      <PreviewError previews={previews} />
 
       <div className="hide-layout">
         <section className="hide-figures" aria-labelledby="hide-figures-title">
@@ -453,16 +488,26 @@ function Screen( { data, onHelp, firstRun }: ScreenProps ) {
           </div>
           <div className="hide-figure-pair" aria-busy={previews.busy}>
             {VIEWS.map( ( side ) => (
-              <Figure key={side} view={side} drawn={previews.drawn.get( `figure.${side}` )} alt={figureAlt( side )}
+              <Figure key={side} view={side} geometry={previews.geometry( `figure.${side}` )} drawn={previews.drawn.get( `figure.${side}` )} alt={figureAlt( side )}
                 stateOf={figureState} available={available} focused={focused} onToggle={toggle} />
             ) )}
           </div>
-          <p className="hide-hint">{mode === 'reverse' ? t( 'hide.keyboard_hint_reverse' ) : t( 'hide.keyboard_hint' )}</p>
+          {firstRun === undefined && <>
+            <div className="figure-compare">
+              <Segmented legend={t( 'hide.preview.side' )} value={side} onChange={setSide}
+                options={[ { id: 'front', label: t( 'hide.figure.front' ) }, { id: 'back', label: t( 'hide.figure.back' ) } ]} />
+              <Comparison compact sample={{ ...figure, savedRequest }} alt={t( 'hide.preview.figure', { sex, side, dress } )} />
+            </div>
+          </>}
         </section>
 
         <section className="hide-tiles" aria-labelledby="hide-tiles-title">
-          <h3 id="hide-tiles-title">{t( 'hide.tiles.title' )}</h3>
+          <div className="setting-head">
+            <h3 id="hide-tiles-title">{t( 'hide.tiles.title' )}</h3>
+            {firstRun === undefined && <SettingActions data={data} path={mode === 'reverse' ? CENSORED_PATH : ITEMS_PATH} onHelp={onHelp} />}
+          </div>
           {mode === 'reverse' && <p className="hide-hint">{t( 'hide.role.about' )}</p>}
+          <p className="hide-hint">{mode === 'reverse' ? t( 'hide.keyboard_hint_reverse' ) : t( 'hide.keyboard_hint' )}</p>
           <div ref={grid}>
             {groups.map( ( group ) => (
               <div key={group.part} className="hide-group" role="group" aria-label={partName( group.part )}>
@@ -486,6 +531,7 @@ function Screen( { data, onHelp, firstRun }: ScreenProps ) {
                         unavailable={labelView?.available === false ? labelView.unavailable ?? { code: 'other', params: {} } : undefined}
                         onToggle={() => { toggle( label.id ); }}
                         onPreset={( preset ) => { pickPreset( label.id, preset ); }}
+                        customize={firstRun === undefined ? () => { customize( index ); } : undefined}
                         onFocusTile={focusTile}
                         onKey={onTileKey}
                       />
@@ -498,11 +544,18 @@ function Screen( { data, onHelp, firstRun }: ScreenProps ) {
         </section>
       </div>
 
-      {mode === 'reverse' && (
+      {firstRun === undefined && selected && (
+        <Customize data={data} labels={ordered} label={selected} role={roleFor( selected )} hidden={hidden.has( selected )}
+          context={editorContext} sample={sample( `tile.${selected}` )} value={styleOf( selected )} onHelp={onHelp}
+          select={focusTile} picker={picker} back={() => { moveTo( active ); }} />
+      )}
+
+      {mode === 'reverse' && firstRun === undefined && (
         <section className="hide-reverse" aria-labelledby="hide-reverse-title">
           <h3 id="hide-reverse-title">{t( 'hide.reverse.title' )}</h3>
           <PersonWindows on={current( PERSON_WINDOWS_PATH ) === true} disabled={applying}
             onChange={( on ) => { log.info( `what to hide: person windows ${on ? 'on' : 'off'} (pending)` ); change( PERSON_WINDOWS_PATH, on ); }} />
+          <SettingActions data={data} path={PERSON_WINDOWS_PATH} onHelp={onHelp} />
           {frameEntry !== undefined && (
             <div className="hide-frame">
               <h4 id={`${frameEditorId}-title`}>{t( 'hide.reverse.frame' )}</h4>
@@ -510,6 +563,7 @@ function Screen( { data, onHelp, firstRun }: ScreenProps ) {
               <StyleEditor entry={frameEntry} schema={data.schema} context={editorContext} value={current( FRAME_STYLE_PATH )}
                 path={FRAME_STYLE_PATH} inputId={frameEditorId} disabled={applying}
                 onChange={( value ) => { change( FRAME_STYLE_PATH, value ); }} />
+              <SettingActions data={data} path={FRAME_STYLE_PATH} onHelp={onHelp} />
             </div>
           )}
           <SettingsFold screen="reverse" data={data} onHelp={onHelp} omit={REVERSE_SHOWN} folded />
@@ -527,12 +581,7 @@ function Screen( { data, onHelp, firstRun }: ScreenProps ) {
         </div>
       )}
 
-      {firstRun === undefined && (
-        <section className="hide-more" aria-labelledby="hide-more-title">
-          <h3 id="hide-more-title">{t( 'hide.more.title' )}</h3>
-          <SettingsFold screen="what_to_hide" data={data} onHelp={onHelp} />
-        </section>
-      )}
+      {firstRun === undefined && selected && <Advanced data={data} label={selected} role={roleFor( selected )} onHelp={onHelp} />}
     </div>
   );
 }
@@ -541,12 +590,14 @@ export function WhatToHide( { onHelp }: { onHelp: OpenHelp } ) {
   const { data, draft } = useSettings();
   return (
     <section className="view hide-view" aria-labelledby="hide-title">
-      <h2 id="hide-title" className="hide-title">{t( 'hide.title' )}</h2>
-      {data === null
-        ? (
-          draft.loadError === null && <p className="settings-wait" role="status">{t( 'settings.loading' )}</p>
-        )
-        : <Screen data={data} onHelp={onHelp} />}
+      <div className="hide-scroll">
+        <h2 id="hide-title" className="hide-title">{t( 'hide.title' )}</h2>
+        {data === null
+          ? (
+            draft.loadError === null && <p className="settings-wait" role="status">{t( 'settings.loading' )}</p>
+          )
+          : <Screen data={data} onHelp={onHelp} />}
+      </div>
       <DraftBar draft={draft} />
     </section>
   );

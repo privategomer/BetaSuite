@@ -14,18 +14,19 @@ import { requirementText, rowCostTag, settingLabel, settingTip, sourceName } fro
 
 interface SettingRowProps {
   readonly row: Row;
+  readonly fixedPath?: string;
   readonly data: Editing;
   readonly onHelp: OpenHelp;
 }
 
-export function SettingRow( { row, data, onHelp }: SettingRowProps ) {
+export function SettingRow( { row, data, onHelp, fixedPath }: SettingRowProps ) {
   const { draft } = data;
   const { entry } = row;
   const inputId = useId();
   const guidanceId = `${inputId}-guidance`;
   const choices = useMemo( () => ( row.pattern ? instances( data.schema, [ ...data.values.keys(), ...draft.reviewedKeys() ], entry.path ) : [ entry.path ] ),
     [ row.pattern, data, entry.path, draft ] );
-  const chosen = draft.instances.get( entry.path ) ?? choices[ 0 ] ?? entry.path;
+  const chosen = fixedPath ?? draft.instances.get( entry.path ) ?? choices[ 0 ] ?? entry.path;
   const path = choices.includes( chosen ) ? chosen : ( choices[ 0 ] ?? entry.path );
   const held: ValueRow | undefined = data.values.get( path );
   const pending = draft.reviewed[ path ];
@@ -40,7 +41,7 @@ export function SettingRow( { row, data, onHelp }: SettingRowProps ) {
   const shown = pending !== undefined && 'set' in pending ? pending.set : current;
   const Editor = row.editor === null ? null : EDITORS[ row.editor ];
   const valueOf = ( other: string ) => data.values.get( other )?.value;
-  const context = { paths: [ ...data.values.keys() ], valueOf, overrides: heldValues( draft.reviewed ), resets: heldResets( draft.reviewed ) };
+  const context = { baseline: draft.saved ?? undefined, labels: data.labels, paths: [ ...data.values.keys() ], valueOf, overrides: heldValues( draft.reviewed ), resets: heldResets( draft.reviewed ) };
   const missing = unmet( entry, valueOf );
   // Only a resolved parent can make an editor inactive. Sparse config
   // responses still leave the dry run responsible for rejecting invalid edits.
@@ -55,7 +56,8 @@ export function SettingRow( { row, data, onHelp }: SettingRowProps ) {
   return (
     <section className={`setting-row${locked ? ' inactive' : ''}`} aria-labelledby={`${inputId}-label`} data-path={entry.path}>
       <div className="setting-head">
-        <label id={`${inputId}-label`} htmlFor={inputId} className="setting-label">{settingLabel( entry )}</label>
+        <label id={`${inputId}-label`} htmlFor={inputId} className="setting-label">{path.endsWith( '.width_area_safety' ) ? t( 'hide.editor.horizontal' )
+          : path.endsWith( '.height_area_safety' ) ? t( 'hide.editor.vertical' ) : settingLabel( entry )}</label>
         {automatic && <span className="badge">{t( 'settings.automatic' )}</span>}
         {( pending !== undefined || invalid ) && <span className="badge">{t( 'settings.unsaved' )}</span>}
         {held !== undefined && pending === undefined && <span className={`badge source-${held.source}`}>{sourceName( held.source )}</span>}
@@ -74,7 +76,7 @@ export function SettingRow( { row, data, onHelp }: SettingRowProps ) {
       {unmetParents.map( ( requirement ) => (
         <p key={requirement.path} className="setting-note">{requirementText( requirement, parentLabel( requirement.path ) )}</p>
       ) )}
-      {row.pattern && choices.length > 0 && (
+      {fixedPath === undefined && row.pattern && choices.length > 0 && (
         <label className="setting-instance">
           {t( 'settings.instance' )}
           <select value={path} onChange={( event ) => { draft.choose( entry.path, event.target.value ); }}>

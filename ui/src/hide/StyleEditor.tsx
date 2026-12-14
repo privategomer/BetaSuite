@@ -1,18 +1,18 @@
 // The visual editor for a censor style, reverse mode's frame style and a
 // reverse window's style, in the settings' style slot (settings/structured.tsx).
 // Its fields come from the engine's style schema (config.schema styles), so
-// a new style type or field needs no change
-// here. Above it, the value is drawn by the engine onto the label's tile
-// (preview.look, the value sent as a per-run override), so what is seen is
-// what a run renders.
-import { useId, useMemo } from 'react';
+// a new field appears without changing the form. What to hide shares
+// its existing tile render. Standalone editors request their own sample.
+import { useId, useState } from 'react';
 import { t } from '../i18n/format';
-import { fieldStartingPoint, friendlyName, validValues } from '../settings/guidance';
+import { fieldStartingPoint, friendlyName, numericLimits, validValues } from '../settings/guidance';
 import { settingLabel, settingTip } from '../settings/text';
+import { labelName } from '../i18n/labels';
 import type { EditorProps } from '../settings/editors';
 import type { FieldSchema } from '../settings/model';
 import type { PreviewRequest } from './api';
-import { ART_STYLE_PATH, DEFAULT_ART_STYLE, figureItem } from './model';
+import { ART_STYLE_PATH, DEFAULT_ART_STYLE, figureItem, tileItem } from './model';
+import { Comparison, type Sample } from './Comparison';
 import { usePreviews } from './usePreviews';
 
 type Style = Readonly<Record<string, unknown>>;
@@ -42,6 +42,9 @@ function rgb( text: string ): number[] {
 }
 
 interface FieldProps {
+  readonly name: string;
+  readonly inherited?: string;
+  readonly frame: boolean;
   readonly styleType: string;
   readonly field: FieldSchema;
   readonly value: unknown;
@@ -49,9 +52,16 @@ interface FieldProps {
   readonly onChange: ( value: unknown ) => void;
 }
 
-function Field( { styleType, field, value, disabled, onChange }: FieldProps ) {
+function Field( { name, inherited, frame, styleType, field, value, disabled, onChange }: FieldProps ) {
   const id = useId();
   const hint = `${id}-hint`;
+  const frameChoice = frame && ( name === 'method' || name === 'pattern' );
+  // The editor already names the field. Show a single registry range
+  // and a practical starting point instead of repeating the same limits.
+  const numeric = field.kind === 'int' || field.kind === 'number';
+  const limits = !numeric ? '' : name === 'strength' ? validValues( field ) : numericLimits( field );
+  const start = frameChoice ? t( 'hide.editor.frame_choices' ) : fieldStartingPoint( field, styleType );
+  const tip = [ 'thickness', 'scale', 'weight', 'color' ].includes( name ) || !start ? settingTip( field ) : '';
   let input;
   switch ( field.kind ) {
     case 'choice':
@@ -59,7 +69,8 @@ function Field( { styleType, field, value, disabled, onChange }: FieldProps ) {
         <select id={id} aria-describedby={hint} value={typeof value === 'string' ? value : ''} disabled={disabled}
           onChange={( event ) => { onChange( event.target.value === '' ? undefined : event.target.value ); }}>
           <option value="">{t( 'hide.editor.default' )}</option>
-          {( field.choices ?? [] ).map( ( choice ) => <option key={String( choice )} value={String( choice )}>{friendlyName( String( choice ) )}</option> )}
+          {( field.choices ?? [] ).map( ( choice ) => <option key={String( choice )} value={String( choice )}
+            disabled={frameChoice && ( choice === 'gaussian' || choice === 'hex' )}>{friendlyName( String( choice ) )}</option> )}
         </select>
       );
       break;
@@ -93,9 +104,13 @@ function Field( { styleType, field, value, disabled, onChange }: FieldProps ) {
   }
   return (
     <div className="style-field">
-      <label htmlFor={id}>{settingLabel( field )}</label>
+      <label htmlFor={id}>{name === 'width_area_safety' ? t( 'hide.editor.horizontal' )
+        : name === 'height_area_safety' ? t( 'hide.editor.vertical' ) : settingLabel( field )}</label>
       {input}
-      <p id={hint} className="editor-hint">{settingTip( field )} {validValues( field )} {fieldStartingPoint( field, styleType )}</p>
+      <p id={hint} className="editor-hint">
+        {tip} {limits} {value === undefined && inherited !== undefined && field.kind === 'choice' ? inherited : start}
+        {value === undefined && numeric && inherited !== undefined && <> {inherited}</>}
+      </p>
     </div>
   );
 }
@@ -137,23 +152,53 @@ function variantOf( kind: string, schema: EditorProps[ 'schema' ] ): Variant {
   return { types: Object.keys( styles.types ), typeFields: ( type ) => styles.types[ type ] ?? {}, common: COMMON_ORDER, list: true, fresh: NEW_STYLE };
 }
 
-// The preview a value is drawn into: a label's look on its tile, a window
-// on its tile inside an obscured frame, a frame style on the front figure.
-function previewOf( kind: string, path: string | undefined, artStyle: string ): PreviewRequest {
-  const parts = path?.split( '.' ) ?? [];
-  const front = { style: artStyle, item: figureItem( 'female', 'front', 'unclothed' ) };
-  if ( kind === 'frame_style' ) {
-    return { art: front, mode: 'reverse', frame: 'on' };
-  }
-  if ( kind === 'window_style' && parts[ 2 ] !== undefined ) {
-    return { art: { style: artStyle, item: `tile.${parts[ 2 ]}.female` }, mode: 'reverse', frame: 'on' };
-  }
-  const label = parts[ 0 ] === 'item_overrides' ? parts[ 1 ] : undefined;
-  return label === undefined ? { art: front } : { art: { style: artStyle, item: `tile.${label}.female` }, labels: [ label ] };
+// The settings reference also hosts these editors. Sample a part that
+// actually inherits the global look, even if its switch is currently off.
+function EditorPreview( { entry, path, context, schema }: EditorProps ) {
+  const style = context.valueOf( ART_STYLE_PATH );
+  const artStyle = typeof style === 'string' ? style : DEFAULT_ART_STYLE;
+  const reverse = path?.startsWith( 'reverse.' ) === true;
+  const frame = entry.kind === 'frame_style';
+  const global = path === 'default_censor_style';
+  const label = schema.labels?.find( part => global
+    ? context.labels?.get( part.id )?.fields[ 'censor_style' ]?.source === path
+    : path?.split( '.' ).includes( part.id ) );
+  const item = label ? tileItem( label, 'female' ) : figureItem( 'female', 'front', 'clothed' );
+  const request: PreviewRequest = { art: { style: artStyle, item }, seed: 0,
+    ...( reverse ? { mode: 'reverse', frame: 'on' } : label ? { labels: [ label.id ] } : {} ) };
+  const enabled = path !== undefined && ( frame || label !== undefined );
+  const proposed = usePreviews( new Map( [ [ 'preview', request ] ] ), context.overrides ?? {}, enabled, context.resets, context.baseline );
+  if ( !enabled ) { return <p className="hide-hint">{t( 'hide.preview.no_sample' )}</p>; }
+  return (
+    <>
+      {global && label && <p className="hide-hint">{t( 'hide.preview.example', { label: labelName( label.id ) } )}</p>}
+      <Comparison sample={{ request, proposed, id: 'preview', baseline: context.baseline }} alt={t( 'hide.editor.preview' )} />
+    </>
+  );
 }
 
-export function StyleEditor( props: EditorProps ) {
-  const { schema, value, onChange, disabled, context, path, entry } = props;
+const ADVANCED = new Set( [ 'method', 'merge', 'width_area_safety', 'height_area_safety', 'weight', 'scale', 'span_extend' ] );
+
+function inheritedValue( name: string, type: string, props: EditorProps ): string | undefined {
+  const { path, context } = props;
+  const part = path?.split( '.' ).at( -2 );
+  const fields = part === undefined ? undefined : context.labels?.get( part )?.fields;
+  const typeValue = name === 'shape' ? context.valueOf( `type_default_shapes.${type}` )
+    : name === 'merge' ? context.valueOf( `censor_overlap_strategy.${type}` ) : undefined;
+  if ( typeof typeValue === 'string' ) {
+    return t( 'hide.editor.type_default', { type: friendlyName( type ), value: friendlyName( typeValue ) } );
+  }
+  const field = fields?.[ name === 'shape' ? 'censor_shape' : name ];
+  if ( field === undefined || !( name === 'shape' || name.endsWith( '_area_safety' ) ) ) { return undefined; }
+  const value = typeof field.value === 'number' ? new Intl.NumberFormat( document.documentElement.lang ).format( field.value )
+    : friendlyName( String( field.value ) );
+  const scope = field.source.startsWith( 'default_' ) ? 'global' : field.source.startsWith( 'reverse.' ) ? 'reverse'
+    : field.source.startsWith( 'detector_backend.' ) ? 'detector' : 'part';
+  return t( 'hide.editor.inherits', { value, scope } );
+}
+
+export function StyleEditor( props: EditorProps & { readonly sample?: Sample } ) {
+  const { schema, value, onChange, disabled, entry } = props;
   const variant = variantOf( entry.kind, schema );
   const styles = value === undefined || value === null ? [ variant.fresh ] : stylesOf( value );
   const many = Array.isArray( value ) || styles.length > 1;
@@ -179,57 +224,75 @@ export function StyleEditor( props: EditorProps ) {
       : style ) ) );
   };
 
-  // The value as a run would draw it. A list draws one of its looks.
-  const styleValue = context.valueOf( ART_STYLE_PATH );
-  const artStyle = typeof styleValue === 'string' ? styleValue : DEFAULT_ART_STYLE;
-  const requests = useMemo( () => new Map<string, PreviewRequest>( [ [ 'preview', previewOf( entry.kind, path, artStyle ) ] ] ),
-    [ entry.kind, path, artStyle ] );
-  const previews = usePreviews( requests, context.overrides ?? {}, path !== undefined, context.resets );
-  const drawn = previews.drawn.get( 'preview' );
-
+  // Some shipped parts have dozens of weighted variants. Edit one at a
+  // time without obscuring the sample, the picker or the Add action.
+  const [ selected, select ] = useState( 0 );
+  const index = Math.min( selected, styles.length - 1 );
+  const style = styles[ index ] ?? variant.fresh;
+  const type = typeof style[ 'type' ] === 'string' ? style[ 'type' ] : variant.types[ 0 ] ?? 'blur';
+  const own = variant.typeFields( type );
+  const names = [ ...Object.keys( own ), ...variant.common, ...( many ? [ 'weight' ] : [] ) ];
+  const advanced = names.filter( name => ADVANCED.has( name ) );
+  const control = ( name: string ) => {
+    const field = own[ name ] ?? common[ name ];
+    return field === undefined ? null : (
+      <Field key={name} name={name} styleType={type} field={field} frame={entry.kind === 'frame_style'}
+        inherited={inheritedValue( name, type, props )} value={style[ name ]} disabled={disabled}
+        onChange={next => { setField( index, name, next ); }} />
+    );
+  };
+  const add = () => {
+    onChange( [ ...styles.map( item => ( { weight: 1, ...item } ) ), { ...variant.fresh, weight: 1 } ] );
+    select( styles.length );
+  };
   return (
     <div className="style-editor" id={props.inputId}>
-      {drawn !== undefined && (
-        <figure className="style-preview">
-          <img src={drawn.url} alt={t( 'hide.editor.preview' )} />
-          <figcaption>{many ? t( 'hide.editor.preview_list' ) : t( 'hide.editor.preview_one' )}</figcaption>
-        </figure>
-      )}
-      {styles.map( ( style, index ) => {
-        const type = typeof style[ 'type' ] === 'string' ? style[ 'type' ] : variant.types[ 0 ] ?? 'blur';
-        const own = variant.typeFields( type );
-        return (
-          <fieldset key={index} className="style-card">
-            <legend>{t( 'hide.editor.style', { number: index + 1 } )}</legend>
-            {variant.types.length > 1 && (
-              <div className="style-field">
-                <label htmlFor={`${props.inputId}-type-${String( index )}`}>{t( 'hide.editor.type' )}</label>
-                <select id={`${props.inputId}-type-${String( index )}`} value={type} disabled={disabled} onChange={( event ) => { setType( index, event.target.value ); }}>
-                  {variant.types.map( ( choice ) => <option key={choice} value={choice}>{friendlyName( choice )}</option> )}
-                </select>
-              </div>
-            )}
-            {Object.entries( own ).map( ( [ name, field ] ) => (
-              <Field key={name} styleType={type} field={field} value={style[ name ]} disabled={disabled} onChange={( next ) => { setField( index, name, next ); }} />
-            ) )}
-            {[ ...variant.common, ...( many ? [ 'weight' ] : [] ) ].map( ( name ) => {
-              const field = common[ name ];
-              return field === undefined ? null
-                : <Field key={name} styleType={type} field={field} value={style[ name ]} disabled={disabled} onChange={( next ) => { setField( index, name, next ); }} />;
-            } )}
-            {styles.length > 1 && (
-              <button type="button" disabled={disabled} onClick={() => { emit( styles.filter( ( _style, at ) => at !== index ) ); }}>
-                {t( 'hide.editor.remove' )}
-              </button>
-            )}
-          </fieldset>
-        );
-      } )}
-      {variant.list && (
-        <button type="button" disabled={disabled} onClick={() => { onChange( [ ...styles.map( ( style ) => ( { weight: 1, ...style } ) ), { ...variant.fresh, weight: 1 } ] ); }}>
-          {t( 'hide.editor.add' )}
-        </button>
-      )}
+      <div className="look-actions">
+        {many && (
+          <label>{t( 'hide.editor.pick' )}{' '}
+            <select value={index} disabled={disabled} onChange={event => { select( Number( event.target.value ) ); }}>
+              {styles.map( ( item, at ) => (
+                <option key={at} value={at}>{t( 'hide.editor.option', { number: at + 1, kind: friendlyName( String( item[ 'type' ] ) ) } )}</option>
+              ) )}
+            </select>
+          </label>
+        )}
+        {variant.list && <button className="primary" type="button" disabled={disabled} onClick={add}>{t( 'hide.editor.add' )}</button>}
+        {styles.length > 1 && (
+          <button type="button" disabled={disabled} onClick={() => {
+            emit( styles.filter( ( _style, at ) => at !== index ) );
+            select( Math.min( index, styles.length - 2 ) );
+          }}>{t( 'hide.editor.remove' )}</button>
+        )}
+      </div>
+      <p className="hide-hint">{many ? t( 'hide.editor.preview_list' ) : t( 'hide.editor.preview_one' )}</p>
+      <div className="look-workspace">
+        <div className="look-sample">
+          {props.sample ? <Comparison sample={props.sample} alt={t( 'hide.editor.preview' )} /> : <EditorPreview {...props} />}
+        </div>
+        <fieldset className="style-card">
+          <legend>{t( 'hide.editor.style', { number: index + 1 } )}</legend>
+          {variant.types.length > 1 && (
+            <div className="style-field">
+              <label htmlFor={`${props.inputId}-type`}>{t( 'hide.editor.type' )}</label>
+              <select id={`${props.inputId}-type`} value={type} disabled={disabled} onChange={event => { setType( index, event.target.value ); }}>
+                {variant.types.map( choice => <option key={choice} value={choice}>{friendlyName( choice )}</option> )}
+              </select>
+            </div>
+          )}
+          {names.filter( name => !ADVANCED.has( name ) ).map( control )}
+          {advanced.length > 0 && (
+            <details className="look-advanced">
+              <summary>{t( 'hide.editor.advanced' )}{' '}{new Intl.ListFormat( document.documentElement.lang, { type: 'unit' } ).format(
+                advanced.flatMap( name => {
+                  const field = own[ name ] ?? common[ name ];
+                  return field === undefined || name === 'height_area_safety' ? [] : [ settingLabel( field ) ];
+                } ) )}</summary>
+              <div className="look-fields">{advanced.map( control )}</div>
+            </details>
+          )}
+        </fieldset>
+      </div>
     </div>
   );
 }
