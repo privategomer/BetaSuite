@@ -44,6 +44,7 @@ frame-to-frame rendered-area step 0px (159px with no collapse), coverage
 import os
 import sys
 import unittest
+from unittest import mock
 
 sys.path.insert( 0, os.path.dirname( os.path.dirname( os.path.abspath( __file__ ) ) ) )
 
@@ -648,14 +649,16 @@ class TestSharedIndexIsHonoured( unittest.TestCase ):
 class TestSettingsAreKeyedAndValidated( unittest.TestCase ):
 
     WATCHED = ( 'render_motion_interpolation', 'render_motion_max_span_seconds',
-                'render_motion_collapse_max_growth' )
+                'render_motion_collapse_max_growth', 'render_motion_size_window_seconds',
+                'video_censor_fps' )
+    _MISSING = object()
 
     def setUp( self ):
-        self._saved = { name: getattr( betaconfig, name, None ) for name in self.WATCHED }
+        self._saved = { name: getattr( betaconfig, name, self._MISSING ) for name in self.WATCHED }
 
     def tearDown( self ):
         for name, value in self._saved.items():
-            if value is None:
+            if value is self._MISSING:
                 if hasattr( betaconfig, name ):
                     delattr( betaconfig, name )
             else:
@@ -755,6 +758,38 @@ class TestSettingsAreKeyedAndValidated( unittest.TestCase ):
         bu_config.invalidate_config_caches()
         _enabled, span, _growth, _window = bu_render._motion_settings( None )
         self.assertAlmostEqual( span, 2.0/9 )
+
+
+class TestSettingsFixtureIsolation( unittest.TestCase ):
+
+    def test_each_settings_case_leaves_config_as_it_found_it( self ):
+        span = 'render_motion_max_span_seconds'
+        config = vars( betaconfig )
+        names = unittest.defaultTestLoader.getTestCaseNames( TestSettingsAreKeyedAndValidated )
+        self.addCleanup( bu_config.invalidate_config_caches )
+        for name in names:
+            for span_present, span_value in ( ( False, None ), ( True, None ), ( True, 0.375 ) ):
+                with self.subTest( case=name, present=span_present, span=span_value ), \
+                     mock.patch.dict( config ):
+                    if span_present:
+                        config[ span ] = span_value
+                    else:
+                        config.pop( span, None )
+                    # Check the whole namespace so an omission from WATCHED is visible.
+                    before = config.copy()
+                    result = TestSettingsAreKeyedAndValidated( name ).run()
+                    self.assertEqual( result.errors + result.failures, [] )
+                    self.assertEqual( config, before )
+
+    def test_teardown_invalidates_cached_label_settings( self ):
+        case = TestSettingsAreKeyedAndValidated( 'test_the_span_is_in_the_censor_key' )
+        case.setUp()
+        try:
+            cached = bu_config.get_parts_to_blur()
+            self.assertIs( bu_config.get_parts_to_blur(), cached )
+        finally:
+            case.tearDown()
+        self.assertIsNot( bu_config.get_parts_to_blur(), cached )
 
 
 if __name__ == '__main__':
