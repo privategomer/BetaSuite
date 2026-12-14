@@ -15,6 +15,7 @@
 - [Give matching parts the same look](guides/matching-pairs.md)
 - [Steady a jumping or pulsing mask](guides/smoothing.md)
 - [Adjust mask coverage and strength](guides/mask-coverage.md)
+- [Compare scaling and overlapping masks](guides/scaling-overlap.md)
 - [Choose the video type](guides/video-types.md)
 - [Process a watched folder](guides/watched-folder.md)
 - [Change an existing result](guides/change-result.md)

@@ -8,7 +8,7 @@ Controls whether blur and pixel strength scale with the box, scale with the fram
 
 **Example.** Use `'image'` to keep blur or pixel strength relative to frame size as a subject moves closer to the camera.
 
-See [the blur strength and frame dimming comparisons](../guides/mask-coverage.md#change-how-much-detail-shows-through).
+See [feature, image and fixed scaling side by side](../guides/scaling-overlap.md#compare-style-scaling).
 
 Configuration key: `censor_scale_strategy`
 

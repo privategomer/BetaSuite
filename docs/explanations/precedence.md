@@ -29,7 +29,8 @@ overrides can change the look of a part set to **Hide inside**.
 **Settings** groups controls by topic, including **Run**, **What to hide**,
 **Models**, **Library**, **Reverse mode**, **Resources**, and **Other**. In
 **Other**, find app preferences, logging, and advanced detection and tracking
-controls. Each topic shows how many advanced settings you can expand.
+controls. Use **Show N advanced settings** in a group to reveal its
+advanced controls. The number tells you how many settings are hidden there.
 
 **All settings** searches every topic by name or key and can filter by tab,
 regeneration cost, and changed values. Each row shows what it accepts and where

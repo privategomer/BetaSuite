@@ -8,8 +8,8 @@
 2. In **All settings**, find the per-part **Shape** or **Look** row and
    choose the part under **For**. Try changing one of **Shape**,
    **Strength**, or the padding values below, then choose **Apply**.
-   The **Look** editor shows an example on the figure art. In **What to hide**,
-   you can review the applied look on the clothed figure. Check the
+   You can also open **Customize** on the tile in **What to hide** and
+   compare the saved and proposed look on the clothed figure. Check the
    [effective value](../explanations/precedence.md#where-to-see-the-effective-setting)
 3. Preview the same clip again. Check the corners, nearby areas you want
    to keep visible, and the frames where the subject turns or moves.
@@ -24,7 +24,14 @@ its look. A style-specific shape can override the part shape. The
 of the same rectangular detection region. If the corners need coverage,
 try a box.
 
-![Two clothed portraits with equal blur strength and padding. On the left the blur reaches the corners of a rectangular face mask. On the right an ellipse curves inward and leaves those corners visible.](../images/video/mask-shape.png)
+![Four renders of the same portrait at Gaussian blur strength 25. Left is a box and right is an ellipse. Increasing feather from 0 in the top row to 0.25 below softens the ellipse edge. The box stays the same.](../images/advanced/shape.png)
+
+All four panels use the same 88 × 118 px detection box and fixed Gaussian
+blur at strength 25. Start with **Feather** at 0 for a hard edge. In the
+lower row, changing feather to 0.25 can leave a solid box mask unchanged
+because its alpha is already full throughout the box. Try an ellipse or
+circle to see the transition, and check that important detail stays hidden
+near the softened edge.
 
 If the mask is well centered but too tight, search **All settings** for
 [Box padding](../settings/default_area_safety.md) (`default_area_safety`).
@@ -34,10 +41,16 @@ or [height](../settings/detector_backend.by-backend.item_overrides.by-label.heig
 row for the active detector and part to adjust just one dimension.
 In a look, open **Advanced**. **Horizontal padding** overrides the width
 and **Vertical padding** overrides the height. Leave either blank to inherit
-that axis. A value of 0.4 adds 40 percent to that dimension, split across both
-edges before clipping at the frame boundary. Negative values trim the box.
+that axis. Try 0.2 on the axis that needs more room. This adds 20 percent
+to that dimension, split across both edges before clipping at the frame.
+Negative values trim the box.
 
-![Two clothed portraits with the same blur in a rectangular mask. With zero padding on the left, the mask just covers the face. With 0.4 padding on the right, the same blur extends farther around the face on all sides.](../images/video/box-padding.png)
+![Three renders of the same portrait. The first has no padding, the second has a wider box from horizontal padding, and the last has a taller box from vertical padding.](../images/advanced/padding.png)
+
+This example uses 0.50 to make each change easy to see. From the same
+88 × 118 px box, horizontal padding grows it to 132 × 118 px and vertical
+padding grows it to 88 × 177 px. The padding can also change blur or
+pixel strength under [Feature scaling](scaling-overlap.md#compare-style-scaling).
 
 ## Change how much detail shows through
 
