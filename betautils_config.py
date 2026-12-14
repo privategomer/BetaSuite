@@ -373,9 +373,11 @@ def rendered_labels():
 CENSOR_SOMETHING_HINT = bu_local.set_command( [ ( ( 'items_to_censor', ), list( FIRST_RUN_ITEMS ) ) ] )
 
 
-def nothing_to_render_reason():
+def nothing_to_render_reason( *, video_remaining=True ):
     """
-    Why this run would leave every frame as it is, or None when it would not.
+    Why this run cannot censor anything, or None when it potentially can.
+
+    Allow video label promotion unless the remaining inputs are all stills.
 
     betaconfig.py ships items_to_censor = [] and reverse mode with no
     windows, so a fresh install censors nothing until the user says what.
@@ -384,14 +386,33 @@ def nothing_to_render_reason():
     than a missing setting.
     """
     if bu_reverse.enabled():
-        if ( bu_reverse.rendered_labels() or bu_reverse.trigger_labels()
-                or bu_reverse.settings()['empty_frame'] == 'obscure' ):
-            return None
-        return ( "reverse mode is on with no windows, no censored labels and no trigger labels, "
-                 "and empty_frame is 'passthrough', so no frame would change" )
+        return _reverse_nothing_to_render_reason( video_remaining )
     if betaconfig.items_to_censor:
         return None
     return "items_to_censor is empty, so nothing would be censored"
+
+
+def _reverse_nothing_to_render_reason( video_remaining ):
+    if bu_reverse.settings()['empty_frame'] == 'obscure':
+        return None
+    backend = bu_detector.selected_backend_name()
+    if backend not in bu_detector.registered_backend_names():
+        return None
+    supported = bu_detector.supported_labels( backend )
+    if supported and isinstance( betaconfig.debug_mode, int ) and betaconfig.debug_mode & 1:
+        return None
+
+    # A still reads raw triggers. Video reads triggers after promotion.
+    # The window resolver strips inherited looks and defaults to Show.
+    # Config validation allows only Show looks on windows, so a window
+    # contributes here only if it is also a trigger.
+    censored = set( bu_reverse.censor_labels() )
+    candidates = bu_reverse.trigger_labels() | censored
+    rendered = censored.union( bu_reverse.window_labels() )
+    if _labels_have_model_inputs( candidates, supported, backend, video_remaining, rendered ):
+        return None
+    return ( "reverse mode uses empty_frame='passthrough', and the %s detector cannot supply "
+             "a trigger or a censored box for the remaining media"%( backend, ) )
 
 
 def normal_selection_cannot_render( *, video_remaining ):
@@ -405,23 +426,31 @@ def normal_selection_cannot_render( *, video_remaining ):
     if backend not in bu_detector.registered_backend_names():
         return False
     supported = bu_detector.supported_labels( backend )
-    if supported.intersection( selected ) or ( isinstance( betaconfig.debug_mode, int ) and betaconfig.debug_mode & 1 ):
+    if isinstance( betaconfig.debug_mode, int ) and betaconfig.debug_mode & 1:
         return False
-    if not video_remaining:
+    return not _labels_have_model_inputs( selected, supported, backend, video_remaining, selected )
+
+
+def _labels_have_model_inputs( labels, supported, backend, video_remaining, rendered ):
+    if supported.intersection( labels ):
         return True
+    if not video_remaining:
+        return False
 
     # Video promotion can turn a supported raw detection into a selected
     # label absent from the model. It runs once on raw boxes. Type profiles
     # can tune those boxes but cannot add labels or change the backend.
     promotions = bu_detector.get_class_promotion( backend )
     if not isinstance( promotions, dict ):
-        return False
-    for label in selected:
+        return True   # configuration validation reports the malformed ruleset
+    for label in labels:
         rules = promotions.get( label, [] )
         for rule in rules if isinstance( rules, list ) else [ rules ]:
+            if isinstance( rule, dict ) and rule.get( 'require_rendered_target' ) and label not in rendered:
+                continue
             if _promotion_has_model_inputs( rule, supported ):
-                return False
-    return True
+                return True
+    return False
 
 
 def _promotion_has_model_inputs( rule, supported ):
@@ -437,14 +466,19 @@ def _promotion_has_model_inputs( rule, supported ):
     return not requires or combine( possible )
 
 
-def exit_if_nothing_to_render( logger ):
+def exit_if_nothing_to_render( logger, *, video_remaining=True ):
     """Stop before any detection when the run would change no frame (exit 0: nothing failed)."""
-    reason = nothing_to_render_reason()
+    reason = nothing_to_render_reason( video_remaining=video_remaining )
     if reason is None:
         return
-    logger.warning( "%s. Nothing was processed. Choose what to censor in betaconfig_local.py, for "
-                    "example: %s (CONFIG_REFERENCE.md, \"Example local config\")"%(
-                        reason, CENSOR_SOMETHING_HINT ) )
+    if bu_reverse.enabled():
+        logger.warning( "%s. Nothing was processed. In betaconfig_local.py, choose a detectable part "
+                        "in reverse.trigger.labels or reverse.censor.labels, or set reverse.empty_frame "
+                        "to 'obscure'.", reason )
+    else:
+        logger.warning( "%s. Nothing was processed. Choose what to censor in betaconfig_local.py, for "
+                        "example: %s (CONFIG_REFERENCE.md, \"Example local config\")"%(
+                            reason, CENSOR_SOMETHING_HINT ) )
     raise SystemExit( 0 )
 
 

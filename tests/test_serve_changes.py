@@ -655,6 +655,186 @@ class _PhotoChangesTest( _ChangesTest ):
             and m['data']['state'] in ( 'completed', 'cancelled', 'stopped' ), 'final job state' )['data']
 
 
+class TestReverseEligibility( _PhotoChangesTest ):
+
+    UNAVAILABLE = [ 'covered_armpits', 'covered_anus' ]
+    SHOW = 'reverse.windows.exposed_breast.censor_style'
+    TRIGGER = 'reverse.trigger.labels'
+    CENSOR = 'reverse.censor.labels'
+    PROMOTION = 'detector_backend.retinanet_v2.class_promotion'
+
+    def setUp( self ):
+        super().setUp()
+        # Keep the saved choices from the other model, as in a backend switch.
+        self.ok( 'config.set', { 'values': {
+            'detector_backend.selected': 'nudenet_v3', 'items_to_censor': self.UNAVAILABLE,
+        } } )
+        self.ok( 'config.set', { 'values': {
+            'detector_backend.selected': 'retinanet_v2', 'reverse.enabled': True,
+            'move_completed_sources': True,
+        } } )
+        supported = sorted( bu_detector.supported_labels( 'retinanet_v2' ) )
+        self.assertEqual( 16, len( supported ) )
+        self.assertTrue( set( supported ).isdisjoint( self.UNAVAILABLE ) )
+        raw = bu_preview.raw_detections( [
+            dict( label=label, x=20 + 48 * ( i % 4 ), y=20 + 48 * ( i // 4 ), w=42, h=38 )
+            for i, label in enumerate( supported )
+        ], 256, 256 )
+        self.assertEqual( set( supported ), { box['class_id'] for box in raw } )
+        self.detect.return_value = [ raw ], False
+
+    def test_idle_rejects_both_impossible_configs_for_stills_and_video( self ):
+        self.ok( 'config.set', { 'values': { 'item_overrides.exposed_breast.censor_style':
+                                             { 'type': 'bar', 'color': [ 0, 0, 0 ] } } } )
+        before = self.local_text()
+        inherited_show = { self.CENSOR: [], 'reverse.windows.exposed_breast.censor_shape': 'ellipse' }
+        weighted_show = { self.CENSOR: [], self.SHOW: [
+            { 'type': 'show', 'weight': 1 }, { 'type': 'show', 'weight': 2 },
+        ] }
+        for overrides in ( {}, inherited_show, weighted_show, { **inherited_show, 'debug_mode': 2 } ):
+            for source in ( str( self.photo ), self.files['a.mp4'] ):
+                with self.subTest( source=Path( source ).suffix, overrides=overrides ):
+                    self.refused( 'job.submit', { 'files': [ source ], 'overrides': overrides },
+                                  'job.nothing_to_render' )
+        self.assertEqual( [], self.lock_calls )
+        self.assertEqual( [], self.pipeline.started )
+        self.assertFalse( self.output.exists() )
+        self.assertEqual( self.original, self.photo.read_bytes() )
+        self.assertEqual( before, self.local_text() )
+        self.detect.assert_not_called()
+
+    def test_queued_overrides_allow_supported_backend_and_reject_show_only( self ):
+        self.release.set()
+        before = self.local_text()
+        self.ok( 'job.pause_all' )
+        allowed = self.submit( 'b.mp4', overrides={ 'detector_backend.selected': 'nudenet_v3' } )
+        rejected = self.submit( self.photo.name, overrides={ self.CENSOR: [], self.SHOW: { 'type': 'show' } } )
+        self.ok( 'job.resume_all' )
+        final = self.wait_state( rejected, 'stopped' )
+        self.assertEqual( 'job.nothing_to_render', final['code'] )
+        self.assertEqual( { 'total': 1, 'processed': 0, 'skipped': 0, 'failed': 0 }, final['counts'] )
+        schemas.validate_event_data( 'job.state', final )
+        self.assertEqual( [ 'state:queued', 'state:running', 'error:job.nothing_to_render', 'state:stopped' ],
+                          self.story( rejected ) )
+        self.wait_state( allowed, 'completed' )
+        self.assertEqual( [ 'b.mp4' ], self.pipeline.started )
+        self.assertFalse( self.output.exists() )
+        self.assertEqual( self.original, self.photo.read_bytes() )
+        self.assertEqual( before, self.local_text() )
+        self.detect.assert_not_called()
+
+    def test_active_resume_rechecks_show_only( self ):
+        self.ok( 'config.set', { 'values': { self.TRIGGER: [ 'exposed_breast' ],
+                                             self.CENSOR: [], self.SHOW: { 'type': 'show' } } } )
+        job = self.start_photo()
+        self.ok( 'job.pause', { 'job': job } )
+        self.release.set()
+        self.wait_state( job, 'paused' )
+        self.ok( 'job.restart_with_changes', { 'mode': 'resume', 'values': { self.TRIGGER: self.UNAVAILABLE } } )
+        self.wire.wait_for( lambda m: m.get( 'name' ) == 'config.applied', 'config.applied' )
+        self.ok( 'job.resume', { 'job': job } )
+        final = self.wait_state( job, 'stopped' )
+        self.assertEqual( 'job.nothing_to_render', final['code'] )
+        self.assertEqual( 0, final['counts']['processed'] )
+        self.assertEqual( self.original, self.photo.read_bytes() )
+        self.assertFalse( self.output.exists() )
+        self.detect.assert_not_called()
+
+    def test_mixed_job_fails_the_still_and_runs_both_videos_with_promotion( self ):
+        self.release.set()
+        self.ok( 'config.set', { 'values': { self.PROMOTION: {
+            'covered_anus': { 'from': 'exposed_breast', 'require_rendered_target': True },
+        } } } )
+        before = self.local_text()
+        self.refused( 'job.submit', { 'files': [ str( self.photo ) ] }, 'job.nothing_to_render' )
+        job = self.submit( 'a.mp4', self.photo.name, 'b.mp4' )
+        final = self.wait_state( job, 'completed' )
+        self.assertEqual( { 'total': 3, 'processed': 2, 'failed': 1, 'skipped': 0 }, final['counts'] )
+        error, = [ event for event in self.events_named( 'job.error' ) if event['job'] == job ]
+        self.assertEqual( { 'job': job, 'file': 1, 'code': 'job.nothing_to_render', 'params': {} }, error )
+        schemas.validate_event_data( 'job.error', error )
+        self.assertEqual( [ 'a.mp4', 'b.mp4' ], self.pipeline.started )
+        self.assertEqual( [], list( self.output.rglob( '*' ) ) )
+        self.assertEqual( self.original, self.photo.read_bytes() )
+        self.assertEqual( before, self.local_text() )
+        self.detect.assert_not_called()
+
+    def test_video_trigger_promotion_uses_effective_rules_and_target_gate( self ):
+        import betautils_track as bu_track
+
+        video = self.files['a.mp4']
+        photo = str( self.photo )
+        target = 'covered_anus'
+        raw = { 'class_id': 'exposed_breast', 'score': 0.99, 'x': 20, 'y': 20,
+                'w': 40, 'h': 40, 't': 0.25, 'size': 640 }
+        self.ok( 'config.set', { 'values': { self.CENSOR: [], self.TRIGGER: [ target ] } } )
+        cases = ( ( True, None, None, False ),
+                  ( True, {}, None, True ),
+                  ( False, None, None, True ),
+                  ( False, None, 'covered_armpits', False ) )
+        for gate, window, evidence, possible in cases:
+            with self.subTest( gate=gate, window=window, evidence=evidence ):
+                rule = { 'from': 'exposed_breast', 'require_rendered_target': gate }
+                if evidence:
+                    rule['requires'] = [ { 'label': evidence, 'overlap': 'anywhere' } ]
+                overrides = { tuple( self.PROMOTION.split( '.' ) ): { target: rule } }
+                if window is not None:
+                    overrides[('reverse', 'windows', target)] = window
+                with self.assertRaises( bu_proto.ProtocolError ) as error:
+                    bu_serve_job.start_checks( overrides, [ photo ] )
+                self.assertEqual( 'job.nothing_to_render', error.exception.code )
+                if not possible:
+                    with self.assertRaises( bu_proto.ProtocolError ) as error:
+                        bu_serve_job.start_checks( overrides, [ video ] )
+                    self.assertEqual( 'job.nothing_to_render', error.exception.code )
+                    continue
+                evaluation = bu_serve_job.start_checks( overrides, [ video, photo ] )
+                with bu_serve_config.store().evaluation_applied( evaluation ):
+                    self.assertEqual( [ 0.25 ], bu_track.trigger_detection_times( [ raw ], 100, 100 ) )
+                    self.assertEqual( 0.0, bu_reverse.frame_alpha_for_still( [ raw ] ) )
+
+    def test_detectable_censor_debug_and_triggered_show_still_change_pixels( self ):
+        self.release.set()
+        self.ok( 'config.set', { 'values': { 'move_completed_sources': False } } )
+        label = 'exposed_breast'
+        cases = (
+            { self.CENSOR: [ label ], self.TRIGGER: self.UNAVAILABLE,
+              'reverse.censor.overrides.exposed_breast.censor_style': { 'type': 'bar', 'color': [ 0, 0, 0 ] } },
+            { self.CENSOR: [], 'debug_mode': 1 },
+            { self.CENSOR: [], self.TRIGGER: [ label ], self.SHOW: { 'type': 'show' } },
+        )
+        before = self.local_text()
+        for overrides in cases:
+            with self.subTest( overrides=overrides ):
+                job = self.submit( self.photo.name, overrides=overrides )
+                final = self.wait_state( job, 'completed' )
+                self.assertEqual( 1, final['counts']['processed'] )
+                result, = [ event['output'] for event in self.events_named( 'job.file' )
+                            if event['job'] == job and event.get( 'output' ) ]
+                rendered = cv2.imread( result )
+                self.assertEqual( self.image.shape, rendered.shape )
+                self.assertTrue( np.any( self.image != rendered ) )
+        self.assertEqual( before, self.local_text() )
+
+    def test_invalid_reverse_window_reports_validation_before_eligibility( self ):
+        error = self.refused( 'job.submit', { 'files': [ str( self.photo ) ], 'overrides': {
+            self.CENSOR: [], self.SHOW: { 'type': 'bar', 'color': [ 0, 0, 0 ] },
+        } }, 'config.invalid' )
+        self.assertTrue( any( problem['params'].get( 'rule' ) == 'reverse_window_style.not_show'
+                              for problem in error['problems'] ), error )
+        self.assertEqual( [], self.lock_calls )
+        self.detect.assert_not_called()
+
+    def test_process_backend_override_wins_over_job_choice( self ):
+        overrides = { ('detector_backend', 'selected'): 'nudenet_v3' }
+        with mock.patch.dict( os.environ, { 'BETASUITE_DETECTOR_BACKEND_OVERRIDE': 'retinanet_v2' } ):
+            with self.assertRaises( bu_proto.ProtocolError ) as error:
+                bu_serve_job.start_checks( overrides, [ str( self.photo ) ] )
+            self.assertEqual( 'job.nothing_to_render', error.exception.code )
+        with mock.patch.dict( os.environ, { 'BETASUITE_DETECTOR_BACKEND_OVERRIDE': 'nudenet_v3' } ):
+            bu_serve_job.start_checks( { ('detector_backend', 'selected'): 'retinanet_v2' }, [ str( self.photo ) ] )
+
+
 class TestDispatchSettings( _PhotoChangesTest ):
 
     SELECTION = 'items_to_censor'

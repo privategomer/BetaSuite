@@ -123,22 +123,33 @@ class TestWhatIsSetIsWhatTheCliReads( _ConfigEngineTest ):
 
 class TestFirstUseSelection( _ConfigEngineTest ):
 
-    def cli( self, answers=None ):
+    def cli( self, answers=None, *, reverse=False ):
         script = """
 import sys
 from unittest.mock import patch
 
 import betautils_cli as cli
 
-args = cli.build_arg_parser('test').parse_args([])
-if len(sys.argv) > 1:
-    with patch('sys.stdin.isatty', return_value=True), patch('builtins.input', side_effect=sys.argv[1:]):
+args = cli.build_arg_parser('test').parse_args(['--reverse', 'on'] if sys.argv[1] == 'reverse' else [])
+if len(sys.argv) > 2:
+    with patch('sys.stdin.isatty', return_value=True), patch('builtins.input', side_effect=sys.argv[2:]):
         cli.ensure_censor_selection(args)
 else:
     cli.ensure_censor_selection(args)
 """
-        return subprocess.run( [ sys.executable, '-c', script, *( answers or [] ) ],
+        return subprocess.run( [ sys.executable, '-c', script, 'reverse' if reverse else 'normal', *( answers or [] ) ],
                                cwd=REPO, capture_output=True, text=True, timeout=60 )
+
+    def test_fresh_reverse_with_inherited_roles_offers_to_save_a_selection( self ):
+        unattended = self.cli( reverse=True )
+        self.assertEqual( 0, unattended.returncode, unattended.stderr )
+        self.assertIn( 'To save the default, run:', unattended.stderr )
+        self.assertFalse( os.path.exists( self.local ) )
+        interactive = self.cli( [ 'Default' ], reverse=True )
+        self.assertEqual( 0, interactive.returncode, interactive.stderr )
+        self.assertIn( 'Available labels:', interactive.stdout )
+        self.assertIn( "items_to_censor = ['exposed_vulva', 'exposed_breast']", self.text() )
+        self.assertNotIn( 'reverse', self.text() )
 
     def test_unattended_first_use_prints_the_command_without_writing( self ):
         result = self.cli()

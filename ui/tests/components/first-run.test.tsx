@@ -397,4 +397,6 @@ test( 'errorText supplies missing codes and keeps catalog messages for valid err
     .toContain( 'The engine started but would not connect (protocol.unsupported_version)' );
   expect( errorText( { code: 'job.nothing_to_render', params: {} } ) )
     .toContain( 'In What to hide, choose at least one part the selected model can find' );
+  expect( errorText( { code: 'job.nothing_to_render', params: {} } ) )
+    .toContain( 'In Reverse mode, choose a detectable part to hide or trigger the frame look, or obscure the frame even without a trigger.' );
 } );

@@ -202,9 +202,13 @@ def process_one_photo( root, fname, censored_folder, file_index, total_files, se
         # A mixed job may have passed startup on the strength of video
         # promotion. Stills use only the detector's original labels.
         # Keep the source hash so the catalog can show the failed run.
-        if bu_config.normal_selection_cannot_render( video_remaining=False ):
-            logger.warning( "failed %d/%d: the selected detector cannot censor any selected part in this photo: %s",
-                            number, total_files, fname )
+        reason = None
+        if bu_reverse.enabled():
+            reason = bu_config.nothing_to_render_reason( video_remaining=False )
+        elif bu_config.normal_selection_cannot_render( video_remaining=False ):
+            reason = "the selected detector cannot censor any selected part in this photo"
+        if reason:
+            logger.warning( "failed %d/%d: %s: %s", number, total_files, reason, fname )
             run.stage = reporter.stage
             recorder.record( run.end( 'failed', 'job.nothing_to_render' ) )
             reporter.error( 'job.nothing_to_render' )

@@ -342,6 +342,51 @@ class TestNothingToRender( unittest.TestCase ):
         self.assertIsNone( bu_config.nothing_to_render_reason() )
         bu_config.exit_if_nothing_to_render( unittest.mock.Mock() )
 
+    def test_cli_reverse_refuses_impossible_jobs_without_saving_a_selection( self ):
+        import subprocess, sys, tempfile
+        cases = (
+            "reverse = {'windows': {'exposed_breast': {}}, 'censor': {'labels': []}}\n",
+            "items_to_censor = ['covered_anus']\n",
+        )
+        with tempfile.TemporaryDirectory( prefix='reverse-cli-' ) as directory:
+            local = os.path.join( directory, 'local.py' )
+            env = dict( os.environ, BETASUITE_LOCAL_CONFIG=local,
+                        BETASUITE_DETECTOR_BACKEND_OVERRIDE='retinanet_v2' )
+            for settings in cases:
+                with open( local, 'w', encoding='utf-8' ) as handle:
+                    handle.write( settings )
+                for script in ( 'betatv.py', 'betastare.py' ):
+                    with self.subTest( script=script, settings=settings ):
+                        done = subprocess.run( [ sys.executable, script, '--reverse', 'on' ], cwd=REPO,
+                                               env=env, capture_output=True, text=True, timeout=120 )
+                        output = done.stdout + done.stderr
+                        self.assertEqual( 0, done.returncode, output )
+                        self.assertIn( "reverse mode uses empty_frame='passthrough'", output )
+                        self.assertIn( "set reverse.empty_frame to 'obscure'", output )
+                        self.assertIn( 'Nothing was processed', output )
+                        with open( local, encoding='utf-8' ) as handle:
+                            self.assertEqual( settings, handle.read() )
+
+    def test_cli_reverse_promotion_does_not_make_a_still_eligible( self ):
+        import subprocess, sys, tempfile
+        with tempfile.TemporaryDirectory( prefix='reverse-cli-' ) as directory:
+            local = os.path.join( directory, 'local.py' )
+            with open( local, 'w', encoding='utf-8' ) as handle:
+                handle.write( "items_to_censor = ['covered_anus']\n"
+                              "detector_backend = {'retinanet_v2': {'class_promotion': "
+                              "{'covered_anus': {'from': 'exposed_breast'}}}}\n" )
+            env = dict( os.environ, BETASUITE_LOCAL_CONFIG=local,
+                        BETASUITE_DETECTOR_BACKEND_OVERRIDE='retinanet_v2' )
+            for call, result in (
+                ( 'betatv._startup()', 'Video startup passed' ),
+                ( 'betastare._parse_cli_args_and_validate_config()', "reverse mode uses empty_frame='passthrough'" ),
+            ):
+                script = f"import betatv, betastare; {call}; print('Video startup passed')"
+                done = subprocess.run( [ sys.executable, '-c', script, '--reverse', 'on' ], cwd=REPO,
+                                       env=env, capture_output=True, text=True, timeout=120 )
+                self.assertEqual( 0, done.returncode, done.stdout + done.stderr )
+                self.assertIn( result, done.stdout + done.stderr )
+
     def test_reverse_mode_runs_when_anything_can_change_a_frame( self ):
         with harness.shipped():
             betaconfig.items_to_censor = []
