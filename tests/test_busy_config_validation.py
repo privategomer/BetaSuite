@@ -2,8 +2,11 @@
 
 import marshal
 import os
+import random
 import subprocess
 import threading
+from contextlib import contextmanager
+from types import SimpleNamespace
 from unittest import mock
 
 import cv2
@@ -95,14 +98,17 @@ class TestBusyConfigValidation( _ChangesTest ):
         queue_threading = mock.Mock( wraps=threading, Thread=make_thread )
         return mock.patch.object( bu_serve_job, 'threading', queue_threading )
 
-    def assert_censored_and_reusable( self, job ):
+    def assert_censored_and_reusable( self, job, changed_pixels=None ):
         self.wait_state( job, 'completed' )
         [ processed ] = [ event for event in self.events_named( 'job.file' )
                           if event['job'] == job and event['state'] == 'processed' ]
         output = processed['output']
         self.assertEqual( os.path.dirname( output ), os.path.join( self.tmp, 'output' ) )
-        self.assertGreater( np.count_nonzero( np.any( cv2.imread( output ) != self.image, axis=2 ) ), 0 )
-        self.assertEqual( self.labels, [ [ 'covered_breast' ] ] )
+        changed = np.count_nonzero( np.any( cv2.imread( output ) != self.image, axis=2 ) )
+        self.assertGreater( changed, 0 )
+        if changed_pixels is not None:
+            self.assertEqual( changed, changed_pixels )
+        self.assertEqual( self.labels, [ self.overrides['items_to_censor'] ] )
         again = self.submit( 'photo', overrides=self.overrides )
         self.wait_state( again, 'completed' )
         [ reused ] = [ event for event in self.events_named( 'job.file' )
@@ -200,6 +206,10 @@ class TestBusyConfigValidation( _ChangesTest ):
                 could_dispatch.append( unlocked )
                 tried_dispatch.set()
                 target()
+                # Admit the photo from this background thread to exercise the
+                # same idle reader race and pixel check after the restart.
+                queue.submit( SimpleNamespace( after_reply=lambda announce: announce() ),
+                              { 'files': [ self.source ], 'overrides': self.overrides } )
             return run
 
         def evaluate_as_requeue_starts( *args, **kwargs ):
@@ -221,6 +231,9 @@ class TestBusyConfigValidation( _ChangesTest ):
         try:
             with self.queue_threads( gate_requeue ):
                 self.ok( 'job.restart_with_changes', { 'values': { 'encode_crf': 21 }, 'mode': 'requeue' } )
+            # Requeue now keeps the original live until the change commits.
+            # Make the queue idle explicitly while the settings thread waits.
+            self.ok( 'job.cancel', { 'job': original_job } )
             self.wait_state( original_job, 'cancelled' )
             self.ok( 'job.resume_all' )
             self.assertFalse( queue.busy )
@@ -249,6 +262,88 @@ class TestBusyConfigValidation( _ChangesTest ):
     def test_preview_during_requeue( self ):
         answer = self.during_requeue_gap( 'preview.look', { 'previews': [ { 'image': self.source, 'boxes': [] } ],
                                                            'overrides': { 'encode_crf': 19 } } )
+        self.assertEqual( os.path.dirname( answer['previews'][0]['path'] ), os.path.join( self.tmp, 'preview' ) )
+
+    def requeue_across_reader( self, command, data ):
+        # Match the independent probe's exposed label and measure its exact
+        # pixel count. Saved settings select a different label.
+        self.ok( 'config.set', { 'values': { 'items_to_censor': [ 'covered_breast' ] } } )
+        self.overrides = { 'items_to_censor': [ 'exposed_breast' ] }
+        self.raw = bu_preview.raw_detections(
+            [ dict( x=60, y=50, w=50, h=38, label='exposed_breast' ) ], 256, 256 )
+        self.ok( 'job.pause_all' )
+        original = self.submit( 'photo', overrides=self.overrides )
+        release, probed = threading.Event(), threading.Event()
+        entered_during_read = []
+        queue = self.server.jobs
+        self.addCleanup( release.set )
+
+        def gate_requeue( target ):
+            def run():
+                if release.wait( WAIT ):
+                    unlocked = queue._cond.acquire( blocking=False )
+                    if unlocked:
+                        queue._cond.release()
+                    entered_during_read.append( unlocked )
+                    probed.set()
+                    target()
+            return run
+
+        with self.queue_threads( gate_requeue ):
+            ack = self.ok( 'job.restart_with_changes', {
+                'values': { 'encode_crf': 21 }, 'mode': 'requeue', 'restart_id': 'photo-requeue',
+            } )
+        self.assertEqual( ack, { 'mode': 'requeue', 'jobs': [ original ], 'restart_id': 'photo-requeue' } )
+        [ queued ] = self.ok( 'job.list' )['jobs']
+        self.assertEqual( ( queued['job'], queued['state'], queued['overrides'] ),
+                          ( original, 'queued', self.overrides ) )
+        config_access = bu_serve_config.config_access
+
+        @contextmanager
+        def during_reader( server ):
+            with config_access( server ):
+                release.set()
+                self.assertTrue( probed.wait( WAIT ) )
+                self.assertEqual( entered_during_read, [ False ] )
+                yield
+
+        with mock.patch.object( bu_serve_config, 'config_access', during_reader ):
+            if command == 'preview.look':
+                self.assertEqual( self.refused( command, data, 'config.busy' ), { 'job': original } )
+                answer = None
+            else:
+                answer = self.ok( command, data )
+        self.assertFalse( self.detecting.is_set() )
+        self.allow_detection.set()
+        self.allow_finish.set()
+        applied = self.wire.wait_for( lambda m: m.get( 'name' ) == 'config.applied', 'config.applied' )['data']
+        self.assertEqual( ( applied['id'], applied['restart_id'] ), ( None, 'photo-requeue' ) )
+        replacement, ended = self.ok( 'job.list' )['jobs']
+        self.assertEqual( ( ended['job'], ended['state'] ), ( original, 'cancelled' ) )
+        self.assertNotEqual( replacement['job'], original )
+        self.assertEqual( ( replacement['position'], replacement['files'], replacement['overrides'] ),
+                          ( 0, [ self.source ], self.overrides ) )
+        self.addCleanup( random.setstate, random.getstate() )
+        random.seed( 701 )
+        self.ok( 'job.resume_all' )
+        self.assert_censored_and_reusable( replacement['job'], changed_pixels=1542 )
+        if command == 'preview.look':
+            answer = self.ok( command, data )
+        return answer
+
+    def test_config_get_during_in_place_requeue( self ):
+        answer = self.requeue_across_reader( 'config.get', { 'paths': [ 'encode_crf' ] } )
+        self.assertEqual( answer['settings'][0]['value'], 20 )
+        saved = self.ok( 'config.get', { 'paths': [ 'encode_crf' ] } )
+        self.assertEqual( saved['settings'][0]['value'], 21 )
+
+    def test_estimate_during_in_place_requeue( self ):
+        self.requeue_across_reader( 'job.estimate', { 'files': [ self.source ] } )
+
+    def test_preview_during_in_place_requeue( self ):
+        answer = self.requeue_across_reader( 'preview.look', {
+            'previews': [ { 'image': self.source, 'boxes': [] } ], 'overrides': { 'encode_crf': 19 },
+        } )
         self.assertEqual( os.path.dirname( answer['previews'][0]['path'] ), os.path.join( self.tmp, 'preview' ) )
 
 

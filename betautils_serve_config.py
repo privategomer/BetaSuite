@@ -208,11 +208,12 @@ def _dry_run_options( data ):
     return dry_run, dry_run and include_draft
 
 
-def _edit( data, updates, removals, *, isolated=False ):
-    return _edit_at( store(), data, updates, removals, isolated=isolated )
+def _edit( data, updates, removals, *, isolated=False, check_candidate=None ):
+    return _edit_at( store(), data, updates, removals, isolated=isolated, check_candidate=check_candidate )
 
 
-def _edit_at( current, data, updates, removals, *, isolated=False, saved_text=None ):
+def _edit_at( current, data, updates, removals, *, isolated=False, saved_text=None, check_candidate=None ):
+    import betautils_config_store as bu_store
     import betautils_settings as bu_settings
     if not current.path:
         raise bu_proto.ProtocolError( 'config.local_off', {} )
@@ -224,7 +225,10 @@ def _edit_at( current, data, updates, removals, *, isolated=False, saved_text=No
             from betautils_serve_config_validation import check
             return check( current, current.text(), updates, removals )
         evaluation, moves, written = current.edit( updates, removals, dry_run=dry_run,
-                                                   include_labels=include_draft, saved_text=saved_text )
+                                                   include_labels=include_draft, saved_text=saved_text,
+                                                   check_candidate=check_candidate )
+    except bu_store.ConfigChanged:
+        raise bu_proto.ProtocolError( 'config.local_changed', {} )
     except ValueError:
         raise bu_proto.ProtocolError( 'config.local_unparsable', {} )
     except OSError as err:
@@ -236,7 +240,6 @@ def _edit_at( current, data, updates, removals, *, isolated=False, saved_text=No
     # Keys the change can move for some files only (a file's profile or
     # preview slice), on top of the config's own, for each setting whose
     # value actually changes.
-    import betautils_config_store as bu_store
     may_move = set()
     for path in list( updates ) + list( removals ):
         if bu_store._get( evaluation.before_values, path ) != bu_store._get( evaluation.values, path ):

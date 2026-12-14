@@ -87,6 +87,7 @@ ERRORS = {
     'config.local_off':             (),
     'config.local_unparsable':      (),
     'config.local_unwritable':      ( 'reason', ),
+    'config.local_changed':         (),
     'run.locked':                   ( 'program', 'pid', 'started_at' ),
     'config.busy':                  ( 'job', ),
     # job.*: why a job command was refused
@@ -94,6 +95,8 @@ ERRORS = {
     'job.bad_state':                ( 'job', 'state' ),
     'job.no_such_file':             ( 'index', ),
     'job.nothing_to_render':        (),
+    'job.restart_pending':           (),
+    'job.restart_timeout':           (),
     # preview.look
     'preview.unknown_art':          ( 'style', 'item' ),
     'preview.bad_image':            (),
