@@ -8,6 +8,7 @@ import type { Check } from './settings/draft';
 
 export interface Guard {
   readonly count: number;
+  readonly suspended?: string;
   readonly writing: boolean;
   readonly canApply: boolean;
   readonly check: Check;

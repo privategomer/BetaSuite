@@ -321,6 +321,117 @@ test( 'cycling new windows through an empty draft keeps interleaved edits separa
   expect( set ).toHaveBeenLastCalledWith( { name: 'config.set', data: { values, dry_run: false } } );
 } );
 
+test( 'an inactive customization guards work without a cost, preview override or empty write', async () => {
+  const { host, advance, feather, request, set } = await reversePage();
+  const { getGuard, protect, stay } = await import( '../../src/unsaved' );
+  const start = vi.fn();
+  const leave = vi.fn();
+  await advance();
+  await change( feather(), '0.25' );
+  for ( let i = 0; i < 2; i++ ) {
+    await advance();
+    await advance();
+    await checkEdits();
+    expect( host.querySelector( '.draft-bar' ) ).toBeNull();
+    expect( host.querySelector( '.suspended-notice [role="status"]' )?.textContent ).toMatch( /Male face.*Show.*Discard/ );
+    expect( request().overrides ).toBeUndefined();
+    expect( getGuard() ).toMatchObject( { count: 0, canApply: false, check: { state: 'idle' } } );
+    expect( await getGuard()!.apply() ).toBe( false );
+    protect( 'work', start );
+    expect( start ).not.toHaveBeenCalled();
+    stay();
+    await advance();
+    expect( feather().value ).toBe( '0.25' );
+  }
+  await advance();
+  await advance();
+  protect( 'leave', leave );
+  expect( leave ).not.toHaveBeenCalled();
+  await act( () => { getGuard()!.discard(); } );
+  expect( leave ).toHaveBeenCalledOnce();
+  expect( start ).not.toHaveBeenCalled();
+  expect( getGuard() ).toBeNull();
+  await advance();
+  expect( feather().value ).toBe( '' );
+  expect( set ).not.toHaveBeenCalled();
+} );
+
+test( 'plain Show and cleared customizations leave no warning or guard', async () => {
+  const { host, advance, feather, set } = await reversePage();
+  const { getGuard } = await import( '../../src/unsaved' );
+  for ( const clear of [ false, true ] ) {
+    await advance();
+    if ( clear ) {
+      await change( feather(), '0.25' );
+      await change( feather(), '' );
+    }
+    await advance();
+    expect( host.querySelector( '.draft-bar' )?.textContent ).not.toContain( 'Male face' );
+    await advance();
+    await checkEdits();
+    expect( host.querySelector( '.draft-bar, .suspended-notice' ) ).toBeNull();
+    expect( getGuard() ).toBeNull();
+  }
+  expect( set ).not.toHaveBeenCalled();
+} );
+
+test( 'changed warnings return to view and inactive Discard clears all named windows without a write', async () => {
+  const { host, advance, feather, set } = await reversePage();
+  const { getGuard } = await import( '../../src/unsaved' );
+  for ( const label of [ 'face_masc', 'face_femme' ] ) {
+    await advance( label );
+    await change( feather(), '0' );
+    const details = host.querySelector( '[aria-label="Review changes"]' )!;
+    details.scrollTop = 100;
+    await advance( label );
+    expect( details.scrollTop ).toBe( 0 );
+    expect( details.textContent ).toContain( 'only active changes' );
+    await advance( label );
+  }
+  await checkEdits();
+  const notice = host.querySelector( '.suspended-notice' )!;
+  expect( notice.textContent ).toMatch( /Male face.*Female face.*Show/ );
+  expect( Array.from( notice.querySelectorAll( 'button' ), item => item.textContent ) ).toEqual( [ 'Discard' ] );
+  await click( button( notice, 'Discard' ) );
+  expect( getGuard() ).toBeNull();
+  for ( const label of [ 'face_masc', 'face_femme' ] ) {
+    await advance( label );
+    expect( feather().value ).toBe( '' );
+  }
+  expect( set ).not.toHaveBeenCalled();
+} );
+
+test( 'review keeps actions outside the scrolling cost and applies only active edits', async () => {
+  const { host, advance, feather, request, set, local } = await reversePage();
+  const { getGuard, protect } = await import( '../../src/unsaved' );
+  await advance();
+  await change( feather(), '0.25' );
+  await advance();
+  await advance();
+  await advance( 'face_femme' );
+  await checkEdits();
+  const bar = host.querySelector( '.draft-bar' )!;
+  const details = bar.querySelector( '[aria-label="Review changes"]' );
+  expect( details?.querySelector( '.cost-notice' ) ).toBeTruthy();
+  expect( details?.contains( button( bar, 'Apply' ) ) ).toBe( false );
+  expect( button( bar, 'Discard' ).parentElement ).toBe( button( bar, 'Apply' ).parentElement );
+  expect( bar.textContent ).toMatch( /only active changes.*Male face.*Show.*Discard/ );
+  const values = { [ otherFace ]: { type: 'show' } };
+  expect( request().overrides ).toEqual( values );
+  expect( set ).toHaveBeenCalledExactlyOnceWith( { name: 'config.set', data: { values, dry_run: true, include_draft: true } } );
+  expect( getGuard()?.count ).toBe( 1 );
+  const start = vi.fn();
+  protect( 'work', start );
+  expect( start ).not.toHaveBeenCalled();
+  await act( async () => { await getGuard()!.apply(); } );
+  expect( start ).toHaveBeenCalledOnce();
+  expect( getGuard() ).toBeNull();
+  expect( set ).toHaveBeenLastCalledWith( { name: 'config.set', data: { values, dry_run: false } } );
+  expect( local.has( face ) ).toBe( false );
+  await advance();
+  expect( feather().value ).toBe( '' );
+} );
+
 test( 'canceling an unrelated edit keeps a suspended look, canceling the restored look ends it', async () => {
   const { role, advance, feather, host, editor, request, set } = await reversePage( { [ face ]: { type: 'show' } } );
   await act( () => { role().focus(); } );
