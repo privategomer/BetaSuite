@@ -352,13 +352,14 @@ def models_use( server, data ):
     gpu = data.get( 'gpu', False )
     if not isinstance( gpu, bool ):
         raise _bad_params( 'gpu', bu_proto.REASON_TYPE )
-    _refuse_while_busy( server )
-    if bu_models.status( row )['state'] != 'installed':
-        raise bu_proto.ProtocolError( 'model.not_installed', { 'model': row['id'] } )
-    values, resets = use_values( row, gpu )
-    updates = { tuple( path.split( '.' ) ): value for path, value in values.items() }
-    removals = [ tuple( path.split( '.' ) ) for path in resets ]
-    return bu_serve_config._edit( data, updates, removals )
+    with bu_serve_config.config_access( server ):
+        _refuse_while_busy( server )
+        if bu_models.status( row )['state'] != 'installed':
+            raise bu_proto.ProtocolError( 'model.not_installed', { 'model': row['id'] } )
+        values, resets = use_values( row, gpu )
+        updates = { tuple( path.split( '.' ) ): value for path, value in values.items() }
+        removals = [ tuple( path.split( '.' ) ) for path in resets ]
+        return bu_serve_config._edit( data, updates, removals )
 
 
 HANDLERS = {

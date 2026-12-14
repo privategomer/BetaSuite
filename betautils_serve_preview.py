@@ -188,10 +188,15 @@ def preview_look( server, data ):
     entries = [ _entry( entry, index ) for index, entry in enumerate( previews ) ]
     overrides = bu_serve_config._overrides( data )
     removals = _resets( data )
-    jobs = getattr( server, 'jobs', None )
-    busy = jobs.busy_job() if jobs is not None else None
-    if busy is not None:
-        raise bu_proto.ProtocolError( 'config.busy', { 'job': busy } )
+    with bu_serve_config.config_access( server ):
+        jobs = getattr( server, 'jobs', None )
+        busy = jobs.busy_job() if jobs is not None else None
+        if busy is not None:
+            raise bu_proto.ProtocolError( 'config.busy', { 'job': busy } )
+        return _draw( entries, overrides, removals )
+
+
+def _draw( entries, overrides, removals ):
     import betautils_preview as bu_preview
     # A normal entry is drawn as normal mode renders it, with reverse mode
     # off whatever the settings say (its windows are not looks a normal

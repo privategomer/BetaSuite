@@ -83,9 +83,9 @@ def _paths( values, resets ):
 
 
 def check( updates, removals ):
-    """The change as config.set would answer it, dry: raises its ProtocolError when it would not pass."""
+    """Dry-run validation while a job may be reading the parent's live settings."""
     import betautils_serve_config as bu_serve_config
-    return bu_serve_config._edit( { 'dry_run': True }, updates, removals )
+    return bu_serve_config._edit( { 'dry_run': True }, updates, removals, isolated=True )
 
 
 def write( updates, removals ):
@@ -170,13 +170,13 @@ def _busy_job( server ):
     return jobs.busy_job() if jobs is not None else None
 
 
-def queue_after_jobs( server, data, updates, removals ):
-    """config.set / config.reset with when: after_jobs: checked now, written when the queue is idle."""
-    answer = check( updates, removals )
+def queue_after_jobs( server, updates, removals ):
+    """Check now and write when the queue is idle. Caller holds the queue condition."""
     if _busy_job( server ) is None:
         answer = write( updates, removals )
         answer['when'] = 'now'
         return answer
+    answer = check( updates, removals )
     values, resets = _dotted( updates, removals )
     item = pending_for( server ).add( values, resets )
     server.jobs.when_idle( 'config.pending', lambda: pending_for( server ).apply( server.send_event, server._logger ) )
@@ -215,16 +215,19 @@ def job_restart_with_changes( server, data ):
     if mode not in ( RESUME, REQUEUE ):
         raise _bad_params( 'mode', bu_proto.REASON_MISSING if mode is None else bu_proto.REASON_VALUE )
     updates, removals = parse_change( data )
-    check( updates, removals )
+    import betautils_serve_config as bu_serve_config
     jobs = getattr( server, 'jobs', None )
-    if jobs is None or jobs.busy_job() is None:
-        answer = write( updates, removals )
-        server.send_event( 'config.applied', { 'id': None, 'moves': answer['moves'], 'may_move': answer['may_move'] } )
-        return { 'mode': mode, 'jobs': [] }
-    if mode == RESUME:
-        touched = jobs.restart_paused( server, lambda: _write_and_tell( server, updates, removals ) )
-    else:
-        touched = jobs.requeue_with( server, lambda: _write_and_tell( server, updates, removals ) )
+    with bu_serve_config.config_access( server ):
+        if jobs is None or jobs.busy_job_locked() is None:
+            answer = write( updates, removals )
+            server.send_event( 'config.applied', { 'id': None, 'moves': answer['moves'],
+                                                  'may_move': answer['may_move'] } )
+            return { 'mode': mode, 'jobs': [] }
+        check( updates, removals )
+        if mode == RESUME:
+            touched = jobs.restart_paused( server, lambda: _write_and_tell( server, updates, removals ) )
+        else:
+            touched = jobs.requeue_with( server, lambda: _write_and_tell( server, updates, removals ) )
     return { 'mode': mode, 'jobs': touched }
 
 

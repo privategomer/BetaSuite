@@ -494,7 +494,7 @@ class TestUse( unittest.TestCase ):
         with self.assertRaises( bu_proto.ProtocolError ) as caught:
             bu_serve_models.models_use( self.server, { 'id': 'nudenet-640m', 'gpu': 'yes' } )
         self.assertEqual( caught.exception.code, 'command.bad_params' )
-        self.server.jobs = mock.Mock( **{ 'busy_job.return_value': 'j1' } )
+        self.server.jobs = mock.Mock( _cond=threading.Condition(), **{ 'busy_job.return_value': 'j1' } )
         with self.assertRaises( bu_proto.ProtocolError ) as caught:
             bu_serve_models.models_use( self.server, { 'id': 'nudenet-640m' } )
         self.assertEqual( caught.exception.code, 'config.busy' )

@@ -330,15 +330,16 @@ def job_estimate( server, data ):
     files = checked_files( data )
     overrides = bu_serve_config._overrides( data )
     jobs = bu_serve_job.queue_for( server )
-    busy_context = jobs.estimate_context_if_busy()
-    if busy_context is not None:
-        ctx = _with_preview_overrides( busy_context, overrides )
-    else:
-        store = bu_serve_config.store()
-        evaluation = store.evaluate( store.text(), overrides, extra=lambda module: context() )
-        if not evaluation.ok:
-            raise bu_serve_config._invalid( evaluation.errors )
-        ctx = evaluation.extra
+    with bu_serve_config.config_access( server ):
+        busy_context = jobs.estimate_context_if_busy()
+        if busy_context is not None:
+            ctx = _with_preview_overrides( busy_context, overrides )
+        else:
+            store = bu_serve_config.store()
+            evaluation = store.evaluate( store.text(), overrides, extra=lambda module: context() )
+            if not evaluation.ok:
+                raise bu_serve_config._invalid( evaluation.errors )
+            ctx = evaluation.extra
 
     catalog = bu_serve_catalog._open_quietly( server )
     if catalog is None:

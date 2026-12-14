@@ -14,6 +14,7 @@ import os
 import random
 import shutil
 import tempfile
+import threading
 import unittest
 from unittest import mock
 
@@ -210,7 +211,7 @@ class LabelsFieldTest( unittest.TestCase ):
 class BusyTest( unittest.TestCase ):
 
     def test_refused_while_a_job_holds_the_queue( self ):
-        server = mock.Mock()
+        server = mock.Mock( jobs=mock.Mock( _cond=threading.Condition() ) )
         server.jobs.busy_job.return_value = 'job-1'
         with self.assertRaises( bu_proto.ProtocolError ) as caught:
             bu_serve_preview.preview_look( server, { 'previews': [ { 'art': { 'style': 'flat', 'item': FIGURE[1] } } ] } )

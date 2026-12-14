@@ -169,23 +169,25 @@ def governor_enable( server, data ):
     setting is written now when no job holds the queue, else as soon as
     the queue is idle (settings stay as they were while a job runs).
     """
+    import betautils_serve_config as bu_serve_config
+
     on = data.get( 'on' )
     if not isinstance( on, bool ):
         raise _bad_params( 'on', bu_proto.REASON_TYPE if on is not None else bu_proto.REASON_MISSING )
     runtime = runtime_for( server )
     runtime.set_enabled( on )
-    busy = _busy_job( server )
-    if busy is None:
-        _write_enabled( server, on )
-        saved = 'now'
-    else:
-        def write_when_idle():
-            try:
-                _write_enabled( server, on )
-            except bu_proto.ProtocolError as err:
-                server._logger.warning( "governor.enabled could not be written: %s"%( err.error, ) )
-        server.jobs.when_idle( 'governor.enabled', write_when_idle )
-        saved = 'after_jobs'
+    with bu_serve_config.config_access( server ):
+        if _busy_job( server ) is None:
+            _write_enabled( server, on )
+            saved = 'now'
+        else:
+            def write_when_idle():
+                try:
+                    _write_enabled( server, on )
+                except bu_proto.ProtocolError as err:
+                    server._logger.warning( "governor.enabled could not be written: %s"%( err.error, ) )
+            server.jobs.when_idle( 'governor.enabled', write_when_idle )
+            saved = 'after_jobs'
     data = _governor_data( runtime )
     data['saved'] = saved
     return data
