@@ -9,7 +9,7 @@
 // mode shown, by the engine's own code (preview.look).
 //
 // Figures, tiles, reverse controls and registry rows share one draft.
-import { useCallback, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from 'react';
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import type { OpenHelp } from '../help/location';
 import { t, hasMessage, msgKey } from '../i18n/format';
 import { DraftBar } from '../settings/DraftBar';
@@ -125,7 +125,7 @@ function Figure( { view, drawn, geometry, alt, stateOf, available, focused, onTo
               disabled={!available( box.label )}
               aria-pressed={state.role === undefined ? state.on : undefined}
               aria-label={state.role === undefined ? t( 'hide.figure.spot', { label: labelName( box.label ) } )
-                : t( 'hide.figure.spot_role', { label: labelName( box.label ), role: roleName( state.role ) } )}
+                : t( 'hide.figure.spot_role', { label: labelName( box.label ), role: roleName( state.role ), next: roleName( nextRole( state.role ) ) } )}
               onClick={() => { onToggle( box.label ); }}
             />
           );
@@ -199,7 +199,7 @@ function Tile( { label, index, active, drawn, missing, on, role, style, presets,
               data-tile-index={index}
               tabIndex={active ? 0 : -1}
               aria-disabled={unavailable !== undefined}
-              aria-describedby={why}
+              aria-describedby={why ?? `${id}-next`}
               aria-label={t( 'hide.tile.role_label', { label: name, role: roleName( role ) } )}
               aria-keyshortcuts="ArrowLeft ArrowRight ArrowUp ArrowDown Home End"
               onClick={onToggle}
@@ -207,6 +207,7 @@ function Tile( { label, index, active, drawn, missing, on, role, style, presets,
               onKeyDown={onKey}
             >
               {roleName( role )}
+              {unavailable === undefined && <span id={`${id}-next`}>{t( 'hide.tile.next', { role: roleName( nextRole( role ) ) } )}</span>}
             </button>
           </div>
         )}
@@ -284,9 +285,20 @@ function Screen( { data, onHelp, firstRun }: ScreenProps ) {
   const applying = draft.locked || finishing;
   const grid = useRef<HTMLDivElement>( null );
   const frameEditorId = useId();
+  const frame = useRef<HTMLDivElement>( null );
   const picker = useRef<HTMLSelectElement>( null );
   const selected = ordered[ active ]?.id;
   const [ side, setSide ] = useState<View>( 'front' );
+
+  // WebKit can move the number field behind the draft bar on a key press.
+  // Only reveal it on the edit itself, never on a later preview or dry run.
+  const frameEdit = pending[ FRAME_STYLE_PATH ];
+  useLayoutEffect( () => {
+    const field = document.activeElement;
+    if ( field instanceof HTMLInputElement && frame.current?.contains( field ) ) {
+      field.scrollIntoView( { block: 'nearest', inline: 'nearest' } );
+    }
+  }, [ frameEdit ] );
 
   const values = useMemo( () => heldValues( pending ), [ pending ] );
   const resets = useMemo( () => heldResets( pending ), [ pending ] );
@@ -486,6 +498,9 @@ function Screen( { data, onHelp, firstRun }: ScreenProps ) {
             <Segmented legend={t( 'hide.figure.dress' )} value={dress} onChange={setDress}
               options={[ { id: 'unclothed', label: t( 'hide.figure.unclothed' ) }, { id: 'clothed', label: t( 'hide.figure.clothed' ) } ]} />
           </div>
+          {selected && <button className="hide-go-tiles" type="button" onClick={() => { moveTo( active ); }}>
+            {t( 'hide.figure.tiles' )}
+          </button>}
           <div className="hide-figure-pair" aria-busy={previews.busy}>
             {VIEWS.map( ( side ) => (
               <Figure key={side} view={side} geometry={previews.geometry( `figure.${side}` )} drawn={previews.drawn.get( `figure.${side}` )} alt={figureAlt( side )}
@@ -557,7 +572,7 @@ function Screen( { data, onHelp, firstRun }: ScreenProps ) {
             onChange={( on ) => { log.info( `what to hide: person windows ${on ? 'on' : 'off'} (pending)` ); change( PERSON_WINDOWS_PATH, on ); }} />
           <SettingActions data={data} path={PERSON_WINDOWS_PATH} onHelp={onHelp} />
           {frameEntry !== undefined && (
-            <div className="hide-frame">
+            <div className="hide-frame" ref={frame}>
               <h4 id={`${frameEditorId}-title`}>{t( 'hide.reverse.frame' )}</h4>
               <p className="hide-hint">{t( 'hide.reverse.frame_about' )}</p>
               <StyleEditor entry={frameEntry} schema={data.schema} context={editorContext} value={current( FRAME_STYLE_PATH )}

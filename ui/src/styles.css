@@ -815,6 +815,7 @@ button.link {
   min-block-size: 0;
   container-type: size;
   overflow-y: auto;
+  scroll-padding-block-end: min(7rem, 30%);
 }
 
 .hide-scroll .hide-title {
@@ -1065,6 +1066,19 @@ button.link {
   gap: 0.75rem;
 }
 
+.hide-go-tiles {
+  align-self: center;
+  min-block-size: 44px;
+  max-inline-size: 100%;
+}
+
+/* The jump from the figures needs a visible destination even after a click. */
+.hide-tile-switch:focus-within,
+.hide-tile-role button:focus {
+  outline: 3px solid var(--color-focus);
+  outline-offset: 2px;
+}
+
 .segmented {
   display: inline-flex;
   gap: 0;
@@ -1233,6 +1247,17 @@ button.link {
   font-weight: 600;
 }
 
+.hide-tile-role button {
+  inline-size: 100%;
+  overflow-wrap: anywhere;
+}
+
+.hide-tile-role button span {
+  display: block;
+  font-size: 0.9em;
+  font-weight: 400;
+}
+
 .hide-mode {
   display: flex;
   flex-wrap: wrap;
@@ -1269,6 +1294,13 @@ button.link {
   gap: 0.35rem;
 }
 
+.person-windows-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem 0.75rem;
+}
+
 .person-windows-switch {
   display: flex;
   align-items: center;
@@ -1291,6 +1323,9 @@ button.link {
 
 .hide-tile-art {
   inline-size: min(100%, 7rem);
+  /* Keep the grid tall while previews are replaced. Otherwise WebKit can
+     clamp the scroll position and hide the focused controls below it. */
+  aspect-ratio: 1;
   align-self: center;
 }
 
@@ -1315,6 +1350,7 @@ button.link {
 
 .hide-tile-switch {
   display: flex;
+  min-block-size: 44px;
   align-items: center;
   gap: 0.35rem;
   font-weight: 600;
@@ -1467,8 +1503,19 @@ button.link {
   border-radius: 6px;
 }
 
+.style-preview {
+  --preview-width: 11rem;
+}
+
+/* In a narrow window the square sample stacks above the editor. Reserve
+   its row during a redraw so the controls below stay in place. */
+.hide-customize .style-preview figure {
+  display: grid;
+  grid-template-rows: auto minmax(var(--preview-width), auto);
+}
+
 .style-preview img {
-  max-inline-size: 11rem;
+  max-inline-size: var(--preview-width);
   max-block-size: 15rem;
 }
 

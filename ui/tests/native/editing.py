@@ -6,7 +6,7 @@ import subprocess
 import sys
 
 from driver import CATALOG, Child, LOG, wait
-from library import Atspi, Desktop, Input, messages, nodes
+from library import Atspi, Desktop, GLib, Input, messages, nodes
 from tools.release.installer_smoke import require
 
 
@@ -143,6 +143,7 @@ def exercise(ui):
         require([data['dry_run'] for data in results] == [True, False],
                 f'{name} did not check and save the icon exactly once')
     covered_look(ui)
+    reverse_window(ui)
     ui.close()
 
 
@@ -203,6 +204,116 @@ def covered_look(ui):
             and row['value']['type'] == 'bar' for row in data['settings']), since=since)
     refreshed = ui.wire('preview.look', sample, since=since)
     require(pixels(refreshed, 0) == pixels(drawn, index), 'saved sample did not refresh')
+
+
+def reverse_window(ui):
+    """A saved window keeps its edited look through a full keyboard cycle."""
+    path = 'reverse.windows.face_masc.censor_style'
+    # Feather changes pixels on a curved edge. A solid box fills its mask.
+    saved = {'type': 'show', 'shape': 'ellipse'}
+    look = dict(saved, feather=0.25)
+    root = ui.named(CATALOG['nav.what_to_hide'], Atspi.Role.PUSH_BUTTON)
+    while root.get_role() != Atspi.Role.APPLICATION:
+        root = root.get_parent()
+
+    def focus(name):
+        target = wait(ui.app, name, lambda: next((n for n in nodes(root) if n.get_name() == name), None))
+        require(target.grab_focus(), f'could not focus {name}')
+        wait(ui.app, name, lambda: focused(target))
+        return target
+
+    def role(state):
+        return CATALOG['hide.tile.role_label'].format(label=CATALOG['label.face_masc.name'],
+                                                       role=CATALOG[f'hide.role.{state}'])
+
+    def resolved(data):
+        return any(label['label'] == 'face_masc' and label['window']
+                   and label['fields']['censor_style']['source'] == path
+                   and label['fields']['censor_style']['value'] == look for label in data['labels'])
+
+    def sample(since, overrides):
+        def pixels():
+            batch = messages()[since:]
+            for cmd in batch:
+                if cmd['kind'] != 'cmd' or cmd['name'] != 'preview.look':
+                    continue
+                data = cmd['data']
+                if data.get('overrides', {}) != overrides or data.get('resets'):
+                    continue
+                for i, request in enumerate(data['previews']):
+                    if request['art']['item'] != 'tile.face_masc.male' or request.get('mode') != 'reverse':
+                        continue
+                    return next((Path(reply['data']['previews'][i]['path']).read_bytes() for reply in batch
+                                 if reply['kind'] == 'result' and reply['id'] == cmd['id'] and reply.get('ok')), None)
+            return None
+        return wait(ui.app, 'reverse face sample', pixels)
+
+    focus(CATALOG['hide.mode.reverse'])
+    ui.pointer.key('space')
+    focus(role('ignore'))
+    since = len(messages())
+    ui.pointer.key('space')
+    focus('Style shape')
+    ui.pointer.key('e')
+    ui.wire('config.set', lambda data: data['dry_run'] and any(
+        row['path'] == path and row['value'] == saved for row in data['draft']['settings']), since=since)
+    since = len(messages())
+    ui.click(CATALOG['hide.pending.apply'])
+    ui.wire('config.get', lambda data: any(row['path'] == path and row['source'] == 'local'
+                                         for row in data['settings']), since=since)
+    original = sample(since, {})
+    focus('Feather')
+    since = len(messages())
+    for key in ('0', 'period', '2', '5'):
+        ui.pointer.key(key)
+    ui.wire('config.set', lambda data: data['dry_run'] and resolved(data['draft']), since=since)
+    edited = sample(since, {path: look})
+    require(edited != original, 'the feathered ellipse did not change the sample')
+    target = focus(role('show'))
+    for state in ('hide', 'ignore', 'show'):
+        since = len(messages())
+        ui.pointer.key('space')
+        wait(ui.app, role(state), lambda: focused(target) and target.get_name() == role(state))
+    ui.wire('config.set', lambda data: data['dry_run'] and resolved(data['draft']), since=since)
+    require(sample(since, {path: look}) == edited, 'cycling lost the edited sample')
+    since = len(messages())
+    ui.click(CATALOG['hide.pending.apply'])
+    ui.wire('config.set', lambda data: data == {'values': {path: look}, 'dry_run': False}, since=since, kind='cmd')
+    ui.wire('config.get', resolved, since=since)
+    require(sample(since, {}) == edited, 'the saved sample differs from the restored preview')
+
+    # Replacing the tile images during a redraw must not scroll the focused
+    # controls below the grid out of view. Start with the images present.
+    alt = CATALOG['hide.tile.alt'].format(label=CATALOG['label.face_masc.name'])
+
+    def tile_drawn():
+        try:
+            return any(n.get_name() == alt and n.get_role() == Atspi.Role.IMAGE for n in nodes(root))
+        except GLib.Error:
+            return False  # WebKit replaces the placeholder during traversal.
+
+    wait(ui.app, 'saved tile drawn', tile_drawn)
+    # Enter the section at its switch. WebKit can report focus on an
+    # offscreen number field without scrolling to it.
+    switch = focus(CATALOG['hide.person.switch'])
+    require(switch.get_state_set().contains(Atspi.StateType.SHOWING), 'person switch is out of view')
+    strength = focus('Strength')
+    require(strength.get_state_set().contains(Atspi.StateType.SHOWING), 'frame strength is out of view before editing')
+    since = len(messages())
+    ui.pointer.key('Up')
+    ui.wire('config.set', lambda data: data['dry_run'] and 'reverse.frame_style' in data['values'],
+            since=since, kind='cmd')
+    ui.wire('config.set', lambda data: data['dry_run'] and not data['written'], since=since)
+    ui.wire('preview.look', lambda data: len(data['previews']) >= 18, since=since)
+    wait(ui.app, 'frame edit reviewed', lambda: ui.find(lambda n: n.get_name() == CATALOG['hide.pending.apply']
+         and n.get_state_set().contains(Atspi.StateType.SENSITIVE)))
+    wait(ui.app, 'tile redrawn after frame edit', tile_drawn)
+    bar = ui.named(CATALOG['hide.pending.region'], Atspi.Role.LANDMARK).get_extents(Atspi.CoordType.SCREEN)
+    field = strength.get_extents(Atspi.CoordType.SCREEN)
+    require(focused(strength) and strength.get_state_set().contains(Atspi.StateType.SHOWING),
+            'redrawing the tiles hid the focused frame strength')
+    require(field.y + field.height <= bar.y, 'the draft bar covered the focused frame strength')
+    ui.click(CATALOG['hide.pending.discard'])
 
 
 def run(binary):

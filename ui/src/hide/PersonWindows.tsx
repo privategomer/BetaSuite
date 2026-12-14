@@ -78,11 +78,16 @@ export function PersonWindows( { on, disabled, onChange }: PersonWindowsProps ) 
 
   return (
     <div className="person-windows">
-      <label className="person-windows-switch">
-        <input type="checkbox" checked={on} disabled={disabled} aria-describedby={`${id}-about`}
-          onChange={( event ) => { toggle( event.target.checked ); }} />
-        <span>{t( 'hide.person.switch' )}</span>
-      </label>
+      <div className="person-windows-controls">
+        <label className="person-windows-switch">
+          <input type="checkbox" checked={on} disabled={disabled} aria-describedby={`${id}-about`}
+            onChange={( event ) => { toggle( event.target.checked ); }} />
+          <span>{t( 'hide.person.switch' )}</span>
+        </label>
+        {on && missing && (
+          <button type="button" onClick={download}>{failure === undefined ? t( 'hide.person.download' ) : t( 'hide.person.retry' )}</button>
+        )}
+      </div>
       <p id={`${id}-about`} className="hide-hint">{t( 'hide.person.about' )}</p>
       {status !== null && <p className="person-windows-status" role="status">{status}</p>}
       {progress !== undefined && progress !== null && (
@@ -91,9 +96,6 @@ export function PersonWindows( { on, disabled, onChange }: PersonWindowsProps ) 
       )}
       {( failure !== undefined || problem !== null ) && (
         <p className="hide-notice" role="alert">{problem ?? ( failure === undefined ? '' : errorText( failure ) )}</p>
-      )}
-      {on && missing && (
-        <button type="button" onClick={download}>{failure === undefined ? t( 'hide.person.download' ) : t( 'hide.person.retry' )}</button>
       )}
     </div>
   );
