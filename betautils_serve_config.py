@@ -156,11 +156,14 @@ def config_get( _server, data ):
     return _settings_view( current, evaluation, overrides, prefixes, evaluation.extra )
 
 
-def saved_snapshot():
-    """Capture the saved rows and labels from one evaluation before a worker reads config."""
+def saved_snapshot( capture_context ):
+    """Capture the saved settings view and estimate context before a worker reads config."""
     current = store()
     evaluation = current.evaluate( current.text(), include_labels=True )
-    return _settings_view( current, evaluation, {}, labels=evaluation.labels )
+    view = _settings_view( current, evaluation, {}, labels=evaluation.labels )
+    with current.evaluation_applied( evaluation ):
+        context = capture_context()
+    return view, context
 
 
 def _settings_view( current, evaluation, overrides, prefixes=None, labels=None ):

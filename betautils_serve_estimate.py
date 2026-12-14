@@ -12,8 +12,9 @@ detection time.
 
 While a job is queued, running or paused, the live settings are that
 job's, so an estimate cannot evaluate overrides. It then uses the
-settings taken when the queue became busy, with only the preview
-overrides (preview_mode_enabled, preview_max_seconds) applied on top.
+saved settings captured when the queue became busy or after a settings
+restart, with only the preview overrides (preview_mode_enabled,
+preview_max_seconds) applied on top.
 
 Also answered: look_seen, whether any earlier run used the look this
 job would render (its censor key), so the app can suggest a preview
@@ -69,6 +70,8 @@ def context():
         'identity': bu_estimate.identity(),
         'preview': bool( getattr( betaconfig, 'preview_mode_enabled', False ) ),
         'preview_max': getattr( betaconfig, 'preview_max_seconds', 20 ),
+        'encode_preset': getattr( betaconfig, 'encode_preset', 'fast' ),
+        'preview_encode_preset': getattr( betaconfig, 'preview_encode_preset', 'ultrafast' ),
         'sample_fps': getattr( betaconfig, 'video_censor_fps', None ),
         'sizes': list( bu_detector.get_picture_sizes( backend ) ),
         'backend': backend,
@@ -83,12 +86,11 @@ def _with_preview_overrides( base, overrides ):
         out['preview'] = bool( overrides[( 'preview_mode_enabled', )] )
     if ( 'preview_max_seconds', ) in overrides:
         out['preview_max'] = overrides[( 'preview_max_seconds', )]
-    identity = dict( out['identity'] )
+    identity = dict( base['identity'] )
     if out['preview'] != base['preview']:
         # The encode preset follows the preview switch, as betatv resolves it.
-        import betaconfig
-        identity['preset'] = ( getattr( betaconfig, 'preview_encode_preset', 'ultrafast' ) if out['preview']
-                               else getattr( betaconfig, 'encode_preset', 'fast' ) )
+        preset_key = 'preview_encode_preset' if out['preview'] else 'encode_preset'
+        identity['preset'] = base[preset_key]
     out['identity'] = identity
     return out
 
