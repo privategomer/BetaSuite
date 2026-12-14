@@ -117,6 +117,8 @@ This fork's releases. Versions follow [semantic versioning](https://semver.org/)
 
 ### Fixed
 
+- **What to hide** previews use the latest saved settings, including changes made through the local config tool while the desktop app stays open. Normal and reverse previews in the same request share that saved snapshot, including when comparing proposed changes or resets. Upgrade cost: none
+
 - While the queue is busy, job estimates and settings reads use the same saved settings snapshot, including CLI edits made before capture or refresh. Preview estimates use the encode preset from that snapshot. Upgrade cost: none
 
 - Queue shows failed and partially failed jobs, with file outcomes when available. Settings keeps the draft and allows an explicit retry when a queue restart cannot be confirmed. A missing source during requeue is shown as a file position within the remaining work
