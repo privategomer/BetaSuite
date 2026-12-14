@@ -5,6 +5,7 @@ from contextlib import contextmanager
 
 import betautils_protocol as bu_proto
 from betautils_serve_catalog import catalog_for
+from betautils_serve_config import config_access
 from betautils_serve_config import store as config_store
 
 
@@ -106,7 +107,7 @@ def stickers_migrate( server, data ):
 
     dry_run = _flag( data, 'dry_run', default=True )
     # Config evaluation temporarily applies the local layer in this process.
-    with _library( server, changing=True ) as library:
+    with config_access( server ), _library( server, changing=True ) as library:
         return bu_stickers.migrate_all( library, config_store(), dry_run=dry_run )
 
 

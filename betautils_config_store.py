@@ -281,7 +281,8 @@ class ConfigStore( object ):
 
     # --- the config.* commands -------------------------------------------------
 
-    def edit( self, updates=None, removals=None, comment=None, section=None, dry_run=False, include_labels=False ):
+    def edit( self, updates=None, removals=None, comment=None, section=None, dry_run=False, include_labels=False,
+              saved_text=None ):
         """
         Set or remove local settings, if the result would pass validation.
 
@@ -290,6 +291,7 @@ class ConfigStore( object ):
             removals: [ path tuple ].
             dry_run: Check and report, write nothing.
             include_labels: Resolve labels for the edited configuration.
+            saved_text: A snapshot of the file for an isolated dry run.
 
         Returns:
             ( Evaluation, moved cache keys, written ). Nothing is written
@@ -300,9 +302,12 @@ class ConfigStore( object ):
         Raises:
             ValueError: the file does not parse, so it cannot be edited safely.
         """
+        if saved_text is not None and not dry_run:
+            raise ValueError( 'A saved text snapshot can only be used for a dry run' )
         # From the file as it is now, not the engine's memory of it: the
         # tool or an editor may have changed it since.
-        saved_text = self.text()
+        if saved_text is None:
+            saved_text = self.text()
         current = self.evaluate( saved_text )
         before = current.keys
         text = saved_text or bu_local.template_text()

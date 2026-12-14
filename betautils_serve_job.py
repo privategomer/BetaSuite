@@ -43,7 +43,6 @@ The engine modules are imported on first use, as in betautils_serve_config.
 """
 
 import collections
-import contextlib
 import os
 import threading
 import time
@@ -1051,16 +1050,17 @@ def _busy( server ):
 
 def config_get( server, data ):
     """config.get, answered from the snapshot while a job is queued, running or paused."""
-    busy = _busy( server )
-    if busy is None:
-        return bu_serve_config.config_get( server, data )
-    if data.get( 'overrides' ):
-        raise bu_proto.ProtocolError( 'config.busy', { 'job': busy } )
-    prefixes = data.get( 'paths' )
-    if prefixes is not None and ( not isinstance( prefixes, list )
-                                  or not all( isinstance( prefix, str ) for prefix in prefixes ) ):
-        raise _bad_params( 'paths', bu_proto.REASON_TYPE )
-    snapshot = server.jobs.snapshot or []
+    with bu_serve_config.config_access( server ):
+        busy = _busy( server )
+        if busy is None:
+            return bu_serve_config.config_get( server, data )
+        if data.get( 'overrides' ):
+            raise bu_proto.ProtocolError( 'config.busy', { 'job': busy } )
+        prefixes = data.get( 'paths' )
+        if prefixes is not None and ( not isinstance( prefixes, list )
+                                      or not all( isinstance( prefix, str ) for prefix in prefixes ) ):
+            raise _bad_params( 'paths', bu_proto.REASON_TYPE )
+        snapshot = server.jobs.snapshot or []
     rows = [ dict( row ) for row in snapshot
              if not prefixes or any( row['path'] == prefix or row['path'].startswith( prefix + '.' )
                                      for prefix in prefixes ) ]
@@ -1079,7 +1079,7 @@ def _set_after_jobs( server, data, handler ):
         if not isinstance( paths, list ) or not paths:
             raise _bad_params( 'paths', bu_proto.REASON_MISSING if paths is None else bu_proto.REASON_TYPE )
         updates, removals = bu_changes.parse_change( { 'resets': paths } )
-    return bu_changes.queue_after_jobs( server, data, updates, removals )
+    return bu_changes.queue_after_jobs( server, updates, removals )
 
 
 def _refused_while_busy( handler ):
@@ -1093,7 +1093,7 @@ def _refused_while_busy( handler ):
         if when not in ( 'now', 'after_jobs' ):
             raise _bad_params( 'when', bu_proto.REASON_VALUE )
         jobs = getattr( server, 'jobs', None )
-        with jobs._cond if jobs is not None else contextlib.nullcontext():
+        with bu_serve_config.config_access( server ):
             if when == 'after_jobs' and not data.get( 'dry_run', False ):
                 return _set_after_jobs( server, data, handler )
             busy = jobs.busy_job_locked() if jobs is not None else None

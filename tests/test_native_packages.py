@@ -45,7 +45,8 @@ class InstalledLayoutTest(unittest.TestCase):
             engine = Path(scratch) / 'engine'
             packages.stage_engine(engine)
             for name in (
-                'VERSION', 'betaengine.py', 'betaconfig.py', 'protocol/v1/envelope.schema.json',
+                'VERSION', 'betaengine.py', 'betaconfig.py', 'betautils_serve_config_validation.py',
+                'protocol/v1/envelope.schema.json',
                 'requirements-cpu.txt', 'requirements-gpu.txt', 'requirements.txt',
                 'gpu-requirements.txt', 'assets/setup/runtime.json', 'assets/models/catalog.json',
                 'assets/icons/censored_play/icon-32.png', 'i18n/en-US/settings.json',

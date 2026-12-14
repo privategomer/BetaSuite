@@ -17,6 +17,8 @@ when serve starts, so hello stays fast and nothing they print at import
 can reach stdout before serve has taken it over.
 """
 
+import contextlib
+
 import betautils_protocol as bu_proto
 
 _STORE = None
@@ -34,6 +36,12 @@ def store():
 def reset_store_for_tests():
     global _STORE
     _STORE = None
+
+
+def config_access( server ):
+    """Keep the queue state check and any live config access in one critical section."""
+    condition = getattr( getattr( server, 'jobs', None ), '_cond', None )
+    return condition if condition is not None else contextlib.nullcontext()
 
 
 def _bad_params( field, reason ):
@@ -97,11 +105,6 @@ def _problem( error ):
         return bu_proto.error( error.code, **_jsonable( error.params ) )
     # A check that has not been given a code yet: still never a sentence.
     return bu_proto.error( 'config.rule', rule=UNCLASSIFIED_RULE, path='' )
-
-
-def _local_on():
-    if not store().path:
-        raise bu_proto.ProtocolError( 'config.local_off', {} )
 
 
 # --- commands -----------------------------------------------------------------
@@ -189,14 +192,23 @@ def _dry_run_options( data ):
     return dry_run, dry_run and include_draft
 
 
-def _edit( data, updates, removals ):
+def _edit( data, updates, removals, *, isolated=False ):
+    return _edit_at( store(), data, updates, removals, isolated=isolated )
+
+
+def _edit_at( current, data, updates, removals, *, isolated=False, saved_text=None ):
     import betautils_settings as bu_settings
-    _local_on()
+    if not current.path:
+        raise bu_proto.ProtocolError( 'config.local_off', {} )
     dry_run, include_draft = _dry_run_options( data )
-    current = store()
     try:
+        if isolated:
+            if not dry_run or include_draft:
+                raise ValueError( 'Isolated validation requires a dry run without draft values' )
+            from betautils_serve_config_validation import check
+            return check( current, current.text(), updates, removals )
         evaluation, moves, written = current.edit( updates, removals, dry_run=dry_run,
-                                                   include_labels=include_draft )
+                                                   include_labels=include_draft, saved_text=saved_text )
     except ValueError:
         raise bu_proto.ProtocolError( 'config.local_unparsable', {} )
     except OSError as err:
