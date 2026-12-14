@@ -23,6 +23,7 @@ import betaconfig
 import betautils_config_store as bu_store
 import betautils_serve_changes as bu_changes
 import betautils_serve_config as bu_serve_config
+import betautils_serve_job as bu_serve_job
 
 from tests import config_harness as harness
 from tests import protocol_schemas as schemas
@@ -268,7 +269,6 @@ class TestRestartWithChanges( _ChangesTest ):
         self.addCleanup( settings_ready.set )
         queue = self.server.jobs
         next_job = queue._next_locked
-        thread_class = threading.Thread
         dispatched = []
 
         def delayed_thread( *, target, name, daemon ):
@@ -276,7 +276,7 @@ class TestRestartWithChanges( _ChangesTest ):
                 if settings_ready.wait( WAIT ):
                     target()
 
-            return thread_class( target=delayed, name=name, daemon=daemon )
+            return threading.Thread( target=delayed, name=name, daemon=daemon )
 
         def observe_dispatch():
             result = next_job()
@@ -285,7 +285,9 @@ class TestRestartWithChanges( _ChangesTest ):
                 dispatch_checked.set()
             return result
 
-        with mock.patch.object( threading, 'Thread', delayed_thread ):
+        # Windows subprocess.communicate starts its own pipe reader threads.
+        queue_threading = mock.Mock( wraps=threading, Thread=delayed_thread )
+        with mock.patch.object( bu_serve_job, 'threading', queue_threading ):
             self.ok( 'job.restart_with_changes', { 'mode': 'resume', 'values': { 'shot_cut_threshold': 0.5 } } )
         with mock.patch.object( queue, '_next_locked', observe_dispatch ):
             self.ok( 'job.resume_all' )
