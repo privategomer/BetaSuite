@@ -434,9 +434,8 @@ class JobQueue:
 
     def estimate_context_if_busy( self ):
         """
-        job.estimate's settings while the queue is busy (taken when it
-        became busy), or None when idle and the live settings can be
-        evaluated.
+        job.estimate's saved settings while the queue is busy, or None
+        when idle and the settings can be evaluated with overrides.
         """
         with self._cond:
             if not self._busy_locked():
@@ -677,8 +676,7 @@ class JobQueue:
     def _refresh_settings_locked( self ):
         """Capture config.get and job.estimate data while the worker is quiescent."""
         import betautils_serve_estimate as bu_serve_estimate
-        self.snapshot = bu_serve_config.saved_snapshot()
-        self.estimate_context = bu_serve_estimate.context()
+        self.snapshot, self.estimate_context = bu_serve_config.saved_snapshot( bu_serve_estimate.context )
 
     def check_restart_locked( self ):
         if self._stopping:

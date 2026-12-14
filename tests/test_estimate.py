@@ -254,10 +254,11 @@ class TestCacheState( unittest.TestCase ):
 
 class TestPreviewOverridesWhileBusy( unittest.TestCase ):
 
-    BASE = dict( TestAnswer.CTX, identity=dict( IDENTITY, preset='fast' ) )
+    BASE = dict( TestAnswer.CTX, identity=dict( IDENTITY, preset='fast' ),
+                 encode_preset='fast', preview_encode_preset='ultrafast' )
 
     def test_preview_overrides_apply_over_the_busy_settings( self ):
-        with mock.patch( 'betaconfig.preview_encode_preset', 'ultrafast', create=True ):
+        with mock.patch( 'betaconfig.preview_encode_preset', 'superfast', create=True ):
             out = bu_serve_estimate._with_preview_overrides(
                 self.BASE, { ( 'preview_mode_enabled', ): True, ( 'preview_max_seconds', ): 30 } )
         self.assertEqual( ( out['preview'], out['preview_max'], out['identity']['preset'] ), ( True, 30, 'ultrafast' ) )

@@ -117,6 +117,8 @@ This fork's releases. Versions follow [semantic versioning](https://semver.org/)
 
 ### Fixed
 
+- While the queue is busy, job estimates and settings reads use the same saved settings snapshot, including CLI edits made before capture or refresh. Preview estimates use the encode preset from that snapshot. Upgrade cost: none
+
 - Queue shows failed and partially failed jobs, with file outcomes when available. Settings keeps the draft and allows an explicit retry when a queue restart cannot be confirmed. A missing source during requeue is shown as a file position within the remaining work
 
 - Restarting the queue with new settings keeps job order, overrides and reusable checkpoints. If the replacement jobs fail validation or the settings file cannot be written, the original work remains queued or resumes. The desktop receives the reason when a settings restart fails or times out

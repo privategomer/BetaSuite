@@ -45,6 +45,7 @@ import betautils_reverse as bu_reverse
 import betautils_serve_catalog as bu_serve_catalog
 import betautils_serve_changes as bu_changes
 import betautils_serve_config as bu_serve_config
+import betautils_serve_estimate as bu_serve_estimate
 import betautils_serve_job as bu_serve_job
 import betautils_signals as bu_signals
 from betautils_still import still_boxes
@@ -1057,6 +1058,7 @@ class TestReverseEligibility( _PhotoChangesTest ):
 
 class TestDispatchSettings( _PhotoChangesTest ):
 
+    BACKEND = 'detector_backend.selected'
     SELECTION = 'items_to_censor'
     SELECTED = [ 'exposed_breast' ]
     OTHER = [ 'covered_breast' ]
@@ -1102,6 +1104,113 @@ class TestDispatchSettings( _PhotoChangesTest ):
         self.assertEqual( self.image.shape, rendered.shape )
         self.assertTrue( np.any( rendered != self.image ) )
         return output
+
+    def estimate_photo( self, cache, overrides=None ):
+        with mock.patch.object( bu_serve_estimate, 'answer', wraps=bu_serve_estimate.answer ) as answer:
+            result = self.ok( 'job.estimate', { 'files': [ str( self.photo ) ], 'overrides': overrides or {} } )
+        schemas.validate_command_result( 'job.estimate', result )
+        self.assertEqual( cache, result['files'][0]['detect_cache'] )
+        self.assertFalse( result['probing'] )
+        return answer.call_args.args[1]
+
+    def saved_backend( self ):
+        view = self.ok( 'config.get', { 'paths': [ self.BACKEND ] } )
+        schemas.validate_command_result( 'config.get', view )
+        return view['settings'][0]['value']
+
+    def check_estimate_and_worker_cache( self, external ):
+        self.ok( 'config.set', { 'values': { self.BACKEND: 'nudenet_v3' } } )
+        if external:
+            self.edit_externally( self.BACKEND + "='retinanet_v2'" )
+        else:
+            self.ok( 'config.set', { 'values': { self.BACKEND: 'retinanet_v2' } } )
+        before, loaded, rng = harness.snapshot(), bu_local.LOADED, random.getstate()
+        idle = self.estimate_photo( 'fresh' )
+        self.assertEqual( 'retinanet_v2', idle['backend'] )
+        pixel_hash, _width, _height = bu_serve_estimate.read_photo( str( self.photo ) )
+        for size in idle['sizes']:
+            bu_hash.write_json( self.raw, bu_cache.pic_hash_path_for( pixel_hash, size, idle['min_prob'], idle['backend'] ) )
+        self.assertEqual( idle, self.estimate_photo( 'cached' ) )
+        self.ok( 'job.pause_all' )
+        job = self.submit( self.photo.name )
+        self.assertEqual( 'retinanet_v2', self.saved_backend() )
+        self.assertEqual( idle, self.estimate_photo( 'cached' ) )
+        self.assertEqual( before, harness.snapshot() )
+        self.assertIs( loaded, bu_local.LOADED )
+        self.assertEqual( rng, random.getstate() )
+
+        self.detect.side_effect = self.real_detections
+        with mock.patch.object( bu_detector.get_detector( 'retinanet_v2' ), 'raw_boxes_for_img' ) as neural_net:
+            self.release.set()
+            self.ok( 'job.resume_all' )
+            self.assert_censored( job )
+        self.detect.assert_called_once()
+        neural_net.assert_not_called()
+
+    def test_estimate_and_worker_cache_after_external_edit( self ):
+        self.check_estimate_and_worker_cache( external=True )
+
+    def test_estimate_and_worker_cache_after_engine_edit( self ):
+        self.check_estimate_and_worker_cache( external=False )
+
+    def check_busy_estimate_refresh( self, external ):
+        self.ok( 'config.set', { 'values': { self.BACKEND: 'nudenet_v3' } } )
+        self.ok( 'job.pause_all' )
+        self.submit( self.photo.name )
+        if external:
+            self.edit_externally( self.BACKEND + "='retinanet_v2'", "preview_encode_preset='superfast'" )
+        self.assertEqual( 'nudenet_v3', self.saved_backend() )
+        self.assertEqual( 'nudenet_v3', self.estimate_photo( 'fresh' )['backend'] )
+        before = self.local_text()
+        self.ok( 'job.restart_with_changes', { 'mode': 'requeue', 'values': {
+            self.BACKEND: 'retinanet_v2', 'preview_encode_preset': 'superfast',
+        } } )
+        applied = self.wire.wait_for( lambda m: m.get( 'name' ) == 'config.applied', 'estimate refresh' )
+        self.assertEqual( external, before == self.local_text() )
+        if external:
+            self.assertEqual( [], applied['data']['moves'] )
+        self.assertEqual( 'retinanet_v2', self.saved_backend() )
+        ctx = self.estimate_photo( 'fresh', { 'preview_mode_enabled': True } )
+        self.assertEqual( ( 'retinanet_v2', 'superfast' ), ( ctx['backend'], ctx['identity']['preset'] ) )
+
+    def test_busy_estimate_refresh_after_write( self ):
+        self.check_busy_estimate_refresh( external=False )
+
+    def test_busy_estimate_refresh_after_same_value_write( self ):
+        self.check_busy_estimate_refresh( external=True )
+
+    def test_busy_preview_estimate_uses_saved_presets_during_worker_override( self ):
+        self.ok( 'config.set', { 'values': {
+            'preview_mode_enabled': True, 'preview_encode_preset': 'superfast', 'encode_preset': 'medium',
+        } } )
+        job = self.start_photo( { 'preview_encode_preset': 'ultrafast', 'encode_preset': 'fast' } )
+        self.assertEqual( ( 'ultrafast', 'fast' ), ( betaconfig.preview_encode_preset, betaconfig.encode_preset ) )
+        with mock.patch.object( bu_store.ConfigStore, 'evaluate',
+                                side_effect=AssertionError( 'busy reads must use saved settings' ) ):
+            preview = self.estimate_photo( 'fresh' )
+            full = self.estimate_photo( 'fresh', { 'preview_mode_enabled': False, 'encode_preset': 'slow' } )
+        self.assertEqual( ( True, 'superfast' ), ( preview['preview'], preview['identity']['preset'] ) )
+        self.assertEqual( ( False, 'medium' ), ( full['preview'], full['identity']['preset'] ) )
+        self.release.set()
+        self.assert_censored( job )
+
+    def test_busy_estimate_and_config_get_share_one_saved_read( self ):
+        self.ok( 'config.set', { 'values': { self.BACKEND: 'nudenet_v3' } } )
+        self.ok( 'job.pause_all' )
+        settings_view = bu_serve_config._settings_view
+
+        def edit_after_read( *args, **kwargs ):
+            view = settings_view( *args, **kwargs )
+            self.edit_externally( self.BACKEND + "='retinanet_v2'" )
+            return view
+
+        with mock.patch.object( bu_serve_config, '_settings_view', edit_after_read ):
+            self.submit( self.photo.name )
+        self.assertEqual( 'nudenet_v3', self.saved_backend() )
+        self.assertEqual( 'nudenet_v3', self.estimate_photo( 'fresh' )['backend'] )
+        self.ok( 'job.cancel_all' )
+        self.assertEqual( 'retinanet_v2', self.saved_backend() )
+        self.assertEqual( 'retinanet_v2', self.estimate_photo( 'fresh' )['backend'] )
 
     def test_external_selection_before_submit( self ):
         bu_serve_config.store().base[self.SELECTION] = []
