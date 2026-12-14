@@ -6,6 +6,7 @@ import type { OpenHelp } from '../help/location';
 import { DraftBar } from '../settings/DraftBar';
 import { t } from '../i18n/format';
 import { SCREENS, type Screen } from './model';
+import { revealSettingsFocus } from './revealFocus';
 import { SettingsFold } from './SettingsFold';
 import { screenName } from './text';
 import { useSettings } from './useSettings';
@@ -47,7 +48,7 @@ export function SettingsView( { onHelp }: SettingsViewProps ) {
 
   return (
     <div className="settings-view">
-      <div role="tablist" aria-label={t( 'settings.tabs_label' )} className="settings-tabs">
+      <div role="tablist" aria-label={t( 'settings.tabs_label' )} className="settings-tabs" onFocusCapture={revealSettingsFocus}>
         {SCREENS.map( ( screen ) => (
           <button
             key={screen}
@@ -65,7 +66,7 @@ export function SettingsView( { onHelp }: SettingsViewProps ) {
           </button>
         ) )}
       </div>
-      <div role="tabpanel" id={`${baseId}-${current}-panel`} aria-labelledby={`${baseId}-${current}-tab`} className="settings-panel">
+      <div role="tabpanel" id={`${baseId}-${current}-panel`} aria-labelledby={`${baseId}-${current}-tab`} className="settings-panel" onFocusCapture={revealSettingsFocus}>
         <SettingsFold key={current} screen={current} data={data} onHelp={onHelp} />
       </div>
       <DraftBar draft={draft} />

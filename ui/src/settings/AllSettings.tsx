@@ -5,6 +5,7 @@ import type { OpenHelp } from '../help/location';
 import { DraftBar } from '../settings/DraftBar';
 import { t } from '../i18n/format';
 import { byScreen, COST_ORDER, filterRows, NO_FILTERS, SCREENS, searchText, type Cost, type Filters, type Row, type Screen } from './model';
+import { revealSettingsFocus } from './revealFocus';
 import { SettingRows } from './SettingsFold';
 import { costTag, screenName, settingLabel, settingTip } from './text';
 import { useSettings } from './useSettings';
@@ -52,52 +53,56 @@ export function AllSettings( { initialQuery = '', onHelp }: AllSettingsProps ) {
 
   return (
     <>
-    <div className="all-settings">
-      <p className="settings-intro">{t( 'settings.all_intro' )}</p>
-      <div className="settings-filters" role="search">
-        <label htmlFor={searchId} className="visually-hidden">{t( 'settings.search_label' )}</label>
-        <input
-          id={searchId}
-          type="search"
-          placeholder={t( 'settings.search_placeholder' )}
-          value={filters.query}
-          onChange={( event ) => { set( { query: event.target.value } ); }}
-        />
-        <label className="filter">
-          <input type="checkbox" checked={filters.changedOnly} onChange={( event ) => { set( { changedOnly: event.target.checked } ); }} />
-          {t( 'settings.filter.changed' )}
-        </label>
-        <label className="filter">
-          {t( 'settings.filter.screen' )}
-          <select
-            value={filters.screen ?? ''}
-            onChange={( event ) => { set( { screen: event.target.value === '' ? null : event.target.value as Screen } ); }}
-          >
-            <option value="">{t( 'settings.filter.any' )}</option>
-            {SCREENS.map( ( screen ) => <option key={screen} value={screen}>{screenName( screen )}</option> )}
-          </select>
-        </label>
-        <label className="filter">
-          {t( 'settings.filter.cost' )}
-          <select
-            value={filters.cost ?? ''}
-            onChange={( event ) => { set( { cost: event.target.value === '' ? null : event.target.value as Cost } ); }}
-          >
-            <option value="">{t( 'settings.filter.any' )}</option>
-            {COST_ORDER.map( ( cost ) => <option key={cost} value={cost}>{costTag( cost )}</option> )}
-          </select>
-        </label>
-        <span className="settings-count" role="status">{t( 'settings.count', { count } )}</span>
+      <div className="all-settings-view" onFocusCapture={revealSettingsFocus}>
+        <div className="settings-search">
+          <p className="settings-intro">{t( 'settings.all_intro' )}</p>
+          <div className="settings-filters" role="search">
+            <label htmlFor={searchId} className="visually-hidden">{t( 'settings.search_label' )}</label>
+            <input
+              id={searchId}
+              type="search"
+              placeholder={t( 'settings.search_placeholder' )}
+              value={filters.query}
+              onChange={( event ) => { set( { query: event.target.value } ); }}
+            />
+            <label className="filter">
+              <input type="checkbox" checked={filters.changedOnly} onChange={( event ) => { set( { changedOnly: event.target.checked } ); }} />
+              {t( 'settings.filter.changed' )}
+            </label>
+            <label className="filter">
+              {t( 'settings.filter.screen' )}
+              <select
+                value={filters.screen ?? ''}
+                onChange={( event ) => { set( { screen: event.target.value === '' ? null : event.target.value as Screen } ); }}
+              >
+                <option value="">{t( 'settings.filter.any' )}</option>
+                {SCREENS.map( ( screen ) => <option key={screen} value={screen}>{screenName( screen )}</option> )}
+              </select>
+            </label>
+            <label className="filter">
+              {t( 'settings.filter.cost' )}
+              <select
+                value={filters.cost ?? ''}
+                onChange={( event ) => { set( { cost: event.target.value === '' ? null : event.target.value as Cost } ); }}
+              >
+                <option value="">{t( 'settings.filter.any' )}</option>
+                {COST_ORDER.map( ( cost ) => <option key={cost} value={cost}>{costTag( cost )}</option> )}
+              </select>
+            </label>
+            <span className="settings-count" role="status">{t( 'settings.count', { count } )}</span>
+          </div>
+        </div>
+        <div className="all-settings">
+          {count === 0 && <p className="settings-empty">{t( 'settings.none_found' )}</p>}
+          {[ ...groups.entries() ].filter( ( [ , rows ] ) => rows.length > 0 ).map( ( [ screen, rows ] ) => (
+            <section key={screen} className="settings-group" aria-label={screenName( screen )}>
+              <h2>{screenName( screen )}</h2>
+              <SettingRows rows={rows} data={data} onHelp={onHelp} />
+            </section>
+          ) )}
+        </div>
       </div>
-      {count === 0 && <p className="settings-empty">{t( 'settings.none_found' )}</p>}
-      {[ ...groups.entries() ].filter( ( [ , rows ] ) => rows.length > 0 ).map( ( [ screen, rows ] ) => (
-        <section key={screen} className="settings-group" aria-label={screenName( screen )}>
-          <h2>{screenName( screen )}</h2>
-          <SettingRows rows={rows} data={data} onHelp={onHelp} />
-        </section>
-      ) )}
-    </div>
-    <DraftBar draft={draft} />
+      <DraftBar draft={draft} />
     </>
   );
 }
