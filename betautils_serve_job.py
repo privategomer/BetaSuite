@@ -30,8 +30,9 @@ SETTINGS WHILE BUSY
     So while any job is queued, running or paused: config.set and
     config.reset answer config.busy and write nothing; config.get answers
     from the values taken when the queue became busy, and config.busy
-    when it is given overrides. The worker checks the effective config
-    each time a job starts or resumes.
+    when it is given overrides. Each time a job starts or resumes the worker
+    validates the saved settings and runs with that evaluation, including
+    the job's overrides.
 
 EVENTS
     job.progress is coalesced: the latest count per stage, at most one
@@ -886,7 +887,7 @@ class JobQueue:
         import betautils_signals as bu_signals
         try:
             try:
-                start_checks( job.overrides, job.remaining_paths() )
+                evaluation = start_checks( job.overrides, job.remaining_paths() )
             except bu_proto.ProtocolError as refused:
                 with self._cond:
                     # A cancel or shutdown during validation still takes effect
@@ -904,7 +905,7 @@ class JobQueue:
                 if self._cancelling:
                     self.runner.cancel_idle( job )
                     return
-            self.runner.run( job )
+            self.runner.run( job, settings=bu_serve_config.store().evaluation_applied( evaluation ) )
         except BaseException as err:   # noqa: BLE001  the worker must outlive any job
             self.logger.error( "job %s failed inside the engine"%( job.id, ), exc_info=True )
             if job.state not in bu_job.FINAL:
@@ -954,8 +955,8 @@ class JobQueue:
 
 def start_checks( overrides, files=() ):
     """
-    Raise the ProtocolError that keeps a job with these overrides from
-    starting or resuming its remaining files: config.invalid, job.nothing_to_render.
+    Return the evaluated settings for the remaining files, or raise
+    config.invalid or job.nothing_to_render to prevent dispatch.
     With no file list supplied, allow for video.
     Changes the live config for a moment, so it runs only while no job
     reads it.
@@ -976,6 +977,7 @@ def start_checks( overrides, files=() ):
         raise bu_serve_config._invalid( evaluation.errors )
     if evaluation.extra:
         raise bu_proto.ProtocolError( 'job.nothing_to_render', {} )
+    return evaluation
 
 
 # --- Commands -------------------------------------------------------------------

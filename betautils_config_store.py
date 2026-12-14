@@ -224,6 +224,14 @@ class ConfigStore( object ):
             self._restore( namespace, saved )
             bu_local.LOADED = saved_loaded
 
+    @contextlib.contextmanager
+    def evaluation_applied( self, evaluation ):
+        """Use a checked configuration without reopening the local file."""
+        with self._live() as namespace:
+            self._restore( namespace, evaluation.values )
+            bu_local.LOADED = evaluation.loaded
+            yield
+
     def evaluate( self, text, overrides=None, extra=None, include_labels=False ):
         """
         What betatv.py would make of this local config text.

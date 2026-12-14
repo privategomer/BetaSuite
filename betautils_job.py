@@ -320,9 +320,12 @@ class Runner:
 
     # --- running ---
 
-    def run( self, job ):
+    def run( self, job, *, settings=None ):
         """
         Run a job from its next file until it ends or is paused.
+
+        settings: Optional context installing the already validated settings,
+            including job overrides. The CLI uses its existing live config.
 
         Returns:
             The job's state: completed, paused, cancelled or stopped.
@@ -336,11 +339,12 @@ class Runner:
         """
         self.set_state( job, RUNNING )
         try:
-            if job.overrides:
+            if settings is None and job.overrides:
                 import betautils_config_store as bu_store
-                with bu_store.overrides_applied( job.overrides ):
-                    self._governed_files( job )
-            else:
+                settings = bu_store.overrides_applied( job.overrides )
+            # Restore settings before publishing a pause or final state.
+            # The queue can apply other changes as soon as that state arrives.
+            with settings if settings is not None else contextlib.nullcontext():
                 self._governed_files( job )
         except JobStopped as stop:
             self.stop( job, stop.code, stop.params,
