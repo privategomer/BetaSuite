@@ -124,6 +124,7 @@ def run(binary):
             require(next(row for row in restored['models'] if row['id'] == DOWNLOAD_ID)['bytes'] == retained,
                     'the restarted model list did not read the retained size')
             row_text(ui, large, CATALOG['models.state.partial'].replace('{percent, number}', '33'))
+            resume = len(messages())
             row_button(ui, large, 'models.action.resume')
             model_state(ui, DOWNLOAD_ID, 'installed', start)
             model_list(ui, DOWNLOAD_ID, 'installed', start)
@@ -132,8 +133,15 @@ def run(binary):
             require(installed.read_bytes() == DOWNLOAD and not partial.exists(),
                     'resume did not commit the exact pinned bytes and remove the partial')
 
+            ui.wire('models.use', lambda data: data == {'id': DOWNLOAD_ID, 'gpu': True, 'dry_run': True},
+                    kind='cmd', since=resume)
+            # The installed state can arrive before the recommendation's cost review finishes.
+            label = CATALOG['models.recommend.use']
+            button = wait(ui.app, f'sensitive {label!r}', lambda: ui.find(
+                lambda node: node.get_name() == label and node.get_role() == Atspi.Role.PUSH_BUTTON
+                and node.get_state_set().contains(Atspi.StateType.SENSITIVE)))
             start = len(messages())
-            ui.click(CATALOG['models.recommend.use'])
+            ui.activate(button)
             ui.wire('models.use', lambda data: data == {'id': DOWNLOAD_ID, 'gpu': True, 'dry_run': False},
                     kind='cmd', since=start)
             ui.wire('models.list', lambda data: data['in_use']['detector'] == DOWNLOAD_ID and data['gpu']['enabled'],
