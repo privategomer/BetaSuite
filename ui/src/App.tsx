@@ -1,6 +1,7 @@
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { UnsavedDialog } from './components/UnsavedDialog';
 import { Player } from './components/Player';
+import { LibraryPhotoViewer } from './components/PhotoViewer';
 import { StatusStrip } from './components/StatusStrip';
 import { t } from './i18n/format';
 import { revealHelpOrigin } from './help/focus';
@@ -13,6 +14,7 @@ import { JobBenchmark } from './benchmark';
 import { useBackground } from './library/background';
 import { queueNow } from './library/jobs';
 import { LibraryView } from './library/LibraryView';
+import type { LibraryPhotoSession } from './library/photos';
 import { RunCloseDialog } from './library/RunCloseDialog';
 import { ModelsView } from './models/ModelsView';
 import { PerformanceView } from './resources/PerformanceView';
@@ -38,7 +40,7 @@ registerStyleEditor( 'censor_style', StyleEditor );
 registerStyleEditor( 'frame_style', StyleEditor );
 registerStyleEditor( 'window_style', StyleEditor );
 
-type View = 'library' | 'player' | 'what_to_hide' | 'models' | 'stickers' | 'performance' | 'storage' | 'settings' | 'all_settings' | 'about';
+type View = 'library' | 'player' | 'photo' | 'what_to_hide' | 'models' | 'stickers' | 'performance' | 'storage' | 'settings' | 'all_settings' | 'about';
 
 function startView( view: StartupInfo[ 'view' ] | undefined, opening: boolean ): View {
   switch ( view ) {
@@ -60,6 +62,7 @@ export function App( { startup }: AppProps ) {
   const [ libraryVisited, setLibraryVisited ] = useState( view === 'library' );
   // A library video to play: the path, and a count so the same one plays again.
   const [ playing, setPlaying ] = useState<{ path: string; nonce: number } | null>( null );
+  const [ photo, setPhoto ] = useState<LibraryPhotoSession | null>( null );
   const [ closingRun, setClosingRun ] = useState( false );
   const updates = useReleaseUpdates( startup?.native_updates === true );
   useBackground();
@@ -68,6 +71,12 @@ export function App( { startup }: AppProps ) {
     protect( 'leave', () => {
       setPlaying( ( current ) => ( { path, nonce: ( current?.nonce ?? 0 ) + 1 } ) );
       setView( 'player' );
+    } );
+  }, [] );
+  const viewPhoto = useCallback( ( session: LibraryPhotoSession ) => {
+    protect( 'leave', () => {
+      setPhoto( session );
+      setView( 'photo' );
     } );
   }, [] );
   const [ help, setHelp ] = useState<HelpRequest | null>( () => (
@@ -90,6 +99,7 @@ export function App( { startup }: AppProps ) {
     if ( target !== view ) {
       protect( 'leave', () => {
         if ( target === 'library' ) { setLibraryVisited( true ); }
+        if ( view === 'photo' ) { setPhoto( null ); }
         setView( target );
       } );
     }
@@ -153,9 +163,10 @@ export function App( { startup }: AppProps ) {
       <main className="app-main">
         {/* The player stays mounted, so a video keeps its place across views. */}
         <div className="view" hidden={view !== 'player'}>
-          <Player openAtStart={startup?.open ?? null} openError={startup?.open_error ?? null} request={playing} measureScrub={startup?.measure_scrub ?? false} measureScrubOnce={startup?.measure_scrub_once ?? false} />
+          <Player openAtStart={startup?.open ?? null} openError={startup?.open_error ?? null} request={playing} suspendPlayback={view === 'photo'} measureScrub={startup?.measure_scrub ?? false} measureScrubOnce={startup?.measure_scrub_once ?? false} />
         </div>
-        {libraryVisited && <LibraryView active={view === 'library'} onPlay={play} onHelp={onHelp} refreshMs={startup?.measure_library_scroll ?? null} />}
+        {libraryVisited && <LibraryView active={view === 'library'} onPlay={play} onViewPhoto={viewPhoto} onHelp={onHelp} refreshMs={startup?.measure_library_scroll ?? null} />}
+        {view === 'photo' && photo !== null && <LibraryPhotoViewer session={photo} onClose={() => { go( 'library' ); }} />}
         {view === 'what_to_hide' && <WhatToHide onHelp={onHelp} />}
         {view === 'models' && <ModelsView />}
         {view === 'stickers' && <StickersView />}

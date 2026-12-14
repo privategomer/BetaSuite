@@ -12,11 +12,13 @@ import { labelName } from '../i18n/labels';
 import { describeError, log } from '../log';
 import { getItem, pinType, saveAs, videoTypes, type ItemDetail } from './api';
 import { lookName, statusName, typeHint, typeName, typeWhy } from './names';
+import type { PhotoSelection } from './photos';
 
 interface ItemDrawerProps {
   readonly item: string;
   readonly active: boolean;
   readonly onPlay: ( path: string ) => void;
+  readonly onViewPhoto: ( selection: PhotoSelection ) => void;
   readonly onClose: () => void;
 }
 
@@ -31,8 +33,10 @@ function dateText( seconds: number ): string {
     .format( new Date( seconds * 1000 ) );
 }
 
-export function ItemDrawer( { item, active, onPlay, onClose }: ItemDrawerProps ) {
+export function ItemDrawer( { item, active, onPlay, onViewPhoto, onClose }: ItemDrawerProps ) {
   const heading = useRef<HTMLHeadingElement>( null );
+  const photoOrigin = useRef<HTMLButtonElement>( null );
+  const restorePhotoFocus = useRef( false );
   useLayoutEffect( () => { heading.current?.focus( { preventScroll: true } ); }, [] );
   const [ detail, setDetail ] = useState<ItemDetail | null>( null );
   const [ problem, setProblem ] = useState<EngineError | null>( null );
@@ -45,6 +49,20 @@ export function ItemDrawer( { item, active, onPlay, onClose }: ItemDrawerProps )
     setVerifiedGeneration( null );
   }
   const [ types, setTypes ] = useState<readonly string[]>( [] );
+
+  useLayoutEffect( () => {
+    if ( !active ) {
+      restorePhotoFocus.current = photoOrigin.current !== null;
+    } else if ( restorePhotoFocus.current && ( verifiedGeneration === generation || detail === null ) ) {
+      restorePhotoFocus.current = false;
+      const origin = photoOrigin.current;
+      photoOrigin.current = null;
+      // The file may have disappeared while the photo was open.
+      if ( document.activeElement === document.body ) {
+        ( origin?.isConnected === true && !origin.disabled ? origin : heading.current )?.focus( { preventScroll: true } );
+      }
+    }
+  }, [ active, detail, generation, verifiedGeneration ] );
 
   useEffect( () => {
     videoTypes().then( setTypes, ( error: unknown ) => { log.warn( `video types: ${describeError( error )}` ); } );
@@ -88,6 +106,7 @@ export function ItemDrawer( { item, active, onPlay, onClose }: ItemDrawerProps )
   const source = detail?.locations.find( ( location ) => location.availability === 'present' )?.path ?? null;
   const photo = detail?.kind === 'photo';
   const previews = detail?.preview_files ?? [];
+  const photoPending = photo && verifiedGeneration !== generation;
 
   const save = ( output: string ) => {
     const { stem, ext } = stemAndExtension( source ?? detail?.name ?? output );
@@ -162,7 +181,13 @@ export function ItemDrawer( { item, active, onPlay, onClose }: ItemDrawerProps )
                 {output.present
                   ? (
                     <>
-                      <button type="button" className="primary" onClick={() => { onPlay( output.path ); }}>
+                      <button type="button" className="primary" disabled={photoPending} onClick={( event ) => {
+                        if ( photo ) {
+                          photoOrigin.current = event.currentTarget;
+                          onViewPhoto( { detail, path: output.path, original: false } );
+                        }
+                        else { onPlay( output.path ); }
+                      }}>
                         {photo ? t( 'library.view' ) : t( 'library.play' )}
                       </button>
                       <button type="button" onClick={() => { save( output.path ); }}>{t( 'library.save_as' )}</button>
@@ -195,7 +220,13 @@ export function ItemDrawer( { item, active, onPlay, onClose }: ItemDrawerProps )
                 <span className="item-path">{location.path}</span>
                 <span className="item-why">{t( msgKey( 'availability.', location.availability ) )}</span>
                 {location.availability === 'present' && (
-                  <button type="button" onClick={() => { onPlay( location.path ); }}>
+                  <button type="button" disabled={photoPending} onClick={( event ) => {
+                    if ( photo ) {
+                      photoOrigin.current = event.currentTarget;
+                      onViewPhoto( { detail, path: location.path, original: true } );
+                    }
+                    else { onPlay( location.path ); }
+                  }}>
                     {photo ? t( 'library.view_source' ) : t( 'library.play_source' )}
                   </button>
                 )}

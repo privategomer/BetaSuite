@@ -1,90 +1,221 @@
-// Shows one local photo, the still sibling of the player's video. On a
-// result it can switch to the original and back: the original is the
-// result's item's file where it is now (the engine names the item; the
-// shell allows that one file, as for any file the player opens). Feedback
-// sits under it as under a video, with no time (../feedback).
 import { convertFileSrc } from '@tauri-apps/api/core';
-import { useEffect, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { FeedbackPanel } from '../feedback/FeedbackPanel';
 import { listMarks } from '../feedback/api';
 import { t } from '../i18n/format';
 import { describeError, log } from '../log';
 import { getItem, openVideo } from '../library/api';
+import { firstCensoredPhoto, firstOriginalPhoto, photoOrder, type LibraryPhotoSession } from '../library/photos';
 import type { PlayableVideo } from '../shell';
 
-function source( file: PlayableVideo ): string {
-  return file.file_url ?? convertFileSrc( file.path );
-}
-
-// The original of a result: its item's first present file, allowed for viewing; null for any other file.
-async function originalOf( path: string ): Promise<PlayableVideo | null> {
-  const marks = await listMarks( path );
-  if ( marks.result === null ) {
-    return null;
-  }
-  const detail = await getItem( marks.result.item );
-  const found = detail.locations.find( ( location ) => location.availability === 'present' );
-  return found === undefined ? null : await openVideo( found.path );
+interface Direction {
+  readonly available: boolean;
+  readonly move: () => void;
 }
 
 interface PhotoViewerProps {
-  readonly photo: PlayableVideo;
+  readonly selectionKey: string;
+  readonly name: string;
+  readonly originalPath: string | null;
+  readonly resultPath: string | null;
+  readonly startOriginal: boolean;
+  readonly prepared?: PlayableVideo;
+  readonly onClose: () => void;
+  readonly previous?: Direction;
+  readonly next?: Direction;
+  readonly moving?: boolean;
+  readonly navigationError?: boolean;
 }
 
-export function PhotoViewer( { photo }: PhotoViewerProps ) {
-  const [ original, setOriginal ] = useState<PlayableVideo | null>( null );
-  const [ showOriginal, setShowOriginal ] = useState( false );
+function PhotoImage( { path, prepared, original, onLoaded }: {
+  path: string;
+  prepared?: PlayableVideo;
+  original: boolean;
+  onLoaded: ( loaded: boolean ) => void;
+} ) {
+  const [ file, setFile ] = useState( prepared?.path === path ? prepared : null );
   const [ failed, setFailed ] = useState( false );
 
-  // The player keys this viewer by path, so a new photo starts with fresh state.
   useEffect( () => {
+    if ( prepared?.path === path ) { return; }
     let live = true;
-    originalOf( photo.path ).then( ( found ) => {
-      if ( live ) {
-        setOriginal( found );
-      }
+    openVideo( path ).then( opened => {
+      if ( live ) { setFile( opened ); }
     }, ( reason: unknown ) => {
-      // No switch then: the result is still shown.
-      log.warn( `finding the original of ${photo.name} failed: ${describeError( reason )}` );
+      log.warn( `opening photo failed: ${describeError( reason )}` );
+      if ( live ) { setFailed( true ); }
     } );
     return () => { live = false; };
-  }, [ photo ] );
+  }, [ path, prepared ] );
 
-  const shown = showOriginal && original !== null ? original : photo;
   useEffect( () => {
-    log.info( `showing ${shown.name}` );
-  }, [ shown ] );
+    if ( file !== null ) { log.info( `showing ${file.name}` ); }
+  }, [ file ] );
 
+  if ( failed ) { return <p className="player-error" role="alert">{t( 'photo.error' )}</p>; }
+  if ( file === null ) { return <p role="status">{t( 'photo.loading' )}</p>; }
+  return (
+    <div className="player-frame">
+      <img className="photo" src={file.file_url ?? convertFileSrc( file.path )}
+        alt={original ? t( 'photo.alt_original', { name: file.name } ) : t( 'photo.alt', { name: file.name } )}
+        onLoad={() => {
+          log.debug( `photo shown at ${Math.round( performance.now() ).toString()} ms` );
+          onLoaded( true );
+        }}
+        onError={() => {
+          log.warn( `cannot show ${file.name}` );
+          onLoaded( false );
+          setFailed( true );
+        }} />
+    </div>
+  );
+}
+
+function PhotoComparison( { originalPath, resultPath, startOriginal, prepared }: Pick<PhotoViewerProps,
+  'originalPath' | 'resultPath' | 'startOriginal' | 'prepared'> ) {
+  const [ showOriginal, setShowOriginal ] = useState( startOriginal );
+  const [ resultLoaded, setResultLoaded ] = useState( false );
+  const path = showOriginal ? originalPath : resultPath;
   return (
     <>
       <div className="player-stage">
-        {failed
-          ? <p className="player-error" role="alert">{t( 'photo.error' )}</p>
-          : (
-            <div className="player-frame">
-              <img
-                key={shown.path}
-                className="photo"
-                src={source( shown )}
-                alt={showOriginal ? t( 'photo.alt_original', { name: shown.name } ) : t( 'photo.alt', { name: shown.name } )}
-                onLoad={() => { log.debug( `photo shown at ${Math.round( performance.now() ).toString()} ms` ); }}
-                onError={() => {
-                  log.warn( `cannot show ${shown.name}` );
-                  setFailed( true );
-                }}
-              />
-            </div>
-          )}
+        {path !== null && <PhotoImage key={path} path={path} prepared={prepared} original={showOriginal}
+          onLoaded={loaded => { if ( !showOriginal ) { setResultLoaded( loaded ); } }} />}
       </div>
-      {original !== null && (
-        <div className="player-controls" role="group" aria-label={t( 'photo.controls' )}>
-          <button type="button" aria-pressed={showOriginal} onClick={() => {
-            setFailed( false );
+      {originalPath !== null && resultPath !== null && (
+        <div className="player-controls" role="group" aria-label={t( 'photo.comparison' )}>
+          <button type="button" onClick={() => {
+            setResultLoaded( false );
             setShowOriginal( !showOriginal );
-          }}>{showOriginal ? t( 'photo.show_result' ) : t( 'photo.show_original' )}</button>
+          }}>
+            {showOriginal ? t( 'photo.show_result' ) : t( 'photo.show_original' )}
+          </button>
         </div>
       )}
-      <FeedbackPanel key={photo.path} path={photo.path} now={() => 0} pause={() => undefined} seek={() => undefined} />
+      {!showOriginal && resultLoaded && resultPath !== null && (
+        <FeedbackPanel path={resultPath} now={() => 0} pause={() => undefined} seek={() => undefined} />
+      )}
     </>
   );
+}
+
+function PhotoViewer( props: PhotoViewerProps ) {
+  const { name, onClose, previous, next, moving = false, navigationError = false } = props;
+  const root = useRef<HTMLElement>( null );
+  const close = useRef<HTMLButtonElement>( null );
+  const back = useRef<HTMLButtonElement>( null );
+  const forward = useRef<HTMLButtonElement>( null );
+  useLayoutEffect( () => { close.current?.focus( { preventScroll: true } ); }, [] );
+
+  useEffect( () => {
+    if ( previous === undefined || next === undefined ) { return; }
+    const onKey = ( event: KeyboardEvent ) => {
+      const target = event.target;
+      if ( event.defaultPrevented || event.isComposing || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey
+        || !( target instanceof HTMLElement ) || root.current === null
+        || ( target !== document.body && !root.current.contains( target ) )
+        || target.closest( '.feedback, input, select, textarea, [contenteditable]' ) !== null
+        || root.current.querySelector( '.feedback-ask' ) !== null || document.querySelector( 'dialog[open]' ) !== null ) {
+        return;
+      }
+      const action = event.key === 'ArrowLeft' ? previous : event.key === 'ArrowRight' ? next : null;
+      if ( action !== null ) {
+        event.preventDefault();
+        if ( action.available && !moving ) {
+          ( event.key === 'ArrowLeft' ? back : forward ).current?.focus( { preventScroll: true } );
+          action.move();
+        }
+      }
+    };
+    window.addEventListener( 'keydown', onKey );
+    return () => { window.removeEventListener( 'keydown', onKey ); };
+  }, [ previous, next, moving ] );
+
+  return (
+    <section ref={root} className="player photo-viewer" aria-label={t( 'photo.controls' )}>
+      <div className="player-bar">
+        <span className="player-file" aria-live="polite">{name}</span>
+        <button ref={close} type="button" onClick={onClose}>{t( 'photo.close' )}</button>
+        {previous !== undefined && next !== undefined && (
+          <div className="photo-navigation" role="group" aria-label={t( 'photo.navigation' )}>
+            <button ref={back} type="button" aria-disabled={!previous.available || moving} onClick={() => {
+              if ( previous.available && !moving ) { previous.move(); }
+            }}>{t( 'photo.previous' )}</button>
+            <button ref={forward} type="button" aria-disabled={!next.available || moving} onClick={() => {
+              if ( next.available && !moving ) { next.move(); }
+            }}>{t( 'photo.next' )}</button>
+          </div>
+        )}
+      </div>
+      {moving && <p role="status">{t( 'photo.loading' )}</p>}
+      {navigationError && <p role="alert">{t( 'photo.navigation_error' )}</p>}
+      <PhotoComparison key={props.selectionKey} {...props} />
+    </section>
+  );
+}
+
+export function LibraryPhotoViewer( { session, onClose }: { session: LibraryPhotoSession; onClose: () => void } ) {
+  const [ order ] = useState( () => photoOrder( session ) );
+  const [ current, setCurrent ] = useState( { index: order.start, selection: session.selection } );
+  const [ exhausted, setExhausted ] = useState<readonly number[]>( [] );
+  const [ navigationError, setNavigationError ] = useState( false );
+  const [ moving, setMoving ] = useState( false );
+  const request = useRef<AbortController | null>( null );
+  useLayoutEffect( () => () => { request.current?.abort(); }, [] );
+
+  const available = ( step: -1 | 1 ) => !exhausted.includes( step ) && order.canMove( current.index, step );
+  const move = ( step: -1 | 1 ) => {
+    if ( request.current !== null ) { return; }
+    const controller = new AbortController();
+    request.current = controller;
+    setMoving( true );
+    setNavigationError( false );
+    order.move( current.index, step, controller.signal ).then( found => {
+      if ( controller.signal.aborted ) { return; }
+      if ( found === null ) { setExhausted( edges => [ ...edges, step ] ); }
+      else {
+        setExhausted( [] );
+        setCurrent( found );
+      }
+    }, ( reason: unknown ) => {
+      if ( !controller.signal.aborted ) {
+        log.warn( `photo navigation failed: ${describeError( reason )}` );
+        setNavigationError( true );
+      }
+    } ).finally( () => {
+      if ( !controller.signal.aborted ) {
+        request.current = null;
+        setMoving( false );
+      }
+    } );
+  };
+
+  const { detail, original, path } = current.selection;
+  return <PhotoViewer selectionKey={detail.item} name={detail.name} onClose={onClose}
+    originalPath={original ? path : firstOriginalPhoto( detail )}
+    resultPath={original ? firstCensoredPhoto( detail ) : path}
+    startOriginal={original} previous={{ available: available( -1 ), move: () => { move( -1 ); } }}
+    next={{ available: available( 1 ), move: () => { move( 1 ); } }} moving={moving} navigationError={navigationError} />;
+}
+
+export function StandalonePhotoViewer( { photo, onClose }: { photo: PlayableVideo; onClose: () => void } ) {
+  const [ originalPath, setOriginalPath ] = useState<string | null>( null );
+  useEffect( () => {
+    const controller = new AbortController();
+    const findOriginal = async () => {
+      const marks = await listMarks( photo.path );
+      controller.signal.throwIfAborted();
+      if ( marks.result?.kind !== 'photo' ) { return; }
+      const detail = await getItem( marks.result.item );
+      controller.signal.throwIfAborted();
+      setOriginalPath( firstOriginalPhoto( detail ) );
+    };
+    findOriginal().catch( ( reason: unknown ) => {
+      if ( !controller.signal.aborted ) { log.warn( `finding the original failed: ${describeError( reason )}` ); }
+    } );
+    return () => { controller.abort(); };
+  }, [ photo.path ] );
+
+  return <PhotoViewer selectionKey={photo.path} name={photo.name} onClose={onClose} originalPath={originalPath}
+    resultPath={photo.path} startOriginal={false} prepared={photo} />;
 }

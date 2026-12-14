@@ -21,7 +21,7 @@
 // "censored too much" at the time they are pressed (../feedback).
 //
 // PHOTOS. A photo (by its extension, as the catalog decides) is shown by
-// PhotoViewer instead: no timeline, no strip, a before and after switch.
+// the photo viewer instead: no timeline, no strip, a before and after switch.
 import { convertFileSrc } from '@tauri-apps/api/core';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { isEngineError, type EngineError } from '../engine/client';
@@ -34,7 +34,7 @@ import { openVideo } from '../library/api';
 import { isPhotoPath, MEDIA_EXTENSIONS } from '../library/names';
 import { pickVideo, uiMark, type PlayableVideo } from '../shell';
 import { clock } from './clock';
-import { PhotoViewer } from './PhotoViewer';
+import { StandalonePhotoViewer } from './PhotoViewer';
 import { frameAt, tileRect, useStrip, type LoadedStrip } from './strip';
 
 function source( video: PlayableVideo ): string {
@@ -78,12 +78,13 @@ interface PlayerProps {
   openError: EngineError | null;
   // A library video to play (a result or a source); nonce changes to play it again.
   request: { path: string; nonce: number } | null;
+  suspendPlayback?: boolean;
   // --measure-scrub: sweep the scrub track once per strip pass and log what it showed.
   measureScrub?: boolean;
   measureScrubOnce?: boolean;
 }
 
-export function Player( { openAtStart, openError, request, measureScrub = false, measureScrubOnce = false }: PlayerProps ) {
+export function Player( { openAtStart, openError, request, suspendPlayback = false, measureScrub = false, measureScrubOnce = false }: PlayerProps ) {
   const [ video, setVideo ] = useState<PlayableVideo | null>( openAtStart );
   const [ playbackNonce, setPlaybackNonce ] = useState( 0 );
   const [ autoPlay, setAutoPlay ] = useState( openAtStart !== null );
@@ -91,23 +92,36 @@ export function Player( { openAtStart, openError, request, measureScrub = false,
   const [ muted, setMuted ] = useState( openAtStart !== null );
   const [ error, setError ] = useState<string | null>( openError === null ? null : errorText( openError ) );
   const element = useRef<HTMLVideoElement>( null );
+  const picker = useRef<HTMLButtonElement>( null );
+  const pickRequest = useRef( 0 );
+  const openRequest = useRef( 0 );
+
+  // A pending open can resolve while the photo viewer is up. Consume its
+  // autoplay request so returning to the retained video also stays paused.
+  if ( suspendPlayback && autoPlay ) { setAutoPlay( false ); }
+
+  useEffect( () => {
+    if ( suspendPlayback && element.current?.paused === false ) { element.current.pause(); }
+  }, [ suspendPlayback, video ] );
 
   useEffect( () => {
     if ( request === null ) {
       return;
     }
     let live = true;
+    const opening = ++openRequest.current;
+    pickRequest.current++;
     openVideo( request.path ).then( ( playable ) => {
-      if ( live ) {
+      if ( live && openRequest.current === opening ) {
         setError( null );
         setAutoPlay( true );
         setMuted( false );
         setVideo( playable );
-        setPlaybackNonce( request.nonce );
+        setPlaybackNonce( nonce => nonce + 1 );
       }
     }, ( reason: unknown ) => {
       log.warn( `open_video failed: ${describeError( reason )}` );
-      if ( live ) {
+      if ( live && openRequest.current === opening ) {
         setError( isEngineError( reason ) ? errorText( reason ) : t( 'player.error.open_failed' ) );
       }
     } );
@@ -141,18 +155,24 @@ export function Player( { openAtStart, openError, request, measureScrub = false,
   }, [ video, playbackNonce ] );
 
   const open = () => {
+    const picking = ++pickRequest.current;
     pickVideo( t( 'player.dialog_title' ), t( 'player.dialog_filter' ), MEDIA_EXTENSIONS ).then(
       ( picked ) => {
-        if ( picked !== null ) {
+        if ( picked !== null && pickRequest.current === picking ) {
+          openRequest.current++;
           setError( null );
           setAutoPlay( false );
           setMuted( false );
           setVideo( picked );
+          setPlaybackNonce( nonce => nonce + 1 );
         }
       },
       ( reason: unknown ) => {
         log.error( `pick_video failed: ${describeError( reason )}` );
-        setError( t( 'player.error.open_failed' ) );
+        if ( pickRequest.current === picking ) {
+          openRequest.current++;
+          setError( t( 'player.error.open_failed' ) );
+        }
       },
     );
   };
@@ -384,10 +404,17 @@ export function Player( { openAtStart, openError, request, measureScrub = false,
   return (
     <section className="player">
       <div className="player-bar">
-        <button type="button" className="primary" onClick={open}>{t( 'player.open' )}</button>
-        {video !== null && <span className="player-file">{video.name}</span>}
+        <button ref={picker} type="button" className="primary" onClick={open}>{t( 'player.open' )}</button>
+        {video !== null && !photo && <span className="player-file">{video.name}</span>}
       </div>
-      {error === null && video !== null && photo && <PhotoViewer key={video.path} photo={video} />}
+      {error === null && video !== null && photo && (
+        <StandalonePhotoViewer key={`${video.path}:${String( playbackNonce )}`} photo={video} onClose={() => {
+          pickRequest.current++;
+          openRequest.current++;
+          setVideo( null );
+          picker.current?.focus( { preventScroll: true } );
+        }} />
+      )}
       {!( error === null && photo ) && <div className="player-stage">
         {error !== null && <p className="player-error" role="alert">{error}</p>}
         {error === null && video === null && <p className="player-empty">{t( 'player.empty' )}</p>}
@@ -398,9 +425,10 @@ export function Player( { openAtStart, openError, request, measureScrub = false,
               key={`${video.path}:${String( playbackNonce )}`}
               ref={element}
               src={source( video )}
-              autoPlay={autoPlay}
+              autoPlay={autoPlay && !suspendPlayback}
               muted={muted}
               preload="auto"
+              onPlay={event => { if ( suspendPlayback ) { event.currentTarget.pause(); } }}
               onClick={togglePlay}
               onError={( event ) => {
                 const code = event.currentTarget.error?.code;

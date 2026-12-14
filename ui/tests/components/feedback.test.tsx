@@ -108,6 +108,26 @@ test( 'Cancel restores the opener without saving, and mounting or switching resu
   expect( document.activeElement ).toBe( next );
 } );
 
+test( 'the picker sorts display names independently of detector keys and gives Cancel its own row', async () => {
+  const add = vi.fn();
+  ipc( { 'engine_request/feedback.list': () => ( {
+    result, labels: [ 'face_masc', 'exposed_armpits', 'exposed_feet', 'covered_breast' ], records: [],
+  } ), 'engine_request/feedback.add': add } );
+  const { FeedbackPanel } = await import( '../../src/feedback/FeedbackPanel' );
+  const host = await render( <FeedbackPanel path={path} now={() => 0} pause={vi.fn()} seek={vi.fn()} /> );
+  const opener = button( host, 'Missed something' );
+  await click( opener );
+  const choices = host.querySelector( '.feedback-labels' )!;
+  const footer = host.querySelector( '.feedback-footer' )!;
+  expect( Array.from( choices.querySelectorAll( 'button' ), control => control.textContent ) )
+    .toEqual( [ 'Bare feet', 'Covered breasts', 'Exposed armpits', 'Male face', 'Not sure' ] );
+  expect( document.activeElement ).toBe( button( choices, 'Bare feet' ) );
+  expect( footer.previousElementSibling ).toBe( choices );
+  await click( button( footer, 'Cancel' ) );
+  expect( document.activeElement ).toBe( opener );
+  expect( add ).not.toHaveBeenCalled();
+} );
+
 test( 'a failed save keeps the picker open and leaves focus alone', async () => {
   ipc( {
     'engine_request/feedback.list': () => ( { result, labels, records: [] } ),

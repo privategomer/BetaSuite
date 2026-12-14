@@ -345,7 +345,7 @@ test( 'preview slices use catalog detail paths independently of source, history 
   } );
   const { ItemDrawer } = await import( '../../src/library/ItemDrawer' );
   const play = vi.fn();
-  const host = await render( <ItemDrawer item="slice" active onClose={vi.fn()} onPlay={play} /> );
+  const host = await render( <ItemDrawer item="slice" active onClose={vi.fn()} onPlay={play} onViewPhoto={vi.fn()} /> );
   await send( 'engine-event', { name: 'catalog.changed', data: { items: [ 'slice' ] } } );
   await act( () => { finish( { ...detail, preview_files: [] } ); } );
   const previews = host.querySelector( '[aria-labelledby="item-previews-title"]' )!;

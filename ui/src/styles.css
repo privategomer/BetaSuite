@@ -188,6 +188,20 @@ button.primary:disabled {
   gap: 0.5rem;
 }
 
+.photo-viewer {
+  overflow-y: auto;
+}
+
+.photo-viewer .player-stage {
+  min-block-size: 12rem;
+}
+
+.photo-navigation {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
 .player-scrub {
   flex: 1;
   min-inline-size: 6rem;
@@ -243,8 +257,12 @@ button.primary:disabled {
   gap: 0.375rem;
 }
 
-.feedback-cancel {
-  margin-inline-start: auto;
+.feedback-footer {
+  display: flex;
+  justify-content: flex-end;
+  margin-block-start: 0.5rem;
+  padding-block-start: 0.5rem;
+  border-block-start: 1px solid var(--color-border);
 }
 
 .feedback-marks {

@@ -22,6 +22,7 @@ import {
 import { ItemDrawer } from './ItemDrawer';
 import { LibraryOptions } from './LibraryOptions';
 import { formatBytes, lookName, MEDIA_EXTENSIONS, statusName, typeName, typeWhy } from './names';
+import type { LibraryPhotoSession } from './photos';
 import { QueuePanel } from './QueuePanel';
 import { RunBar } from './RunBar';
 import { Thumb } from './Thumb';
@@ -39,6 +40,7 @@ interface LibraryViewProps {
   readonly active?: boolean;
   readonly refreshMs: number | null;
   readonly onPlay: ( path: string ) => void;
+  readonly onViewPhoto?: ( session: LibraryPhotoSession ) => void;
   readonly onHelp: OpenHelp;
 }
 
@@ -92,7 +94,7 @@ function FoldersPanel( { onFailure }: { onFailure: ( error: unknown ) => void } 
   );
 }
 
-export function LibraryView( { active = true, onPlay, onHelp, refreshMs }: LibraryViewProps ) {
+export function LibraryView( { active = true, onPlay, onViewPhoto, onHelp, refreshMs }: LibraryViewProps ) {
   const engine = useEngineStatus();
   const root = useRef<HTMLElement>( null );
   const scroll = useRef( new WeakMap<Element, { top: number; left: number }>() );
@@ -173,13 +175,16 @@ export function LibraryView( { active = true, onPlay, onHelp, refreshMs }: Libra
     }
   }, [ active ] );
 
-  const play = ( path: string ) => {
+  const rememberScroll = () => {
     const section = root.current;
-    if ( !active || section === null ) { return; }
+    if ( !active || section === null ) { return false; }
     for ( const pane of [ section, ...section.querySelectorAll( SCROLL_PANES ) ] ) {
       scroll.current.set( pane, { top: pane.scrollTop, left: pane.scrollLeft } );
     }
-    onPlay( path );
+    return true;
+  };
+  const play = ( path: string ) => {
+    if ( rememberScroll() ) { onPlay( path ); }
   };
 
   // The engine evaluates the local calendar date when it handles the query.
@@ -524,7 +529,11 @@ export function LibraryView( { active = true, onPlay, onHelp, refreshMs }: Libra
           </>}
         </div>
       </div>
-      {open !== null && <ItemDrawer key={open} item={open} active={active} onPlay={play} onClose={() => {
+      {open !== null && <ItemDrawer key={open} item={open} active={active} onPlay={play} onViewPhoto={selection => {
+        if ( rememberScroll() ) {
+          onViewPhoto?.( { selection, items, total, fetchPage: offset => listItems( filter, sort, descending, offset, PAGE ) } );
+        }
+      }} onClose={() => {
         setOpen( null );
         drawerOrigin.current?.focus( { preventScroll: true } );
       }} />}

@@ -120,6 +120,9 @@ function FeedbackForPath( { path, now, pause, seek }: FeedbackPanelProps ) {
   }
 
   const still = marks.result.kind === 'photo';
+  const collator = new Intl.Collator( document.documentElement.lang || undefined );
+  const labels = marks.labels.map( id => ( { id, name: labelName( id ) } ) )
+    .sort( ( a, b ) => collator.compare( a.name, b.name ) );
 
   const ask = ( verdict: Verdict, button: HTMLButtonElement ) => {
     const time = still ? null : now();
@@ -200,11 +203,14 @@ function FeedbackForPath( { path, now, pause, seek }: FeedbackPanelProps ) {
               : t( 'feedback.ask', { verdict: asking.verdict, time: clock( asking.time ) } )}
           </legend>
           <div className="feedback-labels">
-            {marks.labels.map( ( label, index ) => (
-              <button key={label} type="button" disabled={busy} ref={index === 0 ? firstChoice : undefined}
-                onClick={() => { choose( label ); }}>{labelName( label )}</button>
+            {labels.map( ( label, index ) => (
+              <button key={label.id} type="button" disabled={busy} ref={index === 0 ? firstChoice : undefined}
+                onClick={() => { choose( label.id ); }}>{label.name}</button>
             ) )}
-            <button type="button" disabled={busy} onClick={() => { choose( null ); }}>{t( 'feedback.not_sure' )}</button>
+            <button type="button" disabled={busy} ref={labels.length === 0 ? firstChoice : undefined}
+              onClick={() => { choose( null ); }}>{t( 'feedback.not_sure' )}</button>
+          </div>
+          <div className="feedback-footer">
             <button type="button" className="feedback-cancel" disabled={busy} onClick={close}>{t( 'feedback.cancel' )}</button>
           </div>
         </fieldset>
