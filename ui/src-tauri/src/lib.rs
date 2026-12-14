@@ -184,13 +184,10 @@ struct Closing(AtomicBool);
 /// the window itself, so that close goes through.
 struct CloseConfirmed(AtomicBool);
 
-/// The page holds unapplied changes (true) or none (false).
+/// The page is ready to guard settings and jobs.
 #[tauri::command]
 fn set_unsaved(unsaved: tauri::State<'_, unsaved::Unsaved>, held: bool) {
-    log::debug!(
-        "page {} unapplied changes",
-        if held { "holds" } else { "has no" }
-    );
+    log::debug!("page guards native close: {held}");
     unsaved.set(held);
 }
 
@@ -203,7 +200,7 @@ fn close_window(app: tauri::AppHandle) {
 }
 
 /// The next close request goes through without asking the page.
-pub(crate) fn confirm_close(app: &tauri::AppHandle) {
+fn confirm_close(app: &tauri::AppHandle) {
     app.state::<CloseConfirmed>()
         .0
         .store(true, Ordering::SeqCst);
@@ -533,10 +530,9 @@ pub fn run() -> i32 {
                     unsaved::OnClose::Close => close(app),
                     unsaved::OnClose::AskPage => {
                         api.prevent_close();
-                        log::info!("close held: the page has unapplied changes");
+                        log::info!("asking the page about closing");
                         if let Err(error) = window.emit("close-requested", ()) {
-                            log::warn!("could not ask the page about closing: {error}; closing");
-                            close(app);
+                            log::warn!("could not ask the page about closing: {error}");
                         }
                     }
                 }
@@ -591,7 +587,15 @@ pub fn run() -> i32 {
         if let RunEvent::ExitRequested { code, api, .. } = &event {
             // The last window closing asks to exit with no code; the
             // shutdown thread asks again with code 0 once the engine is down.
-            if code.is_none() && app.state::<Closing>().0.load(Ordering::SeqCst) {
+            let closing = app.state::<Closing>().0.load(Ordering::SeqCst);
+            if !closing && app.state::<unsaved::Unsaved>().held() {
+                // A system Quit can arrive without a window close event.
+                api.prevent_exit();
+                tray::bring_back(app, "quit");
+                if let Err(error) = app.emit("close-requested", ()) {
+                    log::warn!("could not ask the page about quitting: {error}");
+                }
+            } else if code.is_none() && closing {
                 log::debug!("window gone; waiting for the engine to stop");
                 api.prevent_exit();
             } else {

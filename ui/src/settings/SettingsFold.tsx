@@ -4,25 +4,24 @@ import type { OpenHelp } from '../help/location';
 import { msgKey, t } from '../i18n/format';
 import { nestByParent, type Row, type Screen } from './model';
 import { SettingRow } from './SettingRow';
-import type { Loaded } from './useSettings';
+import type { Editing } from './draft';
 
 interface SettingsFoldProps {
   readonly screen: Screen;
-  readonly data: Loaded;
+  readonly data: Editing;
   readonly onHelp: OpenHelp;
-  readonly onChanged: () => void;
   // Paths the host screen shows itself.
   readonly omit?: readonly string[];
   // Every remaining setting behind "More options", simple or not.
   readonly folded?: boolean;
 }
 
-export function SettingRows( { rows, data, onHelp, onChanged }: { rows: readonly Row[] } & Omit<SettingsFoldProps, 'screen'> ) {
+export function SettingRows( { rows, data, onHelp }: { rows: readonly Row[] } & Omit<SettingsFoldProps, 'screen'> ) {
   return (
     <>
       {nestByParent( rows ).map( ( { row, depth } ) => (
         <div key={row.entry.path} className="setting-nest" data-depth={Math.min( depth, 3 )}>
-          <SettingRow row={row} data={data} onHelp={onHelp} onChanged={onChanged} />
+          <SettingRow row={row} data={data} onHelp={onHelp} />
         </div>
       ) )}
     </>
@@ -51,7 +50,7 @@ function groupOf( { entry }: Row ): string {
   }
 }
 
-function SettingsGroup( { name, rows, data, onHelp, onChanged, folded }: {
+function SettingsGroup( { name, rows, data, onHelp, folded }: {
   readonly name: string;
   readonly rows: readonly Row[];
 } & Omit<SettingsFoldProps, 'screen'> ) {
@@ -63,14 +62,14 @@ function SettingsGroup( { name, rows, data, onHelp, onChanged, folded }: {
   return (
     <section className="settings-fold" aria-labelledby={title === null ? undefined : `${panelId}-title`}>
       {title !== null && <h3 id={`${panelId}-title`}>{title}</h3>}
-      <SettingRows rows={simple} data={data} onHelp={onHelp} onChanged={onChanged} />
+      <SettingRows rows={simple} data={data} onHelp={onHelp} />
       {advanced.length > 0 && (
         <>
           <button type="button" className="fold-toggle" aria-expanded={open} aria-controls={panelId} onClick={() => { setOpen( !open ); }}>
             {open ? t( 'settings.fold.advanced_open', { count: advanced.length } ) : t( 'settings.fold.advanced_closed', { count: advanced.length } )}
           </button>
           <div id={panelId} className="fold-panel" hidden={!open}>
-            {open && <SettingRows rows={advanced} data={data} onHelp={onHelp} onChanged={onChanged} />}
+            {open && <SettingRows rows={advanced} data={data} onHelp={onHelp} />}
           </div>
         </>
       )}
@@ -78,7 +77,7 @@ function SettingsGroup( { name, rows, data, onHelp, onChanged, folded }: {
   );
 }
 
-export function SettingsFold( { screen, data, onHelp, onChanged, omit = [], folded = false }: SettingsFoldProps ) {
+export function SettingsFold( { screen, data, onHelp, omit = [], folded = false }: SettingsFoldProps ) {
   const groups = new Map<string, Row[]>();
   for ( const row of data.rows ) {
     if ( row.entry.screen === screen && !omit.includes( row.entry.path ) ) {
@@ -95,7 +94,7 @@ export function SettingsFold( { screen, data, onHelp, onChanged, omit = [], fold
     <>
       {screen === 'other' && <p className="settings-intro">{t( 'settings.other_intro' )}</p>}
       {[ ...groups ].map( ( [ name, rows ] ) => (
-        <SettingsGroup key={name} name={name} rows={rows} data={data} onHelp={onHelp} onChanged={onChanged} folded={folded} />
+        <SettingsGroup key={name} name={name} rows={rows} data={data} onHelp={onHelp} folded={folded} />
       ) )}
     </>
   );

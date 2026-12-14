@@ -248,10 +248,14 @@ export function RefusedPairsEditor( { value, onChange, schema, inputId, disabled
 
 // --- profile map: { glob: profile } or None ---------------------------------------
 
-export function ProfileMapEditor( { value, onChange, context, disabled, entry, schema, inputId }: EditorProps ) {
-  const map = isRecord( value ) ? Object.entries( value ).map( ( [ pattern, profile ] ) => [ pattern, display( profile ) ] as const ) : [];
+export function ProfileMapEditor( { value, onChange, context, disabled, entry, schema, inputId, invalid, onInvalid }: EditorProps ) {
+  const map = Array.isArray( invalid ) ? invalid as [ string, string ][] : isRecord( value ) ? Object.entries( value ).map( ( [ pattern, profile ] ) => [ pattern, display( profile ) ] as const ) : [];
   const profiles = registeredProfiles( context, schema );
   const write = ( rows: ReadonlyArray<readonly [ string, string ]> ) => {
+    if ( new Set( rows.map( ( [ pattern ] ) => pattern ) ).size !== rows.length ) {
+      onInvalid?.( rows );
+      return;
+    }
     onChange( rows.length === 0 && entry.nullable === true ? null : Object.fromEntries( rows ) );
   };
   return (

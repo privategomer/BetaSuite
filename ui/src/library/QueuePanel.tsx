@@ -7,6 +7,7 @@ import { isEngineError, type EngineError } from '../engine/client';
 import { errorText } from '../i18n/errors';
 import { msgKey, t } from '../i18n/format';
 import { describeError, log } from '../log';
+import { protect } from '../unsaved';
 import { jobCommand, moveJob, type JobRow, type QueueCommand } from './api';
 import { controlQueue, queueNow, refreshJobs, stageSecondsLeft, useQueue, type Progress } from './jobs';
 import { formatSeconds } from './names';
@@ -123,7 +124,11 @@ export function QueuePanel( { onPlay }: { onPlay: ( path: string ) => void } ) {
             if ( !pauseDisabled ) { wideAction( 'job.pause_all' ); }
           }}>{t( 'queue.pause_all' )}</button>
           <button type="button" aria-disabled={resumeDisabled} onClick={() => {
-            if ( !resumeDisabled ) { wideAction( 'job.resume_all' ); }
+            if ( !resumeDisabled ) {
+              protect( 'work', () => {
+                if ( queueNow().connection === queue.connection ) { wideAction( 'job.resume_all' ); }
+              } );
+            }
           }}>{t( 'queue.resume_all' )}</button>
           <button type="button" aria-disabled={cancelDisabled} onClick={() => {
             if ( !cancelDisabled ) { setConfirming( queue.connection ); }
@@ -159,7 +164,15 @@ export function QueuePanel( { onPlay }: { onPlay: ( path: string ) => void } ) {
                 <button type="button" disabled={rowActionsDisabled} onClick={() => { rowAction( jobCommand( 'job.pause', row.job ), 'job.pause' ); }}>{t( 'queue.pause' )}</button>
               )}
               {row.state === 'paused' && (
-                <button type="button" className="primary" disabled={rowActionsDisabled} onClick={() => { rowAction( jobCommand( 'job.resume', row.job ), 'job.resume' ); }}>{t( 'queue.resume' )}</button>
+                <button type="button" className="primary" disabled={rowActionsDisabled} onClick={() => {
+                  protect( 'work', () => {
+                    const now = queueNow();
+                    if ( now.connection === queue.connection && now.loaded && now.pending === null && !now.state?.cancelling
+                      && now.rows.some( item => item.job === row.job && item.state === 'paused' ) ) {
+                      rowAction( jobCommand( 'job.resume', row.job ), 'job.resume' );
+                    }
+                  } );
+                }}>{t( 'queue.resume' )}</button>
               )}
               {row.state === 'queued' && row !== waiting[ 0 ] && (
                 <button type="button" disabled={rowActionsDisabled} aria-label={t( 'queue.up_label', { name: jobName( row ) } )} onClick={() => { move( row, -1 ); }}>{t( 'queue.up' )}</button>

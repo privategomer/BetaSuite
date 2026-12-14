@@ -1,6 +1,7 @@
 import { expect, test, vi } from 'vitest';
 import type { Category, StorageUsage } from '../../src/resources/api';
-import { button, change, click } from './editing-controls';
+import { settingsFixture } from './settings-fixture';
+import { button, change, checkEdits, click } from './editing-controls';
 import { ipc, render } from './harness';
 
 const categories = [
@@ -12,6 +13,7 @@ const categories = [
 
 async function storage( usage: () => StorageUsage, handlers: Parameters<typeof ipc>[0] ) {
   ipc( {
+    ...settingsFixture( { cache_dir: null } ).handlers,
     engine_status: () => ( { state: 'ready', pid: 42, version: '2.0.0', protocol: 1 } ),
     setup_status: () => ( { finished: { cache_freed_bytes: 2 ** 20 } } ),
     'engine_request/storage.usage': usage,
@@ -83,11 +85,12 @@ test( 'cleanup previews costly work, refreshes freed sizes, and keeps shared cac
 } );
 
 test( 'setting and resetting the cache path send the selected path and explain when it takes effect', async () => {
-  let source: StorageUsage['cache_source'] = 'default';
-  const changed = { moves: [], may_move: [], written: true, dry_run: false };
-  const set = vi.fn( () => { source = 'setting'; return changed; } );
-  const reset = vi.fn( () => { source = 'default'; return changed; } );
-  const host = await storage( () => ( { categories: [], disks: [], busy: false, cache_source: source } ), {
+  vi.useFakeTimers();
+  const f = settingsFixture( { cache_dir: null } );
+  const set = vi.fn( ( args ) => f.set( args ) );
+  const reset = vi.fn( ( args ) => f.set( args ) );
+  const host = await storage( () => ( { categories: [], disks: [], busy: false, cache_source: f.local.has( 'cache_dir' ) ? 'setting' : 'default' } ), {
+    ...f.handlers,
     'engine_request/config.set': set, 'engine_request/config.reset': reset,
   } );
   const cache = host.querySelector( '[aria-labelledby="storage-cache"]' )!;
@@ -95,15 +98,27 @@ test( 'setting and resetting the cache path send the selected path and explain w
   expect( cache.textContent ).toContain( "The cache is in the system's cache folder." );
   expect( save.disabled ).toBe( true );
   await change( cache.querySelector( 'input' )!, ' /scratch/new-cache  ' );
-  await click( save );
+  expect( save.disabled ).toBe( true );
+  await checkEdits();
   expect( set ).toHaveBeenCalledExactlyOnceWith( expect.objectContaining( {
-    data: { values: { cache_dir: '/scratch/new-cache' } },
+    data: { values: { cache_dir: '/scratch/new-cache' }, dry_run: true, include_draft: true },
+  } ) );
+  await click( save );
+  expect( set ).toHaveBeenCalledTimes( 2 );
+  expect( set ).toHaveBeenLastCalledWith( expect.objectContaining( {
+    data: { values: { cache_dir: '/scratch/new-cache' }, dry_run: false },
   } ) );
   expect( cache.querySelector( '[role="status"]' )?.textContent ).toBe( 'Saved. It takes effect when the app starts again.' );
   expect( cache.textContent ).toContain( 'The cache is in a folder you chose.' );
   expect( cache.textContent ).toContain( 'The old folder is then listed here to delete' );
   await click( button( cache, "Back to the system's folder" ) );
-  expect( reset ).toHaveBeenCalledExactlyOnceWith( expect.objectContaining( { data: { paths: [ 'cache_dir' ] } } ) );
+  await checkEdits();
+  expect( reset ).toHaveBeenCalledExactlyOnceWith( expect.objectContaining( {
+    data: { paths: [ 'cache_dir' ], dry_run: true, include_draft: true },
+  } ) );
+  await click( button( cache, 'Apply' ) );
+  expect( reset ).toHaveBeenCalledTimes( 2 );
+  expect( reset ).toHaveBeenLastCalledWith( expect.objectContaining( { data: { paths: [ 'cache_dir' ], dry_run: false } } ) );
   expect( cache.textContent ).toContain( "The cache is in the system's cache folder." );
 } );
 

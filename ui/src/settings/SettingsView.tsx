@@ -3,7 +3,7 @@
 // their own folds; Other is a tab of its own.
 import { useId, useRef, useState, type KeyboardEvent } from 'react';
 import type { OpenHelp } from '../help/location';
-import { errorText } from '../i18n/errors';
+import { DraftBar } from '../settings/DraftBar';
 import { t } from '../i18n/format';
 import { SCREENS, type Screen } from './model';
 import { SettingsFold } from './SettingsFold';
@@ -15,11 +15,10 @@ interface SettingsViewProps {
 }
 
 export function SettingsView( { onHelp }: SettingsViewProps ) {
-  const { settings, reload } = useSettings();
+  const { data, draft } = useSettings();
   const [ current, setCurrent ] = useState<Screen>( SCREENS[ 0 ] ?? 'run' );
   const tabs = useRef( new Map<Screen, HTMLButtonElement>() );
   const baseId = useId();
-  const data = settings.state === 'ready' ? settings.data : settings.state === 'loading' ? settings.last : null;
 
   // Arrow keys, Home and End move between tabs, as a tab list does.
   const onKey = ( event: KeyboardEvent ) => {
@@ -40,10 +39,8 @@ export function SettingsView( { onHelp }: SettingsViewProps ) {
   if ( data === null ) {
     return (
       <div className="settings-view">
-        <p className="settings-wait" role="status">
-          {settings.state === 'failed' ? ( settings.error === null ? t( 'settings.request_failed' ) : errorText( settings.error ) )
-            : t( 'settings.loading' )}
-        </p>
+        {draft.loadError === null && <p className="settings-wait" role="status">{t( 'settings.loading' )}</p>}
+        <DraftBar draft={draft} />
       </div>
     );
   }
@@ -69,8 +66,9 @@ export function SettingsView( { onHelp }: SettingsViewProps ) {
         ) )}
       </div>
       <div role="tabpanel" id={`${baseId}-${current}-panel`} aria-labelledby={`${baseId}-${current}-tab`} className="settings-panel">
-        <SettingsFold key={current} screen={current} data={data} onHelp={onHelp} onChanged={reload} />
+        <SettingsFold key={current} screen={current} data={data} onHelp={onHelp} />
       </div>
+      <DraftBar draft={draft} />
     </div>
   );
 }

@@ -184,7 +184,7 @@ export function StyleEditor( props: EditorProps ) {
   const artStyle = typeof styleValue === 'string' ? styleValue : DEFAULT_ART_STYLE;
   const requests = useMemo( () => new Map<string, PreviewRequest>( [ [ 'preview', previewOf( entry.kind, path, artStyle ) ] ] ),
     [ entry.kind, path, artStyle ] );
-  const previews = usePreviews( requests, path === undefined ? {} : { [ path ]: value ?? variant.fresh }, path !== undefined );
+  const previews = usePreviews( requests, context.overrides ?? {}, path !== undefined, context.resets );
   const drawn = previews.drawn.get( 'preview' );
 
   return (

@@ -4,29 +4,27 @@
 // job holds the queue the engine refuses changes (config.busy), and each
 // row says so.
 import type { OpenHelp } from '../help/location';
-import { errorText } from '../i18n/errors';
+import { DraftBar } from '../settings/DraftBar';
 import { t } from '../i18n/format';
 import { SettingsFold } from '../settings/SettingsFold';
 import { useSettings } from '../settings/useSettings';
 
 export function LibraryOptions( { onHelp }: { onHelp: OpenHelp } ) {
-  const { settings, reload } = useSettings();
-  const data = settings.state === 'ready' ? settings.data : settings.state === 'loading' ? settings.last : null;
+  const { data, draft } = useSettings();
   if ( data === null ) {
-    return settings.state === 'failed'
-      ? <p className="run-problem">{settings.error === null ? t( 'settings.request_failed' ) : errorText( settings.error )}</p>
-      : null;
+    return <DraftBar draft={draft} />;
   }
   return (
     <>
       <section className="queue" aria-labelledby="run-options-title">
         <h3 id="run-options-title">{t( 'library.run_options' )}</h3>
-        <SettingsFold screen="run" data={data} onHelp={onHelp} onChanged={reload} />
+        <SettingsFold screen="run" data={data} onHelp={onHelp} />
       </section>
       <section className="queue" aria-labelledby="library-options-title">
         <h3 id="library-options-title">{t( 'library.library_options' )}</h3>
-        <SettingsFold screen="library" data={data} onHelp={onHelp} onChanged={reload} />
+        <SettingsFold screen="library" data={data} onHelp={onHelp} />
       </section>
+      <DraftBar draft={draft} />
     </>
   );
 }

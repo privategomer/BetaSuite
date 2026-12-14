@@ -161,9 +161,15 @@ export const discardPending = async ( id?: string ) =>
 // A change met config.busy: keep it for when the jobs are done.
 // One request, so a change that sets some settings and removes others
 // waits, and is checked, as one.
-export async function changeAfterJobs( change: SettingsChange ): Promise<void> {
+export async function changeAfterJobs( change: SettingsChange ): Promise<'now' | 'after_jobs'> {
   const resets = change.resets ?? [];
-  await engineRequest( 'config.set', { values: change.values ?? {}, ...( resets.length > 0 ? { resets } : {} ), when: 'after_jobs' } );
+  const reply = await engineRequest( 'config.set', {
+    values: change.values ?? {}, ...( resets.length > 0 ? { resets } : {} ), when: 'after_jobs',
+  } ) as { when: string; id?: string; dry_run: boolean };
+  if ( !reply.dry_run && ( reply.when === 'now' || ( reply.when === 'after_jobs' && reply.id ) ) ) {
+    return reply.when;
+  }
+  throw new Error( 'Missing confirmation for the queued settings change' );
 }
 
 // A change met config.busy: pause and apply, or cancel and start again with it.

@@ -2,7 +2,7 @@
 // tab, by what a change costs, or to the ones changed from their default.
 import { useDeferredValue, useId, useMemo, useState } from 'react';
 import type { OpenHelp } from '../help/location';
-import { errorText } from '../i18n/errors';
+import { DraftBar } from '../settings/DraftBar';
 import { t } from '../i18n/format';
 import { byScreen, COST_ORDER, filterRows, NO_FILTERS, SCREENS, searchText, type Cost, type Filters, type Row, type Screen } from './model';
 import { SettingRows } from './SettingsFold';
@@ -15,11 +15,10 @@ interface AllSettingsProps {
 }
 
 export function AllSettings( { initialQuery = '', onHelp }: AllSettingsProps ) {
-  const { settings, reload } = useSettings();
+  const { data, draft } = useSettings();
   const [ filters, setFilters ] = useState<Filters>( { ...NO_FILTERS, query: initialQuery } );
   const query = useDeferredValue( filters.query );
   const searchId = useId();
-  const data = settings.state === 'ready' ? settings.data : settings.state === 'loading' ? settings.last : null;
 
   const texts = useMemo( () => {
     const map = new Map<Row, string>();
@@ -35,17 +34,15 @@ export function AllSettings( { initialQuery = '', onHelp }: AllSettingsProps ) {
     if ( data === null ) {
       return new Map<Screen, Row[]>();
     }
-    const found = filterRows( data.rows, { ...filters, query }, ( row ) => texts.get( row ) ?? '', data.values );
+    const found = filterRows( data.rows, { ...filters, query }, ( row ) => texts.get( row ) ?? '', draft.saved?.values ?? data.values );
     return byScreen( found );
-  }, [ data, filters, query, texts ] );
+  }, [ data, filters, query, texts, draft ] );
 
   if ( data === null ) {
     return (
       <div className="all-settings">
-        <p className="settings-wait" role="status">
-          {settings.state === 'failed' ? ( settings.error === null ? t( 'settings.request_failed' ) : errorText( settings.error ) )
-            : t( 'settings.loading' )}
-        </p>
+        {draft.loadError === null && <p className="settings-wait" role="status">{t( 'settings.loading' )}</p>}
+        <DraftBar draft={draft} />
       </div>
     );
   }
@@ -54,6 +51,7 @@ export function AllSettings( { initialQuery = '', onHelp }: AllSettingsProps ) {
   const set = ( change: Partial<Filters> ) => { setFilters( ( previous ) => ( { ...previous, ...change } ) ); };
 
   return (
+    <>
     <div className="all-settings">
       <p className="settings-intro">{t( 'settings.all_intro' )}</p>
       <div className="settings-filters" role="search">
@@ -95,9 +93,11 @@ export function AllSettings( { initialQuery = '', onHelp }: AllSettingsProps ) {
       {[ ...groups.entries() ].filter( ( [ , rows ] ) => rows.length > 0 ).map( ( [ screen, rows ] ) => (
         <section key={screen} className="settings-group" aria-label={screenName( screen )}>
           <h2>{screenName( screen )}</h2>
-          <SettingRows rows={rows} data={data} onHelp={onHelp} onChanged={reload} />
+          <SettingRows rows={rows} data={data} onHelp={onHelp} />
         </section>
       ) )}
     </div>
+    <DraftBar draft={draft} />
+    </>
   );
 }

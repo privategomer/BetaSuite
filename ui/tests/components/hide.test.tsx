@@ -34,6 +34,7 @@ async function openHide( backend: 'nudenet_v3' | 'retinanet_v2' ) {
     } ) };
   } );
   ipc( { ...fixture.handlers, 'engine_request/preview.look': preview,
+    'engine_request/models.list': () => ( { in_use: { person: null }, custom: {}, models: [] } ),
     set_unsaved: vi.fn(), look_image: () => Array.from( atob( png ), char => char.charCodeAt( 0 ) ) } );
   const { WhatToHide } = await import( '../../src/hide/WhatToHide' );
   const host = await render( <WhatToHide onHelp={vi.fn()} /> );
@@ -107,13 +108,13 @@ test( 'figure and grid share pending selection, with keyboard focus and no write
   expect( apply.disabled ).toBe( true );
   await checkEdits();
   expect( request().overrides ).toEqual( { items_to_censor: [ 'exposed_breast' ] } );
-  const data = { values: { items_to_censor: [ 'exposed_breast' ] }, dry_run: true };
+  const data = { values: { items_to_censor: [ 'exposed_breast' ] }, dry_run: true, include_draft: true };
   expect( set ).toHaveBeenCalledExactlyOnceWith( expect.objectContaining( { data } ) );
   expect( host.querySelector( '.hide-pending .cost-notice' )?.textContent ).toContain( 'Every video is censored again' );
   expect( local.size ).toBe( 0 );
   expect( apply.disabled ).toBe( false );
   await click( apply );
-  expect( set ).toHaveBeenLastCalledWith( expect.objectContaining( { data: { ...data, dry_run: false } } ) );
+  expect( set ).toHaveBeenLastCalledWith( expect.objectContaining( { data: { values: data.values, dry_run: false } } ) );
   expect( local.get( 'items_to_censor' ) ).toEqual( [ 'exposed_breast' ] );
   expect( toggle( 'exposed_breast' ).checked ).toBe( true );
 } );
@@ -142,7 +143,31 @@ test.each( [ 'retinanet_v2', 'nudenet_v3' ] as const )( '%s exposes the correct 
     expect( set ).not.toHaveBeenCalled();
   } else {
     expect( set ).toHaveBeenCalledExactlyOnceWith( expect.objectContaining( {
-      data: { values: { items_to_censor: [ 'covered_armpits', 'covered_anus' ] }, dry_run: true },
+      data: { values: { items_to_censor: [ 'covered_armpits', 'covered_anus' ] }, dry_run: true, include_draft: true },
     } ) );
   }
+} );
+
+test( 'reverse window, frame and person settings stay together across a mode change', async () => {
+  const { host, tile, local, set } = await openHide( 'nudenet_v3' );
+  const mode = ( name: string ) => host.querySelector<HTMLInputElement>( `.hide-mode input[value="${name}"]` )!;
+  const strength = () => host.querySelector<HTMLInputElement>( '.hide-frame input[type="number"]' )!;
+  await click( mode( 'reverse' ) );
+  await click( tile( 'exposed_breast' ).querySelector( 'button' )! );
+  await change( strength(), '42' );
+  await click( host.querySelector<HTMLInputElement>( '.hide-reverse input[type="checkbox"]' )! );
+  await click( mode( 'normal' ) );
+  await click( mode( 'reverse' ) );
+  expect( strength().value ).toBe( '42' );
+  await checkEdits();
+  const values = {
+    'reverse.enabled': true,
+    'reverse.windows.exposed_breast.censor_style': { type: 'show' },
+    'reverse.frame_style': { type: 'blur', method: 'triple_box', strength: 42, dim: 0.4 },
+    'reverse.person_windows.enabled': true,
+  };
+  expect( set ).toHaveBeenCalledExactlyOnceWith( expect.objectContaining( { data: { values, dry_run: true, include_draft: true } } ) );
+  expect( local.size ).toBe( 0 );
+  await click( button( host.querySelector( '.draft-bar' )!, 'Apply' ) );
+  expect( Object.fromEntries( local ) ).toEqual( values );
 } );

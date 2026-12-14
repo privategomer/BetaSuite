@@ -15,6 +15,8 @@ import { noneMeaning } from './text';
 // config holds (to list profiles) and any setting's current value.
 export interface EditorContext {
   readonly paths: readonly string[];
+  readonly overrides?: Readonly<Record<string, unknown>>;
+  readonly resets?: readonly string[];
   readonly valueOf: ( path: string ) => unknown;
 }
 
@@ -23,6 +25,8 @@ export interface EditorProps {
   readonly schema: Schema;
   readonly context: EditorContext;
   readonly value: unknown;
+  readonly invalid?: unknown;
+  readonly onInvalid?: ( input: unknown ) => void;
   // The concrete path being edited (a pattern's chosen instance), when known.
   readonly path?: string;
   readonly onChange: ( value: unknown ) => void;
@@ -96,7 +100,7 @@ function Toggle( { value, onChange, inputId, descriptionId, disabled }: EditorPr
 
 function NumberEditor( props: EditorProps ) {
   const { entry, value, onChange, inputId, descriptionId, disabled } = props;
-  const [ text, setText ] = useDraftText( value, ( current ) => ( typeof current === 'number' ? String( current ) : '' ) );
+  const [ text, setText ] = useDraftText( props.invalid ?? value, ( current ) => ( typeof current === 'string' ? current : typeof current === 'number' ? String( current ) : '' ) );
   const isNone = showsNone( props );
   return (
     <span className="editor-number">
@@ -115,8 +119,10 @@ function NumberEditor( props: EditorProps ) {
           onChange={( event ) => {
             setText( event.target.value );
             const parsed = Number( event.target.value );
-            if ( event.target.value.trim() !== '' && Number.isFinite( parsed ) ) {
-              onChange( entry.kind === 'int' ? Math.trunc( parsed ) : parsed );
+            if ( event.target.value.trim() !== '' && Number.isFinite( parsed ) && ( entry.kind !== 'int' || Number.isInteger( parsed ) ) ) {
+              onChange( parsed );
+            } else {
+              props.onInvalid?.( event.target.value );
             }
           }}
         />
@@ -202,7 +208,8 @@ function TextEditor( props: EditorProps ) {
 
 function PathsEditor( props: EditorProps ) {
   const { value, onChange, inputId, descriptionId, disabled } = props;
-  const lines = Array.isArray( value ) ? value.map( display ) : [];
+  const [ text, setText ] = useDraftText( value, current => Array.isArray( current ) ? current.map( display ).join( '\n' ) : '' );
+  const lines = text.split( '\n' );
   return (
     <span className="editor-paths">
       {!showsNone( props ) && (
@@ -211,9 +218,9 @@ function PathsEditor( props: EditorProps ) {
           aria-describedby={descriptionId}
           rows={Math.max( 2, lines.length + 1 )}
           spellCheck={false}
-          value={lines.join( '\n' )}
+          value={text}
           disabled={disabled}
-          onChange={( event ) => { onChange( event.target.value.split( '\n' ).map( ( line ) => line.trim() ).filter( ( line ) => line !== '' ) ); }}
+          onChange={( event ) => { setText( event.target.value ); onChange( event.target.value.split( '\n' ).map( ( line ) => line.trim() ).filter( ( line ) => line !== '' ) ); }}
         />
       )}
       <NoneSwitch {...props} fallback={[]} />
@@ -223,7 +230,7 @@ function PathsEditor( props: EditorProps ) {
 
 function SizesEditor( props: EditorProps ) {
   const { value, onChange, inputId, descriptionId, disabled } = props;
-  const [ text, setText ] = useDraftText( value, ( current ) => ( Array.isArray( current ) ? current.join( ', ' ) : '' ) );
+  const [ text, setText ] = useDraftText( props.invalid ?? value, ( current ) => ( typeof current === 'string' ? current : Array.isArray( current ) ? current.join( ', ' ) : '' ) );
   return (
     <span className="editor-sizes">
       {!showsNone( props ) && (
@@ -240,6 +247,8 @@ function SizesEditor( props: EditorProps ) {
             const sizes = parts.map( Number );
             if ( sizes.every( ( size ) => Number.isInteger( size ) ) ) {
               onChange( sizes );
+            } else {
+              props.onInvalid?.( event.target.value );
             }
           }}
         />
@@ -283,8 +292,9 @@ function LabelsEditor( props: EditorProps ) {
   );
 }
 
-function ColorEditor( { value, onChange, inputId, descriptionId, disabled }: EditorProps ) {
-  const parts = Array.isArray( value ) && value.length === 3 ? value.map( Number ) : [ 0, 0, 0 ];
+function ColorEditor( { value, onChange, inputId, descriptionId, disabled, invalid, onInvalid }: EditorProps ) {
+  const raw = invalid ?? value;
+  const parts = Array.isArray( raw ) && raw.length === 3 ? raw.map( String ) : [ '0', '0', '0' ];
   return (
     <span className="editor-color" role="group" aria-labelledby={`${inputId}-label`} aria-describedby={descriptionId}>
       {parts.map( ( part, index ) => (
@@ -301,8 +311,9 @@ function ColorEditor( { value, onChange, inputId, descriptionId, disabled }: Edi
           aria-label={t( 'settings.editor.color_part', { position: index + 1 } )}
           onChange={( event ) => {
             const next = [ ...parts ];
-            next[ index ] = Math.trunc( Number( event.target.value ) );
-            onChange( next );
+            next[ index ] = event.target.value;
+            if ( next.some( field => field === '' || !Number.isInteger( Number( field ) ) ) ) { onInvalid?.( next ); }
+            else { onChange( next.map( Number ) ); }
           }}
         />
       ) )}
