@@ -362,6 +362,14 @@
     "detector_backend.<backend>.profiles.variants.<profile>.item_overrides.<label>.interpolation_max_gap": {
       "example_detail": "See [the one-track and shot-cut examples](../guides/short-gaps.md#what-counts-as-a-gap)."
     },
+    "detector_backend.<backend>.profiles.variants.<profile>.item_overrides.<label>.min_prob": {
+      "effect": "Validation rejects this key in a video profile because the engine checks starting confidence before tracking.",
+      "example": "Move `min_prob` to the label's detector or model variant overrides and choose a value above `global_min_prob`."
+    },
+    "detector_backend.<backend>.profiles.variants.<profile>.item_overrides.<label>.min_prob_continue": {
+      "effect": "Validation rejects this key in a video profile because the engine checks continuation confidence before tracking.",
+      "example": "Move `min_prob_continue` to the label's detector or model variant overrides and choose a value above `global_min_prob` and at or below `min_prob`."
+    },
     "detector_backend.<backend>.profiles.variants.<profile>.item_overrides.<label>.paired_style": {
       "example_detail": "See [when tracks share a look](../guides/matching-pairs.md#when-tracks-share-a-look)."
     },

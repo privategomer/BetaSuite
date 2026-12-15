@@ -111,6 +111,12 @@ def invalidate_config_caches():
         _parts_cache.clear()
 
 
+def _label_thresholds( override ):
+    """Admission happens before profiles can change tracking settings."""
+    return ( override.get( 'min_prob', betaconfig.default_min_prob ),
+             override.get( 'min_prob_continue', getattr( betaconfig, 'default_min_prob_continue', None ) ) )
+
+
 def get_label_settings( label, backend_name=None ):
     """
     Every render-time setting for one label, fully resolved.
@@ -128,11 +134,11 @@ def get_label_settings( label, backend_name=None ):
         have re-rendered all of it for no change.
     """
     override = bu_detector.get_item_overrides( label, backend_name )
+    start, stay = _label_thresholds( override )
     settings = {
         # confidence
-        'min_prob':           override.get( 'min_prob', betaconfig.default_min_prob ),
-        'min_prob_continue':  override.get( 'min_prob_continue',
-                                            getattr( betaconfig, 'default_min_prob_continue', None ) ),
+        'min_prob':           start,
+        'min_prob_continue':  stay,
         # geometry padding
         'width_area_safety':  override.get( 'width_area_safety', betaconfig.default_area_safety ),
         'height_area_safety': override.get( 'height_area_safety', betaconfig.default_area_safety ),
@@ -780,8 +786,8 @@ def _check_reverse_trigger( trigger, valid_classes, errors ):
     if isinstance( labels, ( list, tuple ) ) and not labels:
         errors.append( bu_settings.rule( 'reverse_trigger.empty_list', "%s['labels'] must be None (every censored label) or a non-empty list of "
                        "class names, got %r"%( where, labels ) ) )
-    if 'min_prob' in trigger:
-        min_prob = trigger['min_prob']
+    if 'min_prob' in trigger or bu_reverse.enabled():
+        min_prob = trigger.get( 'min_prob', bu_reverse.settings()['trigger']['min_prob'] )
         global_min_prob = getattr( betaconfig, 'global_min_prob', betaconst.global_min_prob )
         if ( not isinstance( min_prob, ( int, float ) ) or isinstance( min_prob, bool )
                 or not ( 0 <= min_prob < 1 ) ):
@@ -861,13 +867,14 @@ def _check_reverse_person_windows( person_windows, valid_classes, errors ):
     both = label_sets.get( 'male_labels', set() ) & label_sets.get( 'female_labels', set() )
     if both:
         errors.append( bu_settings.rule( 'person_windows.male_and_female', "%s: %s can't be male and female evidence at once"%( where, sorted( both ) ) ) )
-    # key: (low, low allowed, high, high allowed); None = no bound
     global_min_prob = getattr( betaconfig, 'global_min_prob', betaconst.global_min_prob )
     floor = person_windows.get( 'evidence_min_prob' )
+    if 'evidence_min_prob' not in person_windows and bu_reverse.person_windows_enabled():
+        floor = bu_reverse.settings()['person_windows']['evidence_min_prob']
     if ( isinstance( floor, ( int, float ) ) and isinstance( global_min_prob, ( int, float ) )
             and floor < global_min_prob ):
         errors.append( bu_settings.rule( 'person_windows.below_floor', "%s['evidence_min_prob'] (%r) is below global_min_prob (%r): detections under the "
-                       "floor are never stored"%( where, floor, global_min_prob ) ) )
+                       "floor are never stored. Set it at or above global_min_prob."%( where, floor, global_min_prob ) ) )
 
 
 def _validate_person_backend( errors ):
@@ -960,8 +967,8 @@ def _validate_reverse( errors, valid_classes ):
             sorted( unknown ), sorted( REVERSE_KEYS ) ) ) )
     if 'frame_style' in block:
         _check_reverse_frame_style( block['frame_style'], errors )
-    if 'trigger' in block:
-        _check_reverse_trigger( block['trigger'], valid_classes, errors )
+    if 'trigger' in block or bu_reverse.enabled():
+        _check_reverse_trigger( block.get( 'trigger', {} ), valid_classes, errors )
     if 'windows' in block:
         _check_reverse_windows( block['windows'], valid_classes, errors )
     if 'censor' in block:
@@ -1179,9 +1186,19 @@ def _validate_class_promotion( errors, valid_classes ):
                                                req_where, ) ) )
 
 
-def _warn_promotion_evidence_also_suppresses( warnings ):
+def _warn_promotion_threshold( block, where, warnings ):
+    """Omitting a gate deliberately accepts any surviving raw detection."""
+    value = block.get( 'min_prob' )
+    floor = getattr( betaconfig, 'global_min_prob', betaconst.global_min_prob )
+    if _is_probability( value ) and _is_probability( floor ) and value <= floor:
+        warnings.append( "%s['min_prob'] (%r) accepts every score above global_min_prob (%r). "
+                         "Omit min_prob to accept any surviving detection or set it above "
+                         "global_min_prob to filter scores."%( where, value, floor ) )
+
+
+def _warn_promotion_rules( warnings ):
     """
-    Flag a promotion whose evidence label also suppresses its target.
+    Flag redundant score gates and evidence that also suppresses the target.
 
     Promotion runs before suppression, so a box promoted to T because
     label E overlaps it then meets T's suppression rules - and if one of
@@ -1201,11 +1218,19 @@ def _warn_promotion_evidence_also_suppresses( warnings ):
             target_rules = [ target_rules ] if isinstance( target_rules, dict ) else target_rules
             suppressors = { rule.get( 'suppressed_by' ) for rule in target_rules
                             if isinstance( rule, dict ) }
-            for rule in ( [ rules ] if isinstance( rules, dict ) else rules ):
+            base = "detector_backend[%r]['class_promotion'][%r]"%( backend_name, target )
+            for index, rule in enumerate( rules if isinstance( rules, list ) else [ rules ] ):
                 if not isinstance( rule, dict ):
                     continue
-                for requirement in rule.get( 'requires' ) or []:
-                    label = requirement.get( 'label' ) if isinstance( requirement, dict ) else None
+                where = "%s[%d]"%( base, index ) if isinstance( rules, list ) else base
+                _warn_promotion_threshold( rule, where, warnings )
+                if not isinstance( rule.get( 'requires' ), list ):
+                    continue
+                for req_index, requirement in enumerate( rule['requires'] ):
+                    if not isinstance( requirement, dict ):
+                        continue
+                    _warn_promotion_threshold( requirement, "%s['requires'][%d]"%( where, req_index ), warnings )
+                    label = requirement.get( 'label' )
                     if label in suppressors:
                         warnings.append(
                             "detector_backend[%r]: promotion %s<-%s uses %r as evidence, but %r "
@@ -1278,6 +1303,13 @@ def _validate_profiles( errors ):
                 if unknown:
                     errors.append( bu_settings.rule( 'profiles.unknown_keys', "%s['item_overrides'][%r] has unrecognized key(s) %s"%(
                         where, label, sorted( unknown ) ) ) )
+                # prepare_tracking_inputs admits boxes before smooth_boxes sees the profile.
+                for key in ( 'min_prob', 'min_prob_continue' ):
+                    if key in overrides:
+                        errors.append( bu_settings.rule( 'profiles.unused_threshold',
+                            "%s['item_overrides'][%r][%r] (%r) has no effect. The label gates run "
+                            "before profile tracking. Remove this key and set it on the backend, "
+                            "model variant or reverse label instead."%( where, label, key, overrides[key] ) ) )
 
     # Path rules must name real variants too, for the same reason.
     mapping = getattr( betaconfig, 'profile_by_path_pattern', None )
@@ -1428,6 +1460,39 @@ def _warn_unsafe_suppression_rules( warnings ):
                                          backend_name, pair, reason ) )
 
 
+def _warn_track_confirmation( warnings ):
+    """A low confirmation score can intentionally waive the hit count for every track."""
+    import betautils_track as bu_track
+
+    backend = bu_detector.selected_backend_name()
+    profiles = _mapping( bu_detector.get_profiles( backend ).get( 'variants' ) )
+    forced = getattr( betaconfig, 'force_structure_profile', None )
+    candidates = ( forced, ) if isinstance( forced, str ) and forced in profiles else ( None, *profiles )
+    for label in rendered_labels():
+        resolved, sources = bu_detector.get_item_override_sources( label, backend )
+        start, _stay = _label_thresholds( resolved )
+        if not _is_probability( start ):
+            continue
+        for profile in candidates:
+            # Reuse tracking's profile and reverse precedence. Frame timing does
+            # not affect confirmation.
+            tracking = bu_track._LabelSettings( label, backend, frame_step=1, profile_name=profile )
+            score = tracking.confirm_score
+            if tracking.min_track_hits == 1 or not _is_probability( score ) or score > start:
+                continue
+            path = sources.get( 'confirm_score', 'default_confirm_score' )
+            overrides = bu_detector.get_profile_item_overrides( profile, label, backend )
+            if 'confirm_score' in overrides and not path.startswith( 'reverse.' ):
+                path = 'detector_backend.%s.profiles.variants.%s.item_overrides.%s.confirm_score'%(
+                    backend, profile, label )
+            message = ( "%s (%r) is at or below %s (%r). Every new %s track meets confirm_score. "
+                        "Set it above min_prob to rescue only higher scores, or use None to "
+                        "require min_track_hits."%(
+                            path, score, sources.get( 'min_prob', 'default_min_prob' ), start, label ) )
+            if message not in warnings:
+                warnings.append( message )
+
+
 def _collect_validation_warnings():
     """
     Non-fatal checks: things worth flagging but not worth aborting a
@@ -1441,7 +1506,16 @@ def _collect_validation_warnings():
     warnings = []
     valid_classes = _valid_class_names()
     _validate_class_suppression_zero_margin( warnings, valid_classes )
-    _warn_promotion_evidence_also_suppresses( warnings )
+    _warn_promotion_rules( warnings )
+    # Building track settings assumes well-typed values. Let the registry
+    # report malformed input without hiding failures on valid settings.
+    try:
+        _warn_track_confirmation( warnings )
+    except ( TypeError, ValueError, OverflowError, AttributeError ):
+        problems = []
+        _validate_registry( problems )
+        if not problems:
+            raise
     _warn_unsafe_suppression_rules( warnings )
     _warn_reverse( warnings )
     _warn_empty_sticker_library( warnings )
@@ -1482,23 +1556,6 @@ def _check_item_override_values( override, where, errors ):
         label_interp_max_gap = override.get( 'interpolation_max_gap', betaconfig.default_interpolation_max_gap )
         if isinstance( label_interp_max_gap, (int, float) ) and track_max_gap < label_interp_max_gap:
             errors.append( bu_settings.rule( 'label.track_gap_below_interpolation_gap', "%s['track_max_gap'] (%r) is less than this label's interpolation_max_gap (%r) - interpolation_max_gap will never get the chance to matter for gaps between track_max_gap and interpolation_max_gap, since the track hard-resets before interpolation is ever considered. This may be intentional, but if not, raise track_max_gap to at least interpolation_max_gap."%(where, track_max_gap, label_interp_max_gap) ) )
-
-    # --- score hysteresis ---
-    min_prob_continue = override.get( 'min_prob_continue' )
-    if isinstance( min_prob_continue, (int, float) ) and not isinstance( min_prob_continue, bool ) \
-            and 0 < min_prob_continue < 1:
-        label_min_prob = override.get( 'min_prob', betaconfig.default_min_prob )
-        if isinstance( label_min_prob, (int, float) ) and min_prob_continue > label_min_prob:
-            errors.append( bu_settings.rule( 'label.hysteresis_inverted', "%s['min_prob_continue'] (%r) is ABOVE this label's min_prob (%r), which "
-                "inverts hysteresis: the bar to keep tracking something would be higher than the bar "
-                "to start. min_prob_continue is the lower, 'stay' threshold - set it below min_prob "
-                "(or to None to disable hysteresis)."%(where, min_prob_continue, label_min_prob) ) )
-        global_min_prob = getattr( betaconfig, 'global_min_prob', betaconst.global_min_prob )
-        if isinstance( global_min_prob, (int, float) ) and min_prob_continue <= global_min_prob:
-            errors.append( bu_settings.rule( 'label.hysteresis_below_floor', "%s['min_prob_continue'] (%r) is at or below global_min_prob (%r) - nothing "
-                "that low ever reaches it, so hysteresis would extend no further than the global floor "
-                "already does. Raise it, or lower global_min_prob."%(
-                    where, min_prob_continue, global_min_prob ) ) )
 
     # --- geometry sanity filter ---
     min_area = override.get( 'min_area_fraction' )
@@ -1953,43 +2010,54 @@ def _validate_nn_batch_size( errors ):
             "silently do nothing." ) )
 
 
+def _is_probability( value ):
+    return isinstance( value, ( int, float ) ) and not isinstance( value, bool ) and 0 <= value <= 1
+
+
+def _check_label_thresholds( resolved, sources, floor, errors ):
+    """Check each pair after inheritance, reporting the two actual source paths."""
+    start, stay = _label_thresholds( resolved )
+    start_path = sources.get( 'min_prob', 'default_min_prob' )
+    if 'min_prob' in sources and _is_probability( start ) and start <= floor:
+        errors.append( bu_settings.rule( 'min_prob.label_below_floor',
+            "%s (%r) is at or below global_min_prob (%r). Set min_prob above the global floor "
+            "or lower global_min_prob."%( start_path, start, floor ), path=start_path ) )
+
+    if not _is_probability( stay ) or not 0 < stay < 1:
+        return  # Disabled or reported by the registry.
+    stay_path = sources.get( 'min_prob_continue', 'default_min_prob_continue' )
+    if _is_probability( start ) and stay > start:
+        errors.append( bu_settings.rule( 'label.hysteresis_inverted',
+            "%s (%r) exceeds %s (%r), which inverts hysteresis. Set min_prob_continue at or below "
+            "min_prob, or use None to disable it."%( stay_path, stay, start_path, start ), path=stay_path ) )
+    if stay <= floor:
+        errors.append( bu_settings.rule( 'label.hysteresis_below_floor',
+            "%s (%r) is at or below global_min_prob (%r). Raise min_prob_continue above the global "
+            "floor or use None to disable it."%( stay_path, stay, floor ), path=stay_path ) )
+
+
 def _validate_min_prob_floor_consistency( errors ):
-    """
-    Check global_min_prob is a valid probability, and that neither
-    default_min_prob nor any item_overrides min_prob sits at or below
-    it - either would be a silent no-op rather than a deliberately
-    permissive setting, since global_min_prob is applied to every raw
-    detection BEFORE default_min_prob/item_overrides min_prob ever see
-    it (applied inside each detector adapter - see betautils_detector.py).
-    That's exactly
-    the bug exposed_vulva's min_prob had (0.10, sitting below the
-    then-hardcoded 0.30 floor) before global_min_prob was made
-    configurable - caught here so a run doesn't get tuned/kicked off
-    against a min_prob that was never actually going to do anything.
-    """
-    global_min_prob = getattr( betaconfig, 'global_min_prob', betaconst.global_min_prob )
-    if not isinstance( global_min_prob, (int, float) ) or not (0 <= global_min_prob < 1):
-        return   # the registry reports it
+    """A variant without its own block can be the only reader of a backend threshold."""
+    floor = getattr( betaconfig, 'global_min_prob', betaconst.global_min_prob )
+    if not _is_probability( floor ) or floor == 1:
+        return  # The registry reports it.
 
-    default_min_prob = getattr( betaconfig, 'default_min_prob', None )
-    if isinstance( default_min_prob, (int, float) ) and default_min_prob <= global_min_prob:
-        errors.append( bu_settings.rule( 'min_prob.default_below_floor', "default_min_prob (%r) is at or below global_min_prob (%r) - it can never reject anything, since nothing that low ever survives to be checked against it. Raise default_min_prob above global_min_prob, or lower global_min_prob."%(default_min_prob, global_min_prob) ) )
+    default = getattr( betaconfig, 'default_min_prob', None )
+    if _is_probability( default ) and default <= floor:
+        errors.append( bu_settings.rule( 'min_prob.default_below_floor',
+            "default_min_prob (%r) is at or below global_min_prob (%r). Raise default_min_prob "
+            "above the global floor or lower global_min_prob."%( default, floor ) ) )
 
-    # min_prob is backend-tunable (see bu_detector.ITEM_OVERRIDE_BACKEND_
-    # TUNABLE_KEYS), so check every registered backend's RESOLVED value
-    # per label, not just the shared item_overrides block - a backend
-    # override could set a min_prob below the floor even if the shared
-    # block's value for that label is fine, and vice versa.
-    for backend_name in bu_detector.registered_backend_names():
-        labels = set( getattr( betaconfig, 'item_overrides', {} ) )
-        # A threshold condition can read scores for labels with no shared look.
-        labels.update( suppression_thresholds( bu_detector.get_class_suppression( backend_name ), backend_name ) )
-        for label in sorted( labels ):
-            resolved = bu_detector.get_item_overrides( label, backend_name )
-            if 'min_prob' in resolved:
-                label_min_prob = resolved['min_prob']
-                if isinstance( label_min_prob, (int, float) ) and label_min_prob <= global_min_prob:
-                    errors.append( bu_settings.rule( 'min_prob.label_below_floor', "detector_backend[%r]'s resolved item_overrides['%s']['min_prob'] (%r) is at or below global_min_prob (%r) - it can never reject anything for this label under this backend, since nothing that low ever survives to be checked against it. Raise it above global_min_prob, or lower global_min_prob."%(backend_name, label, label_min_prob, global_min_prob) ) )
+    # Shared looks need not include a detected, promoted or reverse-only label.
+    # Several variants can inherit the same bad setting. Report each conflict once.
+    problems = []
+    for backend in bu_detector.registered_backend_names():
+        labels = sorted( selectable_labels( backend ) )
+        for variant in bu_detector.variant_names( backend ) or [ None ]:
+            for label in labels:
+                resolved, sources = bu_detector.get_item_override_sources( label, backend, variant )
+                _check_label_thresholds( resolved, sources, floor, problems )
+    errors.extend( dict.fromkeys( problems ) )
 
 
 def _validate_detector_backend( errors ):

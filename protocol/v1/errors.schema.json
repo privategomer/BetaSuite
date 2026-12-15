@@ -374,6 +374,7 @@
                 "profiles.source_dir_unknown_profile",
                 "profiles.threshold_for_other_signal",
                 "profiles.unknown_keys",
+                "profiles.unused_threshold",
                 "reverse.not_a_mapping",
                 "reverse.unknown_keys",
                 "reverse_censor.not_a_mapping",

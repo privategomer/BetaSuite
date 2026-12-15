@@ -1,0 +1,209 @@
+"""Admission, continuation and independent evidence gates on synthetic settings."""
+
+import random
+import unittest
+
+import betaconfig as cfg
+import betautils_config as config
+import betautils_reverse as reverse
+import betautils_track as track
+from betautils_config_store import ConfigStore
+from tests import config_harness
+
+
+BACKEND = 'detector_backend.nudenet_v3'
+FACE = 'face_masc'
+LABEL = BACKEND + '.item_overrides.' + FACE
+VARIANT = BACKEND + '.variants.640m.item_overrides.' + FACE
+PROFILE = BACKEND + '.profiles.variants.scene.item_overrides.' + FACE
+
+
+class TestThresholdValidation( unittest.TestCase ):
+    def setUp( self ):
+        self.enterContext( config_harness.shipped() )
+        cfg.items_to_censor = [ FACE, 'exposed_vulva' ]
+        cfg.global_min_prob = 0.12
+        self.backend = cfg.detector_backend['nudenet_v3']
+        self.backend['model_variant'] = '320n'
+        self.face = self.backend['item_overrides'][FACE]
+        self.variant = self.backend['variants']['640m']['item_overrides'][FACE]
+        self.rule = self.backend['class_promotion']['exposed_vulva'][0]
+
+    def problem( self, path, rule, value ):
+        errors = config._collect_validation_errors()
+        self.assertEqual( [ { 'path': path, 'rule': rule } ], [ e.params for e in errors ], errors )
+        self.assertIn( repr( value ), errors[0] )
+        return errors[0]
+
+    def test_every_model_checks_the_winning_source_even_without_a_shared_look( self ):
+        self.assertNotIn( FACE, cfg.item_overrides )
+        for path in ( LABEL, VARIANT, 'detector_backend.retinanet_v2.item_overrides.' + FACE ):
+            for value in ( 0, 0.08, cfg.global_min_prob ):
+                with self.subTest( path=path, value=value ), config_harness.preserved():
+                    config_harness.set_path( tuple( path.split( '.' ) ), { 'min_prob': value } )
+                    error = self.problem( path + '.min_prob', 'min_prob.label_below_floor', value )
+                    self.assertIn( 'global_min_prob', error )
+                    self.assertIn( '0.12', error )
+
+    def test_zero_floor_and_a_shadowed_backend_value( self ):
+        cfg.global_min_prob = 0
+        self.face['min_prob'] = 0
+        self.backend['variants']['320n'] = { 'item_overrides': { FACE: { 'min_prob': 0.01 } } }
+        self.assertEqual( [], config._collect_validation_errors() )
+        del self.backend['variants']['320n']
+        self.problem( LABEL + '.min_prob', 'min_prob.label_below_floor', 0 )
+
+    def test_reverse_only_applies_when_enabled_and_wins_over_the_variant( self ):
+        self.backend['model_variant'] = '640m'
+        for path in ( 'reverse.windows', 'reverse.censor.overrides' ):
+            with self.subTest( path=path ), config_harness.preserved():
+                if path == 'reverse.windows':
+                    cfg.reverse['censor']['labels'] = []
+                entry = { 'min_prob': 0.08 }
+                config_harness.set_path( ( *path.split( '.' ), FACE ), entry )
+                self.assertEqual( [], config._collect_validation_errors() )
+                cfg.reverse['enabled'] = True
+                self.assertEqual( 0.08, config.get_label_settings( FACE )['min_prob'] )
+                self.problem( path + '.' + FACE + '.min_prob', 'min_prob.label_below_floor', 0.08 )
+                entry['min_prob'] = 0.46
+                cfg.detector_backend['nudenet_v3']['variants']['640m']['item_overrides'][FACE]['min_prob'] = 0
+                self.assertEqual( [], config._collect_validation_errors() )
+
+    def test_partial_reverse_override_uses_the_inherited_start_not_the_default( self ):
+        cfg.default_min_prob = 0.2
+        cfg.detector_backend['retinanet_v2']['item_overrides'][FACE] = { 'min_prob': 0.4 }
+        cfg.reverse.update( enabled=True, windows={ FACE: { 'min_prob_continue': 0.25 } } )
+        cfg.reverse['censor']['labels'] = []
+        self.variant['min_prob'] = 0.25
+        self.assertEqual( [], config._collect_validation_errors() )
+        self.variant['min_prob'] = 0.24
+        error = self.problem( 'reverse.windows.face_masc.min_prob_continue', 'label.hysteresis_inverted', 0.25 )
+        self.assertIn( '640m', error )
+        self.assertIn( '0.24', error )
+
+    def test_default_continuation_is_inherited_per_key_and_none_disables_it( self ):
+        cfg.default_min_prob_continue = 0.12
+        self.problem( 'default_min_prob_continue', 'label.hysteresis_below_floor', 0.12 )
+        cfg.default_min_prob_continue = 0.15
+        error = self.problem( 'default_min_prob_continue', 'label.hysteresis_inverted', 0.15 )
+        self.assertIn( '640m', error )
+        self.variant['min_prob_continue'] = None
+        self.assertEqual( [], config._collect_validation_errors() )
+
+    def test_reverse_start_can_invert_inherited_continuation( self ):
+        self.face['min_prob_continue'] = 0.14
+        cfg.reverse['enabled'] = True
+        cfg.reverse['censor']['overrides'] = { FACE: { 'min_prob': 0.13 } }
+        error = self.problem( LABEL + '.min_prob_continue', 'label.hysteresis_inverted', 0.14 )
+        self.assertIn( 'reverse', error )
+        self.assertIn( '0.13', error )
+
+    def test_profiles_cannot_change_gates_already_applied_before_tracking( self ):
+        cfg.default_profile_enabled = False
+        cfg.force_structure_profile = 'scene'
+        for key, value in ( ( 'min_prob', 0.08 ), ( 'min_prob', 0.6 ), ( 'min_prob_continue', 0.13 ) ):
+            with self.subTest( key=key, value=value ):
+                config_harness.set_path( tuple( PROFILE.split( '.' ) ), { key: value } )
+                self.problem( PROFILE + '.' + key, 'profiles.unused_threshold', value )
+
+    def test_admission_uses_the_model_pair_before_tracking( self ):
+        self.face.update( min_prob=0.5, min_prob_continue=0.2 )
+        config_harness.set_path( tuple( PROFILE.split( '.' ) ), { 'min_prob': 0.9, 'min_prob_continue': 0.7 } )
+        raw = [ dict( class_id=FACE, score=score, x=10, y=10, w=40, h=40, t=index, size=320 )
+                for index, score in enumerate( ( 0.2, 0.5, 0.6 ) ) ]
+        boxes, _stats = track.prepare_tracking_inputs( raw, 320, 320, rng=random.Random( 5 ) )
+        self.assertEqual( [ ( 0.5, True ), ( 0.6, False ) ],
+                          [ ( box['score'], box['provisional'] ) for box in boxes ] )
+
+    def test_local_and_draft_values_are_checked_together_without_changing_live_settings( self ):
+        store = ConfigStore( path=None )
+        path = LABEL + '.min_prob'
+        text = "detector_backend = {'nudenet_v3': {'item_overrides': {'face_masc': {'min_prob': 0.13}}}}\n"
+        self.assertTrue( store.evaluate( text ).ok )
+        draft = store.evaluate( text, { ( 'global_min_prob', ): 0.13 } )
+        self.assertEqual( [ path ], [ e.params['path'] for e in draft.errors ] )
+        self.assertTrue( store.evaluate( text, { ( 'global_min_prob', ): 0.13,
+                                                tuple( path.split( '.' ) ): 0.14 } ).ok )
+        self.assertEqual( 0.12, cfg.global_min_prob )
+
+    def test_only_explicit_promotion_and_evidence_gates_warn( self ):
+        evidence = self.rule['requires'][0]
+        for block in ( self.rule, evidence ):
+            del block['min_prob']
+        for listed in ( True, False ):
+            self.backend['class_promotion']['exposed_vulva'] = [ self.rule ] if listed else self.rule
+            for value in ( None, 0, 0.08, 0.12, 0.13 ):
+                with self.subTest( listed=listed, value=value ):
+                    for block in ( self.rule, evidence ):
+                        if value is None:
+                            block.pop( 'min_prob', None )
+                        else:
+                            block['min_prob'] = value
+                    self.assertEqual( [], config._collect_validation_errors() )
+                    warnings = [ w for w in config._collect_validation_warnings() if 'global_min_prob' in w ]
+                    if value is None or value == 0.13:
+                        self.assertEqual( [], warnings )
+                        continue
+                    self.assertEqual( 2, len( warnings ) )
+                    base = "['class_promotion']['exposed_vulva']" + ( '[0]' if listed else '' )
+                    for where, warning in zip( ( base, base + "['requires'][0]" ), warnings ):
+                        self.assertIn( where + "['min_prob']", warning )
+                        self.assertIn( repr( value ), warning )
+
+    def test_confirmation_can_legitimately_accept_every_started_track( self ):
+        self.face.update( min_track_hits=2, confirm_score=0.08 )
+        self.assertEqual( [], config._collect_validation_errors() )
+        self.assertTrue( any( 'confirm_score' in w and '0.08' in w and 'min_prob' in w
+                              for w in config._collect_validation_warnings() ) )
+        self.face['confirm_score'] = 0.8
+        self.assertFalse( any( 'confirm_score' in w for w in config._collect_validation_warnings() ) )
+
+    def test_confirmation_warning_does_not_mask_registry_errors( self ):
+        self.face.update( min_track_hits='two', confirm_score=0.08 )
+        config._collect_validation_warnings()
+        error, = config._collect_validation_errors()
+        self.assertEqual( 'config.bad_type', error.code )
+        self.assertEqual( LABEL + '.min_track_hits', error.params['path'] )
+
+    def test_profile_confirmation_is_subordinate_to_reverse_and_requires_multiple_hits( self ):
+        cfg.force_structure_profile = 'scene'
+        self.face.update( min_track_hits=2, min_prob=0.4, confirm_score=0.08 )
+        config_harness.set_path( tuple( PROFILE.split( '.' ) ), { 'confirm_score': None } )
+        self.assertFalse( any( 'confirm_score' in w for w in config._collect_validation_warnings() ) )
+        config_harness.set_path( tuple( PROFILE.split( '.' ) ), { 'confirm_score': 0.4 } )
+        self.assertEqual( [], config._collect_validation_errors() )
+        self.assertTrue( any( PROFILE + '.confirm_score' in w for w in config._collect_validation_warnings() ) )
+        cfg.reverse['enabled'] = True
+        override = { 'min_track_hits': 1 }
+        cfg.reverse['censor']['overrides'] = { FACE: override }
+        self.assertFalse( any( 'confirm_score' in w for w in config._collect_validation_warnings() ) )
+        override.update( min_track_hits=2, confirm_score=0.8 )
+        self.assertFalse( any( 'confirm_score' in w for w in config._collect_validation_warnings() ) )
+        override['confirm_score'] = 0.13
+        self.assertTrue( any( 'reverse.censor.overrides.face_masc.confirm_score' in w
+                              for w in config._collect_validation_warnings() ) )
+
+    def test_partial_reverse_settings_check_inherited_thresholds_when_active( self ):
+        cfg.reverse = { 'enabled': True, 'person_windows': { 'enabled': True } }
+        defaults = reverse.settings()
+        cfg.global_min_prob = max( defaults['trigger']['min_prob'],
+                                   defaults['person_windows']['evidence_min_prob'] ) + 0.01
+        errors = []
+        config._validate_reverse( errors, config._valid_class_names() )
+        self.assertEqual( [ 'reverse.trigger.min_prob', 'reverse.person_windows.evidence_min_prob' ],
+                          [ error.params['path'] for error in errors ] )
+        cfg.reverse['enabled'] = False
+        errors = []
+        config._validate_reverse( errors, config._valid_class_names() )
+        self.assertEqual( [], errors )
+
+    def test_reverse_evidence_and_trigger_allow_equality_and_ignore_segmentation_scores( self ):
+        cfg.reverse['enabled'] = True
+        cfg.reverse['person_windows']['enabled'] = True
+        cfg.person_backend['rf_detr_seg']['min_prob'] = 0.08
+        for block, key, rule in ( ( 'trigger', 'min_prob', 'reverse_trigger.below_floor' ),
+                                  ( 'person_windows', 'evidence_min_prob', 'person_windows.below_floor' ) ):
+            cfg.reverse[block][key] = 0.08
+            self.problem( 'reverse.' + block + '.' + key, rule, 0.08 )
+            cfg.reverse[block][key] = cfg.global_min_prob
+            self.assertEqual( [], config._collect_validation_errors() )

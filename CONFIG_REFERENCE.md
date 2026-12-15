@@ -829,6 +829,11 @@ nothing".
 ### `default_min_prob` and per-label `min_prob` (per-backend)
 
 The confidence a detection needs before it can start a censor track.
+Its score must exceed the threshold. The default, backend and model
+variant supply `min_prob` and `min_prob_continue` independently, in that
+order. An active reverse window or censored label overrides only the
+keys it sets. Validation checks the resulting pair for every model
+variant, including labels with no shared look.
 
 **What you see.** Raising it removes marginal detections, fewer false
 positives, more missed frames. Lowering it does the reverse. This is the
@@ -870,7 +875,7 @@ one gate  ON  OFF   ON  OFF   ON   ON  OFF   ON        ← flicker
 two gates ON   ON   ON   ON   ON   ON   ON   ON        ← steady
 ```
 
-A detection below `min_prob` but at or above `min_prob_continue` may
+A detection at or below `min_prob` but above `min_prob_continue` may
 extend a track that already exists. It can never **start** one, so a
 low-confidence false positive still cannot appear out of nowhere.
 
@@ -1482,6 +1487,10 @@ doing its job or is too tight; loosen `min_source_overlap` first. Lots
 of promotions over clothing means the evidence is too loose; raise the
 evidence `min_prob`.
 
+Omit `min_prob` on the promotion rule or any evidence entry to accept
+every surviving score for that check. An explicit value at or below
+`global_min_prob` has the same effect and produces a startup warning.
+
 **Two interactions worth knowing before tuning.**
 
 - **The target's `min_prob` still applies.** A promoted box keeps the
@@ -2045,6 +2054,8 @@ scoring 0.5 or more is drawn; one scoring 0.3 is still dropped. It can
 only add boxes to what `min_track_hits` keeps, never remove one. A
 provisional detection (between `min_prob_continue` and `min_prob`)
 never confirms a track. It has no effect where `min_track_hits` is 1.
+When `confirm_score` is at or below the label's start threshold, every
+new track qualifies immediately, even with a higher hit count.
 
 **How to pick.** auto_tune's `confirm_score` stage tries 0.5, 0.6 and
 0.7 against off and recommends the strictest (highest) value that
@@ -2370,19 +2381,22 @@ the measured 4.7% and 23.6%, with margin on both sides. Check where your
 own footage lands before moving it: the per-file `short_shot_fraction`
 is written to every stats record.
 
-**Profiles are the fourth override tier.** Per-label settings already
-resolve through three, and a profile layers on top of all of them:
+**Tracking overrides.** For tracking settings such as `min_track_hits`
+and `confirm_score`, later entries take precedence.
 
 ```
-betaconfig.item_overrides            (shared across backends)
+global tracking defaults
   └→ detector_backend[<b>]['item_overrides']
        └→ variant overrides
-            └→ profile overrides        ← highest precedence
+            └→ profile overrides
+                 └→ active reverse window or censor overrides
 ```
 
-A profile is a **partial** override. It states only the keys it changes;
-every other setting keeps whatever the three lower tiers resolved. A
-profile that mentions `track_max_gap` does not disturb `time_safety`.
+A profile changes only the keys it sets. A profile that mentions
+`track_max_gap` leaves `time_safety` alone. The engine checks
+`min_prob` and `min_prob_continue` before tracking, so validation
+rejects those keys in profiles. Set them on the backend, model
+variant or reverse label.
 
 **Configured at the model level, not per variant.** Two variants of one
 model differ in speed and accuracy, not in how they see footage
