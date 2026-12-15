@@ -485,21 +485,23 @@ def video_file_has_audio( filepath, timeout=120 ):
     return 'audio' in result.stdout.decode( 'UTF-8', errors='replace' )
 
 
-def probe_stream_info( filepath, timeout=120 ):
+def probe_stream_info( filepath, timeout=120, *, container_duration=False ):
     """
     Codec, dimensions, frame rate and duration for a video's first stream.
 
     Used by the benchmark harness to report what a measurement was taken
     against, and by the render verifier.
+    With container_duration=True, read duration from the container timeline.
 
     Returns:
         A dict with 'codec', 'width', 'height', 'avg_frame_rate',
         'nb_frames' and 'duration' where ffprobe reports them, or {} on
         any failure.
     """
+    entries = 'stream=codec_name,width,height,avg_frame_rate,nb_frames'
+    entries += ':format=duration' if container_duration else ',duration'
     command = [ "ffprobe", '-v', 'error', '-select_streams', 'v:0',
-                '-show_entries',
-                'stream=codec_name,width,height,avg_frame_rate,nb_frames,duration',
+                '-show_entries', entries,
                 '-of', 'default=noprint_wrappers=1:nokey=0', filepath ]
     try:
         result = subprocess.run( command, stdin=subprocess.DEVNULL, capture_output=True, timeout=timeout, text=True )

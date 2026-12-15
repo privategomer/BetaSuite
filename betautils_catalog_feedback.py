@@ -17,9 +17,8 @@ name for an item the catalog knows. Anything else is not a result
 A photo has no timeline: its marks have no time (at_seconds NULL) and
 its results no encode key.
 
-Times are on the source's timeline: a preview slice starts at an offset
-its name records (to a tenth of a second), and that offset is added, so
-a mark made on a preview and one made on the full output line up.
+Times are on the source's timeline: the offset in the preview's file
+name is added so marks made on a preview and the full output line up.
 
 Feedback exists nowhere else, so it is not tied to the items table: no
 rebuild, missing share or new machine can cascade it away. It is keyed
@@ -28,6 +27,7 @@ item removes its feedback with the rest of what the catalog knew of it
 (betautils_catalog_index.Index.forget). No path is stored.
 """
 
+import functools
 import math
 import os
 
@@ -37,13 +37,45 @@ import betautils_catalog_store as bu_store
 
 VERDICTS = ( 'missed', 'too_much' )
 
+
 def preview_offset( name ):
     """The slice offset in seconds a preview output's file name carries, or 0.0."""
-    fields = _parse_name( name )
-    if fields is None:
-        return 0.0
-    preview = bu_cache.parse_preview_suffix( fields['tail'], output_tail=True )
+    preview = _preview_range( name )
     return preview['offset_seconds'] if preview else 0.0
+
+
+def _preview_range( name ):
+    fields = _parse_name( name )
+    return bu_cache.parse_preview_suffix( fields['tail'], output_tail=True ) if fields else None
+
+
+def _result_preview( path, result ):
+    if not result['preview'] or result['kind'] != bu_index.VIDEO:
+        return None
+    path = bu_index.norm( path )
+    try:
+        stat = os.stat( path )
+    except OSError:
+        pass
+    else:
+        # A rerender may replace the file without changing its name.
+        identity = ( stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns )
+        duration = _probe_duration( path, identity )
+        if duration is not None:
+            return { 'preview_seconds': duration }
+    return _preview_range( os.path.basename( path ) )
+
+
+@functools.lru_cache( maxsize=128 )
+def _probe_duration( path, identity ):
+    """Read the current output's container end once per file revision."""
+    import betautils_video as bu_video
+    info = bu_video.probe_stream_info( path, timeout=2, container_duration=True )
+    try:
+        duration = float( info.get( 'duration' ) )
+    except ( TypeError, ValueError ):
+        return None
+    return duration if math.isfinite( duration ) and duration >= 0 else None
 
 
 def _parse_name( name ):
@@ -116,6 +148,11 @@ class Feedback:
         result = self.resolve( path )
         if ( time_seconds is None ) != ( result['kind'] == bu_index.PHOTO ):
             raise ValueError( 'time' )
+        preview = _result_preview( path, result )
+        length = preview['preview_seconds'] if preview is not None else None
+        # Check the requested time before source rounding can hide an overshoot.
+        if time_seconds is not None and length is not None and time_seconds > length:
+            raise ValueError( 'time' )
         keys = result['keys']
         at = None if time_seconds is None else round( float( time_seconds ) + result['offset'], 3 )
         with self.store.write() as db:
@@ -125,7 +162,7 @@ class Feedback:
                                    keys['encode'], int( result['preview'] ), self.clock(), bu_store._app_version() ) )
             record_id = cursor.lastrowid
         record = self.record( record_id )
-        record['time'] = _time( record, result )
+        record['time'] = _time( record, result, preview )
         return record
 
     def record( self, record_id ):
@@ -142,8 +179,9 @@ class Feedback:
     def of_result( self, path ):
         """
         ( result, records ): the result at path and the marks made on it
-        (same item and keys), times on the result's own timeline. result is
-        None, and records empty, for a file that is not a result.
+        (same item and keys, within the playable window for previews),
+        times on the result's own timeline. result is None, and records
+        empty, for a file that is not a result.
         """
         try:
             result = self.resolve( path )
@@ -155,10 +193,22 @@ class Feedback:
         rows = self.store.read( 'SELECT * FROM feedback WHERE hash = ? AND detection_key = ? AND censor_key = ?'
                                 ' AND encode_key IS ? ORDER BY at_seconds, id',
                                 ( result['hash'], keys['detection'], keys['censor'], keys['encode'] ) )
+        if not rows:
+            return result, []
+        preview = _result_preview( path, result )
+        if preview is not None:
+            length = preview['preview_seconds']
+            # Match capture's millisecond rounding so both endpoints remain selectable.
+            start = round( result['offset'], 3 )
+            end = None if length is None else round( result['offset'] + length, 3 )
         records = []
         for row in rows:
             record = record_out( row )
-            record['time'] = _time( record, result )
+            if preview is not None:
+                at = record['at_seconds']
+                if at is None or at < start or ( end is not None and at > end ):
+                    continue
+            record['time'] = _time( record, result, preview )
             records.append( record )
         return result, records
 
@@ -172,11 +222,17 @@ class Feedback:
         return row['hash']
 
 
-def _time( record, result ):
+def _time( record, result, preview ):
     """A record's time on the result's own timeline; None for a photo's."""
     if record['at_seconds'] is None:
         return None
-    return round( record['at_seconds'] - result['offset'], 3 )
+    time = round( record['at_seconds'] - result['offset'], 3 )
+    if preview is None:
+        return time
+    # Projection back from stored milliseconds can overshoot an exact edge.
+    time = max( 0.0, time )
+    length = preview['preview_seconds']
+    return min( time, length ) if length is not None else time
 
 
 def _result( row, kind, preview, offset ):
