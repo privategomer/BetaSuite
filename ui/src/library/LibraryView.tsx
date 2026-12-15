@@ -36,11 +36,17 @@ const OUTPUTS: readonly OutputState[] = [ 'present', 'missing', 'none' ];
 const SORTS: readonly Sort[] = [ 'name', 'added_at', 'size', 'status' ];
 const KINDS: readonly Kind[] = [ 'video', 'photo' ];
 
+export interface PlaybackOrigin {
+  readonly surface: 'drawer' | 'queue';
+  readonly control: HTMLButtonElement;
+}
+
 interface LibraryViewProps {
   readonly active?: boolean;
+  readonly returnOrigin?: PlaybackOrigin | null;
   readonly refreshMs: number | null;
-  readonly onPlay: ( path: string ) => void;
-  readonly onViewPhoto?: ( session: LibraryPhotoSession ) => void;
+  readonly onPlay: ( path: string, origin: PlaybackOrigin ) => void;
+  readonly onViewPhoto?: ( session: LibraryPhotoSession, origin: PlaybackOrigin ) => void;
   readonly onHelp: OpenHelp;
 }
 
@@ -97,7 +103,7 @@ function FoldersPanel( { onFailure, scanGeneration }: { onFailure: ( error: unkn
   );
 }
 
-export function LibraryView( { active = true, onPlay, onViewPhoto, onHelp, refreshMs }: LibraryViewProps ) {
+export function LibraryView( { active = true, returnOrigin = null, onPlay, onViewPhoto, onHelp, refreshMs }: LibraryViewProps ) {
   const engine = useEngineStatus();
   const root = useRef<HTMLElement>( null );
   const scroll = useRef( new WeakMap<Element, { top: number; left: number }>() );
@@ -185,6 +191,14 @@ export function LibraryView( { active = true, onPlay, onViewPhoto, onHelp, refre
     }
   }, [ active ] );
 
+  useLayoutEffect( () => {
+    if ( !active || returnOrigin?.surface !== 'queue' ) { return; }
+    const opener = returnOrigin.control;
+    const fallback = root.current?.querySelector<HTMLElement>( '#queue-title' );
+    ( opener.isConnected && !opener.disabled && opener.closest( 'details:not([open])' ) === null ? opener : fallback )
+      ?.focus( { preventScroll: true } );
+  }, [ active, returnOrigin ] );
+
   const rememberScroll = () => {
     const section = root.current;
     if ( !active || section === null ) { return false; }
@@ -193,8 +207,8 @@ export function LibraryView( { active = true, onPlay, onViewPhoto, onHelp, refre
     }
     return true;
   };
-  const play = ( path: string ) => {
-    if ( rememberScroll() ) { onPlay( path ); }
+  const play = ( path: string, control: HTMLButtonElement, surface: PlaybackOrigin['surface'] ) => {
+    if ( rememberScroll() ) { onPlay( path, { control, surface } ); }
   };
 
   // The engine evaluates the local calendar date when it handles the query.
@@ -560,18 +574,19 @@ export function LibraryView( { active = true, onPlay, onViewPhoto, onHelp, refre
           )}
         </div>
         <div className="library-side">
-          {active && <>
-            {chosen.size > 0 && <RunBar items={[ ...chosen ]} onSubmitted={() => {
-              setChosen( current => new Set( [ ...current ].filter( id => !chosen.has( id ) ) ) );
-            }} />}
-            <QueuePanel onPlay={play} />
-            <LibraryOptions onHelp={onHelp} />
-          </>}
+          {active && chosen.size > 0 && <RunBar items={[ ...chosen ]} onSubmitted={ids => {
+            setChosen( current => new Set( [ ...current ].filter( id => !ids.includes( id ) ) ) );
+          }} />}
+          <QueuePanel active={active} onPlay={( path, control ) => { play( path, control, 'queue' ); }} />
+          {active && <LibraryOptions onHelp={onHelp} />}
         </div>
       </div>
-      {open !== null && <ItemDrawer key={open} item={open} active={active} onPlay={play} onViewPhoto={selection => {
+      {open !== null && <ItemDrawer key={open} item={open} active={active}
+        returnFocus={returnOrigin?.surface === 'drawer' ? returnOrigin.control : null}
+        onPlay={( path, control ) => { play( path, control, 'drawer' ); }} onViewPhoto={( selection, control ) => {
         if ( rememberScroll() ) {
-          onViewPhoto?.( { selection, items, total, fetchPage: offset => listItems( filter, sort, descending, offset, PAGE ) } );
+          onViewPhoto?.( { selection, items, total, fetchPage: offset => listItems( filter, sort, descending, offset, PAGE ) },
+            { control, surface: 'drawer' } );
         }
       }} onClose={() => {
         setOpen( null );

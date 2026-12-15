@@ -161,9 +161,9 @@ export function canSubmit( queue: Queue ): boolean {
     && queue.pending !== 'job.cancel_all' && queue.state?.cancelling !== true;
 }
 
-export async function submitBatch( paths: readonly string[], preview: boolean ): Promise<number> {
+export async function submitBatch( paths: readonly string[], preview: boolean ): Promise<{ submitted: number; error?: unknown }> {
   if ( getGuard() !== null || !canSubmit( current ) ) {
-    return 0;
+    return { submitted: 0 };
   }
   const submission = { stopped: false, inFlight: null as Promise<unknown> | null };
   batch = submission;
@@ -178,12 +178,10 @@ export async function submitBatch( paths: readonly string[], preview: boolean ):
       await submission.inFlight;
       submitted++;
     }
-    return submitted;
+    // Cancel all includes the send already in flight. Keep those inputs selected.
+    return { submitted: submission.stopped ? 0 : submitted };
   } catch ( error: unknown ) {
-    if ( !submission.stopped ) {
-      throw error;
-    }
-    return submitted;
+    return submission.stopped ? { submitted: 0 } : { submitted, error };
   } finally {
     if ( batch === submission ) {
       batch = null;

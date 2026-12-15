@@ -66,9 +66,10 @@ test.each( [ 'photo', 'video' ] as const )( '%s actions use the exact keyed vers
     item: 'one', source, defaultName: 'one file (censored).' + ext, warning: expect.objectContaining( { onmessage: expect.any( Function ) } ),
   } ) );
   expect( row.querySelector( '[role="status"]' )?.textContent ).toContain( '/saved copy.' + ext );
-  await click( button( row, kind === 'photo' ? 'View censored' : 'Play' ) );
-  if ( kind === 'photo' ) { expect( view ).toHaveBeenCalledExactlyOnceWith( { detail, path: source, original: false } ); }
-  else { expect( play ).toHaveBeenCalledExactlyOnceWith( source ); }
+  const opener = button( row, kind === 'photo' ? 'View censored' : 'Play' );
+  await click( opener );
+  if ( kind === 'photo' ) { expect( view ).toHaveBeenCalledExactlyOnceWith( { detail, path: source, original: false }, opener ); }
+  else { expect( play ).toHaveBeenCalledExactlyOnceWith( source, opener ); }
 } );
 
 test( 'a failed copy can be retried, and cancellation clears the old status', async () => {

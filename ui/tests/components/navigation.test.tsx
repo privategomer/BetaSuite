@@ -152,6 +152,179 @@ test( 'playing a finished Library result waits for Discard and preserves the ori
   expect( local.size ).toBe( 0 );
 } );
 
+test( 'Library return keeps completed Queue results expanded and restores the exact video opener after an open error', async () => {
+  const { host, play } = await desktop( 'library' );
+  const library = host.querySelector<HTMLElement>( '.library' )!;
+  const queue = library.querySelector<HTMLDetailsElement>( '.queue-ended' )!;
+  const side = library.querySelector<HTMLElement>( '.library-side' )!;
+  await send( 'engine-event', { name: 'job.file', data: { job: 'result', output: '/result.mp4' } } );
+  queue.open = true;
+  const opener = button( queue, 'Play' );
+  side.scrollTop = 130;
+  await click( opener );
+  expect( play ).toHaveBeenCalledExactlyOnceWith( { path: '/result.mp4' } );
+  expect( host.querySelector( '.player [role="alert"]' ) ).not.toBeNull();
+  side.scrollTop = 0;
+  await click( button( host.querySelector( 'nav' )!, 'Library' ) );
+  expect( library.querySelector( '.queue-ended' ) ).toBe( queue );
+  expect( queue.open ).toBe( true );
+  expect( side.scrollTop ).toBe( 130 );
+  expect( document.activeElement ).toBe( opener );
+  await click( opener );
+  expect( play ).toHaveBeenCalledTimes( 2 );
+  await click( button( host, 'Back to Library' ) );
+  expect( document.activeElement ).toBe( opener );
+} );
+
+test( 'a historical Queue photo uses View, loads the exact result, and returns to the Queue if the job disappears', async () => {
+  const job = { job: 'photo', files: [ '/still.png' ], state: 'completed', position: null,
+    overrides: { preview_mode_enabled: true }, counts: { total: 1, processed: 1, failed: 0, skipped: 0 } };
+  let jobs: { job: string; files: string[]; state: string; position: number | null; overrides: object; counts: object }[] = [
+    { ...job, state: 'queued', position: 0 },
+  ];
+  const open = vi.fn( () => ( { path: '/result.PNG', name: 'result.PNG', file_url: 'file:///result.PNG' } ) );
+  const marks = vi.fn( () => ( { result: null, records: [], labels: [] } ) );
+  const { host } = await desktop( 'library', false, '', false, {
+    'engine_request/job.list': () => ( { jobs } ), open_video: open, 'engine_request/feedback.list': marks,
+  } );
+  expect( host.querySelector( '.queue-list .queue-tags' )?.textContent ).toBe( 'Waiting' );
+  jobs = [ job ];
+  await send( 'engine-event', { name: 'job.file', data: { job: job.job, file: 0, state: 'processed', output: '/result.PNG' } } );
+  const ended = host.querySelector<HTMLDetailsElement>( '.queue-ended' )!;
+  ended.open = true;
+  const view = button( ended, 'View' );
+  expect( view.getAttribute( 'aria-label' ) ).toBe( 'View result.PNG' );
+  expect( ended.textContent ).not.toContain( 'Play preview' );
+  await click( view );
+  expect( open ).toHaveBeenCalledExactlyOnceWith( { path: '/result.PNG' } );
+  expect( host.querySelector( 'img.photo' ) ).toHaveProperty( 'src', 'file:///result.PNG' );
+  expect( marks ).toHaveBeenCalledWith( { name: 'feedback.list', data: { path: '/result.PNG' } } );
+  await click( button( host, 'Close photo' ) );
+  expect( ended.open ).toBe( true );
+  expect( document.activeElement ).toBe( view );
+
+  await click( view );
+  jobs = [];
+  await send( 'engine-event', { name: 'job.state', data: { job: job.job, state: 'completed' } } );
+  await click( button( host, 'Close photo' ) );
+  expect( ended.isConnected ).toBe( false );
+  expect( document.activeElement ).toBe( host.querySelector( '#queue-title' ) );
+} );
+
+test( 'video return waits for a fresh drawer and falls back to its heading when the result disappears', async () => {
+  const visible = { name: 'sample.mp4', kind: 'video', locations: [], pin: null,
+    type: { profile: null, params: {}, rule: null, when: 'at_run' },
+    output_files: [ { path: '/result.mp4', present: true } ], history: [], censors: [] };
+  let recheck!: ( item: typeof visible ) => void;
+  const get = vi.fn<() => typeof visible | Promise<typeof visible>>( () => visible ).mockImplementationOnce( () => visible )
+    .mockImplementationOnce( () => new Promise( resolve => { recheck = resolve; } ) );
+  const { host, play } = await desktop( 'library', false, '', false, { 'engine_request/catalog.get': get } );
+  await click( button( host, 'sample.mp4' ) );
+  const drawer = host.querySelector( '.item-drawer' )!;
+  const opener = button( drawer, 'Play' );
+  await click( opener );
+  expect( play ).toHaveBeenCalledExactlyOnceWith( { path: '/result.mp4' } );
+  const back = button( host, 'Back to Library' );
+  expect( document.activeElement ).toBe( back );
+  await click( back );
+  expect( opener.disabled ).toBe( true );
+  expect( document.activeElement ).not.toBe( opener );
+  expect( document.activeElement ).not.toBe( drawer.querySelector( 'h3' ) );
+  await act( () => { recheck( { ...visible, output_files: [ { path: '/result.mp4', present: false } ] } ); } );
+  expect( opener.isConnected ).toBe( false );
+  expect( document.activeElement ).toBe( drawer.querySelector( 'h3' ) );
+} );
+
+test( 'mixed Preview submits only the present video and leaves the chosen photo for a full run', async () => {
+  const items = [ { item: 'video', name: 'clip.mp4', kind: 'video' }, { item: 'photo', name: 'still.png', kind: 'photo' },
+    { item: 'missing', name: 'missing.mp4', kind: 'video' } ].map( item => ( {
+    ...item, size: 10, availability: item.item === 'missing' ? 'missing' : 'present', status: 'new', censors: [],
+    outputs: 0, outputs_missing: 0, type: { profile: null, rule: null, when: 'declared', params: {} }, added_at: 0,
+  } ) );
+  const estimate = vi.fn( () => ( { seconds: 10, look_seen: true } ) );
+  const { host, submitted } = await desktop( 'library', false, '', false, {
+    'engine_request/catalog.list': () => ( { items, total: items.length, pending: 0 } ),
+    'engine_request/catalog.get': ( { data } ) => {
+      const item = items.find( candidate => candidate.item === ( data as { item: string } ).item )!;
+      return { ...item, locations: [ { path: `/${item.name}`, availability: item.availability } ] };
+    },
+    'engine_request/job.estimate': estimate,
+  } );
+  const choose = ( name: string ) => host.querySelector<HTMLInputElement>( `input[aria-label="Choose ${name}"]` )!;
+  await click( choose( 'clip.mp4' ) );
+  await click( choose( 'still.png' ) );
+  await click( choose( 'missing.mp4' ) );
+  const preview = { preview_mode_enabled: true, preview_max_seconds: 20 };
+  const full = { preview_mode_enabled: false };
+  expect( estimate.mock.calls.slice( -2 ) ).toEqual( [
+    [ { name: 'job.estimate', data: { files: [ '/clip.mp4', '/still.png' ], overrides: full } } ],
+    [ { name: 'job.estimate', data: { files: [ '/clip.mp4' ], overrides: preview } } ],
+  ] );
+  const previewButton = button( host, 'Preview 20 s' );
+  expect( document.getElementById( previewButton.getAttribute( 'aria-describedby' )! )?.textContent )
+    .toBe( 'Previews include only available videos.' );
+  await click( previewButton );
+  expect( submitted ).toHaveBeenCalledExactlyOnceWith( { name: 'job.submit', data: { files: [ '/clip.mp4' ], overrides: preview } } );
+  expect( choose( 'clip.mp4' ).checked ).toBe( false );
+  expect( choose( 'still.png' ).checked ).toBe( true );
+  expect( choose( 'missing.mp4' ).checked ).toBe( true );
+  await click( button( host, 'Censor' ) );
+  expect( submitted ).toHaveBeenCalledTimes( 2 );
+  expect( submitted ).toHaveBeenLastCalledWith( { name: 'job.submit', data: { files: [ '/still.png' ], overrides: full } } );
+  expect( choose( 'still.png' ).checked ).toBe( false );
+  expect( choose( 'missing.mp4' ).checked ).toBe( true );
+
+  await click( choose( 'clip.mp4' ) );
+  await click( choose( 'still.png' ) );
+  await click( button( host, 'Censor' ) );
+  expect( submitted.mock.calls.slice( 2 ) ).toEqual( [
+    [ { name: 'job.submit', data: { files: [ '/clip.mp4' ], overrides: full } } ],
+    [ { name: 'job.submit', data: { files: [ '/still.png' ], overrides: full } } ],
+  ] );
+  expect( choose( 'clip.mp4' ).checked ).toBe( false );
+  expect( choose( 'still.png' ).checked ).toBe( false );
+  expect( choose( 'missing.mp4' ).checked ).toBe( true );
+} );
+
+test( 'an interrupted mixed batch keeps failed and unattempted files selected for retry', async () => {
+  const items = [ { item: 'first', name: 'first.mp4', kind: 'video' }, { item: 'second', name: 'second.mp4', kind: 'video' },
+    { item: 'photo', name: 'still.png', kind: 'photo' } ].map( item => ( {
+    ...item, size: 10, availability: 'present', status: 'new', censors: [], outputs: 0, outputs_missing: 0,
+    type: { profile: null, rule: null, when: 'declared', params: {} }, added_at: 0,
+  } ) );
+  const submit = vi.fn().mockResolvedValueOnce( { job: 'first', position: 0 } )
+    .mockRejectedValueOnce( { code: 'engine.stopping', params: {} } );
+  const estimate = vi.fn( () => ( { seconds: 10, look_seen: true } ) );
+  const { host } = await desktop( 'library', false, '', false, {
+    'engine_request/catalog.list': () => ( { items, total: items.length, pending: 0 } ),
+    'engine_request/catalog.get': ( { data } ) => {
+      const item = items.find( candidate => candidate.item === ( data as { item: string } ).item )!;
+      return { ...item, locations: [ { path: `/${item.name}`, availability: item.availability } ] };
+    },
+    'engine_request/job.submit': submit, 'engine_request/job.estimate': estimate,
+  } );
+  const controls = Array.from( host.querySelectorAll<HTMLInputElement>( 'tbody input' ) );
+  for ( const control of controls ) { await click( control ); }
+  await click( button( host, 'Censor' ) );
+  const sent = () => submit.mock.calls.map( ( [ args ] ) => args.data.files );
+  const chosen = () => controls.map( control => control.checked );
+  expect( sent() ).toEqual( [ [ '/first.mp4' ], [ '/second.mp4' ] ] );
+  expect( chosen() ).toEqual( [ false, true, true ] );
+  expect( host.querySelector( '.run-bar [role="alert"]' )?.textContent ).toContain( 'shutting down' );
+  expect( estimate.mock.calls.slice( -2 ) ).toEqual( [
+    [ { name: 'job.estimate', data: { files: [ '/second.mp4', '/still.png' ], overrides: { preview_mode_enabled: false } } } ],
+    [ { name: 'job.estimate', data: { files: [ '/second.mp4' ], overrides: { preview_mode_enabled: true, preview_max_seconds: 20 } } } ],
+  ] );
+  await click( button( host, 'Preview 20 s' ) );
+  expect( sent() ).toEqual( [ [ '/first.mp4' ], [ '/second.mp4' ], [ '/second.mp4' ] ] );
+  expect( chosen() ).toEqual( [ false, false, true ] );
+  expect( host.querySelector( '.run-bar [role="alert"]' ) ).toBeNull();
+  expect( host.querySelector( '.run-bar' )?.textContent ).not.toContain( 'Preview 20 s' );
+  await click( button( host, 'Censor' ) );
+  expect( sent() ).toEqual( [ [ '/first.mp4' ], [ '/second.mp4' ], [ '/second.mp4' ], [ '/still.png' ] ] );
+  expect( chosen() ).toEqual( [ false, false, false ] );
+} );
+
 test.each( [ true, false ] )( 'a reviewed readback finishes the original Preview once unless Stay=%s', async cancel => {
   const { edit, dialog, submitted, host, finish, local, set } = await desktop( 'library', false, '', 'readback' );
   await click( host.querySelector<HTMLInputElement>( 'tbody input' )! );
