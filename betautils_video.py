@@ -1132,6 +1132,20 @@ def _write_shot_cut_cache( cuts, path ):
         _remove_quietly( temporary )
 
 
+def _scan_matches_suffix( suffix, offset, bound, duration_seconds ):
+    """Check that an archived scan's exact window agrees with its replay suffix."""
+    if not suffix:
+        return offset == 0.0 and bound is None
+    preview = bu_cache.parse_preview_suffix( suffix )
+    if preview is None or offset != preview['offset_seconds']:
+        return False
+    if preview['to_end']:
+        if bound is None:
+            return True
+        return bu_cache.preview_cache_suffix( True, offset, bound, duration_seconds ).endswith( '+all' )
+    return not preview['length_known'] or bound == preview['preview_seconds']
+
+
 def cached_shot_cuts( file_hash, sample_fps, threshold, duration_seconds,
                       prefer_preview_suffix=None, *, require_preview_suffix=False ):
     """
@@ -1166,6 +1180,10 @@ def cached_shot_cuts( file_hash, sample_fps, threshold, duration_seconds,
         windows = { (scan['offset_seconds'], scan['max_seconds']) for _, scan in preferred }
         if len( windows ) > 1:
             return None
+        if require_preview_suffix and preferred:
+            offset, bound = next( iter( windows ) )
+            if not _scan_matches_suffix( prefer_preview_suffix, offset, bound, duration_seconds ):
+                return None
         candidates = ( preferred if require_preview_suffix else
                        preferred + [ c for c in candidates if c[1]['preview_suffix'] != prefer_preview_suffix ] )
     for path, parsed in candidates:

@@ -135,7 +135,7 @@ def main():
         help="picture_sizes the detection caches were built with. Default: resolved for the SELECTED backend (betautils_detector.get_picture_sizes), which is what a real run actually used - not the shared betaconfig.picture_sizes, which a backend with its own or native sizes never uses." )
     parser.add_argument( '--video-censor-fps', type=float, default=float( betaconfig.video_censor_fps ) )
     parser.add_argument( '--preview-start-seconds', type=float, required=True )
-    parser.add_argument( '--preview-seconds', type=float, default=float( os.environ.get( 'PREVIEW_SECONDS', getattr( betaconfig, 'preview_max_seconds', 20.0 ) ) ) )
+    parser.add_argument( '--preview-seconds', type=float, default=float( os.environ.get( 'PREVIEW_SECONDS', betaconfig.preview_max_seconds ) ) )
     parser.add_argument( '--labels', nargs='+', default=None, help="restrict to these labels (default: every label with a 'span'-configured style)" )
     args = parser.parse_args()
 

@@ -522,8 +522,8 @@ def main():
         help="video_censor_fps to use for every run (default: betaconfig.py's current value)" )
     parser.add_argument( '--preview-start-seconds', type=float, default=float( os.environ.get( 'PREVIEW_START_SECONDS', 30.0 ) ),
         help="pinned preview slice start, same for every run (default: 30.0, or $PREVIEW_START_SECONDS if set - same env var tune_sweep.sh reads, e.g. PREVIEW_START_SECONDS=450 ./batch_ab_test.py)" )
-    parser.add_argument( '--preview-seconds', type=float, default=float( os.environ.get( 'PREVIEW_SECONDS', 20.0 ) ),
-        help="preview slice length (default: 20.0, or $PREVIEW_SECONDS if set)" )
+    parser.add_argument( '--preview-seconds', type=float, default=float( os.environ.get( 'PREVIEW_SECONDS', betaconfig.preview_max_seconds ) ),
+        help="preview slice length (default: betaconfig.py's preview_max_seconds, or $PREVIEW_SECONDS if set)" )
     parser.add_argument( '--score-tol', type=float, default=1e-4,
         help="max score difference still counted as 'the same detection' (accounts for ordinary floating-point noise between batched/unbatched GPU inference, not a real difference) - default 1e-4" )
     parser.add_argument( '--coord-tol', type=float, default=1.0,

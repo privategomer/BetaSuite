@@ -47,8 +47,8 @@ def identity():
     import betautils_detector as bu_detector
     import betautils_reverse as bu_reverse
     backend = bu_detector.selected_backend_name()
-    if getattr( betaconfig, 'preview_mode_enabled', False ):
-        preset = getattr( betaconfig, 'preview_encode_preset', 'ultrafast' )
+    if betaconfig.preview_mode_enabled:
+        preset = betaconfig.preview_encode_preset
     else:
         preset = getattr( betaconfig, 'encode_preset', 'fast' )
     return {

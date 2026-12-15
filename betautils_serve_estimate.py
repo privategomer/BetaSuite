@@ -83,12 +83,12 @@ def context():
     return {
         'identity': bu_estimate.identity(),
         'probe_fingerprint': bu_probe.fingerprint(),
-        'preview': bool( getattr( betaconfig, 'preview_mode_enabled', False ) ),
-        'preview_max': getattr( betaconfig, 'preview_max_seconds', 20 ),
-        'preview_start': getattr( betaconfig, 'preview_start_seconds', None ),
-        'preview_random': getattr( betaconfig, 'preview_random_slice', False ),
+        'preview': betaconfig.preview_mode_enabled,
+        'preview_max': betaconfig.preview_max_seconds,
+        'preview_start': betaconfig.preview_start_seconds,
+        'preview_random': betaconfig.preview_random_slice,
         'encode_preset': getattr( betaconfig, 'encode_preset', 'fast' ),
-        'preview_encode_preset': getattr( betaconfig, 'preview_encode_preset', 'ultrafast' ),
+        'preview_encode_preset': betaconfig.preview_encode_preset,
         'sample_fps': rules.base_fps,
         'profile_rules': rules,
         'scan_enabled': betaconfig.shot_cut_detection_enabled,
@@ -145,19 +145,29 @@ def _fps( text ):
 
 
 def stream_facts( path, probe=None ):
-    """{ duration, fps, width, height } of a file's video, or None when it cannot be read."""
+    """Video duration, fps, dimensions and frame count when available, or None."""
     import betautils_video as bu_video
     info = ( probe or bu_video.probe_stream_info )( path )
     fps = _fps( info.get( 'avg_frame_rate' ) )
     width, height = _number( info.get( 'width' ) ), _number( info.get( 'height' ) )
     duration = _number( info.get( 'duration' ) )
-    if duration is None and fps and _number( info.get( 'nb_frames' ) ):
-        duration = _number( info['nb_frames'] ) / fps
+    frames = _number( info.get( 'nb_frames' ) )
+    if duration is None and fps and frames:
+        duration = frames / fps
     if duration is None:
         duration = _number( bu_video.probe_duration_seconds( path ) )
     if not ( fps and width and height and duration ):
         return None
-    return { 'duration': duration, 'fps': fps, 'width': width, 'height': height }
+    facts = { 'duration': duration, 'fps': fps, 'width': width, 'height': height }
+    if frames:
+        facts['frames'] = frames
+    return facts
+
+
+def _preview_frames( facts ):
+    # The runner resolves slices from decoded frame count and FPS.
+    # A rounded container duration can shift an end-clamped start.
+    return facts.get( 'frames', facts['duration'] * facts['fps'] )
 
 
 def _scan_window( facts, ctx ):
@@ -165,14 +175,15 @@ def _scan_window( facts, ctx ):
     import betautils_video as bu_video
     if not ctx['preview']:
         return 0.0, None
-    duration = facts['duration']
+    fps = facts['fps']
+    frames = _preview_frames( facts )
     limit = ctx['preview_max']
     start = ctx.get( 'preview_start' )
-    if start is None and ctx.get( 'preview_random', True ) and duration > limit:
-        # Shorter clips have only one possible slice, even in random mode.
+    random_slice = ctx.get( 'preview_random' )
+    if start is None and random_slice is not False and frames / fps > limit:
+        # A missing setting cannot establish a fixed start. Shorter clips
+        # have only one possible start even with randomness.
         return None, limit
-    fps = facts['fps']
-    frames = duration * fps
     offset, unlimited = bu_video.resolve_preview_slice( fps, frames, True, limit, start )
     return offset, None if unlimited else limit
 
@@ -180,15 +191,16 @@ def _scan_window( facts, ctx ):
 def _video_window( facts, ctx ):
     """Return the duration and cache suffix without drawing a random preview."""
     import betautils_video as bu_video
-    duration = facts['duration']
     if not ctx['preview']:
-        return duration, ''
+        return facts['duration'], ''
+    fps = facts['fps']
+    frames = _preview_frames( facts )
+    duration = frames / fps
     offset, bound = _scan_window( facts, ctx )
     window_seconds = bu_estimate.window_seconds( duration, bound is not None, bound )
     if offset is None:
         return window_seconds, None
-    fps = facts['fps']
-    suffix = bu_video.preview_suffix_for_slice( fps, duration * fps, True, bound, offset, bound is None )
+    suffix = bu_video.preview_suffix_for_slice( fps, frames, True, bound, offset, bound is None )
     return window_seconds, suffix
 
 

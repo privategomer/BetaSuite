@@ -443,8 +443,8 @@ class Runner:
         logger = self.logger
         pipeline._log_run_banner( logger )
 
-        preview_mode_enabled = getattr( betaconfig, 'preview_mode_enabled', False )
-        preview_max_seconds = getattr( betaconfig, 'preview_max_seconds', 20 )
+        preview_mode_enabled = betaconfig.preview_mode_enabled
+        preview_max_seconds = betaconfig.preview_max_seconds
         active_encode_preset = pipeline._resolve_active_encode_preset()
 
         run_marker = bu_log.RunMarker(

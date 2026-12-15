@@ -113,8 +113,8 @@ def _startup():
 
 def _resolve_active_encode_preset():
     """The x264 preset this run should use: preview's, or the real one."""
-    if getattr( betaconfig, 'preview_mode_enabled', False ):
-        return getattr( betaconfig, 'preview_encode_preset', 'ultrafast' )
+    if betaconfig.preview_mode_enabled:
+        return betaconfig.preview_encode_preset
     return getattr( betaconfig, 'encode_preset', 'fast' )
 
 
@@ -158,16 +158,16 @@ def _log_run_banner( logger ):
                 'window' if bu_reverse.window_entry( label ) is not None else 'censored label',
                 label, bu_config.get_label_settings( label ) ) )
 
-    if getattr( betaconfig, 'preview_mode_enabled', False ):
-        preview_max_seconds = getattr( betaconfig, 'preview_max_seconds', 20 )
-        explicit_start = getattr( betaconfig, 'preview_start_seconds', None )
-        random_slice = getattr( betaconfig, 'preview_random_slice', False )
-        window = ( "a %.0fs slice"%(preview_max_seconds)
+    if betaconfig.preview_mode_enabled:
+        preview_max_seconds = betaconfig.preview_max_seconds
+        explicit_start = betaconfig.preview_start_seconds
+        random_slice = betaconfig.preview_random_slice
+        window = ( "a %ss slice"%(preview_max_seconds)
                    if ( explicit_start is not None or random_slice )
-                   else "the first %.0fs"%(preview_max_seconds) )
+                   else "the first %ss"%(preview_max_seconds) )
         logger.warning( "PREVIEW MODE: only %s of each video will be processed, at the '%s' "
                         "encode preset. Turn preview_mode_enabled off for real runs."%(
-            window, getattr( betaconfig, 'preview_encode_preset', 'ultrafast' ) ) )
+            window, betaconfig.preview_encode_preset ) )
 
 
 # ---------------------------------------------------------------------------
@@ -199,8 +199,8 @@ def _resolve_preview_slice( fname, source, preview_mode_enabled, preview_max_sec
         processed in full rather than clamped to a slice the user never
         asked for. Every other file in the run still gets its slice.
     """
-    explicit_start = getattr( betaconfig, 'preview_start_seconds', None )
-    random_slice = getattr( betaconfig, 'preview_random_slice', False )
+    explicit_start = betaconfig.preview_start_seconds
+    random_slice = betaconfig.preview_random_slice
     offset, unlimited = bu_video.resolve_preview_slice(
         source.vid_fps, source.num_frames, preview_mode_enabled,
         preview_max_seconds, explicit_start, random_slice )
@@ -210,17 +210,17 @@ def _resolve_preview_slice( fname, source, preview_mode_enabled, preview_max_sec
 
     duration = source.num_frames / source.vid_fps if source.vid_fps else 0.0
     if unlimited:
-        logger.warning( "preview_start_seconds=%.1fs is past the end of %s (%.1fs long) - "
+        logger.warning( "preview_start_seconds=%ss is past the end of %s (%ss long) - "
                         "processing the whole file instead of a slice."%(
             explicit_start, fname, duration ) )
     elif explicit_start is not None and offset != explicit_start:
-        logger.warning( "preview_start_seconds=%.1fs would leave less than the requested %.1fs "
-                        "on %s (%.1fs long) - using %.1fs so the full sample fits."%(
+        logger.warning( "preview_start_seconds=%ss would leave less than the requested %ss "
+                        "on %s (%ss long) - using %ss so the full sample fits."%(
             explicit_start, preview_max_seconds, fname, duration, offset ) )
     elif explicit_start is not None or random_slice:
         pin = ( "" if explicit_start is not None
-                else " [pin this slice with preview_start_seconds = %.2f]"%(offset) )
-        logger.info( "preview slice for %s: %.1fs starting at %.1fs of %.1fs%s"%(
+                else " [pin this slice with preview_start_seconds = %r]"%(offset) )
+        logger.info( "preview slice for %s: %ss starting at %ss of %ss%s"%(
             fname, preview_max_seconds, offset, duration, pin ) )
     return offset, unlimited
 
@@ -593,14 +593,11 @@ def process_one_video( root, fname, censored_folder, file_index, total_files, se
 
         picture_sizes = bu_detector.get_picture_sizes()
 
-        # A randomised preview slice is a request for a NEW sample. Its
-        # offset is written into the filename at one-decimal precision,
-        # so a fresh draw can land on an existing file's name; skipping
-        # it would report a slice that was never rendered.
+        # A randomised preview is an explicit request to render a fresh draw.
         random_preview_slice = (
             preview_mode_enabled
-            and getattr( betaconfig, 'preview_start_seconds', None ) is None
-            and getattr( betaconfig, 'preview_random_slice', False ) )
+            and betaconfig.preview_start_seconds is None
+            and betaconfig.preview_random_slice )
 
         def already_done( candidate_paths ):
             """
@@ -980,7 +977,7 @@ def _stats_record( fname, paths, preview_mode_enabled, preview_offset_seconds,
         'file': fname,
         'output': os.path.basename( paths['final'] ),
         'preview_mode': preview_mode_enabled,
-        'preview_offset_seconds': round( preview_offset_seconds, 3 ) if preview_mode_enabled else None,
+        'preview_offset_seconds': preview_offset_seconds if preview_mode_enabled else None,
         'detection_seconds': round( detection_seconds, 3 ),
         'encode_seconds': round( encode_seconds, 3 ),
         'total_seconds': round( total_seconds, 3 ),
