@@ -81,6 +81,7 @@ Regeneration applies when you next process affected media and need a new result.
 - [`reverse.censor.labels`](reverse.censor.labels.md)
 - [`reverse.censor.overrides.<label>.censor_style`](reverse.censor.overrides.by-label.censor_style.md)
 - [`reverse.censor.overrides.<label>.censor_shape`](reverse.censor.overrides.by-label.censor_shape.md)
+- [`reverse.windows.<label>.activates_background`](reverse.windows.by-label.activates_background.md)
 - [`reverse.windows.<label>.censor_style`](reverse.windows.by-label.censor_style.md)
 - [`reverse.windows.<label>.censor_shape`](reverse.windows.by-label.censor_shape.md)
 - [`reverse.person_windows.enabled`](reverse.person_windows.enabled.md)

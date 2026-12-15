@@ -131,7 +131,7 @@ This fork's releases. Versions follow [semantic versioning](https://semver.org/)
 
 - What to hide shows the active detector's availability and reasons while the queue is busy. The desktop and both command-line tools reject selections the detector cannot supply. They consider the source and required evidence for label promotion on both photos and videos
 
-- Reverse mode with passthrough stops before processing when the job has no possible trigger or censored box. This includes Show-only selections without a trigger and choices unavailable to the active model
+- Reverse mode with passthrough stops before processing when the model cannot supply a trigger, a censored box or an activating Show window. Set `activates_background` to `True` on a window to activate whenever it is visible, even below the separate trigger cutoff. Existing windows keep their behavior. Enabling activation reuses detections and renders affected results under new keys. Completed reverse jobs report qualifying interval counts, including zero
 
 - The engine now rechecks settings before resuming a job, including jobs restored after a restart. If the settings leave nothing to censor, the job stops before writing any results. Review photos saved by resumed jobs on an affected build if all parts were cleared while the job was paused
 

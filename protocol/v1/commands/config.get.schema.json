@@ -70,6 +70,7 @@
               "label": { "type": "string" },
               "rendered": { "type": "boolean" },
               "window": { "type": "boolean" },
+              "activates_background": { "type": "boolean", "description": "For a Show window, whether its visibility activates the background independently of trigger detections. Defaults to false." },
               "available": { "type": "boolean", "description": "Whether the selected detector backend can report this label at all" },
               "unavailable": {
                 "description": "Why not, when available is false",

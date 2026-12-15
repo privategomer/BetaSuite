@@ -38,7 +38,7 @@ def still_boxes( all_raw_boxes, img_w, img_h, parts_to_blur=None, backend_name=N
     return bu_track.resolve_still_styles( boxes, backend_name, rng )
 
 
-def frame_alpha( raw, boxes, width, height, backend_name=None, rendered_labels=None ):
+def frame_alpha( raw, boxes, width, height, backend_name=None, rendered_labels=None, *, stats=None ):
     """Apply the video trigger filters without introducing a time axis."""
     candidates = bu_track.trigger_candidates( raw, width, height, backend_name, rendered_labels )
-    return bu_reverse.frame_alpha_for_still( candidates, boxes )
+    return bu_reverse.frame_alpha_for_still( candidates, boxes, stats=stats )

@@ -349,12 +349,15 @@ def label_views( backend_name=None ):
     name = backend_name or bu_detector.selected_backend_name()
     rendered = set( rendered_labels() )
     supported = selectable_labels( name )
+    activating = bu_reverse.activating_window_labels()
     views = []
     for label in bu_settings.label_names():
         view = { 'label': label, 'rendered': label in rendered,
                  'window': bu_reverse.window_entry( label ) is not None,
                  'available': label in supported,
                  'fields': label_view( label, name ) }
+        if view['window']:
+            view['activates_background'] = label in activating
         if label not in supported:
             view['unavailable'] = { 'code': 'label.not_in_model', 'params': { 'backend': name } }
         views.append( view )
@@ -413,16 +416,10 @@ def _reverse_nothing_to_render_reason():
     if supported and isinstance( betaconfig.debug_mode, int ) and betaconfig.debug_mode & 1:
         return None
 
-    # The window resolver strips inherited looks and defaults to Show.
-    # Config validation allows only Show looks on windows, so a window
-    # contributes here only if it is also a trigger.
-    censored = set( bu_reverse.censor_labels() )
-    candidates = bu_reverse.trigger_labels() | censored
-    rendered = censored.union( bu_reverse.window_labels() )
-    if _labels_have_model_inputs( candidates, supported, backend, rendered ):
+    if _labels_have_model_inputs( bu_reverse.activation_labels(), supported, backend, bu_reverse.rendered_labels() ):
         return None
     return ( "reverse mode uses empty_frame='passthrough', and the %s detector cannot supply "
-             "a trigger or a censored box for the remaining media"%( backend, ) )
+             "a trigger, an activating window or a censored box for the remaining media"%( backend, ) )
 
 
 def normal_selection_cannot_render():
@@ -480,7 +477,8 @@ def exit_if_nothing_to_render( logger ):
         return
     if bu_reverse.enabled():
         logger.warning( "%s. Nothing was processed. In betaconfig_local.py, choose a detectable part "
-                        "in reverse.trigger.labels or reverse.censor.labels, or set reverse.empty_frame "
+                        "in reverse.trigger.labels or reverse.censor.labels, enable activates_background "
+                        "on a detectable window, or set reverse.empty_frame "
                         "to 'obscure'.", reason )
     else:
         logger.warning( "%s. Nothing was processed. Choose what to censor in betaconfig_local.py, for "
@@ -920,7 +918,7 @@ def _check_reverse_windows( windows, valid_classes, errors ):
     if not isinstance( windows, dict ):
         errors.append( bu_settings.rule( 'reverse_windows.not_a_mapping', "%s must be a dict of {label: window settings}, got %r"%( where_base, windows ) ) )
         return
-    allowed = bu_detector.ITEM_OVERRIDE_BACKEND_TUNABLE_KEYS | bu_reverse.LOOK_KEYS
+    allowed = bu_detector.ITEM_OVERRIDE_BACKEND_TUNABLE_KEYS | bu_reverse.LOOK_KEYS | { 'activates_background' }
     for label, entry in windows.items():
         where = "%s['%s']"%( where_base, label )
         if label not in valid_classes:
@@ -932,12 +930,13 @@ def _check_reverse_windows( windows, valid_classes, errors ):
         unknown = set( entry ) - allowed
         if unknown:
             errors.append( bu_settings.rule( 'reverse_windows.unknown_keys', "%s has unrecognized key(s) %s (valid: censor_style (show only), "
-                           "censor_shape and the backend-tunable keys %s)"%(
+                           "censor_shape, activates_background and the backend-tunable keys %s)"%(
                                where, sorted( unknown ),
                                sorted( bu_detector.ITEM_OVERRIDE_BACKEND_TUNABLE_KEYS ) ) ) )
         if 'censor_style' in entry:
             _check_window_style( entry['censor_style'], "%s['censor_style']"%( where, ), errors )
-        tuning = { key: value for key, value in entry.items() if key not in bu_reverse.LOOK_KEYS }
+        tuning = { key: value for key, value in entry.items()
+                   if key in bu_detector.ITEM_OVERRIDE_BACKEND_TUNABLE_KEYS }
         if 'censor_shape' in entry:
             tuning['censor_shape'] = entry['censor_shape']
         _check_item_override_values( tuning, where, errors )
@@ -975,9 +974,9 @@ def _warn_reverse( warnings ):
     """Reverse mode set up so that it reveals or does nothing."""
     if not bu_reverse.enabled():
         return
-    if not bu_reverse.trigger_labels():
-        warnings.append( "reverse mode is on but nothing can trigger it (no censored labels and "
-                         "trigger labels None): every frame passes through clear" )
+    if not bu_reverse.activation_labels() and bu_reverse.settings()['empty_frame'] == 'passthrough':
+        warnings.append( "reverse mode is on but nothing can trigger it (no activating windows, "
+                         "censored labels or trigger labels): every frame passes through clear" )
     if not bu_reverse.window_labels():
         warnings.append( "reverse mode is on with no windows: a triggered frame is obscured "
                          "everywhere but its censored labels" )

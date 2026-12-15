@@ -142,11 +142,11 @@ def _log_run_banner( logger ):
         reverse = bu_reverse.settings()
         logger.info( "REVERSE MODE: frame style %s while triggered (labels %s above min_prob %s, "
                      "hold %ss, and wherever a censored box is on screen; fade %ss, empty frames %s); "
-                     "windows (uncensored) %s; censored with their own styles %s."%(
+                     "windows (uncensored) %s, activating on visibility %s, censored with their own styles %s."%(
             reverse['frame_style'], sorted( bu_reverse.trigger_labels() ),
             reverse['trigger']['min_prob'], reverse['trigger']['hold_seconds'],
             reverse['fade_seconds'], reverse['empty_frame'], bu_reverse.window_labels(),
-            bu_reverse.censor_labels() ) )
+            sorted( bu_reverse.activating_window_labels() ), bu_reverse.censor_labels() ) )
         if bu_reverse.person_windows_enabled():
             logger.info( "REVERSE MODE: male bodies windowed from person masks (%s %s); male "
                          "evidence %s, female evidence %s, at min_prob %s"%(
@@ -748,17 +748,13 @@ def process_one_video( root, fname, censored_folder, file_index, total_files, se
         if bu_reverse.enabled():
             trigger_times = bu_track.trigger_detection_times(
                 raw_boxes, source.width, source.height )
-            reverse = bu_reverse.render_plan_for_detections( trigger_times, sample_fps, boxes )
+            reverse = bu_reverse.render_plan_for_detections( trigger_times, sample_fps, boxes, stats=track_stats )
             triggered_seconds = reverse.timeline.triggered_seconds()
-            censored_spans = len( bu_reverse.censored_box_spans( boxes ) )
             track_stats['reverse_trigger_detections'] = len( trigger_times )
-            track_stats['reverse_censored_boxes'] = censored_spans
-            track_stats['reverse_trigger_intervals'] = len( reverse.timeline.intervals )
             track_stats['reverse_triggered_seconds'] = round( triggered_seconds, 2 )
-            logger.info( "reverse: trigger on for %.1fs in %d interval(s) from %d detection(s) and %d "
-                         "censored box(es)%s"%(
-                triggered_seconds, len( reverse.timeline.intervals ), len( trigger_times ),
-                censored_spans, ' (empty frames obscured too)' if reverse.timeline.always_on else '' ) )
+            logger.info( "reverse: %.1fs from %d trigger detection(s), %d censored box(es) and %d "
+                         "activating window(s)", triggered_seconds, len( trigger_times ),
+                         track_stats['reverse_censored_boxes'], track_stats['reverse_activating_windows'] )
             if person_pass is not None:
                 sample_times, people = person_pass.result()
                 reverse.window_masks = bu_person.window_masks_for_video(
@@ -803,6 +799,7 @@ def process_one_video( root, fname, censored_folder, file_index, total_files, se
             moved_to = move_completed_source( uncensored_path, logger )
             if moved_to is not None:
                 recorder.moved( run, moved_to )
+        bu_job.report_reverse_result( reporter, logger, fname, track_stats )
         return 'processed'
 
     except bu_signals.Interrupted:

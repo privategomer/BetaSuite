@@ -2802,6 +2802,31 @@
     ]
    },
    {
+    "help": "when-the-trigger-fires",
+    "kind": "bool",
+    "label": "setting.reverse_window_activation.label",
+    "level": "advanced",
+    "may_move": [],
+    "moves": [
+     "censor"
+    ],
+    "path": "reverse.windows.<label>.activates_background",
+    "per_run": false,
+    "requires": [
+     {
+      "path": "reverse.enabled",
+      "test": "on"
+     }
+    ],
+    "saving": "reviewed",
+    "scope": "label",
+    "screen": "reverse",
+    "tip": "setting.reverse_window_activation.tip",
+    "when": [
+     "reverse_on"
+    ]
+   },
+   {
     "help": "what-each-kind-inherits",
     "kind": "window_style",
     "label": "setting.reverse_window_style.label",
