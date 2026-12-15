@@ -60,7 +60,8 @@ import betautils_reverse as bu_reverse
 import betautils_tuning as bu_tuning
 
 
-PERSON_CACHE = re.compile( r'^(?P<hash>[0-9a-f]+)-person-(?P<backend>[A-Za-z0-9_]+)-(?P<fps>[0-9.]+)'
+PERSON_CACHE = re.compile( r'^(?P<hash>[0-9a-f]+)-person-(?P<backend>[A-Za-z0-9_]+)-'
+                           r'(?P<fps>[0-9.]+(?:e[+-][0-9]+)?)'
                            r'-p(?P<key>[0-9a-f]+)(?P<suffix>.*)\.npz$' )
 
 OUTLINE_KINDS = ( ( 'shown', 'shown as a man' ),
@@ -93,24 +94,31 @@ def person_caches( directory ):
 
 
 def without_superseded_legacy( caches ):
-    """
-    caches less every legacy preview name (no length, '-preview') that a
-    named-length cache of the same video, model and offset replaces.
-
-    Both were read, so one preview counted twice: every video in the
-    report appeared as '-preview' and '-preview+20.0s' with the same
-    numbers, and every total doubled.
-    """
+    """Prefer exact-rate names and previews with known lengths over their older aliases."""
+    exact_rate_aliases = set()
     named = set()
     for _path, parsed in caches:
-        window = bu_cache.parse_preview_suffix( parsed['suffix'] )
+        suffix = parsed['suffix']
+        window = bu_cache.parse_preview_suffix( suffix )
+        subject = ( parsed['hash'], parsed['backend'], parsed['key'], parsed['fps'] )
         if window and window['length_known']:
-            named.add( ( parsed['hash'], parsed['backend'], parsed['key'], parsed['fps'], window['offset_seconds'] ) )
+            named.add( ( subject, window['offset_seconds'] ) )
+        if len( parsed['key'] ) == betaconst.person_cache_key_len:
+            # The old hash was a shorter prefix and its %g rate could describe either run.
+            old_key = parsed['key'][:betaconst.legacy_person_cache_key_len]
+            old_rate = float( '%g' % parsed['fps'] )
+            old_subject = ( parsed['hash'], parsed['backend'], old_key, old_rate )
+            exact_rate_aliases.add( ( old_subject, suffix ) )
+            if window and window['length_known']:
+                named.add( ( old_subject, window['offset_seconds'] ) )
     kept = []
     for path, parsed in caches:
-        window = bu_cache.parse_preview_suffix( parsed['suffix'] )
-        if ( window and not window['length_known'] and
-                ( parsed['hash'], parsed['backend'], parsed['key'], parsed['fps'], window['offset_seconds'] ) in named ):
+        suffix = parsed['suffix']
+        subject = ( parsed['hash'], parsed['backend'], parsed['key'], parsed['fps'] )
+        if ( subject, suffix ) in exact_rate_aliases:
+            continue
+        window = bu_cache.parse_preview_suffix( suffix )
+        if window and not window['length_known'] and ( subject, window['offset_seconds'] ) in named:
             continue
         kept.append( ( path, parsed ) )
     return kept
@@ -175,7 +183,8 @@ def analyse( caches, detector_backend, picture_sizes, min_prob, hash_to_path, fr
             warn( "%s: could not read its frame size, skipped"%( name, ) )
             continue
         raw_boxes, missing = bu_cache.load_cached_raw_boxes(
-            parsed['hash'], picture_sizes, parsed['fps'], min_prob, detector_backend, parsed['suffix'] )
+            parsed['hash'], picture_sizes, parsed['fps'], min_prob, detector_backend, parsed['suffix'],
+            require_exact_fps=len( parsed['key'] ) == betaconst.person_cache_key_len )
         if missing:
             warn( "%s%s: no %s detection cache at size(s) %s, skipped"%(
                 name, parsed['suffix'], detector_backend, missing ) )

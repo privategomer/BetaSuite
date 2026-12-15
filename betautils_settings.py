@@ -416,7 +416,8 @@ _LABEL_FIELD_HELP = {
 
 # name: ( kind, family, limits, the default_* setting it falls back to or None )
 LABEL_FIELDS = {
-    'min_prob':           ( 'number', 'min_prob', dict( minimum=0, maximum=1 ), 'default_min_prob' ),
+    'min_prob':           ( 'number', 'min_prob', dict( minimum=0, maximum=1, max_open=True ),
+                            'default_min_prob' ),
     'min_prob_continue':  ( 'number', 'min_prob_continue',
                             dict( minimum=0, maximum=1, min_open=True, max_open=True, nullable=True,
                                   none_means='no score hysteresis' ),
@@ -504,16 +505,19 @@ def _label_field_entries():
     validation_only = []
     for name, ( kind, family, limits, default_name ) in LABEL_FIELDS.items():
         for tier, when in LABEL_TIERS:
+            # Profile thresholds never govern admission. Keep recognizing
+            # their old values so validation can direct users to remove them.
+            is_profile_threshold = tier == _PROFILE_LABEL_TIER and name in ( 'min_prob', 'min_prob_continue' )
+            entry_limits = ( { **limits, 'max_open': False }
+                             if is_profile_threshold and name == 'min_prob' else limits )
             if name in GEOMETRY_FIELDS:
                 when = tuple( 'geometry_relevant' if key == 'label_rendered' else key for key in when )
             elif name == 'min_prob':
                 when = tuple( 'threshold_relevant' if key == 'label_rendered' else key for key in when )
             entry = Setting( '%s.%s'%( tier, name ), kind, family,
                              _LABEL_FIELD_HELP[family], moves=( CENSOR, ), when=when,
-                             probe=_LABEL_PROBES[name], **limits )
-            # Admission runs before profile tracking. Keep these paths known
-            # for actionable validation and resetting existing overrides.
-            if tier == _PROFILE_LABEL_TIER and name in ( 'min_prob', 'min_prob_continue' ):
+                             probe=_LABEL_PROBES[name], **entry_limits )
+            if is_profile_threshold:
                 validation_only.append( entry )
             else:
                 entries.append( entry )
@@ -1300,8 +1304,8 @@ def check_value( where, value, spec, params_path=None ):
     if kind in ( 'int', 'number' ):
         if not ( _is_whole( value ) if kind == 'int' else _is_number( value ) ):
             return bad_type()
-        if spec.get( 'family' ) in ( 'preview_max_seconds', 'preview_start_seconds', 'global_min_prob', 'nms_iou' ):
-            # Slices and detector cutoffs require finite floating-point values.
+        if spec.get( 'family' ) in ( 'preview_max_seconds', 'preview_start_seconds', 'global_min_prob',
+                                    'nms_iou', 'min_prob', 'min_prob_continue' ):
             # NaN passes ordinary range comparisons against both endpoints.
             try:
                 finite = math.isfinite( value )
