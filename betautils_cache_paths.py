@@ -312,7 +312,8 @@ def censor_identity( backend_name=None, catalog_profile=None ):
     import betautils_stickers as bu_stickers
 
     per_label = {}
-    for label in sorted( bu_config.get_parts_to_blur( backend_name ).keys() ):
+    parts = bu_config.get_parts_to_blur( backend_name )
+    for label in sorted( parts ):
         settings = bu_config.get_label_settings( label, backend_name )
         settings['censor_style'] = bu_stickers.style_identity( settings['censor_style'] )
         per_label[label] = settings
@@ -413,6 +414,11 @@ def censor_identity( backend_name=None, catalog_profile=None ):
     thresholds = bu_config.suppression_thresholds( identity['class_suppression'], backend_name )
     if thresholds:
         identity['suppression_thresholds'] = thresholds
+    # A face gate can move another label's weighted padding. Expire
+    # affected renders and paused chunks together, keeping raw detections.
+    history = bu_track.face_style_history( backend_name, parts, identity['class_suppression'] )
+    if history:
+        identity['face_style_order'] = dict( version=1, **history )
     # Dict hashes sort keys, but the first matching promotion wins.
     promotions = identity['class_promotion']
     if isinstance( promotions, dict ) and len( promotions ) > 1:

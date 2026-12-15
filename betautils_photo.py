@@ -45,6 +45,7 @@ import betautils_person as bu_person
 import betautils_reverse as bu_reverse
 import betautils_run_record as bu_run_record
 import betautils_signals as bu_signals
+import betautils_stickers as bu_stickers
 import betautils_still as bu_still
 
 
@@ -142,13 +143,13 @@ def raw_boxes_for_all_sizes( image, session, image_hash, logger=None ):
     return all_raw_boxes, fresh_sizes
 
 
-def render( image, all_raw_boxes, boxes, img_w, img_h ):
+def render( image, all_raw_boxes, boxes, img_w, img_h, stats=None ):
     """Censor one image: reverse mode's compositor, or the normal render."""
     if not bu_reverse.enabled():
         return bu_censor.censor_img_for_boxes( image, boxes )
 
     flat = [ raw_box for raw_boxes in all_raw_boxes for raw_box in raw_boxes ]
-    frame_alpha = bu_still.frame_alpha( flat, boxes, img_w, img_h )
+    frame_alpha = bu_still.frame_alpha( flat, boxes, img_w, img_h, stats=stats )
     window_mask = None
     if frame_alpha > 0 and bu_reverse.person_windows_enabled():
         people = bu_person.persons_for_imgs( [ image ], [ 0.0 ] )
@@ -166,6 +167,7 @@ def _write( path, image ):
     os.replace( partial, path )
 
 
+@bu_stickers.snapshot_path_stickers
 def process_one_photo( root, fname, censored_folder, file_index, total_files, session, logger,
                        reporter=None ):
     """
@@ -242,7 +244,8 @@ def process_one_photo( root, fname, censored_folder, file_index, total_files, se
         detected_at = time.perf_counter()
 
         boxes = bu_still.still_boxes( all_raw_boxes, img_w, img_h )
-        image = render( image, all_raw_boxes, boxes, img_w, img_h )
+        stats = {}
+        image = render( image, all_raw_boxes, boxes, img_w, img_h, stats )
         rendered_at = time.perf_counter()
 
         _write( out_path, image )
@@ -257,6 +260,7 @@ def process_one_photo( root, fname, censored_folder, file_index, total_files, se
         run.timing = timing_for( detected_at - hashed_at, written_at - detected_at, written_at - started_at,
                                  fresh_sizes, sizes, img_w, img_h )
         recorder.record( run.end( 'processed' ) )
+        bu_job.report_reverse_result( reporter, logger, fname, stats )
         return 'processed'
     except bu_signals.Interrupted:
         raise

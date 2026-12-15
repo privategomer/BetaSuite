@@ -26,7 +26,10 @@ lets the same print sit in several albums (labels), instead of keeping a
 copy in each album's shoebox.
 """
 
+from contextvars import ContextVar
+from dataclasses import dataclass, field
 import functools
+import glob
 import hashlib
 import os
 import pathlib
@@ -66,8 +69,10 @@ def default_folder():
 # file metadata changes.
 
 LIBRARY_KEY = 'library'
+PATH_STICKERS_KEY = '_path_stickers'
 
 _tagged_cache = {}
+_path_sticker_snapshots = ContextVar( 'path_sticker_snapshots', default=None )
 
 
 def is_library_style( style ):
@@ -131,12 +136,127 @@ def tagged_files( label, catalog_path=None, folder=None ):
              if _stored_image_matches( os.path.join( folder, name ), digest ) ]
 
 
+@dataclass( frozen=True )
+class PathStickers:
+    """One ordered set of file contents and the pixels decoded from them."""
+
+    explicit: tuple
+    folder: tuple
+    hashes: tuple = field( compare=False, repr=False )
+    images: tuple = field( compare=False, repr=False )
+
+
+def snapshot_path_stickers( operation ):
+    """Share sticker inputs between output naming and rendering for one operation."""
+    @functools.wraps( operation )
+    def run( *args, **kwargs ):
+        token = _path_sticker_snapshots.set( {} )
+        try:
+            return operation( *args, **kwargs )
+        finally:
+            _path_sticker_snapshots.reset( token )
+    return run
+
+
+def _read_path_sticker( path ):
+    import cv2
+    import numpy as np
+
+    if not os.path.isfile( path ):
+        return None, None
+    try:
+        with open( path, 'rb' ) as handle:
+            data = handle.read()
+    except OSError:
+        return None, None
+
+    digest = hashlib.sha256( data ).hexdigest()
+    try:
+        image = cv2.imdecode( np.frombuffer( data, dtype=np.uint8 ), cv2.IMREAD_UNCHANGED ) if data else None
+    except cv2.error:
+        image = None
+    if image is None:
+        return digest, None
+    if image.dtype == np.uint16:
+        image = ( image >> 8 ).astype( np.uint8 )
+    if image.ndim == 2:
+        image = cv2.cvtColor( image, cv2.COLOR_GRAY2BGRA )
+    elif image.shape[2] == 3:
+        alpha = np.full( image.shape[:2], 255, dtype=np.uint8 )
+        image = np.dstack( [ image, alpha ] )
+    image.flags.writeable = False
+    return digest, image
+
+
+def path_stickers( style ):
+    """Reuse the same snapshot wherever this source is resolved in the operation."""
+    if PATH_STICKERS_KEY in style:
+        return style[PATH_STICKERS_KEY]
+    snapshots = _path_sticker_snapshots.get()
+    if snapshots is None:
+        return _snapshot_paths( style )
+    key = ( tuple( style.get( 'images', () ) ), style.get( 'dir' ) )
+    if key not in snapshots:
+        snapshots[key] = _snapshot_paths( style )
+    return snapshots[key]
+
+
+def _snapshot_paths( style ):
+    """Resolve explicit images first, then the folder's PNGs in name order."""
+    import betautils_config as bu_config
+
+    explicit = [ bu_paths.resolve( path ) for path in style.get( 'images', () ) ]
+    directory = style.get( 'dir' )
+    folder = bu_paths.resolve( directory ) if directory else None
+    names = sorted( glob.glob( '*.png', root_dir=folder ) ) if folder else []
+    folder_paths = [ os.path.join( folder, name ) for name in names ]
+    paths = explicit + folder_paths
+    assets = { path: _read_path_sticker( path ) for path in dict.fromkeys( paths ) }
+    for path, ( _digest, image ) in assets.items():
+        if image is None:
+            bu_config.warn_once( "sticker image not found or unreadable: %s"%( path, ) )
+
+    usable = [ assets[path] for path in paths if assets[path][1] is not None ]
+    if not usable:
+        bu_config.warn_once(
+            "sticker style configured with no usable images (dir=%r, images=%r, library=%r) - "
+            "falling back to a bar censor for these boxes."%(
+                directory, style.get( 'images' ), style.get( LIBRARY_KEY ) ) )
+    return PathStickers( tuple( assets[path][0] for path in explicit ),
+                         tuple( ( name, assets[path][0] ) for name, path in zip( names, folder_paths ) ),
+                         tuple( digest for digest, _ in usable ), tuple( image for _, image in usable ) )
+
+
+def with_path_stickers( style ):
+    """Carry one snapshot through style selection and rendering."""
+    if ( not isinstance( style, dict ) or style.get( 'type' ) != 'sticker'
+         or LIBRARY_KEY in style or PATH_STICKERS_KEY in style ):
+        return style
+    keys = [ key for key in ( 'dir', 'images' ) if key in style ]
+    if not keys:
+        return style
+
+    import betautils_settings as bu_settings
+    fields = bu_settings.STYLE_TYPE_FIELDS['sticker']
+    # An identity query can see unvalidated settings. Leave errors to
+    # the config validator so it can name the invalid setting.
+    if any( bu_settings.check_value( key, style[key], fields[key] ) for key in keys ):
+        return style
+    return dict( style, **{ PATH_STICKERS_KEY: path_stickers( style ) } )
+
+
 def style_identity( style ):
-    """Key a library style by content while retaining its other parameters."""
+    """Key sticker inputs by content while retaining the configured paths."""
     if isinstance( style, list ):
         return [ style_identity( one ) for one in style ]
     if isinstance( style, dict ) and LIBRARY_KEY in style:
         return dict( style, **{ LIBRARY_KEY: [ digest for digest, _ in style[LIBRARY_KEY] ] } )
+    style = with_path_stickers( style )
+    if isinstance( style, dict ) and PATH_STICKERS_KEY in style:
+        identity = dict( style )
+        source = identity.pop( PATH_STICKERS_KEY )
+        identity['path_contents'] = { 'images': source.explicit, 'dir': source.folder }
+        return identity
     return style
 
 
@@ -147,11 +267,7 @@ def has_resolved_library( style ):
 
 
 def with_library( style, label ):
-    """
-    The censor_style value with each library sticker style given the files
-    it draws from (LIBRARY_KEY). Other styles, and 'dir' or 'images'
-    stickers, are returned as they are, so their censor key is unchanged.
-    """
+    """Attach the effective tagged files to each library sticker look."""
     if isinstance( style, list ):
         return [ with_library( one, label ) for one in style ]
     if is_library_style( style ):

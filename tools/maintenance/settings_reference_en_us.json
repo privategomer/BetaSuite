@@ -87,6 +87,7 @@
     "render_worker_mb_per_megapixel": "Sets the memory budget per megapixel for each render worker.",
     "render_workers": "Sets the upper limit on the number of parallel render workers.",
     "reverse_frame_style": "Sets the style used to obscure the frame behind reverse-mode windows and censored parts.",
+    "reverse_window_activation": "A visible Show window can activate the background even below the separate trigger confidence. Omitted or off keeps the window visible without activating it. Explicit trigger parts and censored boxes still apply.",
     "reverse_window_style": "Sets how the original image shows through a reverse-mode window, including its feathered edge.",
     "shot_cut_burst_keep": "Selects which cut to keep when a burst is merged into one cut.",
     "shot_cut_burst_window": "Sets how close measured cuts must be to group into a burst.",
@@ -224,6 +225,7 @@
     "reverse_trigger_hold_seconds": "Use `1.0` to keep the frame style active for a second after the last trigger detection.",
     "reverse_trigger_labels": "Use `['exposed_breast']` to turn on the frame style when that label qualifies.",
     "reverse_trigger_min_prob": "At `0.45`, a trigger detection scoring 0.40 is ignored.",
+    "reverse_window_activation": "Set this to `True` for a face window. A retained face scoring 0.22 can activate the background when its own cutoff is 0.18 and the trigger cutoff is 0.30.",
     "reverse_window_style": "Give a face window `{'type': 'show', 'feather': 0.2}` to soften the transition to the frame layer.",
     "shot_cut_burst_keep": "Use `'last'` to keep the last detected cut from a short burst of cuts.",
     "shot_cut_burst_max_span": "With `1.5`, a chain of close cuts spanning two seconds is kept as separate cuts.",
@@ -503,10 +505,10 @@
       "example_detail": "Blur and pixel strength must be a finite number greater than 0.\n\nSee [the blur strength and frame dimming comparisons](../guides/mask-coverage.md#change-how-much-detail-shows-through)."
     },
     "reverse.trigger.hold_seconds": {
-      "effect": "Sets how long the reverse-mode frame style stays active after the last trigger."
+      "effect": "Sets how long the video background stays obscured after a trigger detection or the end of a visible activating window."
     },
     "reverse.trigger.labels": {
-      "effect": "Selects the labels whose detections switch on the reverse-mode frame style."
+      "effect": "Selects which detections activate the background above the trigger confidence. Visible activating windows and censored boxes apply independently."
     },
     "reverse.windows.<label>.censor_shape": {
       "effect": "Sets the outline of the area that stays visible around this label in reverse mode.",

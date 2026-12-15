@@ -2,7 +2,7 @@
 
 # Trigger parts
 
-Selects the labels whose detections switch on the reverse-mode frame style.
+Selects which detections activate the background above the trigger confidence. Visible activating windows and censored boxes apply independently.
 
 **Regeneration cost.** Re-render affected media using saved body-part detections when reverse mode is on.
 

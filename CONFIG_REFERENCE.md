@@ -3241,12 +3241,13 @@ unchanged byte for byte.
 | `reverse['frame_style']` | blur `triple_box`, strength 7, `dim` 0.4 | one style dict: `blur` (`triple_box` or `box`), `pixel` (`mosaic`, `square`) or `bar`. Strength is a percent of the frame's shorter side, so 7 is about a 76 px kernel at 1080p. Optional `dim`, 0 (off) to 1 (black): the share of brightness taken off whatever the style drew |
 | `reverse['empty_frame']` | `'passthrough'` | `'passthrough'`: untriggered frames are left clear. `'obscure'`: every frame gets the frame style |
 | `reverse['fade_seconds']` | `0.25` | fade between clear and obscured. 0 is a hard switch |
-| `reverse['trigger']['labels']` | `None` | labels whose detections switch the frame style on. `None` means every censored label, so a window (a face) never triggers by itself |
+| `reverse['trigger']['labels']` | `None` | labels whose detections switch the frame style on. `None` means every censored label. A window can also activate the background independently |
 | `reverse['trigger']['min_prob']` | `0.30` | a detection triggers when its score is above this. At or above `global_min_prob`, since nothing below the floor is stored |
-| `reverse['trigger']['hold_seconds']` | `0.5` | how long the frame stays obscured after each trigger detection |
+| `reverse['trigger']['hold_seconds']` | `0.5` | how long the frame stays obscured after each trigger detection or the end of an activating window |
 | `reverse['censor']['labels']` | `None` | labels censored inside a triggered frame, each with its own style. `None` means `items_to_censor` |
 | `reverse['censor']['overrides']` | `{}` | `{label: keys}` for reverse mode only: any `item_overrides` key, look keys included, e.g. a different style list while the frame is blurred |
 | `reverse['windows']` | `{}`: none. Which labels show through is taste, so it is yours to set; the [example local config](#example-local-config) shows `face_femme` with area safety 1.0 (twice the detection's width and height), an ellipse and feather 0.3 | `{label: entry}`, never censored. An entry of `{}` inherits every tuning key |
+| `reverse['windows'][label]['activates_background']` | `False` when omitted | `True` activates the background whenever this Show window is visible, independently of the trigger list |
 | `reverse['person_windows']['enabled']` | `False` | whole male bodies left uncensored, from [person masks](#person-segmentation) |
 | `reverse['person_windows']['male_labels']` | `face_masc`, `exposed_chest` | detections that make a person male |
 | `reverse['person_windows']['female_labels']` | `face_femme`, `exposed_breast`, `exposed_vulva` | detections that count against it |
@@ -3261,7 +3262,7 @@ frame, and `betatv.py` stops before detection saying so. Mirror what you
 choose for normal mode: set `items_to_censor`, then the windows.
 
 A label is a window or censored, never both (validation error). A window
-entry takes `censor_shape`, any backend-tunable key (`min_prob`,
+entry takes `activates_background`, `censor_shape`, any backend-tunable key (`min_prob`,
 `time_safety`, `width_area_safety`, tracking and smoothing keys), and a
 `censor_style` that can only be `{'type': 'show'}`, with optional
 `feather`, `shape`, `weight` and area safety keys (a weighted list of
@@ -3370,7 +3371,7 @@ so it goes with a blur or a mosaic, not instead of one.
 
 ### When the trigger fires
 
-Two sources, merged:
+Three sources can activate the background. Their overlapping intervals merge.
 
 - **Trigger detections**: detections of a trigger label scoring above
   `trigger['min_prob']`, read **after** cross-size dedup, promotion, the
@@ -3380,6 +3381,13 @@ Two sources, merged:
   exists because detection looks only every 1/fps seconds: the target
   can be on screen for up to one interval before the first detection
   that sees it. Consecutive samples always join into one interval
+- **Activating windows** use the boxes retained for display. A window
+  with `activates_background=True` and `min_prob=0.18` can activate
+  at 0.22 even when the separate trigger cutoff is 0.30. Video uses the
+  visible span after tracking, including interpolation, then adds
+  `hold_seconds`. Rejected tracks contribute nothing through this rule.
+  With the flag off or absent, a label listed in `trigger.labels` can
+  still activate through its detection score
 - **Censored boxes**: wherever a censored label's box is on screen, the
   frame is obscured too, over the box's own span. A box can be there
   with no trigger detection (it scored between its own `min_prob` and
@@ -3392,11 +3400,17 @@ finishes by the start of the obscured interval and the fade-out starts
 after it ends. Fades only ever add obscuring outside an interval, never
 remove it inside one.
 
-BetaStare uses the same filtered trigger detections and censored boxes
-for a single instant. Hold and fade apply only to video. Person windows
-on a real photo use their own evidence threshold. Figure previews use
+BetaStare checks the same three sources at a single instant. A
+continuation-only detection needs an existing video track. Hold and
+fade apply only to video. Whole-person masks use their own evidence
+cutoff of 0.40 by default. Figure previews use
 authored boxes without person segmentation. Reverse tiles force the
 frame effect on to demonstrate the look.
+
+A completed reverse run reports zero qualifying trigger intervals when
+none of these sources activated. With `passthrough` the background stayed
+clear. With `obscure` it stayed obscured. Skipped files have no new
+measurement.
 
 ### Error economics
 

@@ -34,11 +34,11 @@ def still_boxes( all_raw_boxes, img_w, img_h, parts_to_blur=None, backend_name=N
     boxes, _stats = bu_track.prepare_tracking_inputs(
         raw, img_w, img_h, backend_name, parts_to_blur=parts_to_blur, rng=rng )
     # A still has no established track for a continuation-only hit.
-    boxes = [ box for box in boxes if not box['provisional'] ]
+    boxes = bu_track.select_tracking_inputs( boxes, lambda box: not box['provisional'] )
     return bu_track.resolve_still_styles( boxes, backend_name, rng )
 
 
-def frame_alpha( raw, boxes, width, height, backend_name=None, rendered_labels=None ):
+def frame_alpha( raw, boxes, width, height, backend_name=None, rendered_labels=None, *, stats=None ):
     """Apply the video trigger filters without introducing a time axis."""
     candidates = bu_track.trigger_candidates( raw, width, height, backend_name, rendered_labels )
-    return bu_reverse.frame_alpha_for_still( candidates, boxes )
+    return bu_reverse.frame_alpha_for_still( candidates, boxes, stats=stats )

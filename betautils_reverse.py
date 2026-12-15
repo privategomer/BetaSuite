@@ -12,7 +12,8 @@ trigger is live, except two kinds of region:
 
 The trigger is on wherever a trigger detection holds it, and wherever a
 censored label's box is on screen, so a censored object never sits in a
-clear frame.
+clear frame. An opted-in Show window also triggers over its visible
+span and for the configured hold after it disappears.
 
 Analogy: normal mode spot-paints the few patches you want gone. Reverse
 mode spray-paints the whole wall, with masking tape over what you want
@@ -174,14 +175,26 @@ def trigger_labels():
     """
     The labels whose detections switch the frame style on.
 
-    labels: None means every censored label: the frame is obscured when
-    something reverse mode censors is detected, not when a window (a
-    face) is.
+    None selects every censored label. Keep Show activation separate:
+    the detector may report a candidate that never becomes visible.
     """
     configured = settings()['trigger']['labels']
     if configured is None:
         return set( censor_labels() )
     return set( configured )
+
+
+def activating_window_labels():
+    """Saved windows without an explicit opt-in retain their original behavior."""
+    if not enabled():
+        return set()
+    return { label for label, entry in settings()['windows'].items()
+             if isinstance( entry, dict ) and entry.get( 'activates_background' ) is True }
+
+
+def activation_labels():
+    """Possible sources for preflight, including roles that require a rendered box."""
+    return trigger_labels() | set( censor_labels() ) | activating_window_labels()
 
 
 def is_show_style( style ):
@@ -304,8 +317,7 @@ def timeline_for_detections( detection_times, sample_fps, box_spans=() ):
             trigger (labels and min_prob already applied).
         sample_fps: The rate those detections were sampled at; sets the
             lead before each one.
-        box_spans: (start, end) of every censored render box
-            (censored_box_spans), held on as they are, no lead or hold.
+        box_spans: Fully resolved spans from retained render boxes.
     """
     resolved = settings()
     lead = 1.0 / sample_fps if sample_fps else 0.0
@@ -341,14 +353,32 @@ class ReverseRender:
         return self.window_masks.mask_at( time_seconds, frame_w, frame_h )
 
 
-def render_plan_for_detections( detection_times, sample_fps, boxes=() ):
+def _activating_windows( boxes ):
+    """Only retained Show boxes can activate a window, including through a track gap."""
+    labels = activating_window_labels()
+    if not labels:
+        return []
+    return [ box for box in boxes if box.get( 'label' ) in labels and is_show_style( box.get( 'censor_style' ) ) ]
+
+
+def render_plan_for_detections( detection_times, sample_fps, boxes=(), *, stats=None ):
     """
     A ReverseRender for one video, from its trigger detection times and
-    its render boxes (whose censored ones hold the trigger on too).
+    its final render boxes. A Show window may continue through a gap
+    or be dropped with its track. Start the hold at its visible end.
     """
-    return ReverseRender( timeline_for_detections( detection_times, sample_fps,
-                                                   censored_box_spans( boxes ) ),
-                          settings()['frame_style'] )
+    resolved = settings()
+    hold = resolved['trigger']['hold_seconds']
+    spans = censored_box_spans( boxes )
+    windows = _activating_windows( boxes )
+    if stats is not None:
+        stats['reverse_censored_boxes'] = len( spans )
+        stats['reverse_activating_windows'] = len( windows )
+    spans.extend( ( box['start'], box['end'] + hold ) for box in windows )
+    timeline = timeline_for_detections( detection_times, sample_fps, spans )
+    if stats is not None:
+        stats['reverse_trigger_intervals'] = len( timeline.intervals )
+    return ReverseRender( timeline, resolved['frame_style'] )
 
 
 def qualifying_triggers( candidates ):
@@ -358,18 +388,13 @@ def qualifying_triggers( candidates ):
     return ( raw for raw in candidates if raw['class_id'] in labels and raw['score'] > min_prob )
 
 
-def frame_alpha_for_still( candidates, boxes=() ):
-    """
-    The frame style's opacity for a still image (betastare): on when any
-    filtered detection of a trigger label scores above the trigger's
-    min_prob, or when any censored label has a box to render. No time
-    axis, so no hold, no lead and no fade.
-    """
-    if settings()['empty_frame'] == 'obscure':
-        return 1.0
-    if censored_box_spans( boxes ):
-        return 1.0
-    return 1.0 if any( qualifying_triggers( candidates ) ) else 0.0
+def frame_alpha_for_still( candidates, boxes=(), *, stats=None ):
+    """A photo has one instant. Measure it before applying the empty-frame policy."""
+    triggered = bool( censored_box_spans( boxes ) or _activating_windows( boxes )
+                      or any( qualifying_triggers( candidates ) ) )
+    if stats is not None:
+        stats['reverse_trigger_intervals'] = int( triggered )
+    return 1.0 if triggered or settings()['empty_frame'] == 'obscure' else 0.0
 
 
 def identity():
@@ -381,6 +406,12 @@ def identity():
     if not enabled():
         return None
     resolved = settings()
+    # Opt-out has the legacy behavior. An always-on background also
+    # renders the same pixels regardless of the activation setting.
+    active = activating_window_labels() if resolved['empty_frame'] == 'passthrough' else set()
+    for label, entry in resolved['windows'].items():
+        if isinstance( entry, dict ) and label not in active and 'activates_background' in entry:
+            resolved['windows'][label] = { k: v for k, v in entry.items() if k != 'activates_background' }
     resolved['trigger'] = dict( resolved['trigger'] )
     resolved['trigger']['resolved_labels'] = sorted( trigger_labels() )
     resolved['censor'] = dict( resolved['censor'] )

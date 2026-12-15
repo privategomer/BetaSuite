@@ -22,6 +22,7 @@ shows is what a run does.
 """
 
 import betautils_detector as bu_detector
+from betautils_structure_profile import ProfileRules
 
 PINNED = 'pinned'
 # Before a run, nothing declared: the shot-cut scan decides at run time.
@@ -33,23 +34,25 @@ def profile_names( backend_name=None ):
     return sorted( ( bu_detector.get_profiles( backend_name ).get( 'variants' ) or {} ).keys() )
 
 
-def declared_for( source_path, pin=None, folder_roots=(), backend_name=None ):
+def declared_for( source_path, pin=None, folder_roots=(), backend_name=None, *, rules=None ):
     """
     ( profile, Reason ) when a pin or a declaration decides, else None.
 
     folder_roots are the watched folders with the folder rule on that
     hold source_path, deepest first; each is tried after the 1.x roots.
+    An estimate can pass the saved rules while a worker has its own settings.
     """
+    rules = rules if rules is not None else ProfileRules.current( backend_name )
     if pin:
-        if pin in profile_names( backend_name ):
+        if pin in rules.variants:
             return ( pin, _from_catalog( bu_detector.Reason( 'pinned in the library', PINNED ) ) )
         # A pin to a profile that is gone (config changed) is ignored, and
         # the library shows it: falling back silently would be wrong output.
-    declared = bu_detector.declared_profile_selection( source_path, backend_name )
+    declared = rules.declared( source_path )
     if declared is not None:
         return declared
     for root in folder_roots:
-        name, key = bu_detector.source_dir_rule( source_path, backend_name, uncensored_root=root )
+        name, key = rules.folder_rule( source_path, uncensored_root=root )
         if name:
             return ( name, _from_catalog( bu_detector.Reason( 'source folder %s/'%( key, ), 'source_folder',
                                                               folder=key ) ) )
@@ -98,7 +101,7 @@ class RunTypes:
         self._roots_for = roots_for
         self._logger = logger
 
-    def declared( self, source_path, digest, backend_name=None ):
+    def declared( self, source_path, digest, backend_name=None, *, rules=None ):
         try:
             pin = self._pin_of( digest )
             roots = self._roots_for( source_path )
@@ -107,7 +110,7 @@ class RunTypes:
                 self._logger.warning( "the library catalog could not say this file's type; using the rules",
                                       exc_info=True )
             pin, roots = None, ()
-        return declared_for( source_path, pin, roots, backend_name )
+        return declared_for( source_path, pin, roots, backend_name, rules=rules )
 
 
 def pin_problem( pin, backend_name=None ):
