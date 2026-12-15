@@ -149,6 +149,7 @@ test( 'dragging draws the preceding strip tile and releases to the precise media
     configurable: true, value: vi.fn( () => 1 ),
   } );
   ipc( {
+    engine_status: () => ( { state: 'ready', pid: 42, version: '2.0.0', protocol: 1 } ),
     'engine_request/catalog.strip': () => ( {
       ready: true, image: '/strip.jpg', frames: [ 0, 2, 4 ],
       tile: { width: 160, height: 90 }, columns: 2,
@@ -380,6 +381,7 @@ test( 'opening the same preview again restarts the video element', async () => {
     configurable: true, value: vi.fn( () => 1 ),
   } );
   ipc( {
+    engine_status: () => ( { state: 'ready', pid: 42, version: '2.0.0', protocol: 1 } ),
     open_video: open,
     'engine_request/catalog.strip': () => ( { ready: false, building: false } ),
     'engine_request/feedback.list': () => ( { result: null, labels: [], records: [] } ),

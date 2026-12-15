@@ -4,6 +4,7 @@
 // announces it (catalog.strip_ready).
 import { useEffect, useState } from 'react';
 import { onEvent } from '../engine/events';
+import { useEngineStatus } from '../engine/status';
 import { describeError, log } from '../log';
 import { strip as askStrip, stripImage } from '../library/api';
 
@@ -53,40 +54,51 @@ function loadImage( url: string ): Promise<HTMLImageElement> {
 
 // The best strip for path so far, or null; a newer pass replaces it.
 export function useStrip( path: string | null ): LoadedStrip | null {
-  const [ loaded, setLoaded ] = useState<{ path: string; strip: LoadedStrip } | null>( null );
+  const engine = useEngineStatus();
+  // A new Ready snapshot can belong to a replacement engine with the same PID.
+  const session = engine.state === 'ready' ? engine : null;
+  const [ loaded, setLoaded ] = useState<{ path: string; session: NonNullable<typeof session>; strip: LoadedStrip } | null>( null );
   const [ generation, setGeneration ] = useState( 0 );
 
-  useEffect( () => onEvent( 'catalog.strip_ready', ( data ) => {
-    if ( data[ 'path' ] === path && data[ 'ok' ] === true ) {
-      setGeneration( ( value ) => value + 1 );
-    }
-  } ), [ path ] );
+  useEffect( () => {
+    if ( path === null || session === null ) { return; }
+    return onEvent( 'catalog.strip_ready', ( data ) => {
+      if ( data[ 'path' ] === path && data[ 'ok' ] === true ) {
+        setGeneration( ( value ) => value + 1 );
+      }
+    } );
+  }, [ path, session ] );
 
   useEffect( () => {
-    if ( path === null ) {
+    if ( path === null || session === null ) {
       return;
     }
-    const state = { live: true };
+    let live = true;
+    const isLive = () => live;
     const started = performance.now();
     const load = async (): Promise<LoadedStrip | null> => {
       const answer = await askStrip( path );
-      if ( !answer.ready || answer.image === undefined || answer.frames === undefined || answer.tile === undefined ) {
+      if ( !isLive() || !answer.ready || answer.image === undefined || answer.frames === undefined || answer.tile === undefined ) {
         return null;
       }
-      const image = await loadImage( await stripImage( answer.image ) );
+      const url = await stripImage( answer.image );
+      if ( !isLive() ) { return null; }
+      const image = await loadImage( url );
       return {
         image, frames: answer.frames, tileWidth: answer.tile.width, tileHeight: answer.tile.height,
         columns: answer.columns ?? 1, density: answer.density ?? 'keyframes',
       };
     };
     load().then( ( result ) => {
-      if ( state.live && result !== null ) {
+      if ( isLive() && result !== null ) {
         log.info( `scrub strip: ${result.density}, ${String( result.frames.length )} frame(s), ready ${String( Math.round( performance.now() - started ) )} ms after asking` );
-        setLoaded( { path, strip: result } );
+        setLoaded( { path, session, strip: result } );
       }
-    }, ( error: unknown ) => { log.warn( `scrub strip: ${describeError( error )}` ); } );
-    return () => { state.live = false; };
-  }, [ path, generation ] );
+    }, ( error: unknown ) => {
+      if ( isLive() ) { log.warn( `scrub strip: ${describeError( error )}` ); }
+    } );
+    return () => { live = false; };
+  }, [ path, session, generation ] );
 
-  return loaded !== null && loaded.path === path ? loaded.strip : null;
+  return loaded !== null && loaded.path === path && loaded.session === session ? loaded.strip : null;
 }
