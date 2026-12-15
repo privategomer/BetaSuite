@@ -1304,8 +1304,8 @@ def check_value( where, value, spec, params_path=None ):
     if kind in ( 'int', 'number' ):
         if not ( _is_whole( value ) if kind == 'int' else _is_number( value ) ):
             return bad_type()
-        if spec.get( 'family' ) in ( 'preview_max_seconds', 'preview_start_seconds', 'global_min_prob', 'nms_iou' ):
-            # Slices and detector cutoffs require finite floating-point values.
+        if spec.get( 'family' ) in ( 'preview_max_seconds', 'preview_start_seconds', 'global_min_prob',
+                                    'nms_iou', 'min_prob', 'min_prob_continue' ):
             # NaN passes ordinary range comparisons against both endpoints.
             try:
                 finite = math.isfinite( value )

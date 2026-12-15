@@ -218,6 +218,16 @@ class TestThresholdValidation( unittest.TestCase ):
 
 
 class TestLabelStartBound( unittest.TestCase ):
+    START_SCOPES = (
+        ( 'default_min_prob', 'default_min_prob' ),
+        ( 'detector_backend.<backend>.item_overrides.<label>.min_prob', LABEL + '.min_prob' ),
+        ( 'detector_backend.<backend>.item_overrides.<label>.min_prob',
+          'detector_backend.retinanet_v2.item_overrides.face_masc.min_prob' ),
+        ( BACKEND + '.variants.<model_variant>.item_overrides.<label>.min_prob', VARIANT + '.min_prob' ),
+        ( 'reverse.censor.overrides.<label>.min_prob', 'reverse.censor.overrides.face_masc.min_prob' ),
+        ( 'reverse.windows.<label>.min_prob', 'reverse.windows.face_femme.min_prob' ),
+    )
+
     def setUp( self ):
         self.enterContext( config_harness.shipped() )
         cfg.items_to_censor = [ FACE ]
@@ -230,16 +240,7 @@ class TestLabelStartBound( unittest.TestCase ):
 
     def test_start_bound_in_schema_dry_run_and_run_overrides( self ):
         schema = { row['path']: row for row in serve.config_schema( None, {} )['settings'] }
-        scopes = (
-            ( 'default_min_prob', 'default_min_prob' ),
-            ( 'detector_backend.<backend>.item_overrides.<label>.min_prob', LABEL + '.min_prob' ),
-            ( 'detector_backend.<backend>.item_overrides.<label>.min_prob',
-              'detector_backend.retinanet_v2.item_overrides.face_masc.min_prob' ),
-            ( BACKEND + '.variants.<model_variant>.item_overrides.<label>.min_prob', VARIANT + '.min_prob' ),
-            ( 'reverse.censor.overrides.<label>.min_prob', 'reverse.censor.overrides.face_masc.min_prob' ),
-            ( 'reverse.windows.<label>.min_prob', 'reverse.windows.face_femme.min_prob' ),
-        )
-        for pattern, path in scopes:
+        for pattern, path in self.START_SCOPES:
             with self.subTest( path=path ):
                 entry = settings.find( path )
                 self.assertEqual( [], settings.check_value( path, 0, entry ) )
@@ -269,6 +270,29 @@ class TestLabelStartBound( unittest.TestCase ):
                 rows = { row['path']: row['value'] for row in draft['settings'] }
                 self.assertEqual( value, rows[path] )
         self.assertFalse( self.local.exists() )
+
+    def test_nonfinite_start_and_continuation_cutoffs_are_rejected_at_every_scope( self ):
+        for _, start_path in self.START_SCOPES:
+            for path, min_open in ( ( start_path, False ), ( start_path + '_continue', True ) ):
+                for value in ( math.nan, math.inf, -math.inf ):
+                    with self.subTest( path=path, value=value ), config_harness.preserved():
+                        config_harness.set_path( tuple( path.split( '.' ) ), value )
+                        errors = config._collect_validation_errors()
+                        self.assertEqual( [ { 'code': 'config.out_of_range', 'params': {
+                            'path': path, 'minimum': 0, 'maximum': 1,
+                            'min_open': min_open, 'max_open': True, 'odd': False
+                        } } ], [ error.as_error() for error in errors ] )
+                        lower = 'above 0' if min_open else 'at least 0'
+                        self.assertIn( f'finite number {lower} and below 1, got {value!r}', errors[0] )
+
+    def test_saved_overflow_literal_can_be_diagnosed_and_reset( self ):
+        self.local.write_text( 'default_min_prob_continue = 1e309\n', encoding='utf-8' )
+        error, = self.store.evaluate( self.store.text() ).errors
+        self.assertEqual( 'default_min_prob_continue', error.params['path'] )
+        self.assertIn( 'finite number above 0 and below 1, got inf', error )
+        reset = serve.config_reset( None, { 'paths': [ 'default_min_prob_continue' ] } )
+        self.assertTrue( reset['written'] )
+        self.assertTrue( self.store.evaluate( self.store.text() ).ok )
 
     def test_invalid_local_literal_is_diagnosed_and_repairable( self ):
         path = LABEL + '.min_prob'
