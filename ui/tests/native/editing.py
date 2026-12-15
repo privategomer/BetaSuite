@@ -206,6 +206,10 @@ def covered_look(ui):
     require(pixels(refreshed, 0) == pixels(drawn, index), 'saved sample did not refresh')
 
 
+def expected_new_show_window(label, *, feather):
+    return {f'reverse.windows.{label}.censor_style': {'type': 'show', 'feather': feather}}
+
+
 def reverse_window(ui):
     """A saved window keeps its edited look through a full keyboard cycle."""
     path = 'reverse.windows.face_masc.censor_style'
@@ -317,8 +321,7 @@ def reverse_window(ui):
 
     # A new window can have a recoverable customization with no active paths.
     before = Path('local.py').read_bytes()
-    new_path = 'reverse.windows.face_femme.censor_style'
-    values = {new_path: {'type': 'show', 'feather': 0.25}}
+    values = expected_new_show_window('face_femme', feather=0.25)
     focus(role('ignore', 'face_femme'))
     ui.pointer.key('space')
     focus('Feather')

@@ -4,6 +4,7 @@ import angular from '../../../assets/art/angular/style.json';
 import cel from '../../../assets/art/cel/style.json';
 import flat from '../../../assets/art/flat/style.json';
 import ink from '../../../assets/art/ink/style.json';
+import catalog from '../../../i18n/en-US/ui.json';
 import type { PreviewRequest } from '../../src/hide/api';
 import { button, change, checkEdits, click } from './editing-controls';
 import { ipc, render, send } from './harness';
@@ -187,7 +188,7 @@ test( 'reverse window, frame and person settings stay together across a mode cha
   await checkEdits();
   const values = {
     'reverse.enabled': true,
-    'reverse.windows.exposed_breast.censor_style': { type: 'show' },
+    ...expectedNewShowWindow( 'exposed_breast' ),
     'reverse.frame_style': { type: 'blur', method: 'triple_box', strength: 42, dim: 0.4 },
     'reverse.person_windows.enabled': true,
   };
@@ -248,9 +249,12 @@ test( 'a failed person download puts retry beside the checked switch and keeps t
 } );
 
 const face = 'reverse.windows.face_masc.censor_style';
-const otherFace = 'reverse.windows.face_femme.censor_style';
 const shape = 'reverse.windows.face_masc.censor_shape';
 const feathered = { type: 'show', feather: 0.25 };
+
+function expectedNewShowWindow( label: string, look: { feather?: number } = {} ) {
+  return { [`reverse.windows.${label}.censor_style`]: { type: 'show', ...look } };
+}
 
 async function reversePage( saved: Record<string, unknown> = {} ) {
   const page = await openHide( 'nudenet_v3', { 'reverse.enabled': true, ...saved } );
@@ -304,7 +308,9 @@ test( 'the figure shortcut focuses the active tile without editing and each role
   expect( host.querySelectorAll( '[data-tile-index][tabindex="0"]' ) ).toHaveLength( 1 );
   await checkEdits();
   expect( set ).not.toHaveBeenCalled();
-  for ( const [ current, next ] of [ [ 'Ignore', 'Show' ], [ 'Show', 'Hide inside' ], [ 'Hide inside', 'Ignore' ] ] ) {
+  for ( const [ currentRole, nextRole ] of [ [ 'ignore', 'show' ], [ 'show', 'hide' ], [ 'hide', 'ignore' ] ] as const ) {
+    const current = catalog[ `hide.role.${currentRole}` ];
+    const next = catalog[ `hide.role.${nextRole}` ];
     expect( role().getAttribute( 'aria-label' ) ).toBe( `Male face: ${current}. Press to change.` );
     const hint = document.getElementById( role().getAttribute( 'aria-describedby' )! );
     expect( hint?.textContent ).toBe( `Next: ${next}` );
@@ -334,11 +340,12 @@ test( 'cycling new windows through an empty draft keeps interleaved edits separa
   await advance( 'face_femme' );
   await advance();
   await checkEdits();
-  expect( request().overrides ).toEqual( { [ face ]: feathered, 'reverse.censor.labels': [ 'face_femme' ] } );
+  const firstWindow = expectedNewShowWindow( 'face_masc', { feather: 0.25 } );
+  expect( request().overrides ).toEqual( { ...firstWindow, 'reverse.censor.labels': [ 'face_femme' ] } );
   await advance( 'face_femme' );
   await advance( 'face_femme' );
   await checkEdits();
-  const values = { [ face ]: feathered, [ otherFace ]: { type: 'show', feather: 0 } };
+  const values = { ...firstWindow, ...expectedNewShowWindow( 'face_femme', { feather: 0 } ) };
   expect( request().overrides ).toEqual( values );
   await finish( 'Apply' );
   expect( set ).toHaveBeenLastCalledWith( { name: 'config.set', data: { values, dry_run: false } } );
@@ -439,7 +446,7 @@ test( 'review keeps actions outside the scrolling cost and applies only active e
   expect( details?.contains( button( bar, 'Apply' ) ) ).toBe( false );
   expect( button( bar, 'Discard' ).parentElement ).toBe( button( bar, 'Apply' ).parentElement );
   expect( bar.textContent ).toMatch( /only active changes.*Male face.*Show.*Discard/ );
-  const values = { [ otherFace ]: { type: 'show' } };
+  const values = expectedNewShowWindow( 'face_femme' );
   expect( request().overrides ).toEqual( values );
   expect( set ).toHaveBeenCalledExactlyOnceWith( { name: 'config.set', data: { values, dry_run: true, include_draft: true } } );
   expect( getGuard()?.count ).toBe( 1 );
@@ -538,7 +545,8 @@ test.each( [ 'Apply', 'Discard' ] )( '%s ends the lifetime of inactive window ed
   await advance();
   await checkEdits();
   expect( feather().value ).toBe( '' );
-  expect( request().overrides ).toEqual( action === 'Apply' ? { [ face ]: { type: 'show' }, 'reverse.censor.labels': [] } : undefined );
+  expect( request().overrides ).toEqual( action === 'Apply'
+    ? { ...expectedNewShowWindow( 'face_masc' ), 'reverse.censor.labels': [] } : undefined );
 } );
 
 test( 'a covered part selects clothed art and its live editor without applying', async () => {
@@ -588,7 +596,7 @@ test.each( [ 'normal', 'reverse' ] as const )( 'full figures compare the saved %
   expect( saved().at( -1 ) ).toEqual( { previews: [ { art, seed: 0, mode: savedMode } ] } );
   expect( proposed.previews[ 0 ] ).toEqual( { art, seed: 0, mode: other } );
   expect( proposed.overrides ).toEqual( { 'reverse.enabled': other === 'reverse', ...( other === 'normal'
-    ? { items_to_censor: [ 'covered_belly' ] } : { 'reverse.windows.covered_belly.censor_style': { type: 'show' } } ) } );
+    ? { items_to_censor: [ 'covered_belly' ] } : expectedNewShowWindow( 'covered_belly' ) ) } );
   expect( local.has( 'items_to_censor' ) ).toBe( false );
   const count = saved().length;
   await apply();
@@ -677,7 +685,7 @@ test( 'reverse frame and window compare matching forced samples with separate sa
   }
   await checkEdits();
   const data = preview.mock.calls.map( ( [ args ] ) => args.data );
-  const overrides = { 'reverse.enabled': true, 'reverse.windows.face_masc.censor_style': { type: 'show', feather: 0.25 },
+  const overrides = { 'reverse.enabled': true, ...expectedNewShowWindow( 'face_masc', { feather: 0.25 } ),
     'reverse.frame_style': { type: 'blur', method: 'triple_box', dim: 0.4, strength: 19 } };
   for ( const item of [ 'tile.face_masc.male', 'figure.female.front.clothed' ] ) {
     const sample = { art: { style: 'flat', item }, mode: 'reverse', frame: 'on', seed: 0 };
