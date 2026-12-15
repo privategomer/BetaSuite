@@ -1,6 +1,7 @@
 """Playback lists only marks within the preview's source-time window."""
 
 import os
+from unittest.mock import patch
 
 import betautils_cache_paths as bu_cache
 from tests.test_catalog_feedback import _Library
@@ -16,6 +17,10 @@ class TestPreviewFeedbackWindow( _Library ):
 
     def times( self, path ):
         return [ record['time'] for record in self.feedback.of_result( path )[1] ]
+
+    def change_output( self, path ):
+        with open( path, 'ab' ) as handle:
+            handle.write( b'new output bytes' )
 
     def test_same_key_history_and_named_slices_overlap_only_where_playable( self ):
         later = self.result( '-preview@630.0s+20.0s' )
@@ -87,6 +92,61 @@ class TestPreviewFeedbackWindow( _Library ):
                         self.feedback.add( target, time, 'missed' )
         self.assertEqual( self.feedback.of_item( self.digest ), [] )
 
+    def test_playable_end_follows_current_output_and_keeps_recoverable_marks( self ):
+        target = self.result( '-preview@12.0s+1.04s' )
+        with patch( 'betautils_video.probe_stream_info', return_value={ 'duration': '1.100800' } ) as probe:
+            self.assertEqual( self.times( target ), [] )
+            probe.assert_not_called()
+            inside = self.feedback.add( target, 1.07, 'missed' )
+            endpoint = self.feedback.add( target, 1.1008, 'too_much' )
+            self.assertEqual( ( inside['time'], endpoint['time'], endpoint['at_seconds'] ),
+                              ( 1.07, 1.1008, 13.101 ) )
+            self.assertEqual( self.feedback.of_result( target )[1], [ inside, endpoint ] )
+            probe.assert_called_once_with( target, timeout=2, container_duration=True )
+
+            probe.return_value = { 'duration': '1.0' }
+            # A rerender can replace the same path with equal size and mtime.
+            old_stat = os.stat( target )
+            replacement = self._file( os.path.dirname( target ), 'replacement.mp4' )
+            os.utime( replacement, ns=( old_stat.st_atime_ns, old_stat.st_mtime_ns ) )
+            os.replace( replacement, target )
+            with self.assertRaisesRegex( ValueError, '^time$' ):
+                self.feedback.add( target, 1.0001, 'missed' )
+            shorter_end = self.feedback.add( target, 1, 'missed' )
+            self.assertEqual( self.feedback.of_result( target )[1], [ shorter_end ] )
+
+            for info in ( {}, { 'duration': 'N/A' }, { 'duration': 'inf' }, { 'duration': '-1' } ):
+                with self.subTest( info=info ):
+                    probe.return_value = info
+                    self.change_output( target )
+                    self.assertEqual( self.times( target ), [ 1 ] )
+                    with self.assertRaisesRegex( ValueError, '^time$' ):
+                        self.feedback.add( target, 1.07, 'missed' )
+            fallback_end = self.feedback.add( target, 1.04, 'missed' )
+            self.assertEqual( self.feedback.of_result( target )[1], [ shorter_end, fallback_end ] )
+            self.assertEqual( probe.call_count, 6 )
+
+            probe.return_value = { 'duration': '1.100800' }
+            self.change_output( target )
+            self.assertEqual( self.feedback.of_result( target )[1], [ shorter_end, fallback_end, inside, endpoint ] )
+        self.assertEqual( [ mark['at_seconds'] for mark in self.feedback.of_item( self.digest ) ],
+                          [ 13, 13.04, 13.07, 13.101 ] )
+
+    def test_playable_end_can_be_known_for_an_open_ended_name( self ):
+        target = self.result( '-preview@12.0s+all' )
+        with patch( 'betautils_video.probe_stream_info', return_value={} ) as probe:
+            old_mark = self.feedback.add( target, 3, 'missed' )
+            self.assertEqual( self.times( target ), [ 3 ] )
+            probe.return_value = { 'duration': '2.0' }
+            self.change_output( target )
+            end = self.feedback.add( target, 2, 'missed' )
+            with self.assertRaisesRegex( ValueError, '^time$' ):
+                self.feedback.add( target, 3, 'missed' )
+            self.assertEqual( self.feedback.of_result( target )[1], [ end ] )
+            probe.return_value = {}
+            self.change_output( target )
+            self.assertEqual( self.feedback.of_result( target )[1], [ end, old_mark ] )
+
     def test_history_without_a_parseable_window_keeps_legacy_results( self ):
         path = self._file( os.path.dirname( self.preview ), 'renamed.mp4' )
         self.catalog.history.record( self._run( 'processed', output=path, preview=True, keys=PREVIEW_KEYS ) )
@@ -105,8 +165,10 @@ class TestPreviewFeedbackWindow( _Library ):
 
         renamed = self.result( '-preview+1.0s' )
         self.catalog.history.record( self._run( 'processed', output=renamed, keys=PREVIEW_KEYS ) )
-        self.assertEqual( self.times( renamed ), [ 600, 601, 620, 621 ] )
-        self.assertEqual( self.feedback.add( renamed, 622, 'missed' )['time'], 622 )
+        with patch( 'betautils_video.probe_stream_info' ) as probe:
+            self.assertEqual( self.times( renamed ), [ 600, 601, 620, 621 ] )
+            self.assertEqual( self.feedback.add( renamed, 622, 'missed' )['time'], 622 )
+            probe.assert_not_called()
 
     def test_marks_without_a_timestamp_do_not_offer_a_preview_jump( self ):
         with self.catalog.store.write() as db:

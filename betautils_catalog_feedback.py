@@ -27,6 +27,7 @@ item removes its feedback with the rest of what the catalog knew of it
 (betautils_catalog_index.Index.forget). No path is stored.
 """
 
+import functools
 import math
 import os
 
@@ -49,7 +50,32 @@ def _preview_range( name ):
 
 
 def _result_preview( path, result ):
-    return _preview_range( os.path.basename( bu_index.norm( path ) ) ) if result['preview'] else None
+    if not result['preview'] or result['kind'] != bu_index.VIDEO:
+        return None
+    path = bu_index.norm( path )
+    try:
+        stat = os.stat( path )
+    except OSError:
+        pass
+    else:
+        # A rerender may replace the file without changing its name.
+        identity = ( stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns )
+        duration = _probe_duration( path, identity )
+        if duration is not None:
+            return { 'preview_seconds': duration }
+    return _preview_range( os.path.basename( path ) )
+
+
+@functools.lru_cache( maxsize=128 )
+def _probe_duration( path, identity ):
+    """Read the current output's container end once per file revision."""
+    import betautils_video as bu_video
+    info = bu_video.probe_stream_info( path, timeout=2, container_duration=True )
+    try:
+        duration = float( info.get( 'duration' ) )
+    except ( TypeError, ValueError ):
+        return None
+    return duration if math.isfinite( duration ) and duration >= 0 else None
 
 
 def _parse_name( name ):
@@ -167,6 +193,8 @@ class Feedback:
         rows = self.store.read( 'SELECT * FROM feedback WHERE hash = ? AND detection_key = ? AND censor_key = ?'
                                 ' AND encode_key IS ? ORDER BY at_seconds, id',
                                 ( result['hash'], keys['detection'], keys['censor'], keys['encode'] ) )
+        if not rows:
+            return result, []
         preview = _result_preview( path, result )
         if preview is not None:
             length = preview['preview_seconds']
