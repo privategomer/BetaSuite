@@ -534,9 +534,11 @@ class TestCliOverrides( ConfigHarness ):
 
     def test_overrides_invalidate_the_memoised_config( self ):
         self.set_config( 'detector_backend', copy.deepcopy( betaconfig.detector_backend ) )
+        self.set_config( 'video_censor_fps', 7 )
         before = bu_config.get_parts_to_blur()
         args = self._parse( [ '--video-censor-fps', '12' ] )
         bu_cli.apply_cli_overrides( betaconfig, args )
+        self.assertEqual( betaconfig.video_censor_fps, 12 )
         self.assertIsNot( bu_config.get_parts_to_blur(), before )
 
     def test_unset_flags_change_nothing( self ):
