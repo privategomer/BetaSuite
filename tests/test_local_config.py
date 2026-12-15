@@ -735,6 +735,24 @@ class TestTool( ToolCase ):
         self.assertEqual( ( status, self.text() ), ( 0, "encode_crf = 21\n" ) )
         self.assertIn( 'already exists', out )
 
+    def test_retired_detector_leaf_is_actionable_and_can_be_removed( self ):
+        old = 'detector_backend.nudenet_v3.candidate_floor'
+        text = "detector_backend = {'nudenet_v3': {'candidate_floor': 0.19, 'nms_iou': 0.32}}\n"
+        self.write( self.path, text )
+        for command in ( 'show', 'check' ):
+            status, out, _ = self.run_tool( command )
+            self.assertEqual( 0, status, out )
+            for phrase in ( old, '0.19', 'global_min_prob' ):
+                self.assertIn( phrase, out )
+        status, out, _ = self.run_tool( 'set', old + '=0.17' )
+        self.assertNotEqual( 0, status )
+        self.assertIn( '0.17', out )
+        self.assertEqual( text, self.text() )
+        self.assertEqual( 0, self.run_tool( 'unset', old )[0] )
+        self.assertEqual( 0, self.run_tool( 'set', 'global_min_prob=0' )[0] )
+        self.assertEqual( { 'detector_backend': { 'nudenet_v3': { 'nms_iou': 0.32 } },
+                            'global_min_prob': 0 }, self.settings() )
+
     def test_set_writes_a_valid_change( self ):
         status, out, _asked = self.run_tool( 'set', 'encode_video_codec=h264_nvenc', 'encode_preset=p5',
                                              'encode_crf=21', 'console_palette=deuteranopia',
@@ -871,6 +889,16 @@ class TestMigrate( ToolCase ):
                "render_decode_threads = 0  # tune_machine 20010101_120000\n"
                "encode_video_codec = 'h264_nvenc'\nencode_preset = 'p5'\nencode_crf = 21\n"
                "render_chunk_seconds = 180\n" )
+
+    def test_migration_reports_the_removed_floor_and_keeps_the_other_settings( self ):
+        text = "detector_backend = {'nudenet_v3': {'candidate_floor': 0.18, 'nms_iou': 0.39}}\n"
+        self.write( self.legacy, text )
+        status, out, _asked = self.run_tool( 'migrate' )
+        self.assertEqual( 0, status, out )
+        self.assertEqual( { 'detector_backend': { 'nudenet_v3': { 'nms_iou': 0.39 } } }, self.settings() )
+        for phrase in ( 'detector_backend.nudenet_v3.candidate_floor', '0.18', 'global_min_prob' ):
+            self.assertIn( phrase, out )
+        self.assertEqual( text, self.text( self.legacy + '.migrated' ) )
 
     def test_it_moves_the_values_and_renames_the_old_file( self ):
         self.write( self.legacy, self.LEGACY )

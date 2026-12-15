@@ -29,6 +29,8 @@ for label in betaconfig.items_to_censor:
 
 print()
 active_backend = bu_detector.selected_backend_name()
+print( "Raw scores must exceed global_min_prob=%s" % bu_detector.global_min_prob() )
+print( "Effective detector settings: %s" % bu_detector.get_detection_identity( active_backend ) )
 print("=== class_suppression rules (backend: %s - per-backend as of the nudenet_v3 tuning work, see betautils_detector.get_class_suppression) ===" % (active_backend))
 resolved_suppression = bu_detector.get_class_suppression( active_backend )
 if not resolved_suppression:
@@ -36,8 +38,6 @@ if not resolved_suppression:
 thresholds = bu_config.suppression_thresholds( resolved_suppression, active_backend )
 if thresholds:
     print( "  effective score cutoffs (strictly above): %s" % thresholds )
-    print( "  candidate floors: %s" % { key: value for key, value in
-        bu_detector.get_detection_identity( active_backend ).items() if key.endswith( 'candidate_floor' ) } )
 for label, rule in resolved_suppression.items():
     print("%-20s -> %s" % (label, rule))
 

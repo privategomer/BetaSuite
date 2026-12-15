@@ -62,9 +62,13 @@ def _path( text, field ):
     return parts
 
 
-def _settable( path ):
+def _settable( path, value=None ):
     """The registry entry a client may set at this path, or a ProtocolError."""
     import betautils_settings as bu_settings
+    import betautils_local as bu_local
+    if path == bu_local.RETIRED_FLOOR:
+        raise bu_proto.ProtocolError( 'config.retired_setting', {
+            'path': '.'.join( path ), 'received': repr( value ), 'replacement': 'global_min_prob' } )
     entry = bu_settings.find( path )
     dotted = '.'.join( path )
     if entry is None:
@@ -84,7 +88,7 @@ def _overrides( data ):
     out = {}
     for dotted, value in overrides.items():
         path = _path( dotted, 'overrides' )
-        _settable( path )
+        _settable( path, value )
         out[path] = value
     return out
 

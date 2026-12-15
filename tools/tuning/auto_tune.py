@@ -62,7 +62,6 @@ sys.path.insert( 0, os.path.dirname( os.path.dirname( os.path.dirname(
     os.path.abspath( __file__ ) ) ) ) )
 
 import betaconfig
-import betaconst
 import betautils_cache_paths as bu_cache
 import betautils_config as bu_config
 import betautils_detector as bu_detector
@@ -988,7 +987,7 @@ def main():
         100*args.max_coverage_loss ) )
 
     labels = args.labels or sorted( betaconfig.items_to_censor )
-    global_min_prob = getattr( betaconfig, 'global_min_prob', betaconst.global_min_prob )
+    global_min_prob = bu_detector.global_min_prob()
 
     configurations = bu_cache.configurations_to_analyse(
         args.picture_sizes, backend_names=args.backends,

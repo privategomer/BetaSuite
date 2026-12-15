@@ -42,11 +42,14 @@ import bisect
 import contextlib
 import random
 
+import numpy as np
+
 import betaconfig
 import betautils_censor as bu_censor
 import betautils_config as bu_config
 import betautils_detector as bu_detector
 import betautils_log as bu_log
+import betautils_local as bu_local
 import betautils_settings as bu_settings
 import betautils_reverse as bu_reverse
 
@@ -973,21 +976,24 @@ def face_style_history( backend, parts, rules ):
         # Only undo the shipped variant change. An explicit reverse
         # override, for example, applied to the earlier run too.
         gate = bu_config.label_view( 'face_masc', backend )['min_prob']
-        if ( male['min_prob'] == gate['value'] == 0.14
-                and gate['source'].startswith( 'detector_backend.nudenet_v3.variants.640m.' ) ):
+        path = ( 'detector_backend', 'nudenet_v3', 'variants', '640m', 'item_overrides', 'face_masc', 'min_prob' )
+        loaded = bu_local.LOADED
+        explicit = loaded is not None and ( path in loaded.applied or path in loaded.run_paths )
+        if ( not explicit and gate['source'] == '.'.join( path )
+                and male['min_prob'] == gate['value'] == bu_settings.processor_defaults( *path ) ):
             layers = [ layer for layer in gate['chain'] if 'inactive' not in layer ]
             if layers[-2]['value'] != gate['value']:
                 history['min_prob'] = layers[-2]['value']
-        from detectors import nudenet_v3
-        adapter = nudenet_v3.resolve_config()
-        floor = adapter['candidate_floor']
+        # The old adapter omitted these draws in the archived sequence.
+        # Only the parallel style replay uses this historical identity.
+        boundary = betaconfig._archived_face_draw_boundary
         prior_gate = history.get( 'min_prob', male['min_prob'] )
         continuation = male.get( 'min_prob_continue' )
-        # Cache lookup can also see invalid drafts before validation.
-        if ( 'face_masc_candidate_floor' in adapter and adapter['face_masc_candidate_floor'] < floor
-                and any( isinstance( value, ( int, float ) ) and value < floor
-                         for value in ( prior_gate, continuation ) ) ):
-            history['candidate_floor'] = floor
+        # Label gates use Python floats. The archived NMS cutoff was float32.
+        draw_limit = float( np.float32( boundary ) )
+        if any( isinstance( value, ( int, float ) ) and value < draw_limit for value in ( prior_gate, continuation ) ):
+            # Preserve the field name in the historical censor identity.
+            history['candidate_floor'] = boundary
     return history or None
 
 
@@ -1938,8 +1944,11 @@ def _prior_style_inputs( boxes, accepted, candidates, history, parts, rules, wid
     if 'min_prob' in history:
         parts = dict( parts, face_masc=dict( parts['face_masc'], min_prob=history['min_prob'] ) )
     if 'candidate_floor' in history:
+        # Both NMS modes compared float32 scores with a float32 cutoff.
+        # This copy reconstructs draw positions only. Keep all actual boxes.
+        boundary = float( np.float32( history['candidate_floor'] ) )
         candidates = [ row for row in candidates if row['class_id'] != 'face_masc'
-                       or row['score'] > history['candidate_floor'] ]
+                       or row['score'] > boundary ]
     # A second margin rule may still exclude a face even without the
     # unique-pair condition. All other labels keep their actual decisions.
     face_rules = {}

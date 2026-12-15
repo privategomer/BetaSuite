@@ -100,7 +100,7 @@ def context():
         'detection_keys': detection_keys[rules.base_fps],
         'video_detection_keys': detection_keys,
         'backend': backend,
-        'min_prob': getattr( betaconfig, 'global_min_prob', betaconst.global_min_prob ),
+        'min_prob': bu_detector.global_min_prob(),
         'censor_key': bu_cache.censor_key(),
         'photo_censor_key': bu_cache.photo_censor_key(),
     }

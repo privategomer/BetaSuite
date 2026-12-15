@@ -25,6 +25,7 @@
     { "$ref": "#/$defs/config.invalid_strength" },
     { "$ref": "#/$defs/config.rule" },
     { "$ref": "#/$defs/config.invalid" },
+    { "$ref": "#/$defs/config.retired_setting" },
     { "$ref": "#/$defs/config.unknown_key" },
     { "$ref": "#/$defs/config.not_settable" },
     { "$ref": "#/$defs/config.local_off" },
@@ -437,6 +438,22 @@
                 ]
               }
             }
+          },
+          "additionalProperties": false
+        }
+      }
+    },
+    "config.retired_setting": {
+      "description": "A removed setting was supplied. Remove it and configure the replacement separately.",
+      "properties": {
+        "code": { "const": "config.retired_setting" },
+        "params": {
+          "type": "object",
+          "required": [ "path", "received", "replacement" ],
+          "properties": {
+            "path": { "type": "string" },
+            "received": { "type": "string" },
+            "replacement": { "type": "string" }
           },
           "additionalProperties": false
         }

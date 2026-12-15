@@ -173,7 +173,7 @@ def _report( logger, loaded, errors ):
         logger.error( "  - %s"%( problem, ) )
     for error in errors:
         logger.error( "  - %s"%( error, ) )
-    notes = [ bu_local.encoder_scale_warning( loaded ) ] + bu_local.new_key_warnings( loaded )
+    notes = loaded.retired + [ bu_local.encoder_scale_warning( loaded ) ] + bu_local.new_key_warnings( loaded )
     for note in notes:
         if note:
             logger.warning( "  note: %s"%( note, ) )
@@ -282,6 +282,9 @@ def command_set( session, logger, args ):
     except ValueError as err:
         logger.error( str( err ) )
         return 2
+    if bu_local.RETIRED_FLOOR in updates:
+        logger.error( bu_local.retired_floor_message( updates[bu_local.RETIRED_FLOOR] ) )
+        return 2
     for path in updates:
         problem = check_path( path, session.repo )
         if problem:
@@ -376,6 +379,10 @@ def command_migrate( session, logger, _args ):
         for problem in local_problems:
             logger.error( "  - %s"%( problem, ) )
         return 1
+    warnings = []
+    entries = list( bu_local.without_retired_floor( entries, os.path.basename( legacy ), warnings ) )
+    for warning in warnings:
+        logger.warning( warning )
     plan = bu_local.migration_plan( entries, { name: value for name, value, _line in local_entries },
                                     session.repo )
     comments = bu_local.trailing_comments( legacy_text )

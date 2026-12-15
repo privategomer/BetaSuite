@@ -13,6 +13,7 @@ import betaconfig
 import betautils_cache_paths as cache
 import betautils_censor as censor
 import betautils_config as config
+import betautils_config_store as store
 import betautils_log as log
 import betautils_preview as preview
 import betautils_still as still
@@ -73,12 +74,13 @@ class TestFaceStyles( unittest.TestCase ):
         with harness.preserved(), mock.patch.object( track, 'face_style_history', return_value=None ):
             backend = betaconfig.detector_backend['nudenet_v3']
             overrides = backend['variants']['640m']['item_overrides']
-            if overrides[MALE]['min_prob'] == 0.14:
+            shipped = harness.shipped_values()['detector_backend']['nudenet_v3']
+            if overrides[MALE]['min_prob'] == shipped['variants']['640m']['item_overrides'][MALE]['min_prob']:
                 del overrides[MALE]['min_prob']
             rules = backend['class_suppression']
             rules[FEMALE] = [ rule for rule in rules[FEMALE] if 'condition' not in rule ]
             config.invalidate_config_caches()
-            return run( [ row for row in rows if row['class_id'] != MALE or row['score'] > 0.15 ] )
+            return run( [ row for row in rows if row['class_id'] != MALE or row['score'] > float( np.float32( 0.15 ) ) ] )
 
     def test_active_sticker_and_weighted_padding( self ):
         before, _ = self.previous( video, self.rows )
@@ -172,6 +174,22 @@ class TestFaceStyles( unittest.TestCase ):
         before, _ = self.previous( video, self.rows )
         self.assertEqual( before, video( self.rows )[0] )
 
+    def test_explicit_variant_value_even_when_equal_to_shipped_keeps_its_draw( self ):
+        self.select( [ MALE ] )
+        path = ( 'detector_backend', 'nudenet_v3', 'variants', '640m', 'item_overrides', MALE, 'min_prob' )
+        value = harness.get_path( path )
+        with mock.patch.object( track, 'face_style_history', return_value=None ):
+            reference, _ = video( self.rows )
+        current = store.ConfigStore( path=None )
+        local = current.edit( { path: value }, dry_run=True )[0]
+        draft = current.evaluate( '', { path: value } )
+        for applied in ( current.evaluation_applied( local ), current.evaluation_applied( draft ),
+                         store.overrides_applied( { path: value } ) ):
+            with self.subTest(), applied:
+                self.assertNotIn( 'min_prob', cache.censor_identity()['face_style_order'] )
+                self.assertEqual( reference, video( self.rows )[0] )
+        self.assertIn( 'min_prob', cache.censor_identity()['face_style_order'] )
+
     def test_promoted_and_clamped_boxes_keep_their_own_draws( self ):
         label = 'exposed_vulva'
         betaconfig.items_to_censor.append( label )
@@ -207,14 +225,33 @@ class TestFaceStyles( unittest.TestCase ):
         self.assertEqual( { 'face_femme<-face_masc' }, set( stats['suppression_counts'] ) )
         self.assertEqual( others( before ), others( after ) )
 
-    def test_earlier_continuation_and_candidate_floor( self ):
+    def test_earlier_continuation_excludes_only_the_archived_draw( self ):
         self.backend['item_overrides'][MALE]['min_prob_continue'] = 0.13
-        rows = [ raw( MALE, 10, 0.145 ), raw( STICKER, 130 ), raw( MALE, 420, 0.22 ),
-                 raw( WEIGHTED, 280 ) ]
+        for mode in ( 'per_class', 'agnostic' ):
+            betaconfig.detector_backend['nudenet_v3']['nms_mode'] = mode
+            for score in ( 0.145, float( np.float32( 0.15 ) ) ):
+                with self.subTest( mode=mode, score=score ):
+                    rows = [ raw( MALE, 10, score ), raw( STICKER, 130 ), raw( MALE, 420, 0.22 ),
+                             raw( WEIGHTED, 280 ) ]
+                    before, _ = self.previous( video, rows )
+                    after, _ = video( rows )
+                    self.assertEqual( mode, cache.detection_identity()['backend_tunables']['nms_mode'] )
+                    self.assertEqual( others( before ), others( after ) )
+                    self.assertEqual( [ ( score, 10, 80 ), ( 0.22, 420, 80 ) ],
+                                      [ ( b['score'], b['_raw_x'], b['_raw_w'] ) for b in after if b['label'] == MALE ] )
+                    inputs, counts = track.prepare_tracking_inputs( rows, *SIZE, rng=random.Random( 2 ) )
+                    self.assertEqual( 4, counts['censorable_boxes'] )
+                    self.assertEqual( [ 0.22 ], [ b['score'] for b in inputs.previous if b['label'] == MALE ] )
+
+    def test_archived_float32_score_can_clear_an_explicit_label_threshold( self ):
+        self.backend['variants']['640m']['item_overrides'][MALE]['min_prob'] = 0.15
+        self.select( [ MALE ] )
+        score = float( np.float32( 0.15 ) )
+        rows = [ raw( MALE, 10, score ), self.rows[1], self.rows[2] ]
         before, _ = self.previous( video, rows )
         after, _ = video( rows )
-        self.assertEqual( others( before ), others( after ) )
-        self.assertEqual( 2, sum( b['label'] == MALE for b in after ) )
+        self.assertEqual( [ score ], [ b['score'] for b in after if b['label'] == MALE ] )
+        self.assertEqual( before, others( after ) )
 
     def test_selection_and_render_keys_follow_the_effective_variant( self ):
         self.select( [] )

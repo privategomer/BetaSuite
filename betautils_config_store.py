@@ -162,12 +162,16 @@ def overrides_applied( overrides ):
         return
     namespace = vars( betaconfig )
     saved = { name: copy.deepcopy( namespace[name] ) for name in bu_local.known_names( namespace ) }
+    loaded = bu_local.LOADED
     try:
+        bu_local.LOADED = copy.copy( loaded ) if loaded is not None else bu_local.LocalConfig( None )
+        bu_local.LOADED.run_paths = bu_local.LOADED.run_paths.union( overrides )
         apply_overrides( namespace, overrides )
         bu_config.invalidate_config_caches()
         yield
     finally:
         ConfigStore._restore( namespace, saved )
+        bu_local.LOADED = loaded
 
 
 class ConfigStore( object ):
@@ -267,6 +271,8 @@ class ConfigStore( object ):
                 os.remove( candidate )
             name = os.path.basename( self.path ) if self.path else bu_local.FILE_NAME
             loaded.path = self.path
+            loaded.run_paths = set( overrides or {} )
+            loaded.retired = [ warning.replace( os.path.basename( candidate ), name ) for warning in loaded.retired ]
             loaded.problems = [ bu_settings.rule( 'local_config.line_not_applied',
                                                   problem.replace( os.path.basename( candidate ), name ),
                                                   path='' )
@@ -283,7 +289,11 @@ class ConfigStore( object ):
                 and error not in loaded.problems ]
             values = { setting: copy.deepcopy( namespace[setting] )
                        for setting in bu_local.known_names( namespace ) }
-            keys = current_keys()
+            # A malformed cutoff cannot form a detection identity. Keep
+            # its validation error visible so the next edit can repair it.
+            invalid_cutoff = any( error.params.get( 'path' ) in (
+                'global_min_prob', 'detector_backend.nudenet_v3.nms_iou' ) for error in errors )
+            keys = {} if invalid_cutoff else current_keys()
             labels = bu_config.label_views() if include_labels and not errors else None
         evaluation = Evaluation( loaded, errors, values, keys )
         evaluation.local_values = local_values
@@ -340,6 +350,11 @@ class ConfigStore( object ):
             evaluation.errors.extend( error for error in unformatted.errors
                                       if error.code == 'config.invalid_strength'
                                       and error not in evaluation.errors )
+        if updates and bu_local.RETIRED_FLOOR in updates:
+            # Recovered pending edits can predate the current protocol checks.
+            message = bu_local.retired_floor_message( updates[bu_local.RETIRED_FLOOR] )
+            evaluation.errors.append( bu_settings.rule( 'local_config.line_not_applied', message,
+                                                        path='.'.join( bu_local.RETIRED_FLOOR ) ) )
         evaluation.before_values = current.values
         changes = moved( before, evaluation.keys )
         written = False

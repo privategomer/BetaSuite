@@ -270,6 +270,14 @@ def selected_variant_name( backend_name=None ):
     return resolve_backend_setting( 'model_variant', backend_name, None )
 
 
+def global_min_prob():
+    """The live cutoff shared by all detectors, including local and draft overrides."""
+    try:
+        return betaconfig.global_min_prob
+    except AttributeError:
+        raise bu_settings.missing_processor_tuning( 'global_min_prob' ) from None
+
+
 def get_nn_batch_size( backend_name=None ):
     """
     Frames to batch into one inference call, for a given backend.

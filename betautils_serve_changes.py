@@ -61,7 +61,7 @@ def parse_change( data ):
     updates = {}
     for dotted, value in values.items():
         path = bu_serve_config._path( dotted, 'values' )
-        bu_serve_config._settable( path )
+        bu_serve_config._settable( path, value )
         updates[path] = value
     removals = []
     for dotted in resets:

@@ -167,7 +167,6 @@ Regeneration applies when you next process affected media and need a new result.
 ## Other
 
 - [`detector_backend.defaults.picture_sizes`](detector_backend.defaults.picture_sizes.md)
-- [`detector_backend.nudenet_v3.candidate_floor`](detector_backend.nudenet_v3.candidate_floor.md)
 - [`detector_backend.nudenet_v3.nms_iou`](detector_backend.nudenet_v3.nms_iou.md)
 - [`detector_backend.nudenet_v3.nms_mode`](detector_backend.nudenet_v3.nms_mode.md)
 - [`detector_backend.<backend>.picture_sizes`](detector_backend.by-backend.picture_sizes.md)

@@ -56,27 +56,42 @@ class TestFaceDecisions( unittest.TestCase ):
         session.run.return_value = [ output ]
         return nudenet_v3.raw_boxes_for_img( self.image, 640, session, 0.0 )
 
-    def test_only_the_winning_male_class_gets_the_lower_candidate_and_nms_floor( self ):
-        scores = [ ( MALE, 0.139 ), ( MALE, 0.14 ), ( MALE, 0.141 ), ( FEMALE, 0.149 ),
-                   ( 'exposed_feet', 0.149 ), ( 'exposed_feet', 0.151 ) ]
-        with mock.patch.object( nudenet_v3, '_run_nms', wraps=nudenet_v3._run_nms ) as nms:
-            boxes = self.decode( scores )
-        self.assertEqual( [ MALE, 'exposed_feet' ], [ box['class_id'] for box in boxes ] )
-        self.assertEqual( [ MALE, MALE, 'exposed_feet' ],
-                          [ nudenet_v3._LABEL_BY_INDEX[i] for i in nms.call_args.args[2] ] )
+    def test_one_strict_floor_at_extraction_and_nms_for_every_label( self ):
         self.assertEqual( 0.12, betaconfig.global_min_prob )
-        betaconfig.global_min_prob = 0.143
-        self.assertEqual( [ 'exposed_feet' ], [ box['class_id'] for box in self.decode( scores ) ] )
-        betaconfig.global_min_prob = 0.12
-        self.backend['nms_mode'] = 'agnostic'
-        self.assertEqual( [ 'exposed_feet' ], [ box['class_id'] for box in self.decode( scores ) ] )
-        self.backend.update( nms_mode='per_class', model_variant='320n' )
-        self.assertEqual( [ 'exposed_feet' ], [ box['class_id'] for box in self.decode( scores ) ] )
+        for variant in ( '320n', '640m' ):
+            for mode in ( 'agnostic', 'per_class' ):
+                self.backend.update( nms_mode=mode, model_variant=variant, nms_iou=0.4500004 )
+                for floor in ( 0, 0.09, 0.12, 0.1200004, 0.143, 0.21 ):
+                    betaconfig.global_min_prob = floor
+                    at = np.float32( floor )
+                    below = np.nextafter( at, np.float32( -1 ) )
+                    above = np.nextafter( at, np.float32( 1 ) )
+                    scores = [ ( label, score ) for label in ( MALE, FEMALE, 'exposed_feet' )
+                               for score in ( below, at, above ) ]
+                    dnn = nudenet_v3.cv2.dnn
+                    with ( self.subTest( variant=variant, mode=mode, floor=floor ),
+                           mock.patch.object( nudenet_v3, '_run_nms', wraps=nudenet_v3._run_nms ) as nms,
+                           mock.patch.object( dnn, 'NMSBoxes', wraps=dnn.NMSBoxes ) as native ):
+                        boxes = self.decode( scores )
+                        expected = [ MALE, FEMALE, 'exposed_feet' ]
+                        self.assertEqual( expected, [ box['class_id'] for box in boxes ] )
+                        self.assertEqual( [ float( above ) ] * 3, [ box['score'] for box in boxes ] )
+                        self.assertEqual( expected, [ nudenet_v3._LABEL_BY_INDEX[i] for i in nms.call_args.args[2] ] )
+                        self.assertEqual( floor, nms.call_args.args[3] )
+                        self.assertEqual( 3 if mode == 'per_class' else 1, native.call_count )
+                        for call in native.call_args_list:
+                            self.assertEqual( ( floor, self.backend['nms_iou'] ), call.args[2:] )
 
-    def test_lower_configured_candidate_floor_survives_the_exception( self ):
-        self.backend['candidate_floor'] = 0.13
-        self.assertEqual( [ MALE, FEMALE ], [ box['class_id'] for box in
-                          self.decode( [ ( MALE, 0.135 ), ( FEMALE, 0.135 ) ] ) ] )
+    def test_low_scores_reach_their_own_label_gates( self ):
+        scores = [ ( MALE, 0.135 ), ( FEMALE, 0.135 ), ( MALE, 0.145 ), ( FEMALE, 0.149 ),
+                   ( 'exposed_feet', 0.149 ), ( 'exposed_feet', 0.151 ) ]
+        betaconfig.global_min_prob = 0.13
+        boxes = self.decode( scores )
+        self.assertEqual( [ label for label, _ in scores ], [ box['class_id'] for box in boxes ] )
+        betaconfig.items_to_censor = [ MALE, FEMALE, 'exposed_feet' ]
+        config.invalidate_config_caches()
+        ready, _ = track.prepare_tracking_inputs( boxes, 480, 120, rng=random.Random( 9 ) )
+        self.assertEqual( [ MALE ], [ box['label'] for box in ready ] )
 
     def test_four_independent_predictions_keep_two_uncontested_and_two_competing_faces( self ):
         raw = []
@@ -180,13 +195,13 @@ class TestFaceDecisions( unittest.TestCase ):
             self.assertEqual( self.raw, track.apply_class_suppression( self.raw )[0] )
         self.assertNotIn( FEMALE, detector.get_class_suppression( 'retinanet_v2' ) )
 
-    def test_candidate_floor_exception_is_keyed_only_for_640m( self ):
-        identity = cache.detection_identity()['backend_tunables']
-        self.assertEqual( 0.15, identity['candidate_floor'] )
-        self.assertIn( 'face_masc_candidate_floor', identity )
-        self.assertEqual( 0.14, identity['face_masc_candidate_floor'] )
-        with harness.environment( BETASUITE_DETECTOR_VARIANT_OVERRIDE='320n' ):
-            self.assertNotIn( 'face_masc_candidate_floor', cache.detection_identity()['backend_tunables'] )
+    def test_only_the_shared_floor_is_keyed_for_either_variant( self ):
+        for variant in ( '320n', '640m' ):
+            with harness.environment( BETASUITE_DETECTOR_VARIANT_OVERRIDE=variant ):
+                identity = cache.detection_identity()
+                self.assertEqual( betaconfig.global_min_prob, identity['global_min_prob'] )
+                self.assertEqual( { 'model_variant', 'model_path', 'model_sha256', 'nms_iou', 'nms_mode' },
+                                  set( identity['backend_tunables'] ) )
 
     def test_margin_gate_still_allows_one_suppressor_to_remove_two_tied_boxes( self ):
         rule = { FEMALE: { 'suppressed_by': MALE, 'margin': 0, 'min_iou': 0.95 } }

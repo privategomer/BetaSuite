@@ -13,7 +13,7 @@ where the reasoning lives.
 - [Where data lives: `BETASUITE_DATA_ROOT`](#where-data-lives-betasuite_data_root)
 - [Detector backend](#detector-backend)
 - [Detection sampling](#detection-sampling)
-- [Confidence and the three gates](#confidence-and-the-three-gates)
+- [Detection and label thresholds](#detection-and-label-thresholds)
 - [Geometry sanity filter](#geometry-sanity-filter)
 - [Class suppression](#class-suppression)
 - [Cross-size dedup](#cross-size-dedup)
@@ -615,23 +615,6 @@ python3 tools/bench/betabench.py detect --batch-sizes 1 2 4 8
 > `-batch2`. Fixed, with a test that asserts both the invariance and
 > that the batching actually happens.
 
-### `candidate_floor` (nudenet_v3, per-backend)
-
-The per-anchor score an output has to reach to be considered for NMS.
-With per-class NMS, NudeNet 640m uses the lower of this setting and
-0.14 for a winning Male face prediction at both extraction and NMS.
-Other classes and class-agnostic NMS use the configured floor.
-Every surviving score must still exceed `global_min_prob`.
-
-**The analogy.** A first-pass sift before the real sorting. Set too
-high, you throw away things the second pass would have kept; set too
-low, the second pass has to sort through a pile of gravel.
-
-**What you see.** Below about 0.15 you get noticeably more work per
-frame and more marginal detections reaching `global_min_prob`. Above
-about 0.35 you start losing genuine low-confidence detections that
-hysteresis could otherwise have rescued.
-
 ### `nms_iou` (nudenet_v3, per-backend)
 
 How much two boxes must overlap before non-maximum suppression drops the
@@ -771,50 +754,32 @@ MB. One batch ahead is the least that hides the decode.
 
 ### `global_min_prob`
 
-A hard floor applied to **every** raw detection, inside the adapter,
-before any per-label `min_prob` ever sees it. **0.12**.
+Both detectors keep raw scores **strictly above** this value for every
+label. The shipped value is **0.12**. Set `global_min_prob` in
+`betaconfig_local.py` to a number from zero up to, but excluding, one.
+Zero keeps all positive scores. NudeNet uses the same cutoff when
+extracting anchors and removing overlaps in both NMS modes.
 
-**What you see.** Nothing below this can be censored, no matter what a
-label's own `min_prob` says. A per-label `min_prob` at or below this
-value can never reject anything, which validation treats as an error
-rather than letting it sit there as a silent no-op.
+To upgrade an old local file, remove the retired `candidate_floor` entry
+inside `detector_backend['nudenet_v3']`. The loader reports its value
+and keeps the neighboring overrides. Choose a global value separately
+if you want to change detection for all models.
 
-Lowering it lets more marginal detections reach the per-label gates,
-more work, and more for those gates to filter. Raising it is a blunt
-instrument; prefer per-label `min_prob`.
+Lowering the floor admits more boxes for later decisions and can increase
+processing time. Keep it below each label's start and continuation
+thresholds. To adjust one label, change that label's `min_prob`.
 
-**This is a real floor, and it is easy to mistake for a per-label one.**
-If a label's `min_prob` already sits near `global_min_prob`, lowering
-that label's value further changes nothing, everything between the two
-was already discarded upstream. At `nudenet_v3/640m`, `exposed_breast`
-had a `min_prob` of 0.37 against a score distribution whose 1st
-percentile was 0.228: the label gate was doing essentially no work, and
-the only setting that could admit more detections was this one.
-
-`global_min_prob` is part of the **detection cache key**, so changing it
-invalidates every cached detection and forces a full re-detect. That is
-the honest cost of the change, and the reason to prefer per-label
-`min_prob` whenever the label gate is the one actually binding.
-
-> **Changed:** lowered from 0.20 to 0.12, to admit the low-score
-> detections behind "obvious content gets nothing at all". Watch the
-> false-positive rate after this change; if it rises more than the
-> recall gain is worth, raise it back toward 0.16 rather than putting
-> the per-label gates back up.
+The detection key includes the exact floor and, for NudeNet, the exact
+`nms_iou`. On upgrade both detectors detect and render again once.
+Old keys could group different cutoffs together. Previous outputs,
+history and cache files remain available.
 
 ---
 
-## Confidence and the three gates
-
-A detection passes through three separate confidence gates. Getting them
-confused is the most common source of "why is my `min_prob` doing
-nothing".
+## Detection and label thresholds
 
 ```
   raw model output
-        │
-        ▼
-  candidate_floor      ← per anchor, nudenet_v3 only, before NMS
         │
         ▼
   global_min_prob      ← every detection, every label, inside the adapter
@@ -1068,7 +1033,17 @@ has to qualify independently for a reverse trigger or a person window.
 Set a different Male face cutoff in
 `detector_backend['nudenet_v3']['variants']['640m']['item_overrides']['face_masc']`.
 This changes rendering, including decisions that use an unselected face
-as evidence. The candidate floor still limits which detections reach the rule.
+as evidence.
+
+**Seeded style compatibility.** Earlier 640m runs in both NMS modes
+skipped a random draw for a Male face scoring at or below 0.15. To keep
+the same sticker choices and weighted effects for unrelated labels,
+the renderer reconstructs those draw positions in a separate sequence.
+The archived 0.15 records how those runs consumed random numbers.
+It cannot change effective settings, discard detections or remove boxes
+from tracking or rendering. For example, a Male face scoring 0.145
+clears the shipped raw and label thresholds and keeps its original
+score and geometry even when its draw is absent from that sequence.
 
 Rules are **per-backend**, resolved as
 `detector_backend[<name>]['class_suppression']` →

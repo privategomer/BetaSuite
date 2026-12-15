@@ -82,6 +82,7 @@ ERRORS = {
     'config.rule':                  ( 'rule', 'path' ),
     # config.*: why a command changed nothing
     'config.invalid':               ( 'problems', ),
+    'config.retired_setting':       ( 'path', 'received', 'replacement' ),
     'config.unknown_key':           ( 'path', 'suggestion' ),
     'config.not_settable':          ( 'path', 'setting' ),
     'config.local_off':             (),

@@ -261,7 +261,7 @@ def load_cached_detections( backend_name, logger, preview_suffix=None, picture_s
     """
     picture_sizes = bu_cache.resolve_picture_sizes( picture_sizes, backend_name )
     fps = betaconfig.video_censor_fps
-    min_prob = getattr( betaconfig, 'global_min_prob', betaconst.global_min_prob )
+    min_prob = bu_detector.global_min_prob()
     if configuration is not None:
         # The newest run of each video at every rate the configuration
         # covers, and one slice per video for a preview configuration.
@@ -1362,7 +1362,7 @@ def _bench_hysteresis_one( args, logger, config, raw_boxes ):
     """
     backend_name = config.backend_name
 
-    global_min_prob = getattr( betaconfig, 'global_min_prob', betaconst.global_min_prob )
+    global_min_prob = bu_detector.global_min_prob()
     censored_labels = set( getattr( betaconfig, 'items_to_censor', [] ) )
 
     by_label = {}
@@ -3533,7 +3533,7 @@ def _reverse_trigger_share( args, logger ):
     """
     labels = set( getattr( betaconfig, 'items_to_censor', [] ) )
     backend_name = getattr( args, 'backend', None ) or bu_detector.selected_backend_name()
-    floor = getattr( betaconfig, 'global_min_prob', betaconst.global_min_prob )
+    floor = bu_detector.global_min_prob()
     if args.trigger_min_prob < floor:
         logger.warning( "trigger min_prob %.2f is below the cache floor global_min_prob %.2f; "
                         "detections under %.2f were never cached, so the share is a floor"%(
@@ -4370,7 +4370,7 @@ def main():
     logger.debug( "backend=%s picture_sizes=%s video_censor_fps=%s global_min_prob=%s"%(
         bu_detector.selected_backend_name(), bu_detector.get_picture_sizes(),
         betaconfig.video_censor_fps,
-        getattr( betaconfig, 'global_min_prob', betaconst.global_min_prob ) ) )
+        bu_detector.global_min_prob() ) )
 
     commands = GROUPS.get( args.command, [ args.command ] )
     results = { 'run': { 'command': args.command, 'started': time.time() } }

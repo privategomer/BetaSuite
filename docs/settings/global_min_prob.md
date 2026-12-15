@@ -2,11 +2,11 @@
 
 # Detection floor
 
-Every detection scoring below this is discarded first.
+Both detectors keep only scores above this value.
 
 **Regeneration cost.** Re-detect and re-render affected media.
 
-**Example.** At `0.1`, a score of 0.09 is discarded before per-label tracking can use it.
+**Example.** At `0.12`, a score of 0.12 is discarded and 0.13 reaches the label checks. Zero admits all positive scores.
 
 Configuration key: `global_min_prob`
 

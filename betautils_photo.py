@@ -109,7 +109,7 @@ def raw_boxes_for_size( image, size, session, image_hash ):
         ( raw_boxes, used_neural_net ): used_neural_net is False when the
         detections came from the cache.
     """
-    global_min_prob = getattr( betaconfig, 'global_min_prob', betaconst.global_min_prob )
+    global_min_prob = bu_detector.global_min_prob()
     backend_name = bu_detector.selected_backend_name()
     # The backend is part of the path so a switched backend is never
     # served another model's detections. This is the one shared path

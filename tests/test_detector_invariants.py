@@ -218,7 +218,7 @@ class TestBatchSizeInvariance( unittest.TestCase ):
 # 2. Vectorised decode equivalence
 # ---------------------------------------------------------------------------
 
-def _scalar_reference_decode( raw_output, pad_w, pad_h, max_size, size, candidate_floor ):
+def _scalar_reference_decode( raw_output, pad_w, pad_h, max_size, size, global_min_prob ):
     """
     The earlier per-anchor Python decode, transcribed.
 
@@ -235,7 +235,7 @@ def _scalar_reference_decode( raw_output, pad_w, pad_h, max_size, size, candidat
     for row in row_major:
         class_scores = row[4:]
         max_score = float( np.amax( class_scores ) )
-        if max_score < candidate_floor:
+        if max_score <= float( np.float32( global_min_prob ) ):
             continue
         class_index = int( np.argmax( class_scores ) )
         cx, cy, w, h = row[0:4]
@@ -264,7 +264,7 @@ class TestVectorisedDecodeMatchesTheReference( unittest.TestCase ):
         """decode_output with NMS made a no-op, so only the maths is compared."""
         return nudenet_v3.decode_output(
             raw_output, pad_w, pad_h, max_size, size,
-            candidate_floor=floor, nms_iou=1.0, nms_mode='agnostic' )
+            global_min_prob=floor, nms_iou=1.0, nms_mode='agnostic' )
 
     def test_matches_on_randomised_input( self ):
         generator = np.random.default_rng( 917 )

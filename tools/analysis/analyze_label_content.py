@@ -37,7 +37,7 @@ sys.path.insert( 0, os.path.dirname( os.path.dirname( os.path.dirname(
     os.path.abspath( __file__ ) ) ) ) )
 
 import betaconfig
-import betaconst
+import betautils_detector as bu_detector
 import betautils_cache_paths as bu_cache
 import betautils_tuning as bu_tuning
 import betautils_video as bu_video
@@ -194,7 +194,7 @@ def build_parser():
 def main( argv=None ):
     args = build_parser().parse_args( argv )
     labels = sorted( args.labels or betaconfig.items_to_censor )
-    min_prob = getattr( betaconfig, 'global_min_prob', betaconst.global_min_prob )
+    min_prob = bu_detector.global_min_prob()
     configurations = bu_cache.configurations_to_analyse(
         None, backend_names=args.backends, variant_names=args.model_variants,
         min_prob=min_prob, include_preview=False )

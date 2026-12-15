@@ -12,8 +12,8 @@ assuming general YOLOv8 knowledge applies:
                       rows 4..21  18 raw class scores, already sigmoid
                                   activated, NOT thresholded or deduped
 
-This adapter does its own thresholding and NMS, from the backend's
-candidate_floor / nms_iou / nms_mode settings.
+This adapter applies global_min_prob before and during NMS, using the
+backend's nms_iou and nms_mode settings.
 
 Preprocessing (pad to square bottom-right, then resize+normalise+BGR->RGB
 via cv2.dnn.blobFromImage) and the postprocessing coordinate math were
@@ -54,16 +54,14 @@ import os
 import cv2
 import numpy as np
 
-import betaconfig
-import betaconst
 import betautils_detector as bu_detector
 import betautils_log as bu_log
 import betautils_models as bu_models
+import betautils_settings as bu_settings
 
 
 def _rule( rule_id, text ):
     """An error with a stable rule id for the engine protocol (betautils_settings.rule)."""
-    import betautils_settings as bu_settings
     return bu_settings.rule( rule_id, text )
 
 
@@ -127,14 +125,7 @@ VARIANTS = {
     '640m': { 'model_path': '../resources/model/v3.4-640m.onnx', 'native_size': 640 },
 }
 
-_MALE_FACE_INDEX = _LABEL_BY_INDEX.index( 'face_masc' )
-_MALE_FACE_FLOOR_640M = 0.14
-
-DEFAULT_VARIANT = '320n'
-DEFAULT_CANDIDATE_FLOOR = 0.2
-DEFAULT_NMS_IOU = 0.45
-DEFAULT_NMS_MODE = 'per_class'
-
+_DEFAULTS = bu_settings.processor_defaults( 'detector_backend', 'nudenet_v3' )
 VALID_NMS_MODES = ( 'per_class', 'agnostic' )
 
 # Sizes already warned about, so an off-spec size logs once per run
@@ -157,7 +148,7 @@ def _resolve_variant( config ):
          hypothetical configuration gets that one rather than whatever
          betaconfig currently says
       3. detector_backend['defaults']['model_variant']
-      4. this module's DEFAULT_VARIANT
+      4. the shipped model_variant
 
     Args:
         config: This backend's detector_backend block.
@@ -171,7 +162,10 @@ def _resolve_variant( config ):
     name = ( os.environ.get( bu_detector._VARIANT_OVERRIDE_ENV_VAR )
              or config.get( 'model_variant' )
              or bu_detector.get_backend_defaults().get( 'model_variant' )
-             or DEFAULT_VARIANT )
+             or _DEFAULTS.get( 'model_variant' ) )
+    if name is None:
+        raise bu_settings.missing_processor_tuning( 'detector_backend.nudenet_v3.model_variant',
+                                                    'one of ' + ', '.join( sorted( VARIANTS ) ) )
     if name not in VARIANTS:
         raise ValueError(
             "detector_backend['nudenet_v3']['model_variant'] = %r is not a known "
@@ -189,25 +183,23 @@ def resolve_config( config=None ):
 
     Returns:
         A dict with 'model_variant', 'model_path', 'native_size',
-        'candidate_floor', 'nms_iou' and 'nms_mode' always present.
+        'nms_iou' and 'nms_mode' always present.
     """
     if config is None:
         config = bu_detector.get_backend_config( 'nudenet_v3' )
     variant_name, variant = _resolve_variant( config )
-    resolved = {
-        'model_variant':   variant_name,
-        # An explicit model_path always wins, so an unshipped export can
-        # be pointed at without editing this module.
-        'model_path':      config.get( 'model_path', variant['model_path'] ),
-        'native_size':     config.get( 'native_size', variant['native_size'] ),
-        'candidate_floor': config.get( 'candidate_floor', DEFAULT_CANDIDATE_FLOOR ),
-        'nms_iou':         config.get( 'nms_iou', DEFAULT_NMS_IOU ),
-        'nms_mode':        config.get( 'nms_mode', DEFAULT_NMS_MODE ),
+    settings = { **_DEFAULTS, **config }
+    for key in ( 'nms_iou', 'nms_mode' ):
+        if key not in settings:
+            expected = 'one of ' + ', '.join( VALID_NMS_MODES ) if key == 'nms_mode' else None
+            raise bu_settings.missing_processor_tuning( f'detector_backend.nudenet_v3.{key}', expected )
+    return {
+        'model_variant': variant_name,
+        'model_path':    config.get( 'model_path', variant['model_path'] ),
+        'native_size':   config.get( 'native_size', variant['native_size'] ),
+        'nms_iou':       settings['nms_iou'],
+        'nms_mode':      settings['nms_mode'],
     }
-    if ( variant_name == '640m' and resolved['nms_mode'] == 'per_class'
-         and isinstance( resolved['candidate_floor'], ( int, float ) ) ):
-        resolved['face_masc_candidate_floor'] = min( resolved['candidate_floor'], _MALE_FACE_FLOOR_640M )
-    return resolved
 
 
 def native_picture_sizes( config ):
@@ -227,22 +219,16 @@ def detection_identity( config ):
     """
     The settings that change which raw detections come out of this model.
 
-    Folded into the detection cache key. Previously, changing nms_iou or
-    candidate_floor silently reused detections computed under the old
-    value; this is what fixes that.
+    The shared detection identity already includes global_min_prob.
     """
     resolved = resolve_config( config )
-    identity = {
-        'model_variant':   resolved['model_variant'],
-        'model_path':      resolved['model_path'],
-        'model_sha256':    bu_models.file_identity( resolved['model_path'] ),
-        'candidate_floor': round( float( resolved['candidate_floor'] ), 6 ),
-        'nms_iou':         round( float( resolved['nms_iou'] ), 6 ),
-        'nms_mode':        resolved['nms_mode'],
+    return {
+        'model_variant': resolved['model_variant'],
+        'model_path':    resolved['model_path'],
+        'model_sha256':  bu_models.file_identity( resolved['model_path'] ),
+        'nms_iou':       float( resolved['nms_iou'] ),
+        'nms_mode':      resolved['nms_mode'],
     }
-    if 'face_masc_candidate_floor' in resolved:
-        identity['face_masc_candidate_floor'] = resolved['face_masc_candidate_floor']
-    return identity
 
 
 def validate_backend_config( config, errors ):
@@ -253,12 +239,12 @@ def validate_backend_config( config, errors ):
     backend is selected.
     """
     try:
-        resolved = resolve_config( config )
+        resolve_config( config )
     except ValueError as err:
         errors.append( _rule( 'backend.unknown_variant', str( err ) ) )
         return
 
-    # candidate_floor, nms_iou and nms_mode are registry checks
+    # nms_iou and nms_mode are registry checks
     # (betautils_settings); what is left is this model's size rule.
     for size in bu_detector.get_picture_sizes( 'nudenet_v3' ):
         if not isinstance( size, int ) or size <= 0:
@@ -284,9 +270,9 @@ def get_session():
     betautils_detector.build_onnx_session.
     """
     resolved = resolve_config()
-    if 'face_masc_candidate_floor' in resolved:
-        bu_log.get_logger().info( "nudenet_v3 640m per-class candidate floors: face_masc=%s, other labels=%s"%(
-            resolved['face_masc_candidate_floor'], resolved['candidate_floor'] ) )
+    bu_log.get_logger().info( "nudenet_v3 %s scores > global_min_prob=%s, nms_mode=%s, nms_iou=%s",
+                              resolved['model_variant'], bu_detector.global_min_prob(),
+                              resolved['nms_mode'], resolved['nms_iou'] )
     return bu_detector.build_onnx_session(
         resolved['model_path'], backend_name='nudenet_v3' )
 
@@ -345,8 +331,7 @@ def _warn_if_off_spec( size, native_size ):
 # Postprocessing
 # ---------------------------------------------------------------------------
 
-def _run_nms( boxes, scores, class_indices, candidate_floor, nms_iou, nms_mode,
-              face_masc_candidate_floor=None ):
+def _run_nms( boxes, scores, class_indices, global_min_prob, nms_iou, nms_mode ):
     """
     Non-maximum suppression over one image's candidate detections.
 
@@ -376,7 +361,7 @@ def _run_nms( boxes, scores, class_indices, candidate_floor, nms_iou, nms_mode,
         boxes: (K, 4) float array of [x, y, w, h] in original-image px.
         scores: (K,) float array.
         class_indices: (K,) int array of native class indices.
-        candidate_floor: Score threshold handed to OpenCV's NMS.
+        global_min_prob: Score threshold handed to OpenCV's NMS.
         nms_iou: IoU threshold above which the lower score is dropped.
         nms_mode: 'per_class' or 'agnostic'.
 
@@ -389,34 +374,30 @@ def _run_nms( boxes, scores, class_indices, candidate_floor, nms_iou, nms_mode,
     box_list = boxes.tolist()
     score_list = scores.tolist()
 
-    def _nms_over( indices, floor ):
+    def _nms_over( indices ):
         if not indices:
             return []
         subset_boxes = [ box_list[i] for i in indices ]
         subset_scores = [ score_list[i] for i in indices ]
         kept = cv2.dnn.NMSBoxes( subset_boxes, subset_scores,
-                                 float( floor ), float( nms_iou ) )
+                                 float( global_min_prob ), float( nms_iou ) )
         # cv2.dnn.NMSBoxes returns a flat array on recent OpenCV builds
         # and an (n,1) column vector on some older ones. Never assume.
         kept = np.asarray( kept ).reshape( -1 ).astype( int ).tolist()
         return [ indices[k] for k in kept ]
 
     if nms_mode == 'agnostic':
-        return sorted( _nms_over( list( range( len( box_list ) ) ), candidate_floor ) )
+        return sorted( _nms_over( list( range( len( box_list ) ) ) ) )
 
     survivors = []
     for class_index in np.unique( class_indices ):
         member_indices = np.nonzero( class_indices == class_index )[0].tolist()
-        floor = candidate_floor
-        if class_index == _MALE_FACE_INDEX and face_masc_candidate_floor is not None:
-            floor = face_masc_candidate_floor
-        survivors.extend( _nms_over( member_indices, floor ) )
+        survivors.extend( _nms_over( member_indices ) )
     return sorted( survivors )
 
 
 def decode_output( raw_output, pad_w, pad_h, max_size, size,
-                   candidate_floor, nms_iou, nms_mode=DEFAULT_NMS_MODE,
-                   face_masc_candidate_floor=None ):
+                   global_min_prob, nms_iou, nms_mode=None ):
     """
     Turn one image's raw (22, N) model output into surviving detections.
 
@@ -433,10 +414,9 @@ def decode_output( raw_output, pad_w, pad_h, max_size, size,
             Row-major over anchors is a strided view and slower to read.
         pad_w, pad_h, max_size: Padding metadata from _prep_image.
         size: The square size the blob was resized to.
-        candidate_floor: Per-anchor confidence floor applied before NMS.
+        global_min_prob: Per-anchor confidence floor applied before NMS.
         nms_iou: NMS IoU threshold.
         nms_mode: See _run_nms.
-        face_masc_candidate_floor: Lower floor for the winning 640m Male face class only.
 
     Returns:
         A list of (x, y, w, h, score, native_class_index) tuples in
@@ -449,18 +429,14 @@ def decode_output( raw_output, pad_w, pad_h, max_size, size,
 
     class_scores = raw_output[4:, :]                       # (C, N)
     best_scores = class_scores.max( axis=0 )               # (N,)
-    floor = candidate_floor if face_masc_candidate_floor is None else face_masc_candidate_floor
-    candidates = np.nonzero( best_scores >= floor )[0]
+    if nms_mode is None:
+        nms_mode = resolve_config()['nms_mode']
+    candidates = np.nonzero( best_scores > global_min_prob )[0]
     if candidates.size == 0:
         return []
 
     scores = best_scores[candidates].astype( np.float32 )
     class_indices = class_scores[:, candidates].argmax( axis=0 ).astype( np.int32 )
-
-    # Apply the exception only after argmax has resolved the winning label, including ties.
-    if face_masc_candidate_floor is not None:
-        keep = ( class_indices == _MALE_FACE_INDEX ) | ( scores >= candidate_floor )
-        candidates, scores, class_indices = candidates[keep], scores[keep], class_indices[keep]
 
     # model-input space (0..size) -> padded space (0..max_size) -> original
     # image space. Padding was bottom/right only, so this is a pure scale.
@@ -488,8 +464,7 @@ def decode_output( raw_output, pad_w, pad_h, max_size, size,
     scores = scores[usable]
     class_indices = class_indices[usable]
 
-    survivors = _run_nms( boxes, scores, class_indices, candidate_floor, nms_iou, nms_mode,
-                          face_masc_candidate_floor )
+    survivors = _run_nms( boxes, scores, class_indices, global_min_prob, nms_iou, nms_mode )
     return [ ( float( boxes[i][0] ), float( boxes[i][1] ),
                float( boxes[i][2] ), float( boxes[i][3] ),
                float( scores[i] ), int( class_indices[i] ) )
@@ -499,11 +474,6 @@ def decode_output( raw_output, pad_w, pad_h, max_size, size,
 def _raw_boxes_from_decoded( decoded, t, size, min_prob_floor ):
     """
     Turn decode_output's tuples into this adapter's raw box dicts.
-
-    global_min_prob is a SECOND, separate floor from candidate_floor:
-    candidate_floor decides what NMS even considers, global_min_prob is
-    the shared final gate every adapter applies. A detection can clear
-    candidate_floor, survive NMS, and still be dropped here.
 
     Args:
         decoded: Output of decode_output.
@@ -571,10 +541,9 @@ def raw_boxes_for_imgs( imgs, size, session, ts ):
         return []
 
     resolved = resolve_config()
-    candidate_floor = resolved['candidate_floor']
     nms_iou = resolved['nms_iou']
     nms_mode = resolved['nms_mode']
-    min_prob_floor = getattr( betaconfig, 'global_min_prob', betaconst.global_min_prob )
+    min_prob_floor = bu_detector.global_min_prob()
 
     _warn_if_off_spec( size, resolved['native_size'] )
 
@@ -589,8 +558,7 @@ def raw_boxes_for_imgs( imgs, size, session, ts ):
         output = session.run( None, { input_name: batch_blob } )[0]  # (batch, 22, N)
         for offset, ( _blob, pad_w, pad_h, max_size ) in enumerate( batch ):
             decoded = decode_output( output[offset], pad_w, pad_h, max_size, size,
-                                     candidate_floor, nms_iou, nms_mode,
-                                     resolved.get( 'face_masc_candidate_floor' ) )
+                                     min_prob_floor, nms_iou, nms_mode )
             all_raw_boxes.extend( _raw_boxes_from_decoded(
                 decoded, ts[ batch_start + offset ], size, min_prob_floor ) )
 
