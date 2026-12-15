@@ -197,6 +197,8 @@ class TestUnsupportedSelection( _ChangesTest ):
         self.assertEqual( before, self.local_text() )
 
     def test_effective_backend_and_nonstandard_render_paths( self ):
+        from betautils_track import _LabelSettings
+
         with mock.patch.dict( os.environ, { 'BETASUITE_DETECTOR_BACKEND_OVERRIDE': 'nudenet_v3' } ):
             bu_serve_job.start_checks( { ( 'detector_backend', 'selected' ): 'retinanet_v2' } )
         with mock.patch.dict( os.environ, { 'BETASUITE_DETECTOR_BACKEND_OVERRIDE': 'retinanet_v2' } ):
@@ -209,12 +211,21 @@ class TestUnsupportedSelection( _ChangesTest ):
         } )
         self.check_reverse_alpha( evaluation, { 'exposed_breast' }, 1.0 )
         bu_serve_job.start_checks( { ( 'debug_mode', ): 1 } )
-        # A folder or video-type profile tunes the chosen backend's
-        # per-label thresholds. It can neither remove a supported
-        # selection here nor add a new source of raw labels.
+        # Apply a tracking override to a real profile while checking
+        # render eligibility against the selected detector's labels.
+        backend = 'retinanet_v2'
+        label = 'exposed_breast'
         profile = ( 'detector_backend', 'retinanet_v2', 'profiles', 'variants', 'jav',
-                    'item_overrides', 'exposed_breast', 'min_prob' )
-        bu_serve_job.start_checks( { ( 'items_to_censor', ): [ 'exposed_breast' ], profile: 0.4 } )
+                    'item_overrides', label, 'track_max_gap' )
+        self.assertNotEqual( 0.4, _LabelSettings( label, backend, 0.1, 'jav' ).max_gap )
+        evaluation = bu_serve_job.start_checks( { ( 'items_to_censor', ): [ label ], profile: 0.4 } )
+        with bu_serve_config.store().evaluation_applied( evaluation ):
+            self.assertEqual( backend, bu_detector.selected_backend_name() )
+            self.assertEqual( [ label ], bu_config.rendered_labels() )
+            self.assertEqual( 0.4, _LabelSettings( label, backend, 0.1, 'jav' ).max_gap )
+        with self.assertRaises( bu_proto.ProtocolError ) as error:
+            bu_serve_job.start_checks( { ( 'items_to_censor', ): self.unsupported, profile: 0.4 } )
+        self.assertEqual( 'job.nothing_to_render', error.exception.code )
 
     def test_reverse_with_only_unsupported_inherited_labels_leaves_the_frame_clear( self ):
         store = bu_serve_config.store()
