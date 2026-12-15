@@ -41,7 +41,13 @@ function jobStatus( row: JobRow ): string {
   return t( msgKey( 'queue.state.', row.state ) );
 }
 
-function JobResults( { row, details }: { row: JobRow; details: Queue['details'][string] | undefined } ) {
+type Results = Queue['details'][string] | undefined;
+
+function zeroIntervals( details: Results ) {
+  return Object.entries( details?.files ?? {} ).filter( ( [ , file ] ) => file.reverse?.intervals === 0 );
+}
+
+function JobResults( { row, details }: { row: JobRow; details: Results } ) {
   const { failed, processed, skipped } = row.counts;
   const files = Object.entries( details?.files ?? {} );
   const error = details?.error ?? ( row.code === undefined ? undefined : { code: row.code, params: row.params ?? {} } );
@@ -53,6 +59,12 @@ function JobResults( { row, details }: { row: JobRow; details: Queue['details'][
         {failed > 0 && t( 'queue.file_failures', { failed, processed, skipped } )}
         {error !== undefined && !hasFileError && <> {errorText( error )}</>}
       </p>}
+      {zeroIntervals( details ).map( ( [ index, file ] ) => (
+        <p key={index} role="status" className="queue-name">
+          {t( 'queue.file_name', { number: Number( index ) + 1, name: baseName( row.files[ Number( index ) ] ?? '' ) } )}{' '}
+          {file.reverse?.emptyFrame === 'obscure' ? t( 'queue.reverse.obscured' ) : t( 'queue.reverse.clear' )}
+        </p>
+      ) )}
       {files.length > 0 && <details>
         <summary>{t( 'queue.file_results' )}</summary>
         <ul>
@@ -60,6 +72,7 @@ function JobResults( { row, details }: { row: JobRow; details: Queue['details'][
             <li key={index} className="queue-name">
               {t( 'queue.file_name', { number: Number( index ) + 1, name: baseName( row.files[ Number( index ) ] ?? '' ) } )}
               {file.outcome !== undefined && <> {t( msgKey( 'queue.file.', file.outcome ) )}</>}
+              {file.reverse && <> {t( 'queue.reverse.intervals', { count: file.reverse.intervals } )}</>}
               {file.error !== undefined && <> {errorText( file.error )}</>}
             </li>
           ))}
@@ -118,6 +131,7 @@ export function QueuePanel( { onPlay }: { onPlay: ( path: string ) => void } ) {
   const live = queue.rows.filter( ( row ) => row.position !== null );
   const ended = queue.rows.filter( ( row ) => row.position === null );
   const endedWithProblems = ended.filter( row => row.counts.failed > 0 || row.code !== undefined || queue.details[ row.job ]?.error !== undefined ).length;
+  const untriggered = ended.reduce( ( count, row ) => count + zeroIntervals( queue.details[ row.job ] ).length, 0 );
   const waiting = live.filter( ( row ) => row.state === 'queued' );
   const rowActionsDisabled = !queue.loaded || queue.pending !== null || queue.state?.cancelling === true;
   const unavailable = rowActionsDisabled || queue.state === null;
@@ -230,6 +244,7 @@ export function QueuePanel( { onPlay }: { onPlay: ( path: string ) => void } ) {
           <summary>
             {t( 'queue.ended', { count: ended.length } )}
             {endedWithProblems > 0 && <> {t( 'queue.ended_problems', { count: endedWithProblems } )}</>}
+            {untriggered > 0 && <> {t( 'queue.reverse.summary', { count: untriggered } )}</>}
           </summary>
           <ul>
             {ended.map( ( row ) => (

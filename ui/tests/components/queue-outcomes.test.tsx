@@ -8,6 +8,54 @@ const ready = { state: 'ready', pid: 42, protocol: 1, version: '2.0.0',
 const failed = captured.queue.jobs[ 0 ]! as JobRow;
 const queue = { paused: false, cancelling: false };
 
+test( 'only measured reverse results explain zero intervals, by file and policy, until restart', async () => {
+  const row = { ...failed, files: [ '/fixtures/clip.mp4', '/fixtures/photo.png', '/fixtures/other.mp4' ],
+    counts: { total: 3, processed: 3, skipped: 0, failed: 0 } };
+  ipc( { engine_status: () => ready, ui_log: vi.fn(), 'engine_request/job.list': () => ( { jobs: [ row ], queue } ) } );
+  const { QueuePanel } = await import( '../../src/library/QueuePanel' );
+  const host = await render( <QueuePanel onPlay={vi.fn()} /> );
+  const report = ( file: number, reverse?: unknown, state = 'processed' ) =>
+    send( 'engine-event', { name: 'job.file', data: { job: row.job, file, state, reverse } } );
+  const clear = { trigger_intervals: 0, empty_frame: 'passthrough' };
+  const summary = () => host.querySelector( '.queue-ended > summary' )!.textContent;
+  expect( host.textContent ).not.toContain( 'trigger intervals' );
+  for ( const state of [ 'started', 'skipped', 'failed' ] ) {
+    await report( 0, clear, state );
+    expect( host.textContent ).not.toContain( 'trigger intervals' );
+  }
+  for ( const invalid of [ undefined, null, {}, { trigger_intervals: 0 }, { ...clear, empty_frame: 'other' },
+    ...[ null, undefined, '0', false, -1, 0.5 ].map( trigger_intervals => ( { ...clear, trigger_intervals } ) ) ] ) {
+    await report( 0, invalid );
+    expect( host.textContent ).not.toContain( 'trigger intervals' );
+  }
+  await report( 0, clear );
+  await report( 1, { trigger_intervals: 0, empty_frame: 'obscure' } );
+  await report( 2, { ...clear, trigger_intervals: 3 } );
+  expect( summary() ).toContain( '2 files with no qualifying trigger intervals' );
+  const results = host.querySelector( '.queue-ended > ul > li' )!;
+  const notices = results.querySelectorAll( 'p[role="status"]' );
+  expect( notices ).toHaveLength( 2 );
+  expect( notices[ 0 ]?.textContent ).toContain( 'clip.mp4' );
+  expect( notices[ 0 ]?.textContent ).toContain( '0 qualifying trigger intervals. The background stayed clear.' );
+  expect( notices[ 0 ]?.textContent ).toContain( 'Trigger parts under Reverse mode’s advanced settings' );
+  expect( notices[ 1 ]?.textContent ).toContain( 'photo.png' );
+  expect( notices[ 1 ]?.textContent ).toContain( '0 qualifying trigger intervals. The empty-frame setting kept the background obscured.' );
+  expect( notices[ 1 ]?.textContent ).not.toContain( 'clear' );
+  expect( results.querySelector( 'details' )?.textContent ).toContain( '3 qualifying trigger intervals' );
+  expect( results.textContent ).not.toContain( 'demonstration' );
+  await report( 0 );
+  expect( summary() ).toContain( '1 file with no qualifying trigger intervals' );
+  expect( results.textContent ).not.toContain( 'stayed clear' );
+  await report( 1, undefined, 'started' );
+  expect( summary() ).not.toContain( 'trigger intervals' );
+  await report( 1, clear );
+  expect( results.textContent ).toContain( 'stayed clear' );
+  await send( 'engine-status', { state: 'stopped', code: 0, signal: null } );
+  await send( 'engine-status', { ...ready, pid: 43 } );
+  expect( host.textContent ).toContain( 'clip.mp4' );
+  expect( host.textContent ).not.toContain( 'trigger intervals' );
+} );
+
 test( 'the engine reply marks a completed one-file failure even without live events', async () => {
   ipc( { engine_status: () => ready, ui_log: vi.fn(), 'engine_request/job.list': () => captured.queue } );
   const { QueuePanel } = await import( '../../src/library/QueuePanel' );

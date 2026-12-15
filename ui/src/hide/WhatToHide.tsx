@@ -2,11 +2,8 @@
 // label (the list form and the keyboard path), the art style, and a look
 // per label. Both the figures and the tiles drive the same switches.
 //
-// Two modes. Normal mode hides the parts switched on. Reverse mode obscures
-// the whole frame while something it censors is on screen, and each part
-// is shown through a window, hidden inside with its own look, or ignored
-// (left under the frame style). The figures and tiles are drawn in the
-// mode shown, by the engine's own code (preview.look).
+// Reverse figures use the engine's activation rules on illustrated boxes.
+// Tiles force the background on to demonstrate the selected role.
 //
 // Figures, tiles, reverse controls and registry rows share one draft.
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
@@ -24,7 +21,8 @@ import { SettingsFold } from '../settings/SettingsFold';
 import { useSettings } from '../settings/useSettings';
 import type { PreviewRequest, PreviewResult } from './api';
 import {
-  ART_STYLE_PATH, boxPercent, byPart, CENSORED_PATH, DEFAULT_ART_STYLE, dressFor, figureItem, FRAME_STYLE_PATH, heldResets, heldValues,
+  activatesBackground, activationPath, ART_STYLE_PATH, boxPercent, byPart, CENSORED_PATH, DEFAULT_ART_STYLE, dressFor,
+  figureItem, FRAME_STYLE_PATH, heldResets, heldValues,
   ITEMS_PATH, matchingPreset, neighbour, presetsFor, nextRole, PERSON_WINDOWS_PATH, REVERSE_PATH, reverseState, roleOf, savedWindows, stylePath,
   SHOW_STYLE, tileItem, tileSex, unavailableReason, withLabel, withRole,
   type Dress, type LabelInfo, type Preset, type Role, type Sex, type View,
@@ -71,6 +69,12 @@ function labelsOf( data: Loaded ): LabelInfo[] {
 
 function stringList( value: unknown ): string[] {
   return Array.isArray( value ) ? value.filter( ( item ): item is string => typeof item === 'string' ) : [];
+}
+
+function confidence( data: Editing, path: string ): string | undefined {
+  const score = data.values.get( path )?.value;
+  if ( data.draft.invalid.has( path ) || typeof score !== 'number' || !Number.isFinite( score ) ) { return undefined; }
+  return new Intl.NumberFormat( document.documentElement.lang, { minimumFractionDigits: 2, maximumFractionDigits: 20 } ).format( score );
 }
 
 interface Toggle<T extends string> {
@@ -145,6 +149,7 @@ interface TileProps {
   readonly on: boolean;
   // Set in reverse mode: the tile shows the label's role instead of on and off.
   readonly role: Role | undefined;
+  readonly activates?: boolean;
   readonly style: unknown;
   readonly presets: readonly Preset[];
   readonly unavailable: { code: string; params: Readonly<Record<string, unknown>> } | undefined;
@@ -155,12 +160,12 @@ interface TileProps {
   readonly onKey: ( event: KeyboardEvent<HTMLElement> ) => void;
 }
 
-function Tile( { label, index, active, drawn, missing, on, role, style, presets, unavailable, onToggle, onPreset, customize, onFocusTile, onKey }: TileProps ) {
+function Tile( { label, index, active, drawn, missing, on, role, activates, style, presets, unavailable, onToggle, onPreset, customize, onFocusTile, onKey }: TileProps ) {
   const id = useId();
   const name = labelName( label.id );
   const preset = matchingPreset( style, presets );
   const why = unavailable !== undefined ? `${id}-why` : undefined;
-  // In reverse mode a look applies only to a part hidden inside.
+  // Only censored parts use their own look.
   const showLook = role === undefined || role === 'hide';
   const stateClass = role === undefined ? ( on ? ' on' : '' ) : ` role-${role}`;
   return (
@@ -211,6 +216,9 @@ function Tile( { label, index, active, drawn, missing, on, role, style, presets,
             </button>
           </div>
         )}
+      {activates !== undefined && unavailable === undefined && <span className="hide-hint">
+        {activates ? t( 'hide.activation.on' ) : t( 'hide.activation.off' )}
+      </span>}
       {showLook && (
         <label className="hide-tile-look">
           <span>{t( 'hide.tile.look' )}</span>
@@ -254,7 +262,7 @@ interface ScreenProps {
 }
 
 // Paths the reverse panel shows itself, left out of its settings fold.
-const REVERSE_SHOWN = [ REVERSE_PATH, CENSORED_PATH, FRAME_STYLE_PATH, PERSON_WINDOWS_PATH,
+const REVERSE_SHOWN = [ REVERSE_PATH, CENSORED_PATH, FRAME_STYLE_PATH, PERSON_WINDOWS_PATH, activationPath( '<label>' ),
   ...[ 'show', 'hide' ].flatMap( role => {
     const path = lookPath( '<label>', role as Role );
     return [ path, path.replace( '.censor_style', '.censor_shape' ) ];
@@ -273,7 +281,8 @@ function Screen( { data, onHelp, firstRun }: ScreenProps ) {
     const entry = data.schema.settings.find( ( setting ) => setting.path === ART_STYLE_PATH );
     return stringList( entry?.choices );
   }, [ data ] );
-  const windowsSaved = useMemo( () => savedWindows( data.values.keys() ), [ data ] );
+  const base = draft.saved;
+  const windowsSaved = useMemo( () => savedWindows( base?.values.keys() ?? [], base?.labels.values() ), [ base ] );
   const saved = data.values.get( ART_STYLE_PATH )?.value;
   const artStyle = typeof saved === 'string' ? saved : DEFAULT_ART_STYLE;
   const [ sex, setSex ] = useState<Sex>( 'female' );
@@ -306,8 +315,12 @@ function Screen( { data, onHelp, firstRun }: ScreenProps ) {
   const items = stringList( current( ITEMS_PATH ) );
   const hidden = useMemo( () => new Set( items ), [ items ] );
   const mode: Mode = current( REVERSE_PATH ) === true ? 'reverse' : 'normal';
+  const emptyFrame = current( 'reverse.empty_frame' );
+  const trigger = confidence( data, 'reverse.trigger.min_prob' );
   const censoredSaved = data.values.get( CENSORED_PATH )?.value ?? null;
-  const reverse = useMemo( () => reverseState( windowsSaved, censoredSaved, items, {} ), [ windowsSaved, censoredSaved, items ] );
+  const reverse = draft.effective === null
+    ? reverseState( windowsSaved, censoredSaved, items, pending )
+    : reverseState( savedWindows( data.values.keys(), data.labels.values() ), censoredSaved, items, {} );
   const roleFor = ( label: string ): Role | undefined => ( mode === 'reverse' ? roleOf( label, reverse ) : undefined );
   const view = ( label: string ) => data.labels.get( label );
   const available = useCallback( ( label: string ) => unavailableReason( data, label ) === undefined, [ data ] );
@@ -359,9 +372,8 @@ function Screen( { data, onHelp, firstRun }: ScreenProps ) {
     if ( mode === 'reverse' ) {
       const role = nextRole( roleOf( label, reverse ) );
       log.info( `what to hide: ${label} ${role} in reverse mode (pending)` );
-      const base = draft.saved;
       if ( base !== null ) {
-        draft.replace( withRole( pending, label, role, savedWindows( base.values.keys() ),
+        draft.replace( withRole( pending, label, role, windowsSaved,
           base.values.get( CENSORED_PATH )?.value, items ) );
       }
       return;
@@ -469,6 +481,10 @@ function Screen( { data, onHelp, firstRun }: ScreenProps ) {
         <Segmented legend={t( 'hide.mode.legend' )} value={mode} onChange={chooseMode}
           options={[ { id: 'normal', label: t( 'hide.mode.normal' ) }, { id: 'reverse', label: t( 'hide.mode.reverse' ) } ]} />
         <p className="hide-hint">{mode === 'reverse' ? t( 'hide.mode.reverse_about' ) : t( 'hide.mode.normal_about' )}</p>
+        {mode === 'reverse' && <p className="hide-hint">
+          {t( 'hide.activation.rules', { threshold: trigger ?? t( 'hide.activation.confidence' ) } )}{' '}
+          {t( 'hide.activation.empty', { policy: typeof emptyFrame === 'string' ? emptyFrame : '' } )}
+        </p>}
         <SettingActions data={data} path={REVERSE_PATH} onHelp={onHelp} />
       </div>}
 
@@ -530,6 +546,7 @@ function Screen( { data, onHelp, firstRun }: ScreenProps ) {
                 <div className="hide-grid">
                   {group.labels.map( ( label ) => {
                     const index = position.get( label.id ) ?? 0;
+                    const role = roleFor( label.id );
                     return (
                       <Tile
                         key={label.id}
@@ -539,7 +556,8 @@ function Screen( { data, onHelp, firstRun }: ScreenProps ) {
                         drawn={previews.drawn.get( `tile.${label.id}` )}
                         missing={previews.missing.has( `tile.${label.id}` )}
                         on={hidden.has( label.id )}
-                        role={roleFor( label.id )}
+                        role={role}
+                        activates={role === 'show' ? activatesBackground( data, label.id, pending ) : undefined}
                         style={styleOf( label.id )}
                         presets={presetsFor( presets, label.id )}
                         unavailable={unavailableReason( data, label.id )}
@@ -560,7 +578,7 @@ function Screen( { data, onHelp, firstRun }: ScreenProps ) {
 
       {firstRun === undefined && selected && (
         <Customize data={data} labels={ordered} label={selected} role={roleFor( selected )} hidden={hidden.has( selected )}
-          context={editorContext} sample={sample( `tile.${selected}` )} value={styleOf( selected )} onHelp={onHelp}
+          savedWindow={windowsSaved.has( selected )} context={editorContext} sample={sample( `tile.${selected}` )} value={styleOf( selected )} onHelp={onHelp}
           select={focusTile} picker={picker} back={() => { moveTo( active ); }} />
       )}
 
@@ -568,6 +586,7 @@ function Screen( { data, onHelp, firstRun }: ScreenProps ) {
         <section className="hide-reverse" aria-labelledby="hide-reverse-title">
           <h3 id="hide-reverse-title">{t( 'hide.reverse.title' )}</h3>
           <PersonWindows on={current( PERSON_WINDOWS_PATH ) === true} disabled={applying}
+            evidence={confidence( data, 'reverse.person_windows.evidence_min_prob' )}
             onChange={( on ) => { log.info( `what to hide: person windows ${on ? 'on' : 'off'} (pending)` ); change( PERSON_WINDOWS_PATH, on ); }} />
           <SettingActions data={data} path={PERSON_WINDOWS_PATH} onHelp={onHelp} />
           {frameEntry !== undefined && (

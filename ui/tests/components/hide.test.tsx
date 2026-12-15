@@ -249,11 +249,15 @@ test( 'a failed person download puts retry beside the checked switch and keeps t
 } );
 
 const face = 'reverse.windows.face_masc.censor_style';
+const activation = 'reverse.windows.face_masc.activates_background';
 const shape = 'reverse.windows.face_masc.censor_shape';
 const feathered = { type: 'show', feather: 0.25 };
 
 function expectedNewShowWindow( label: string, look: { feather?: number } = {} ) {
-  return { [`reverse.windows.${label}.censor_style`]: { type: 'show', ...look } };
+  return {
+    [`reverse.windows.${label}.censor_style`]: { type: 'show', ...look },
+    [`reverse.windows.${label}.activates_background`]: true,
+  };
 }
 
 async function reversePage( saved: Record<string, unknown> = {} ) {
@@ -261,10 +265,181 @@ async function reversePage( saved: Record<string, unknown> = {} ) {
   const role = ( label = 'face_masc' ) => page.tile( label ).querySelector<HTMLButtonElement>( '[data-tile-index]' )!;
   const advance = ( label?: string ) => click( role( label ) );
   const editor = page.host.querySelector( '.hide-customize' )!;
+  const activate = () => editor.querySelector<HTMLInputElement>( 'input[type="checkbox"][name="activates_background"]' )!;
   const feather = () => editor.querySelector<HTMLInputElement>( 'input[type="number"]' )!;
   const finish = ( action: string ) => click( button( page.host.querySelector( '.draft-bar' )!, action ) );
-  return { ...page, role, advance, editor, feather, finish };
+  return { ...page, role, advance, editor, feather, finish, activate };
 }
+
+test( 'reverse guidance follows saved and draft thresholds including zero, and points to the trigger controls', async () => {
+  const trigger = 'reverse.trigger.min_prob';
+  const evidence = 'reverse.person_windows.evidence_min_prob';
+  const { host, finish, request } = await reversePage( {
+    [ trigger ]: 0.21345, [ evidence ]: 0.58, 'reverse.person_windows.enabled': true,
+  } );
+  const guidance = () => host.querySelector( '.hide-mode' )!.textContent;
+  const person = () => host.querySelector( '.person-windows .hide-hint' )!.textContent;
+  expect( guidance() ).toContain( 'above 0.21345' );
+  expect( person() ).toContain( 'at least 0.58' );
+  const fold = host.querySelector<HTMLButtonElement>( '.hide-reverse .fold-toggle' )!;
+  expect( fold.textContent ).toMatch( /^Show \d+ advanced settings$/ );
+  await click( fold );
+  expect( host.querySelector( '.hide-reverse [data-path="reverse.trigger.labels"] .setting-label' )?.textContent ).toBe( 'Trigger parts' );
+  const field = ( path: string ) => host.querySelector<HTMLInputElement>( `.hide-reverse [data-path="${path}"] input[type="number"]` )!;
+  await change( field( trigger ), '0' );
+  await change( field( evidence ), '0.675' );
+  await checkEdits();
+  expect( guidance() ).toContain( 'above 0.00' );
+  expect( person() ).toContain( 'at least 0.675' );
+  expect( request().overrides ).toEqual( { [ trigger ]: 0, [ evidence ]: 0.675 } );
+  await change( field( trigger ), '0.32' );
+  await change( field( evidence ), '0' );
+  expect( guidance() ).toContain( 'above 0.32' );
+  expect( person() ).toContain( 'at least 0.00' );
+  await finish( 'Discard' );
+  expect( guidance() ).toContain( 'above 0.21345' );
+  expect( person() ).toContain( 'at least 0.58' );
+} );
+
+test( 'missing thresholds leave the two conditions descriptive', async () => {
+  const { host } = await reversePage();
+  const text = host.querySelector( '.hide-mode' )!.textContent + host.querySelector( '.person-windows .hide-hint' )!.textContent;
+  expect( text ).toContain( 'above the trigger confidence' );
+  expect( text ).toContain( 'separate person evidence' );
+  expect( text ).not.toMatch( /\d|undefined|null/ );
+} );
+
+test( 'an inherited window with no concrete settings stays Show until removed', async () => {
+  const { handlers, role, activate, set, request, advance } = await reversePage();
+  const view = handlers['engine_request/config.get']().labels.find( label => label.label === 'face_masc' )!;
+  Object.assign( view, { window: true, activates_background: false } );
+  await send( 'engine-event', { name: 'config.applied', data: { id: 'reload' } } );
+  await act( () => { role().focus(); } );
+  expect( role().getAttribute( 'aria-label' ) ).toBe( 'Male face: Show. Press to change.' );
+  expect( activate().checked ).toBe( false );
+  expect( set ).not.toHaveBeenCalled();
+  await advance();
+  expect( role().getAttribute( 'aria-label' ) ).toBe( 'Male face: Censor this part. Press to change.' );
+  Object.assign( view, { window: false, activates_background: undefined } );
+  await checkEdits();
+  expect( request() ).toEqual( { previews: expect.any( Array ), resets: [ face ], overrides: { 'reverse.censor.labels': [ 'face_masc' ] } } );
+} );
+
+test( 'cancelling a new Show removes both fields and preserves other edits', async () => {
+  const { advance, editor, activate, request, set, finish } = await reversePage();
+  await advance( 'face_femme' );
+  await advance();
+  await click( activate() );
+  await click( button( editor, 'Cancel' ) );
+  await checkEdits();
+  expect( activate() ).toBeNull();
+  const values = expectedNewShowWindow( 'face_femme' );
+  expect( request().overrides ).toEqual( values );
+  await finish( 'Apply' );
+  expect( set ).toHaveBeenLastCalledWith( { name: 'config.set', data: { values, dry_run: false } } );
+} );
+
+test( 'an activation reset survives role switching and restart without changing the saved look', async () => {
+  const { role, advance, activate, request, set, finish, local } = await reversePage( { [ face ]: feathered, [ activation ]: true } );
+  await act( () => { role().focus(); } );
+  expect( activate().checked ).toBe( true );
+  await click( button( activate().closest( 'div' )!, 'Reset to default' ) );
+  expect( activate().checked ).toBe( false );
+  await advance();
+  await advance();
+  await advance();
+  await send( 'engine-status', { state: 'stopped', code: 0, signal: null } );
+  await send( 'engine-status', { state: 'ready', version: '2.0.0', pid: 43, protocol: 1 } );
+  await checkEdits();
+  expect( activate().checked ).toBe( false );
+  expect( request() ).toEqual( { previews: expect.any( Array ), resets: [ activation ] } );
+  await finish( 'Apply' );
+  expect( set ).toHaveBeenLastCalledWith( { name: 'config.reset', data: { paths: [ activation ], dry_run: false } } );
+  expect( local.has( activation ) ).toBe( false );
+  expect( local.get( face ) ).toEqual( feathered );
+} );
+
+test( 'switching detectors hides unavailable activation and reloading restores the saved choice', async () => {
+  const path = 'reverse.windows.covered_anus.activates_background';
+  const { role, activate, handlers, local, set } = await reversePage( { [ path ]: true } );
+  const control = role( 'covered_anus' );
+  await act( () => { control.focus(); } );
+  expect( activate().checked ).toBe( true );
+  const view = handlers['engine_request/config.get']().labels.find( label => label.label === 'covered_anus' )!;
+  const reload = () => send( 'engine-event', { name: 'config.applied', data: { id: 'model' } } );
+  Object.assign( view, { available: false, unavailable: { code: 'label.not_in_model', params: { backend: 'retinanet_v2' } } } );
+  await reload();
+  expect( activate() ).toBeNull();
+  expect( control.getAttribute( 'aria-disabled' ) ).toBe( 'true' );
+  await click( control );
+  Object.assign( view, { available: true, unavailable: undefined } );
+  await reload();
+  await checkEdits();
+  expect( activate().checked ).toBe( true );
+  expect( local.get( path ) ).toBe( true );
+  expect( set ).not.toHaveBeenCalled();
+} );
+
+test( 'Show keeps its explicit opt-out through role changes, review and readback with independent triggers', async () => {
+  const triggers = [ 'face_masc', 'face_femme' ];
+  const { host, advance, activate, request, finish, local, set } = await reversePage( {
+    'reverse.trigger.labels': triggers, 'reverse.empty_frame': 'obscure',
+  } );
+  await advance();
+  expect( activate().checked ).toBe( true );
+  expect( activate().labels?.[ 0 ]?.textContent ).toBe( 'Activate background when Male face is visible' );
+  expect( activate().tabIndex ).toBe( 0 );
+  expect( document.getElementById( activate().getAttribute( 'aria-describedby' )! )?.textContent )
+    .toContain( 'Male face is also a trigger part' );
+  expect( host.textContent ).toContain( 'Without a trigger, the background stays obscured' );
+  await click( activate() );
+  await advance();
+  expect( activate() ).toBeNull();
+  await advance();
+  await checkEdits();
+  expect( host.querySelector( '.suspended-notice' )?.textContent ).toContain( 'Male face' );
+  expect( set ).not.toHaveBeenCalled();
+  await advance();
+  await checkEdits();
+  const values = { [ face ]: { type: 'show' }, [ activation ]: false };
+  expect( activate().checked ).toBe( false );
+  expect( request().overrides ).toEqual( values );
+  expect( set ).toHaveBeenCalledExactlyOnceWith( { name: 'config.set', data: { values, dry_run: true, include_draft: true } } );
+  await finish( 'Apply' );
+  expect( set ).toHaveBeenLastCalledWith( { name: 'config.set', data: { values, dry_run: false } } );
+  expect( local.get( 'reverse.trigger.labels' ) ).toEqual( triggers );
+  expect( activate().checked ).toBe( false );
+  await advance();
+  await checkEdits();
+  expect( request() ).toEqual( { previews: expect.any( Array ), overrides: { 'reverse.censor.labels': [ 'face_masc' ] },
+    resets: [ face, activation ] } );
+} );
+
+test( 'legacy Show activation is opt-in and a busy review can be cancelled without changing the trigger list', async () => {
+  const { host, role, activate, editor, set, request, local } = await reversePage( {
+    [ face ]: { type: 'show' }, 'reverse.trigger.labels': [], 'reverse.empty_frame': 'passthrough',
+  } );
+  await act( () => { role().focus(); } );
+  expect( activate().checked ).toBe( false );
+  expect( host.textContent ).toContain( 'Without a trigger, the background stays clear' );
+  expect( host.textContent ).not.toContain( 'also a trigger part' );
+  set.mockImplementationOnce( () => { throw { code: 'config.busy', params: { job: 'active' } }; } );
+  await click( activate() );
+  await checkEdits();
+  expect( activate().checked ).toBe( true );
+  expect( request().overrides ).toEqual( { [ activation ]: true } );
+  expect( set ).toHaveBeenCalledExactlyOnceWith( { name: 'config.set', data: {
+    values: { [ activation ]: true }, dry_run: true, include_draft: true,
+  } } );
+  expect( host.querySelector( '.busy-choices' ) ).toBeTruthy();
+  await click( button( editor, 'Cancel' ) );
+  await checkEdits();
+  expect( activate().checked ).toBe( false );
+  expect( request().overrides ).toBeUndefined();
+  expect( host.querySelector( '.draft-bar' ) ).toBeNull();
+  expect( local.has( activation ) ).toBe( false );
+  expect( local.get( 'reverse.trigger.labels' ) ).toEqual( [] );
+} );
 
 test( 'cycling a saved window restores its pending look in the editor, preview, dry run and write', async () => {
   const { role, advance, feather, request, set, local, finish } = await reversePage( { [ face ]: { type: 'show' } } );
@@ -308,9 +483,9 @@ test( 'the figure shortcut focuses the active tile without editing and each role
   expect( host.querySelectorAll( '[data-tile-index][tabindex="0"]' ) ).toHaveLength( 1 );
   await checkEdits();
   expect( set ).not.toHaveBeenCalled();
-  for ( const [ currentRole, nextRole ] of [ [ 'ignore', 'show' ], [ 'show', 'hide' ], [ 'hide', 'ignore' ] ] as const ) {
-    const current = catalog[ `hide.role.${currentRole}` ];
-    const next = catalog[ `hide.role.${nextRole}` ];
+  expect( [ catalog['hide.role.show'], catalog['hide.role.hide'], catalog['hide.role.ignore'] ] )
+    .toEqual( [ 'Show', 'Censor this part', 'Use background' ] );
+  for ( const [ current, next ] of [ [ 'Use background', 'Show' ], [ 'Show', 'Censor this part' ], [ 'Censor this part', 'Use background' ] ] ) {
     expect( role().getAttribute( 'aria-label' ) ).toBe( `Male face: ${current}. Press to change.` );
     const hint = document.getElementById( role().getAttribute( 'aria-describedby' )! );
     expect( hint?.textContent ).toBe( `Next: ${next}` );
@@ -321,6 +496,7 @@ test( 'the figure shortcut focuses the active tile without editing and each role
   await act( () => { role().dispatchEvent( new KeyboardEvent( 'keydown', { key: 'Home', bubbles: true } ) ); } );
   expect( document.activeElement ).toBe( host.querySelector( '[data-tile-index="0"]' ) );
   expect( host.querySelector( '.draft-bar' ) ).toBeNull();
+  expect( host.querySelector( '.suspended-notice' ) ).toBeNull();
 } );
 
 test( 'cycling new windows through an empty draft keeps interleaved edits separate', async () => {
@@ -449,7 +625,7 @@ test( 'review keeps actions outside the scrolling cost and applies only active e
   const values = expectedNewShowWindow( 'face_femme' );
   expect( request().overrides ).toEqual( values );
   expect( set ).toHaveBeenCalledExactlyOnceWith( { name: 'config.set', data: { values, dry_run: true, include_draft: true } } );
-  expect( getGuard()?.count ).toBe( 1 );
+  expect( getGuard()?.count ).toBe( 2 );
   const start = vi.fn();
   protect( 'work', start );
   expect( start ).not.toHaveBeenCalled();
@@ -681,6 +857,8 @@ test( 'reverse frame and window compare matching forced samples with separate sa
   await change( editor.querySelector<HTMLInputElement>( 'input[type="number"]' )!, '0.25' );
   for ( const panel of [ editor, frame ] ) {
     expect( panel.textContent ).toContain( 'force the frame on' );
+    expect( panel.textContent ).toContain( 'Demonstration · Both sides force the frame on using illustrated boxes. Run a photo or preview a video to see actual detections.' );
+    expect( panel.textContent ).not.toContain( 'qualifying trigger intervals' );
     await click( button( panel, 'Expand and compare' ) );
   }
   await checkEdits();

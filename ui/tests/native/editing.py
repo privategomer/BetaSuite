@@ -207,7 +207,8 @@ def covered_look(ui):
 
 
 def expected_new_show_window(label, *, feather):
-    return {f'reverse.windows.{label}.censor_style': {'type': 'show', 'feather': feather}}
+    return {f'reverse.windows.{label}.censor_style': {'type': 'show', 'feather': feather},
+            f'reverse.windows.{label}.activates_background': True}
 
 
 def reverse_window(ui):
