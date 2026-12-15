@@ -410,6 +410,9 @@ def censor_identity( backend_name=None, catalog_profile=None ):
     evidence = _evidence_geometry( backend_name, per_label, identity['class_suppression'], reverse )
     if evidence:
         identity['evidence_geometry'] = evidence
+    thresholds = bu_config.suppression_thresholds( identity['class_suppression'], backend_name )
+    if thresholds:
+        identity['suppression_thresholds'] = thresholds
     # Dict hashes sort keys, but the first matching promotion wins.
     promotions = identity['class_promotion']
     if isinstance( promotions, dict ) and len( promotions ) > 1:

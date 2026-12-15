@@ -2,7 +2,7 @@
 
 # Label suppression
 
-Drops a detection when a configured, overlapping label beats it by the rule's confidence margin.
+Drops an overlapping detection by score difference. NudeNet 640m also drops Female face when both faces exceed their cutoffs and uniquely match each other at the same instant with at least 0.95 overlap by default.
 
 **Regeneration cost.** Re-render affected media using saved body-part detections when the backend in the path is the selected one.
 

@@ -118,6 +118,15 @@ function RuleList( { rules, fields, onChange, disabled, nested, skip = [], addLa
           <div className="rule" key={`rule-${String( index )}`}>
             {names.map( ( name ) => {
               const field = fields[ name ];
+              if ( name === 'condition' ) {
+                return field && rule[ name ] !== undefined
+                  ? <span key={name} className="rule-field">
+                      <strong>{settingLabel( field )}</strong>
+                      <span className="editor-hint">{settingTip( field )}</span>
+                    </span>
+                  : null;
+              }
+              if ( name === 'margin' && rule[ 'condition' ] !== undefined && rule[ name ] === undefined ) return null;
               return field === undefined ? null : (
                 <FieldInput key={name} name={name} field={field} value={rule[ name ]} disabled={disabled}
                   onChange={( value ) => { change( withField( rule, name, value ) ); }} />

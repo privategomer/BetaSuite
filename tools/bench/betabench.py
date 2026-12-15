@@ -1032,7 +1032,21 @@ def suggest_suppression_rule( ious, margins ):
     return valley, margin, len( same_spot ), ( len( wins ) / len( same_spot ) if same_spot else 0.0 )
 
 
-def _suppression_renderable_counts( raw_boxes, rule_sets, parts_to_blur ):
+class _SuppressionHits:
+    """Measure the production decision, including its first-match attribution."""
+
+    def __init__( self, parts ):
+        self.parts = parts
+        self.adjacent = {}
+
+    def on_suppressed( self, raw, key, other ):
+        settings = self.parts.get( raw['class_id'] )
+        if ( settings and raw['score'] > settings['min_prob']
+             and bu_track.intersection_over_union( raw, other ) < ADJACENT_IOU ):
+            self.adjacent[key] = self.adjacent.get( key, 0 ) + 1
+
+
+def _suppression_renderable_counts( raw_boxes, rule_sets, parts_to_blur, hits, backend_name ):
     """
     {name: {'L<-S': renderable detections removed}} for each named rule
     set, from the production function, per video, in ONE pass over the
@@ -1045,19 +1059,16 @@ def _suppression_renderable_counts( raw_boxes, rule_sets, parts_to_blur ):
         return totals
     for _file_hash, boxes in _videos_of( raw_boxes ):
         for name, rules in active.items():
-            _surviving, counts = bu_track.apply_class_suppression( boxes, rules, parts_to_blur )
+            with bu_track.tracking_observer( hits if name == 'now' else None ):
+                _surviving, counts = bu_track.apply_class_suppression(
+                    boxes, rules, parts_to_blur, backend_name=backend_name )
             for key, entry in counts.items():
                 totals[name][key] = totals[name].get( key, 0 ) + entry['renderable']
     return totals
 
 
-def _suppression_pairs_in( file_hash, records, by_instant, censored_labels, parts_to_blur, rules_for,
-                           pair_data, current_hits ):
-    """
-    One video's cross-label overlaps at each instant, added to pair_data
-    ({'L<-S': {'iou': [...], 'margin': [...]}}) and current_hits
-    ({'L<-S': {(file_hash, index): iou}}).
-    """
+def _suppression_pairs_in( records, by_instant, censored_labels, pair_data ):
+    """Collect same-instant cross-label overlaps for margin suggestions."""
     for indices in by_instant.values():
         if len( indices ) < 2:
             continue
@@ -1065,13 +1076,6 @@ def _suppression_pairs_in( file_hash, records, by_instant, censored_labels, part
             subject = records[i]
             if subject['class_id'] not in censored_labels:
                 continue
-            settings = parts_to_blur.get( subject['class_id'] )
-            renderable = bool( settings ) and subject['score'] > settings['min_prob']
-            # Each removal is credited to the first suppressor that
-            # triggers it, in the same order apply_class_suppression
-            # checks them, so the side-by-side counts add up to the
-            # removals the production function reports.
-            attributed = False
             for j in indices:
                 if i == j:
                     continue
@@ -1086,34 +1090,15 @@ def _suppression_pairs_in( file_hash, records, by_instant, censored_labels, part
                 entry = pair_data.setdefault( key, { 'iou': [], 'margin': [] } )
                 entry['iou'].append( iou )
                 entry['margin'].append( margin )
-                if not renderable or attributed:
-                    continue
-                for rule in rules_for( subject['class_id'] ):
-                    if ( rule['suppressed_by'] == other['class_id']
-                         and iou >= rule.get( 'min_iou', 0.3 )
-                         and margin >= rule.get( 'margin', 0.0 ) ):
-                        current_hits.setdefault( key, {} )[ ( file_hash, i ) ] = iou
-                        attributed = True
-                        break
 
 
 def _bench_suppression_one( args, logger, config, raw_boxes ):
+    with bu_tuning.replay_variant( config.backend_name, getattr( config, 'variant', None ) ):
+        return _measure_suppression( args, logger, config.backend_name, raw_boxes )
+
+
+def _measure_suppression( args, logger, backend_name, raw_boxes ):
     """
-    Cross-label overlap statistics, with suggested class_suppression
-    min_iou and margin per pair, and what the configured rules do now.
-
-    HOW A SUPPRESSION RULE WORKS
-        "Label L is suppressed by label S when an S detection at the
-        same instant overlaps it by at least min_iou and outscores it by
-        at least margin." It exists for one specific failure: the model
-        reporting the same patch of pixels as two different things, and
-        being more confident about the wrong one.
-
-        The analogy is two witnesses describing one object. If they are
-        looking at clearly different places (low IoU) both can be right.
-        If they are looking at the same place, the one who is markedly
-        more certain wins - and 'markedly' is what margin sets.
-
     WHAT THIS MEASURES
         For every ordered label pair seen overlapping at the same instant
         IN THE SAME VIDEO, the IoU and score-difference distributions.
@@ -1130,13 +1115,11 @@ def _bench_suppression_one( args, logger, config, raw_boxes ):
         On 56 videos that was 6.3M "overlaps" for exposed_breast<-face_femme
         against 49k real ones, and every suggestion was fitted to them.
     """
-    backend_name = config.backend_name
-    censored_labels = set( getattr( betaconfig, 'items_to_censor', [] ) )
     parts_to_blur = bu_config.get_parts_to_blur( backend_name )
+    censored_labels = set( parts_to_blur )
     configured = bu_detector.get_class_suppression( backend_name ) or {}
     refused = set( bu_detector.get_class_suppression_refused( backend_name ) )
     pair_data = {}
-    current_hits = {}
     videos = _videos_of( raw_boxes )
 
     def rules_for( label ):
@@ -1147,8 +1130,7 @@ def _bench_suppression_one( args, logger, config, raw_boxes ):
         by_instant = {}
         for index, raw in enumerate( records ):
             by_instant.setdefault( raw['t'], [] ).append( index )
-        _suppression_pairs_in( file_hash, records, by_instant, censored_labels, parts_to_blur,
-                               rules_for, pair_data, current_hits )
+        _suppression_pairs_in( records, by_instant, censored_labels, pair_data )
 
     results = []
     suggested_rules = {}
@@ -1162,6 +1144,9 @@ def _bench_suppression_one( args, logger, config, raw_boxes ):
             continue
         label, suppressor = key.split( '<-' )
         win_rate = sum( 1 for m in margins if m > 0 ) / iou_summary['n']
+        if any( 'condition' in rule and rule['suppressed_by'] == suppressor for rule in rules_for( label ) ):
+            logger.info( "  %s uses individual score thresholds, excluded from margin proposals"%key )
+            continue
         suggestion = suggest_suppression_rule( ious, margins )
         logger.info( "  %-40s n=%-7d iou p25=%.3f median=%.3f p75=%.3f   suppressor wins %.0f%%"%(
             key, iou_summary['n'], iou_summary['p25'], iou_summary['median'],
@@ -1193,16 +1178,16 @@ def _bench_suppression_one( args, logger, config, raw_boxes ):
             win_rates[key] = same_spot_wins
         results.append( row )
 
-    impact = _log_suppression_impact( logger, videos, configured, suggested_rules, current_hits,
-                                      parts_to_blur, refused, win_rates )
+    impact = _log_suppression_impact( logger, videos, configured, suggested_rules,
+                                      parts_to_blur, backend_name, refused, win_rates )
     logger.info( "" )
     logger.info( "These are starting points, not answers. A suppression rule removes real "
                  "detections when it is wrong, so change one pair at a time and look at the output." )
     return { 'suppression': results, 'suppression_impact': impact }
 
 
-def _log_suppression_impact( logger, raw_boxes, configured, suggested_rules, current_hits,
-                             parts_to_blur, refused=(), win_rates=None ):
+def _log_suppression_impact( logger, raw_boxes, configured, suggested_rules,
+                             parts_to_blur, backend_name, refused=(), win_rates=None ):
     """
     What each configured rule removes now, and with the suggestion in its
     place; then what each suggested pair that is not configured (and not
@@ -1216,7 +1201,9 @@ def _log_suppression_impact( logger, raw_boxes, configured, suggested_rules, cur
         for rule in ( [ rules ] if isinstance( rules, dict ) else rules ):
             match = [ r for r in suggested_rules.get( label, [] )
                       if r['suppressed_by'] == rule['suppressed_by'] ]
-            if match:
+            if 'condition' in rule:
+                proposed.setdefault( label, [] ).append( rule )
+            elif match:
                 proposed.setdefault( label, [] ).append( match[0] )
     additions = {}
     for label, rules in sorted( suggested_rules.items() ):
@@ -1228,8 +1215,9 @@ def _log_suppression_impact( logger, raw_boxes, configured, suggested_rules, cur
             if ( rule['suppressed_by'] not in named and key not in refused
                  and ( win_rates or {} ).get( key, 1.0 ) >= ADDITION_MIN_WIN_RATE ):
                 additions.setdefault( label, [] ).append( rule )
+    hits = _SuppressionHits( parts_to_blur )
     counts = _suppression_renderable_counts(
-        raw_boxes, { 'now': configured, 'after': proposed, 'added': additions }, parts_to_blur )
+        raw_boxes, { 'now': configured, 'after': proposed, 'added': additions }, parts_to_blur, hits, backend_name )
     now, after, added_counts = counts['now'], counts['after'], counts['added']
     logger.info( "" )
     logger.info( "What the configured rules remove (renderable detections, production function):" )
@@ -1239,13 +1227,19 @@ def _log_suppression_impact( logger, raw_boxes, configured, suggested_rules, cur
     for label, rules in sorted( configured.items() ):
         for rule in ( [ rules ] if isinstance( rules, dict ) else rules ):
             key = '%s<-%s'%( label, rule['suppressed_by'] )
-            hits = current_hits.get( key, {} )
-            adjacent = sum( 1 for iou in hits.values() if iou < ADJACENT_IOU )
+            adjacent = hits.adjacent.get( key, 0 )
+            if 'condition' in rule:
+                logger.info( "  %s: %s, IoU >= %s, %d removed, retained in proposal"%(
+                    key, rule['condition'], rule['min_iou'], now.get( key, 0 ) ) )
+                rows.append( { 'rule': key, 'condition': rule['condition'], 'min_iou': rule['min_iou'],
+                               'margin': None, 'removed': now.get( key, 0 ), 'side_by_side': adjacent,
+                               'suggested': rule, 'removed_suggested': after.get( key, 0 ) } )
+                continue
             match = [ r for r in proposed.get( label, [] ) if r['suppressed_by'] == rule['suppressed_by'] ]
             suggested_text = ( 'iou %.3f m %.3f'%( match[0]['min_iou'], match[0]['margin'] )
                                if match else 'leave out' )
             removed_after = after.get( key, 0 ) if match else 0
-            share = ( '%d%%'%( round( 100.0 * adjacent / len( hits ) ) ) if hits else '-' )
+            share = ( '%d%%'%( round( 100.0 * adjacent / now[key] ) ) if now.get( key ) else '-' )
             logger.info( "  %-34s %-20s %9d %10s   %-20s %9d"%(
                 key, 'iou %.3f m %.3f'%( rule.get( 'min_iou', 0.3 ), rule.get( 'margin', 0.0 ) ),
                 now.get( key, 0 ), share, suggested_text, removed_after ) )

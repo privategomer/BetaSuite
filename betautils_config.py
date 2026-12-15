@@ -489,6 +489,24 @@ def exit_if_nothing_to_render( logger ):
     raise SystemExit( 0 )
 
 
+def face_threshold_rule( rules ):
+    """The active face condition, if any. Invalid drafts are checked by the validator."""
+    entries = rules.get( 'face_femme', [] ) if isinstance( rules, dict ) else []
+    for rule in entries if isinstance( entries, list ) else [ entries ]:
+        if isinstance( rule, dict ) and rule.get( 'condition' ) == bu_settings.FACE_THRESHOLD_CONDITION:
+            return rule
+    return None
+
+
+def suppression_thresholds( rules, backend_name=None ):
+    """Both scores matter even when neither label renders, as in a reverse trigger."""
+    if not face_threshold_rule( rules ):
+        return {}
+    return { label: bu_detector.get_item_overrides( label, backend_name ).get(
+                 'min_prob', betaconfig.default_min_prob )
+             for label in ( 'face_femme', 'face_masc' ) }
+
+
 def get_parts_to_blur( backend_name=None ):
     """
     The per-label settings table the render pipeline actually uses.
@@ -988,33 +1006,8 @@ def _validate_items_to_censor( errors, valid_classes ):
 
 
 def _validate_class_suppression( errors, valid_classes ):
-    """
-    Check every registered backend's resolved class_suppression ruleset
-    (see betautils_detector.get_class_suppression) - not just the
-    currently selected backend's, so a typo in an unselected backend's
-    ruleset is still caught before it's ever relied on (e.g. switching
-    betaconfig.detector_backend['selected'] later shouldn't be the first
-    time a bad rule there is noticed) - same reasoning and structure as
-    _validate_nn_batch_size above. For each backend: every key is a real
-    class, every rule (single dict or list of dicts) has a valid
-    'suppressed_by' pointing at a real class with no duplicate
-    suppressors, and both 'margin' and 'min_iou' are present and are
-    numbers.
-
-    margin is REQUIRED, not optional: apply_class_suppression (betatv.py)
-    treats a missing margin as 0.0, the loosest possible gate (fires
-    whenever the suppressing label's score is even just >= the
-    suppressed label's) - not a neutral "no margin check" default. A
-    rule author who omits margin is silently getting the loosest
-    setting, not skipping a step, so this is caught here rather than
-    left to that implicit behavior. If real data genuinely supports
-    margin=0.0 for a pair (see derive_suppression_rules.py's
-    propose_margin for when that's the honest answer, e.g. the
-    suppressing label rarely being more confident), write it explicitly
-    - that's a real, reviewed value, not the same thing as leaving the
-    key out.
-    """
-    known_rule_keys = { 'suppressed_by', 'margin', 'min_iou' }
+    """Validate all configured rules, including conditions inactive on the current model."""
+    known_rule_keys = set( bu_settings.RULE_FIELDS['suppression'] )
 
     if getattr( betaconfig, 'class_suppression', None ) is not None:
         errors.append( bu_settings.rule( 'class_suppression.removed_setting', "betaconfig.class_suppression is no longer read - label "
@@ -1023,7 +1016,7 @@ def _validate_class_suppression( errors, valid_classes ):
             "it. Leaving it here would silently do nothing." ) )
 
     for backend_name in bu_detector.registered_backend_names():
-        class_suppression = bu_detector.get_class_suppression( backend_name )
+        class_suppression = bu_detector.get_class_suppression( backend_name, include_inactive=True )
         for label, rules in class_suppression.items():
             is_list = isinstance( rules, list )
             where_base = "detector_backend[%r]['class_suppression']['%s']"%(backend_name, label)
@@ -1049,7 +1042,13 @@ def _validate_class_suppression( errors, valid_classes ):
                     if rule['suppressed_by'] in seen_suppressors:
                         errors.append( bu_settings.rule( 'class_suppression.duplicate_suppressor', "%s has more than one rule with suppressed_by='%s' - only one will ever match, merge them"%(where_base, rule['suppressed_by']) ) )
                     seen_suppressors.append( rule['suppressed_by'] )
-                if 'margin' not in rule:
+                if 'condition' in rule:
+                    if ( 'margin' in rule or backend_name != 'nudenet_v3'
+                         or label != 'face_femme' or rule.get( 'suppressed_by' ) != 'face_masc' ):
+                        errors.append( bu_settings.rule( 'class_suppression.invalid_condition',
+                            "%s['condition'] = %r requires nudenet_v3 face_femme suppressed by "
+                            "face_masc with min_iou and no margin, got %r"%( where, rule['condition'], rule ) ) )
+                elif 'margin' not in rule:
                     errors.append( bu_settings.rule( 'class_suppression.missing_margin', "%s is missing required key 'margin' - a missing margin silently defaults to "
                         "0.0 (the loosest possible gate) in apply_class_suppression, not a neutral 'off' value, "
                         "so it must be set explicitly (see derive_suppression_rules.py's propose_margin if you "
@@ -1983,7 +1982,10 @@ def _validate_min_prob_floor_consistency( errors ):
     # override could set a min_prob below the floor even if the shared
     # block's value for that label is fine, and vice versa.
     for backend_name in bu_detector.registered_backend_names():
-        for label in set( getattr( betaconfig, 'item_overrides', {} ).keys() ):
+        labels = set( getattr( betaconfig, 'item_overrides', {} ) )
+        # A threshold condition can read scores for labels with no shared look.
+        labels.update( suppression_thresholds( bu_detector.get_class_suppression( backend_name ), backend_name ) )
+        for label in sorted( labels ):
             resolved = bu_detector.get_item_overrides( label, backend_name )
             if 'min_prob' in resolved:
                 label_min_prob = resolved['min_prob']

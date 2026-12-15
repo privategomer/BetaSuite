@@ -135,7 +135,7 @@ def run_variant( flat_raw, vid_w, vid_h, file_hash, video_path, cache_paths,
             "cannot apply a class_suppression patch: betaconfig.detector_backend has no "
             "block for backend %r"%( backend_name, ) )
     tracking = bu_tuning.replay_tracking_context( file_hash, video_path, cache_paths, backend_name )
-    suppression = copy.deepcopy( bu_detector.get_class_suppression( backend_name ) )
+    suppression = copy.deepcopy( bu_detector.get_class_suppression( backend_name, include_inactive=True ) )
     suppression.update( copy.deepcopy( class_suppression_patch or {} ) )
     with bu_tuning.item_overrides_in_effect( backend_name, item_overrides_patch,
                                              tracking['profile_name'] ), \

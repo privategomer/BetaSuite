@@ -127,6 +127,9 @@ VARIANTS = {
     '640m': { 'model_path': '../resources/model/v3.4-640m.onnx', 'native_size': 640 },
 }
 
+_MALE_FACE_INDEX = _LABEL_BY_INDEX.index( 'face_masc' )
+_MALE_FACE_FLOOR_640M = 0.14
+
 DEFAULT_VARIANT = '320n'
 DEFAULT_CANDIDATE_FLOOR = 0.2
 DEFAULT_NMS_IOU = 0.45
@@ -191,7 +194,7 @@ def resolve_config( config=None ):
     if config is None:
         config = bu_detector.get_backend_config( 'nudenet_v3' )
     variant_name, variant = _resolve_variant( config )
-    return {
+    resolved = {
         'model_variant':   variant_name,
         # An explicit model_path always wins, so an unshipped export can
         # be pointed at without editing this module.
@@ -201,6 +204,10 @@ def resolve_config( config=None ):
         'nms_iou':         config.get( 'nms_iou', DEFAULT_NMS_IOU ),
         'nms_mode':        config.get( 'nms_mode', DEFAULT_NMS_MODE ),
     }
+    if ( variant_name == '640m' and resolved['nms_mode'] == 'per_class'
+         and isinstance( resolved['candidate_floor'], ( int, float ) ) ):
+        resolved['face_masc_candidate_floor'] = min( resolved['candidate_floor'], _MALE_FACE_FLOOR_640M )
+    return resolved
 
 
 def native_picture_sizes( config ):
@@ -225,7 +232,7 @@ def detection_identity( config ):
     value; this is what fixes that.
     """
     resolved = resolve_config( config )
-    return {
+    identity = {
         'model_variant':   resolved['model_variant'],
         'model_path':      resolved['model_path'],
         'model_sha256':    bu_models.file_identity( resolved['model_path'] ),
@@ -233,6 +240,9 @@ def detection_identity( config ):
         'nms_iou':         round( float( resolved['nms_iou'] ), 6 ),
         'nms_mode':        resolved['nms_mode'],
     }
+    if 'face_masc_candidate_floor' in resolved:
+        identity['face_masc_candidate_floor'] = resolved['face_masc_candidate_floor']
+    return identity
 
 
 def validate_backend_config( config, errors ):
@@ -274,6 +284,9 @@ def get_session():
     betautils_detector.build_onnx_session.
     """
     resolved = resolve_config()
+    if 'face_masc_candidate_floor' in resolved:
+        bu_log.get_logger().info( "nudenet_v3 640m per-class candidate floors: face_masc=%s, other labels=%s"%(
+            resolved['face_masc_candidate_floor'], resolved['candidate_floor'] ) )
     return bu_detector.build_onnx_session(
         resolved['model_path'], backend_name='nudenet_v3' )
 
@@ -332,7 +345,8 @@ def _warn_if_off_spec( size, native_size ):
 # Postprocessing
 # ---------------------------------------------------------------------------
 
-def _run_nms( boxes, scores, class_indices, candidate_floor, nms_iou, nms_mode ):
+def _run_nms( boxes, scores, class_indices, candidate_floor, nms_iou, nms_mode,
+              face_masc_candidate_floor=None ):
     """
     Non-maximum suppression over one image's candidate detections.
 
@@ -375,30 +389,34 @@ def _run_nms( boxes, scores, class_indices, candidate_floor, nms_iou, nms_mode )
     box_list = boxes.tolist()
     score_list = scores.tolist()
 
-    def _nms_over( indices ):
+    def _nms_over( indices, floor ):
         if not indices:
             return []
         subset_boxes = [ box_list[i] for i in indices ]
         subset_scores = [ score_list[i] for i in indices ]
         kept = cv2.dnn.NMSBoxes( subset_boxes, subset_scores,
-                                 float( candidate_floor ), float( nms_iou ) )
+                                 float( floor ), float( nms_iou ) )
         # cv2.dnn.NMSBoxes returns a flat array on recent OpenCV builds
         # and an (n,1) column vector on some older ones. Never assume.
         kept = np.asarray( kept ).reshape( -1 ).astype( int ).tolist()
         return [ indices[k] for k in kept ]
 
     if nms_mode == 'agnostic':
-        return sorted( _nms_over( list( range( len( box_list ) ) ) ) )
+        return sorted( _nms_over( list( range( len( box_list ) ) ), candidate_floor ) )
 
     survivors = []
     for class_index in np.unique( class_indices ):
         member_indices = np.nonzero( class_indices == class_index )[0].tolist()
-        survivors.extend( _nms_over( member_indices ) )
+        floor = candidate_floor
+        if class_index == _MALE_FACE_INDEX and face_masc_candidate_floor is not None:
+            floor = face_masc_candidate_floor
+        survivors.extend( _nms_over( member_indices, floor ) )
     return sorted( survivors )
 
 
 def decode_output( raw_output, pad_w, pad_h, max_size, size,
-                   candidate_floor, nms_iou, nms_mode=DEFAULT_NMS_MODE ):
+                   candidate_floor, nms_iou, nms_mode=DEFAULT_NMS_MODE,
+                   face_masc_candidate_floor=None ):
     """
     Turn one image's raw (22, N) model output into surviving detections.
 
@@ -418,6 +436,7 @@ def decode_output( raw_output, pad_w, pad_h, max_size, size,
         candidate_floor: Per-anchor confidence floor applied before NMS.
         nms_iou: NMS IoU threshold.
         nms_mode: See _run_nms.
+        face_masc_candidate_floor: Lower floor for the winning 640m Male face class only.
 
     Returns:
         A list of (x, y, w, h, score, native_class_index) tuples in
@@ -430,12 +449,18 @@ def decode_output( raw_output, pad_w, pad_h, max_size, size,
 
     class_scores = raw_output[4:, :]                       # (C, N)
     best_scores = class_scores.max( axis=0 )               # (N,)
-    candidates = np.nonzero( best_scores >= candidate_floor )[0]
+    floor = candidate_floor if face_masc_candidate_floor is None else face_masc_candidate_floor
+    candidates = np.nonzero( best_scores >= floor )[0]
     if candidates.size == 0:
         return []
 
     scores = best_scores[candidates].astype( np.float32 )
     class_indices = class_scores[:, candidates].argmax( axis=0 ).astype( np.int32 )
+
+    # Apply the exception only after argmax has resolved the winning label, including ties.
+    if face_masc_candidate_floor is not None:
+        keep = ( class_indices == _MALE_FACE_INDEX ) | ( scores >= candidate_floor )
+        candidates, scores, class_indices = candidates[keep], scores[keep], class_indices[keep]
 
     # model-input space (0..size) -> padded space (0..max_size) -> original
     # image space. Padding was bottom/right only, so this is a pure scale.
@@ -463,7 +488,8 @@ def decode_output( raw_output, pad_w, pad_h, max_size, size,
     scores = scores[usable]
     class_indices = class_indices[usable]
 
-    survivors = _run_nms( boxes, scores, class_indices, candidate_floor, nms_iou, nms_mode )
+    survivors = _run_nms( boxes, scores, class_indices, candidate_floor, nms_iou, nms_mode,
+                          face_masc_candidate_floor )
     return [ ( float( boxes[i][0] ), float( boxes[i][1] ),
                float( boxes[i][2] ), float( boxes[i][3] ),
                float( scores[i] ), int( class_indices[i] ) )
@@ -563,7 +589,8 @@ def raw_boxes_for_imgs( imgs, size, session, ts ):
         output = session.run( None, { input_name: batch_blob } )[0]  # (batch, 22, N)
         for offset, ( _blob, pad_w, pad_h, max_size ) in enumerate( batch ):
             decoded = decode_output( output[offset], pad_w, pad_h, max_size, size,
-                                     candidate_floor, nms_iou, nms_mode )
+                                     candidate_floor, nms_iou, nms_mode,
+                                     resolved.get( 'face_masc_candidate_floor' ) )
             all_raw_boxes.extend( _raw_boxes_from_decoded(
                 decoded, ts[ batch_start + offset ], size, min_prob_floor ) )
 

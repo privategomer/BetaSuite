@@ -86,7 +86,7 @@ def set_up( condition, bindings, on, path ):
     if condition == 'backend_selected':
         name = _backend( bindings )
         betaconfig.detector_backend['selected'] = name if on else _other_backend( name )
-    elif condition == 'label_rendered':
+    elif condition in ( 'label_rendered', 'threshold_relevant' ):
         label = bindings['label']
         others = [ anchor for anchor in ANCHOR_LABELS if anchor != label ]
         betaconfig.items_to_censor = others + ( [ label ] if on else [] )

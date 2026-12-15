@@ -60,6 +60,7 @@ PLACEHOLDERS = ( '<backend>', '<label>', '<model_variant>', '<profile>', '<style
 CONDITIONS = {
     'backend_selected':       "the backend in the path is the selected one",
     'geometry_relevant':      "the label is drawn, triggers the background, supplies person evidence or suppresses one of those labels",
+    'threshold_relevant':     "the label is drawn or its score cutoff participates in face suppression",
     'label_rendered':         "the label in the path is censored (or a reverse-mode window)",
     'model_variant_selected': "the model variant in the path is the selected one",
     'person_backend_selected': "the person backend in the path is the selected one",
@@ -341,9 +342,11 @@ FRAME_STYLE_EXTRA_FIELDS = {
 }
 
 # Suppression and promotion rule fields.
+FACE_THRESHOLD_CONDITION = '640m_face_thresholds'
 RULE_FIELDS = {
     'suppression': {
         'suppressed_by': _field( 'choice', 'rule_suppressed_by', choices=label_names ),
+        'condition':     _field( 'choice', 'rule_condition', choices=( FACE_THRESHOLD_CONDITION, ) ),
         'margin':        _field( 'number', 'rule_margin', minimum=0, maximum=1 ),
         'min_iou':       _field( 'number', 'rule_min_iou', minimum=0, maximum=1 ),
     },
@@ -501,6 +504,8 @@ def _label_field_entries():
         for tier, when in LABEL_TIERS:
             if name in GEOMETRY_FIELDS:
                 when = tuple( 'geometry_relevant' if key == 'label_rendered' else key for key in when )
+            elif name == 'min_prob':
+                when = tuple( 'threshold_relevant' if key == 'label_rendered' else key for key in when )
             entries.append( Setting( '%s.%s'%( tier, name ), kind, family,
                                      _LABEL_FIELD_HELP[family], moves=( CENSOR, ), when=when,
                                      probe=_LABEL_PROBES[name], **limits ) )

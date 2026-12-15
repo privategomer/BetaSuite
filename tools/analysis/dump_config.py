@@ -33,6 +33,11 @@ print("=== class_suppression rules (backend: %s - per-backend as of the nudenet_
 resolved_suppression = bu_detector.get_class_suppression( active_backend )
 if not resolved_suppression:
     print("  (none - this backend has no class_suppression rules configured)")
+thresholds = bu_config.suppression_thresholds( resolved_suppression, active_backend )
+if thresholds:
+    print( "  effective score cutoffs (strictly above): %s" % thresholds )
+    print( "  candidate floors: %s" % { key: value for key, value in
+        bu_detector.get_detection_identity( active_backend ).items() if key.endswith( 'candidate_floor' ) } )
 for label, rule in resolved_suppression.items():
     print("%-20s -> %s" % (label, rule))
 

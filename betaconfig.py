@@ -117,6 +117,9 @@ detector_backend = {
 
         # Class suppression
         'class_suppression': {
+            'face_femme': [
+                { 'suppressed_by': 'face_masc', 'condition': '640m_face_thresholds', 'min_iou': 0.95 },
+            ],
             'exposed_breast': [
                 { 'suppressed_by': 'exposed_buttocks', 'margin': 0.133, 'min_iou': 0.175 },
                 { 'suppressed_by': 'covered_breast',   'margin': 0.081, 'min_iou': 0.425 },
@@ -135,6 +138,7 @@ detector_backend = {
                     'exposed_chest': { 'min_prob': 0.40 },
                     'exposed_feet': { 'min_prob': 0.186 },
                     'exposed_penis': { 'min_prob': 0.292 },
+                    'face_masc': { 'min_prob': 0.14 },
                 },
             },
         },

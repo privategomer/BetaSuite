@@ -60,6 +60,7 @@ import betaconfig
 import betaconst
 import betautils_paths as bu_paths
 import betautils_reverse as bu_reverse
+import betautils_settings as bu_settings
 
 
 # Process-scoped backend override, read from the environment rather than
@@ -342,9 +343,10 @@ def get_picture_sizes( backend_name=None ):
     return []
 
 
-def get_class_suppression( backend_name=None ):
+def get_class_suppression( backend_name=None, *, include_inactive=False ):
     """
-    The class_suppression ruleset for a backend.
+    The active class_suppression ruleset for a backend. Validation and
+    tools that replace a label's entire rule list need inactive entries too.
 
     Per-backend rather than shared because two structurally different
     models produce different box geometry, and an IoU threshold
@@ -360,10 +362,24 @@ def get_class_suppression( backend_name=None ):
     An empty result is legitimate - it means this backend arbitrates
     nothing and every detection stands on its own score.
     """
-    resolved = resolve_backend_setting( 'class_suppression', backend_name, None )
-    if resolved is not None:
+    name = backend_name or selected_backend_name()
+    resolved = resolve_backend_setting( 'class_suppression', name, None ) or {}
+    if include_inactive or ( name == 'nudenet_v3' and selected_variant_name( name ) == '640m' ):
         return resolved
-    return {}
+    if not isinstance( resolved, dict ) or 'face_femme' not in resolved:
+        return resolved
+    rules = resolved['face_femme']
+    entries = rules if isinstance( rules, list ) else [ rules ]
+    active = [ rule for rule in entries if not isinstance( rule, dict )
+               or rule.get( 'condition' ) != bu_settings.FACE_THRESHOLD_CONDITION ]
+    if len( active ) == len( entries ):
+        return resolved
+    result = resolved.copy()
+    if active:
+        result['face_femme'] = active
+    else:
+        del result['face_femme']
+    return result
 
 
 # Suppression pairs ('label<-suppressor') never proposed, for any backend
