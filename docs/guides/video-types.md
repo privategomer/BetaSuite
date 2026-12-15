@@ -14,7 +14,7 @@
    a representative cut or layout change. Play the preview, pause around the
    transition, and check that masks follow the intended parts in each shot
    or pane. Choose **Censor** after reviewing the preview and check the
-   full result under **Results**
+   full result under **Result locations**
 
 | Video type | When to try it |
 | --- | --- |
@@ -48,3 +48,9 @@ require running the detector again. With the same detection inputs, the
 render can reuse compatible detections and apply the selected type's rules.
 The pin is saved for the video. Run it again to make or reuse a result for
 the new effective settings.
+
+The estimate uses the effective sample rate when a type is already known.
+If a scan is still needed to choose the type, the estimate allows for the
+highest possible rate and waits to confirm whether detections can be reused.
+A scan that finds zero cuts supplies a measurement. A missing scan leaves
+the cut count unknown.

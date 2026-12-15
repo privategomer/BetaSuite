@@ -4,9 +4,11 @@
 
 Sets how different two adjacent sampled frames must be to mark a shot cut.
 
-**Regeneration cost.** Re-render affected media using saved body-part detections. A video may need re-detection if its assigned video type changes its sampling rate. A new shot-cut scan may also be needed.
+**Regeneration cost.** Re-render affected media using saved body-part detections. A video may need re-detection if its assigned video type changes its sampling rate. Changing the threshold can require a new shot-cut scan. Compatible raw part detections can still be reused.
 
 **Example.** Raise the threshold if motion within a single shot is being mistaken for a cut.
+
+The shipped value is 0.40. The scan uses the exact threshold, so 0.4004 and 0.40 have different cached scans. Zero is a valid threshold. Use the shot-cut detection switch to turn scanning off.
 
 Configuration key: `shot_cut_threshold`
 

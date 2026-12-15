@@ -31,7 +31,7 @@
  "error.file.failed": "This file could not be processed ({exception_type}, during {stage}). The rest of the job carried on. The engine log has details.",
  "error.job.bad_state": "That job cannot do this now: it is {state, select, queued {waiting in the queue} running {running} paused {paused} completed {finished} cancelled {cancelled} other {stopped}}.",
  "error.job.no_such_file": "File {index, number} of the job could not be found. Restore the file or locate it in Library, then try again.",
- "error.job.nothing_to_render": "This job has nothing it can hide. In What to hide, choose at least one part the selected model can find. In Reverse mode, choose a detectable part to hide or trigger the frame look, or obscure the frame even without a trigger.",
+ "error.job.nothing_to_render": "This job has nothing it can hide. In What to hide, choose at least one part the selected model can find. In Reverse mode, use Censor this part, turn on background activation for a Show window under Customize, or add a detectable part to Trigger parts. To keep the background obscured without activation, set Frames with nothing found to obscure. Apply your changes and try again.",
  "error.job.restart_pending": "Another settings restart is in progress. Wait for it to finish, then try again.",
  "error.job.restart_timeout": "The engine did not reach a safe point in time to apply the settings. Try again after the current step finishes.",
  "error.job.unknown": "That job is no longer known to the engine.",

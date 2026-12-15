@@ -4,7 +4,7 @@
 
 ## Tutorial
 
-- [Install BetaSuite and play your first censored video](quick-start.md)
+- [Install BetaSuite and review your first video and photo](quick-start.md)
 
 ## How-to guides
 

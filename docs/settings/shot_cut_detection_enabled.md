@@ -4,7 +4,7 @@
 
 Finds shot cuts so tracks can stop at them when enabled.
 
-**Regeneration cost.** Re-render affected media using saved body-part detections. A video may need re-detection if its assigned video type changes its sampling rate. A new shot-cut scan may also be needed.
+**Regeneration cost.** Re-render affected media using saved body-part detections. A video may need re-detection if its assigned video type changes its sampling rate. Turning scanning on can require a shot-cut scan. Turning it off skips that scan and its cached results.
 
 **Example.** Turn it on to prevent a track from carrying a box from one shot into the next.
 

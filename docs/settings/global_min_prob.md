@@ -2,11 +2,13 @@
 
 # Detection floor
 
-Both detectors keep only scores above this value.
+Keeps only raw scores strictly above this value for every label on both detector backends.
 
 **Regeneration cost.** Re-detect and re-render affected media.
 
 **Example.** At `0.12`, a score of 0.12 is discarded and 0.13 reaches the label checks. Zero admits all positive scores.
+
+The later label cutoffs still apply. Remove any retired NudeNet `candidate_floor` entry and set the global value separately if needed. See [the configuration reference](../../CONFIG_REFERENCE.md#global_min_prob) for valid values and scope.
 
 Configuration key: `global_min_prob`
 
