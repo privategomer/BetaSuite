@@ -215,43 +215,64 @@ class TestARunUsesThePin( BetaTvHarness ):
         self.assertEqual( len( pinned ), 1 )
         self.assertIn( '-c%s-'%( bu_cache.censor_key( catalog_profile='scene' ) ), pinned[0] )
 
-    def test_a_watched_folders_rule_is_keyed_and_a_1x_folder_is_not( self ):
+    def test_a_watched_folders_rule_is_keyed_and_a_1x_rule_agrees_with_plain_runs( self ):
         # Turning a watched folder's rule on picks another profile; the
         # output must be its own, never one rendered under the other.
         watched = os.path.join( self.tmpdir, 'watched' )
-        clip = os.path.join( watched, 'compilation', 'clip.mp4' )
-        os.makedirs( os.path.dirname( clip ) )
-        shutil.copyfile( self.clip, clip )
-        import betautils_catalog_types as bu_types
+        compilation = os.path.join( watched, 'compilation' )
+        os.makedirs( compilation )
+        shutil.copyfile( self.clip, os.path.join( compilation, 'clip.mp4' ) )
 
-        def run_with( roots ):
+        def run_with( folder, destination, types ):
             decisions = []
-            reporter = bu_job.FileReporter( lambda name, data: decisions.append( data ), 'cli', 0, self.recorder,
-                                            bu_types.RunTypes( lambda digest: None, lambda path: roots ) )
-            outcome = betatv.process_one_video( os.path.dirname( clip ), 'clip.mp4', self.censored, 0, 1,
+            recorder = self.recorder if types is not None else None
+            reporter = bu_job.FileReporter( lambda name, data: decisions.append( data ), 'cli', 0, recorder, types )
+            outcome = betatv.process_one_video( folder, 'clip.mp4', destination, 0, 1,
                                                 self.detector.get_session(), False, 20, 'ultrafast', self.logger,
                                                 reporter=reporter )
+            return outcome, decisions
+
+        def assert_render( folder, destination, types, profile, rule ):
+            outcome, decisions = run_with( folder, destination, types )
+            self.assertEqual( outcome, 'processed', 'a cold output must be rendered' )
             [ decision ] = [ data for data in decisions if data['code'] == 'structure.profile' ]
-            return outcome, decision['params']
-        _, plain = run_with( () )
-        before = set( self.outputs() )
-        outcome, ruled = run_with( ( watched, ) )
-        self.assertEqual( ( ruled['profile'], ruled['rule'] ), ( 'compilation', 'source_folder' ) )
-        self.assertEqual( outcome, 'processed', 'a new key: rendered, never the old output reused' )
-        [ made ] = sorted( set( self.outputs() ) - before )
-        self.assertIn( '-c%s-'%( bu_cache.censor_key( catalog_profile='compilation' ) ), made )
-        # The 1.x tree's own folder rule is keyed through the config, as before.
-        decisions = []
+            self.assertEqual( ( decision['params']['profile'], decision['params']['rule'] ), ( profile, rule ) )
+
+        no_watched_roots = bu_types.RunTypes( lambda digest: None, lambda path: () )
+        watched_root = bu_types.RunTypes( lambda digest: None, lambda path: ( watched, ) )
+        assert_render( compilation, self.censored, no_watched_roots, 'scene', 'measured' )
+        [ automatic ] = self.outputs()
+        self.assertIn( '-c%s-'%( bu_cache.censor_key() ), automatic )
+
+        assert_render( compilation, self.censored, watched_root, 'compilation', 'source_folder' )
+        [ watched_output ] = sorted( set( self.outputs() ) - { automatic } )
+        watched_key = bu_cache.censor_key( catalog_profile='compilation' )
+        self.assertIn( '-c%s-'%( watched_key ), watched_output )
+
+        # Render the same 1.x source into empty destinations with and without
+        # catalog lookup, so each run independently produces its own key.
         folder = os.path.join( self.uncensored, 'scene' )
         os.makedirs( folder )
         shutil.copyfile( self.clip, os.path.join( folder, 'clip.mp4' ) )
-        reporter = bu_job.FileReporter( lambda name, data: decisions.append( data ), 'cli', 0, self.recorder,
-                                        bu_types.RunTypes( lambda digest: None, lambda path: () ) )
-        os.makedirs( os.path.join( self.censored, 'scene' ) )
-        betatv.process_one_video( folder, 'clip.mp4', os.path.join( self.censored, 'scene' ), 0, 1,
-                                  self.detector.get_session(), False, 20, 'ultrafast', self.logger, reporter=reporter )
-        names = os.listdir( os.path.join( self.censored, 'scene' ) )
-        self.assertTrue( any( '-c%s-'%( bu_cache.censor_key() ) in name for name in names ), names )
+        catalog_destination = os.path.join( self.censored, 'catalog' )
+        plain_destination = os.path.join( self.censored, 'plain' )
+        os.makedirs( catalog_destination )
+        os.makedirs( plain_destination )
+        assert_render( folder, catalog_destination, no_watched_roots, 'scene', 'source_folder' )
+        assert_render( folder, plain_destination, None, 'scene', 'source_folder' )
+        [ catalog_output ] = os.listdir( catalog_destination )
+        [ plain_output ] = os.listdir( plain_destination )
+        self.assertEqual( catalog_output, plain_output )
+        scene_fields = bu_cache.parse_video_output_basename( os.path.splitext( catalog_output )[0] )
+        self.assertNotEqual( scene_fields['censor_key'], watched_key )
+
+        for destination, types in ( ( catalog_destination, None ), ( plain_destination, no_watched_roots ) ):
+            with self.subTest( catalog_lookup=types is not None ):
+                outcome, decisions = run_with( folder, destination, types )
+                self.assertEqual( outcome, 'skipped' )
+                [ reused ] = [ data['params']['output'] for data in decisions if data['code'] == 'output.present' ]
+                self.assertEqual( reused, os.path.join( destination, catalog_output ) )
+                self.assertEqual( os.listdir( destination ), [ catalog_output ] )
 
     def test_without_a_pin_the_types_lookup_changes_nothing( self ):
         outcome, decisions = self.run_file()
