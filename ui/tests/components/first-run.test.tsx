@@ -1,5 +1,6 @@
 import { act } from 'react';
 import { expect, test, vi } from 'vitest';
+import errorsCatalog from '../../../i18n/en-US/errors.json';
 import type { PackageSet, Probe, SetupProgress, SetupResult, SetupStatus } from '../../src/firstrun/api';
 import type { ModelsList } from '../../src/models/api';
 import { button, click } from './editing-controls';
@@ -395,8 +396,11 @@ test( 'errorText supplies missing codes and keeps catalog messages for valid err
     .toBe( 'Something went wrong (code ui.setup.disk_full). The app log has details.' );
   expect( errorText( { code: 'ui.engine.hello_failed', params: { code: 'protocol.unsupported_version' } } ) )
     .toContain( 'The engine started but would not connect (protocol.unsupported_version)' );
-  expect( errorText( { code: 'job.nothing_to_render', params: {} } ) )
+  const recovery = errorText( { code: 'job.nothing_to_render', params: {} } );
+  expect( recovery ).toBe( errorsCatalog[ 'error.job.nothing_to_render' ] );
+  expect( recovery )
     .toContain( 'In What to hide, choose at least one part the selected model can find' );
-  expect( errorText( { code: 'job.nothing_to_render', params: {} } ) )
-    .toContain( 'In Reverse mode, choose a detectable part to hide or trigger the frame look, or obscure the frame even without a trigger.' );
+  expect( recovery ).toMatch( /\bIn Reverse mode\b[^.]*\b(?:hide|censor)\b/i );
+  expect( recovery ).toMatch( /\bdetectable part\b[^,.]*\btrigger\b/i );
+  expect( recovery ).toMatch( /\bobscur(?:e|ed)\b[^.]*\bwithout (?:a )?(?:trigger|activation)\b/i );
 } );
