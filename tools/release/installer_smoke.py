@@ -131,6 +131,8 @@ class Smoke:
         with (self.root / f'{name}.stdout').open('wb') as stdout, subprocess.Popen(
                 [str(self.binary), '--locale', 'en-US', '--log-level', 'debug',
                  '--log-file', str(log), *map(str, args)],
+                # Exercise a group-writable desktop default, even on restrictive runners.
+                umask=-1 if WINDOWS else 0o002,
                 cwd=self.root, env=self.env, stdout=stdout, stderr=subprocess.STDOUT) as proc:
             try:
                 if setup:
@@ -285,6 +287,14 @@ class Smoke:
         self.startup('relaunch')
         self.phase = 'job'
         output = self.job(source)
+        if not WINDOWS:
+            # Include files created by the child engine as well as desktop setup.
+            config = Path(self.env['XDG_CONFIG_HOME']) / 'betasuite'
+            state_dir = Path(self.env['XDG_STATE_HOME']) / 'betasuite'
+            for path in (config, config / 'betaconfig_local.py', state_dir, state_dir / 'queue.json',
+                         self.data, self.data / 'catalog.sqlite', self.setup_state.parent, self.setup_state):
+                mode = path.lstat().st_mode & 0o777
+                require(not mode & 0o022, f'recovery would refuse {path} with mode {mode:04o}')
         self.phase = 'playback'
         # Test both clips even if one decoder path fails.
         errors = []

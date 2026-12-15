@@ -60,6 +60,22 @@ def is_reparse(info):
     return getattr(info, 'st_file_attributes', 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
 
 
+def check_owner(path, info, *, package_helper=False):
+    if info.st_uid != os.getuid() and not (package_helper and info.st_uid == 0):
+        raise Refused(f'Recovery requires ownership of {path}. Ask your administrator to verify the owner.')
+
+
+def check_permissions(path, info, *, private=False):
+    if info.st_mode & (0o077 if private else 0o022):
+        # A shared profile may already have been modified. Never repair it automatically.
+        access = 'all access' if private else 'write access'
+        raise Refused(
+            f'Recovery requires private write access to {path} (mode {stat.S_IMODE(info.st_mode):04o}). '
+            f'If you own and trust it, open Properties > Permissions and remove {access} for Group and Others. '
+            'Change only this item, then retry. If shared or in doubt, ask your administrator first.'
+        )
+
+
 def checked(path, *, missing=False, private=False):
     """Reject symlinks and reparse points along a profile path."""
     if not path.is_absolute() or '..' in path.parts:
@@ -72,10 +88,11 @@ def checked(path, *, missing=False, private=False):
                 break
             raise
         if stat.S_ISLNK(info.st_mode) or is_reparse(info):
-            raise Refused(f'Links and junctions are unsupported on recovery paths: {entry}')
+            advice = '' if os.name == 'nt' else ' Do not change the link target. Ask your administrator for help.'
+            raise Refused(f'Links and junctions are unsupported on recovery paths: {entry}{advice}')
         if entry == path and os.name != 'nt':
-            if info.st_uid != os.getuid() or info.st_mode & (0o077 if private else 0o022):
-                raise Refused(f'Recovery requires a user-owned path with private write access: {entry}')
+            check_owner(entry, info)
+            check_permissions(entry, info, private=private)
     return path
 
 
@@ -84,7 +101,7 @@ def profile_directory():
         raise Refused('Run recovery as the desktop user. The package manager alone needs root.')
     if paths.data_root() is not None:
         raise Refused('Use the OS profile for installed releases. The 1.x layout has a separate migration.')
-    directory = checked(state.root(), missing=True)
+    directory = checked(state.root(), missing=True, private=True)
     checked(directory.parent, missing=True)
     if os.name == 'nt':
         windows_private_directory(directory)
@@ -104,7 +121,7 @@ def profile_registration():
 
 
 def register_linux_profile():
-    directory = checked(profile_registration(), missing=True)
+    directory = checked(profile_registration(), missing=True, private=True)
     checked(directory.parent, missing=True)
     directory.mkdir(mode=0o700, parents=True, exist_ok=True)
     checked(directory, private=True)
@@ -113,7 +130,7 @@ def register_linux_profile():
 
 
 def use_linux_profile():
-    directory = checked(profile_registration(), missing=True)
+    directory = checked(profile_registration(), missing=True, private=True)
     if not directory.exists():
         return
     checked(directory, private=True)
@@ -388,8 +405,8 @@ def inventory(path, runtime=None, *, package_helper=False):
         info = path.lstat()
     except FileNotFoundError:
         return None
-    if os.name != 'nt' and info.st_uid != os.getuid() and not (package_helper and info.st_uid == 0):
-        raise Refused(f'Recovery requires ownership of {path}')
+    if os.name != 'nt':
+        check_owner(path, info, package_helper=package_helper)
     if is_reparse(info):
         return {'junction': windows_junction(path, info, runtime)}
     if stat.S_ISLNK(info.st_mode):
@@ -398,8 +415,8 @@ def inventory(path, runtime=None, *, package_helper=False):
         if runtime is None or not destination.is_relative_to(runtime):
             raise Refused(f'Unexpected link outside the managed runtime: {path}')
         return {'link': link}
-    if os.name != 'nt' and info.st_mode & 0o022:
-        raise Refused(f'Recovery cannot use a file writable by another user: {path}')
+    if os.name != 'nt':
+        check_permissions(path, info)
     mode = stat.S_IMODE(info.st_mode)
     if stat.S_ISDIR(info.st_mode):
         return {'mode': mode, 'children': {child.name: inventory(child, runtime) for child in sorted(path.iterdir())}}
