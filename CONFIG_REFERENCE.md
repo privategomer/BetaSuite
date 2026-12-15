@@ -800,6 +800,11 @@ order. An active reverse window or censored label overrides only the
 keys it sets. Validation checks the resulting pair for every model
 variant, including labels with no shared look.
 
+The engine applies these confidence thresholds before profile tracking.
+If a local file sets `min_prob` or `min_prob_continue` in a structure
+profile, remove the entry. Set the threshold in the label's detector
+backend, model variant, or reverse override if needed.
+
 **What you see.** Raising it removes marginal detections, fewer false
 positives, more missed frames. Lowering it does the reverse. This is the
 main efficacy dial.
@@ -2554,12 +2559,10 @@ looked like the value to raise. It was not the value in force. The
 selects the scene profile, so 1.0 was the effective number all along.
 Raising the label tier would have changed nothing.
 
-> Four tiers resolve per-label settings, and a profile sits on top of all
-> of them. When a setting does not seem to do anything, check which tier
-> actually owns it before changing the one you found first. The engine
-> answers that directly: `config.get` with `labels: true` lists, for each
-> label and per-label key, every tier that sets it, which one is in
-> effect, why each other one is not, and each profile's value on top.
+> A profile can override detector settings for tracking fields such as
+> `interpolation_max_gap`. Use `config.get` with `labels: true` to see
+> each label's effective settings, the tiers that set them, and each
+> profile's overrides.
 
 **Why a large value is safe here.** `cut_between()` blocks matching
 across any recorded shot cut regardless of every gap and distance

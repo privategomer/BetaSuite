@@ -473,14 +473,14 @@ GEOMETRY_FIELDS = ( 'min_area_fraction', 'max_area_fraction', 'min_aspect_ratio'
 
 # The tiers a per-label field may be set at, most specific last, with
 # what must hold for a change there to reach the render.
+_PROFILE_LABEL_TIER = 'detector_backend.<backend>.profiles.variants.<profile>.item_overrides.<label>'
 LABEL_TIERS = (
     ( 'detector_backend.<backend>.item_overrides.<label>',
       ( 'backend_selected', 'label_rendered' ) ),
     ( 'detector_backend.nudenet_v3.variants.<model_variant>.item_overrides.<label>',
       ( 'backend_selected', 'model_variant_selected', 'label_rendered' ) ),
     # The whole profiles block is in the censor key, rendered or not.
-    ( 'detector_backend.<backend>.profiles.variants.<profile>.item_overrides.<label>',
-      ( 'backend_selected', ) ),
+    ( _PROFILE_LABEL_TIER, ( 'backend_selected', ) ),
     # Reverse mode's own per-label tuning; the whole reverse block is keyed while it is on.
     ( 'reverse.censor.overrides.<label>', ( 'reverse_on', ) ),
     ( 'reverse.windows.<label>', ( 'reverse_on', ) ),
@@ -501,16 +501,23 @@ _LABEL_PROBES = {
 
 def _label_field_entries():
     entries = []
+    validation_only = []
     for name, ( kind, family, limits, default_name ) in LABEL_FIELDS.items():
         for tier, when in LABEL_TIERS:
             if name in GEOMETRY_FIELDS:
                 when = tuple( 'geometry_relevant' if key == 'label_rendered' else key for key in when )
             elif name == 'min_prob':
                 when = tuple( 'threshold_relevant' if key == 'label_rendered' else key for key in when )
-            entries.append( Setting( '%s.%s'%( tier, name ), kind, family,
-                                     _LABEL_FIELD_HELP[family], moves=( CENSOR, ), when=when,
-                                     probe=_LABEL_PROBES[name], **limits ) )
-    return entries
+            entry = Setting( '%s.%s'%( tier, name ), kind, family,
+                             _LABEL_FIELD_HELP[family], moves=( CENSOR, ), when=when,
+                             probe=_LABEL_PROBES[name], **limits )
+            # Admission runs before profile tracking. Keep these paths known
+            # for actionable validation and resetting existing overrides.
+            if tier == _PROFILE_LABEL_TIER and name in ( 'min_prob', 'min_prob_continue' ):
+                validation_only.append( entry )
+            else:
+                entries.append( entry )
+    return entries, tuple( validation_only )
 
 
 # The global fallbacks. Every default_* is keyed directly, so each moves
@@ -896,7 +903,8 @@ for _entry in _ENTRIES:
     if _entry.dotted in MAY_MOVE:
         _entry.may_move = frozenset( MAY_MOVE[_entry.dotted] )
 
-REGISTRY = tuple( _ENTRIES + _default_entries() + _label_field_entries() )
+_label_entries, _VALIDATION_ONLY = _label_field_entries()
+REGISTRY = tuple( _ENTRIES + _default_entries() + _label_entries )
 
 
 # ---------------------------------------------------------------------------
@@ -1106,7 +1114,7 @@ def find( path ):
 def _find( path ):
     """find() for a tuple path; memoised, since validation walks the same paths every run."""
     candidates = []
-    for entry in REGISTRY:
+    for entry in REGISTRY + _VALIDATION_ONLY:
         if _matches( entry.path, path ):
             candidates.append( entry )
         elif ( entry.kind in STRUCTURED_KINDS and len( path ) > len( entry.path )

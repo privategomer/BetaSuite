@@ -4249,28 +4249,6 @@
     "moves": [
      "censor"
     ],
-    "path": "detector_backend.<backend>.profiles.variants.<profile>.item_overrides.<label>.min_prob",
-    "per_run": false,
-    "requires": [],
-    "saving": "reviewed",
-    "scope": "profile_label",
-    "screen": "other",
-    "tip": "setting.min_prob.tip",
-    "when": [
-     "backend_selected"
-    ]
-   },
-   {
-    "help": "default_min_prob-and-per-label-min_prob-per-backend",
-    "kind": "number",
-    "label": "setting.min_prob.label",
-    "level": "advanced",
-    "maximum": 1,
-    "may_move": [],
-    "minimum": 0,
-    "moves": [
-     "censor"
-    ],
     "path": "reverse.censor.overrides.<label>.min_prob",
     "per_run": false,
     "requires": [
@@ -4367,32 +4345,6 @@
      "backend_selected",
      "model_variant_selected",
      "label_rendered"
-    ]
-   },
-   {
-    "help": "min_prob_continue-per-label-per-backend-score-hysteresis",
-    "kind": "number",
-    "label": "setting.min_prob_continue.label",
-    "level": "advanced",
-    "max_open": true,
-    "maximum": 1,
-    "may_move": [],
-    "min_open": true,
-    "minimum": 0,
-    "moves": [
-     "censor"
-    ],
-    "none": "setting.min_prob_continue.none",
-    "nullable": true,
-    "path": "detector_backend.<backend>.profiles.variants.<profile>.item_overrides.<label>.min_prob_continue",
-    "per_run": false,
-    "requires": [],
-    "saving": "reviewed",
-    "scope": "profile_label",
-    "screen": "other",
-    "tip": "setting.min_prob_continue.tip",
-    "when": [
-     "backend_selected"
     ]
    },
    {
