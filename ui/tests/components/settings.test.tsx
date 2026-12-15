@@ -11,6 +11,33 @@ async function allSettings( handlers: Parameters<typeof ipc>[0], initialQuery: s
   return render( <AllSettings initialQuery={initialQuery} onHelp={vi.fn()} /> );
 }
 
+test( 'named search controls stay outside the results scrollport so they cannot cover focused rows', async () => {
+  const { handlers } = settingsFixture( { encode_crf: 17 } );
+  const host = await allSettings( handlers, 'encode_crf' );
+  const filters = host.querySelector( '[role="search"]' )!;
+  const search = filters.querySelector<HTMLInputElement>( 'input[type="search"]' )!;
+  const results = row( host, 'encode_crf' ).closest( '.all-settings' )!;
+  expect( search.labels?.[ 0 ]?.textContent ).toBeTruthy();
+  expect( results.contains( filters ) ).toBe( false );
+} );
+
+test( 'reveals keyboard focus in the Settings scrollport without scrolling to an earlier target', async () => {
+  vi.useFakeTimers();
+  const { handlers } = settingsFixture( { encode_crf: 17 } );
+  const host = await allSettings( handlers, 'encode_crf' );
+  const search = host.querySelector<HTMLInputElement>( 'input[type="search"]' )!;
+  const help = row( host, 'encode_crf' ).querySelector<HTMLButtonElement>( 'button.link' )!;
+  const scrollSearch = vi.fn();
+  const scrollHelp = vi.fn();
+  Object.assign( search, { scrollIntoView: scrollSearch } );
+  Object.assign( help, { scrollIntoView: scrollHelp } );
+  search.focus();
+  help.focus();
+  vi.advanceTimersToNextFrame();
+  expect( scrollSearch ).not.toHaveBeenCalled();
+  expect( scrollHelp ).toHaveBeenCalledExactlyOnceWith( { block: 'nearest', inline: 'nearest' } );
+} );
+
 test.each( [
   [ 'video_censor_fps', 10, 12, 'Every video is detected again' ],
   [ 'default_area_safety', 0.1, 0.2, 'Every video is censored again' ],

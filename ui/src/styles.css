@@ -400,19 +400,42 @@ button.link {
 
 /* Settings */
 
+.all-settings-view,
 .all-settings {
   flex: 1;
   min-block-size: 0;
-  overflow-y: auto;
   display: flex;
   flex-direction: column;
   gap: 1rem;
 }
 
+.all-settings-view,
+.settings-view {
+  --settings-focus-gutter: 5px;
+}
+
+.settings-search,
+.all-settings-view > .all-settings,
+.settings-tabs,
+.settings-panel {
+  overflow-y: auto;
+  /* The outline extends 3px plus its 2px offset beyond the control. */
+  padding: var(--settings-focus-gutter);
+  scroll-padding: var(--settings-focus-gutter);
+}
+
+.settings-search,
+.settings-tabs {
+  /* Keep results or the selected panel reachable when controls wrap. */
+  max-block-size: 50%;
+  flex-shrink: 0;
+}
+
+.settings-search .settings-intro {
+  margin-block-end: 1rem;
+}
+
 .settings-filters {
-  position: sticky;
-  inset-block-start: 0;
-  z-index: 1;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -423,7 +446,7 @@ button.link {
 
 .settings-filters input[type="search"] {
   flex: 1 1 16rem;
-  min-inline-size: 12rem;
+  min-inline-size: min(12rem, 100%);
 }
 
 .settings-filters .filter {
@@ -661,7 +684,6 @@ button.link {
   flex-wrap: wrap;
   gap: 0.25rem;
   border-block-end: 1px solid var(--color-border);
-  padding-block-end: 0.5rem;
 }
 
 .settings-tabs [role="tab"][aria-selected="true"] {
@@ -672,7 +694,6 @@ button.link {
 .settings-panel {
   flex: 1;
   min-block-size: 0;
-  overflow-y: auto;
 }
 
 .fold-toggle {
@@ -716,10 +737,6 @@ button.link {
     flex-basis: 42%;
     border-inline-start: 0;
     border-block-start: 1px solid var(--color-border);
-  }
-
-  .app-body:has(.help-panel) .settings-filters {
-    position: static;
   }
 }
 
