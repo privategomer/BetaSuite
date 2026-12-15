@@ -63,7 +63,8 @@ class Evaluation( object ):
         local_values: the same with the text only.
         extra: what the extra callable returned, if one was given.
         labels: the resolved label views, if requested and valid.
-        keys: { 'detection', 'censor', 'encode': key } for that config.
+        keys: { 'detection', 'censor', 'encode': key } for that config,
+            or {} if the effective settings failed validation.
     """
 
     def __init__( self, loaded, errors, values, keys ):
@@ -283,17 +284,16 @@ class ConfigStore( object ):
             extra_result = extra( betaconfig ) if extra is not None else None
             bu_config.invalidate_config_caches()
             bu_local.LOADED = loaded
+            validation_errors = bu_config._collect_validation_errors()
             errors = list( loaded.problems ) + [
-                error for error in bu_config._collect_validation_errors()
+                error for error in validation_errors
                 if ( error not in baseline or error.code == 'config.invalid_strength' )
                 and error not in loaded.problems ]
             values = { setting: copy.deepcopy( namespace[setting] )
                        for setting in bu_local.known_names( namespace ) }
-            # A malformed cutoff cannot form a detection identity. Keep
-            # its validation error visible so the next edit can repair it.
-            invalid_cutoff = any( error.params.get( 'path' ) in (
-                'global_min_prob', 'detector_backend.nudenet_v3.nms_iou' ) for error in errors )
-            keys = {} if invalid_cutoff else current_keys()
+            # Identity builders assume valid settings. Even an inherited
+            # error can make hashing fail before a saved value can be repaired.
+            keys = {} if validation_errors else current_keys()
             labels = bu_config.label_views() if include_labels and not errors else None
         evaluation = Evaluation( loaded, errors, values, keys )
         evaluation.local_values = local_values
