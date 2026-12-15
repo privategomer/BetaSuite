@@ -193,12 +193,14 @@ function engineCodes( schemaFile ) {
   return codes;
 }
 
-// The ids config.rule can carry: the enum on its rule param. The engine's
-// tests keep that enum equal to the ids its checks return.
-function ruleIds( schemaFile ) {
+// The rule ids and the message arguments guaranteed by their wire shape.
+function ruleArguments( schemaFile ) {
   const schema = JSON.parse( fs.readFileSync( schemaFile, 'utf8' ) );
-  const ids = schema.$defs?.[ 'config.rule' ]?.properties?.params?.properties?.rule?.enum;
-  return new Set( Array.isArray( ids ) ? ids : [] );
+  const params = schema.$defs?.[ 'config.rule' ]?.properties?.params;
+  const ids = params?.properties?.rule?.enum ?? [];
+  const thresholdIds = new Set( params?.if?.properties?.rule?.enum ?? [] );
+  const thresholdArgs = new Set( [ 'path', ...( params?.then?.required ?? [] ) ] );
+  return new Map( ids.map( id => [ id, thresholdIds.has( id ) ? thresholdArgs : new Set() ] ) );
 }
 
 function shellCodes( rustDir ) {
@@ -235,18 +237,21 @@ function checkErrors( base, errorsSchema, rustDir, report ) {
       report( 'errors.missing', where.file, where.line, `shell code ${code} has no error.${code} message` );
     }
   }
-  const rules = ruleIds( errorsSchema );
-  for ( const id of rules ) {
+  const rules = ruleArguments( errorsSchema );
+  for ( const id of rules.keys() ) {
     if ( !base.has( `rule.${id}` ) ) {
       report( 'rules.missing', errorsSchema, 1, `rule id ${id} has no rule.${id} message` );
     }
   }
   for ( const [ key, entry ] of base ) {
-    if ( key.startsWith( 'rule.' ) && !rules.has( key.slice( 'rule.'.length ) ) ) {
-      report( 'rules.orphan', entry.file, entry.line, `${key} matches no rule id in errors.schema.json` );
+    if ( !key.startsWith( 'rule.' ) ) {
+      continue;
     }
-    if ( key.startsWith( 'rule.' ) && entry.args.size > 0 ) {
-      report( 'rules.args', entry.file, entry.line, `${key} uses {${[ ...entry.args ].join( '}, {' )}}; a rule carries no values to show` );
+    const args = rules.get( key.slice( 'rule.'.length ) );
+    if ( args === undefined ) {
+      report( 'rules.orphan', entry.file, entry.line, `${key} matches no rule id in errors.schema.json` );
+    } else if ( entry.args.size !== args.size || [ ...args ].some( arg => !entry.args.has( arg ) ) ) {
+      report( 'rules.args', entry.file, entry.line, `${key} must use exactly these arguments (${[ ...args ].join( ', ' ) || 'none'})` );
     }
   }
   if ( !base.has( 'error.unknown' ) ) {

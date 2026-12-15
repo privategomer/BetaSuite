@@ -17,9 +17,17 @@ const SCHEMA = JSON.stringify( {
     'protocol.bad_json': { properties: { code: { const: 'protocol.bad_json' }, params: { properties: {} } } },
     'command.unknown': { properties: { code: { const: 'command.unknown' }, params: { properties: { name: {} } } } },
     'config.rule': { properties: { code: { const: 'config.rule' },
-                                   params: { properties: { rule: { enum: [ 'area.what' ] }, path: {} } } } },
+                                   params: {
+                                     properties: { rule: { enum: [ 'area.what', 'threshold.conflict' ] }, path: {} },
+                                     if: { properties: { rule: { enum: [ 'threshold.conflict' ] } } },
+                                     then: { required: [ 'received', 'comparison_path', 'comparison_value' ] },
+                                   } } },
   },
 } );
+const RULES = {
+  'rule.area.what': 'Change the area.',
+  'rule.threshold.conflict': '{path} ({received}) exceeds {comparison_path} ({comparison_value}).',
+};
 
 const BASE = {
   'i18n/en-US/ui.json': JSON.stringify( {
@@ -34,7 +42,7 @@ const BASE = {
     'error.config.rule': 'A rule is broken.',
     'error.unknown': 'Something went wrong ({code}).',
   } ),
-  'i18n/en-US/rules.json': JSON.stringify( { 'rule.area.what': 'Change the area.' } ),
+  'i18n/en-US/rules.json': JSON.stringify( RULES ),
   'errors.schema.json': SCHEMA,
   'rust/engine.rs': 'const EXITED: &str = "ui.engine.exited";\n',
   'index.html': '<!doctype html>\n<html><head><title></title></head><body><div id="root"></div></body></html>\n',
@@ -121,15 +129,27 @@ const CASES = {
     expect: [ 'errors.missing' ],
   },
   'rule id without a message': {
-    files: { 'errors.schema.json': SCHEMA.replace( "[\"area.what\"]", "[\"area.what\",\"area.other\"]" ) },
+    files: { 'errors.schema.json': SCHEMA.replace( '"area.what"', '"area.what","area.other"' ) },
     expect: [ 'rules.missing' ],
   },
   'rule message without a rule id': {
-    files: { 'i18n/en-US/rules.json': JSON.stringify( { 'rule.area.what': 'Change the area.', 'rule.area.gone': 'Old.' } ) },
+    files: { 'i18n/en-US/rules.json': JSON.stringify( { ...RULES, 'rule.area.gone': 'Old.' } ) },
     expect: [ 'rules.orphan' ],
   },
   'rule message with a value': {
-    files: { 'i18n/en-US/rules.json': JSON.stringify( { 'rule.area.what': 'Change {path}.' } ) },
+    files: { 'i18n/en-US/rules.json': JSON.stringify( { ...RULES, 'rule.area.what': 'Change {path}.' } ) },
+    expect: [ 'rules.args' ],
+  },
+  'threshold rule that omits a value': {
+    files: { 'i18n/en-US/rules.json': JSON.stringify( {
+      ...RULES, 'rule.threshold.conflict': RULES[ 'rule.threshold.conflict' ].replace( ' ({received})', '' ),
+    } ) },
+    expect: [ 'rules.args' ],
+  },
+  'threshold rule that uses an unknown value': {
+    files: { 'i18n/en-US/rules.json': JSON.stringify( {
+      ...RULES, 'rule.threshold.conflict': RULES[ 'rule.threshold.conflict' ].replace( '{received}', '{arbitrary}' ),
+    } ) },
     expect: [ 'rules.args' ],
   },
   'physical CSS property': { files: { 'src/more.css': '.a { margin-left: 4px; }\n' }, expect: [ 'css.physical' ] },

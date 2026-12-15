@@ -1192,6 +1192,13 @@ def rule( rule_id, text, **params ):
     return Problem( text, 'config.rule', **params )
 
 
+def threshold_rule( rule_id, message, path, received, comparison_path, comparison_value ):
+    """Word a threshold conflict using the same operands the engine sends."""
+    params = dict( path=path, received=received, comparison_path=comparison_path,
+                   comparison_value=comparison_value )
+    return rule( rule_id, message.format( **params ), **params )
+
+
 _LOCATION = re.compile( r"^(?:betaconfig\.)?([A-Za-z_][A-Za-z0-9_]*)((?:\[[^\]]*\]|\.[A-Za-z_][A-Za-z0-9_]*)*)" )
 
 

@@ -219,9 +219,10 @@ For a rejected override, correct the reported setting or remove it to use
 the next applicable value. A quoted number such as
 `global_min_prob = "0.12"` is a string. Use an unquoted finite number in
 the allowed range, such as `global_min_prob = 0.12`, then run
-`python tools/setup/local_config.py check`. When the type is valid and
-the value conflicts with another setting, the diagnostic identifies
-the values and scopes to review.
+`python tools/setup/local_config.py check`. For threshold conflicts,
+the CLI and desktop Settings show both values and the exact setting
+paths that supplied them, including inherited values. In All Settings,
+search for the reported path to find and repair a saved override.
 
 **Working with it.**
 
@@ -874,8 +875,9 @@ low-confidence false positive still cannot appear out of nowhere.
 `min_prob`. Too close to `min_prob` and it does nothing; too close to
 `global_min_prob` and a track can coast on noise for a long time.
 `betabench hysteresis` proposes the midpoint. Validation rejects a value
-above `min_prob` (that inverts the mechanism) or at or below
-`global_min_prob` (nothing that low ever reaches it).
+above `min_prob` or at or below `global_min_prob`. The continuation
+threshold may equal the effective start threshold. Use `None` to
+disable continuation, including when a less specific scope enables it.
 
 ---
 

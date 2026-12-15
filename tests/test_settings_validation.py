@@ -236,7 +236,7 @@ class TestEveryProbeValidates( unittest.TestCase ):
 # ---------------------------------------------------------------------------
 # Every rule id is listed in the protocol, and only those
 
-RULE_CALLS = ( 'rule', '_rule' )
+RULE_CALLS = ( 'rule', '_rule', 'threshold_rule' )
 SKIP_DIRS = { 'tests', 'spikes', 'ui', 'node_modules', '.venv', '.claude', '.git' }
 ROOT = pathlib.Path( __file__ ).resolve().parent.parent
 

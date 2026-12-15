@@ -341,7 +341,104 @@ class TestNothingIsWrittenUnlessItPasses( _ConfigEngineTest ):
         self.assertEqual( 'label.hysteresis_inverted', problem['params']['rule'] )
         self.assertEqual( 'detector_backend.nudenet_v3.item_overrides.exposed_breast.min_prob_continue',
                           problem['params']['path'] )
+        self.assertEqual( {
+            'rule': 'label.hysteresis_inverted',
+            'path': 'detector_backend.nudenet_v3.item_overrides.exposed_breast.min_prob_continue',
+            'received': 0.5,
+            'comparison_path': 'detector_backend.nudenet_v3.item_overrides.exposed_breast.min_prob',
+            'comparison_value': betaconfig.detector_backend['nudenet_v3']['item_overrides']['exposed_breast']['min_prob'],
+        }, problem['params'] )
         self.assertIsNone( self.text() )
+
+    def test_threshold_conflicts_on_dry_run_and_read_of_a_saved_value( self ):
+        engine = self.engine()
+        label = 'detector_backend.nudenet_v3.variants.640m.item_overrides.face_masc'
+        for path, rule, value in (
+                ( 'default_min_prob', 'min_prob.default_below_floor', 0.08 ),
+                ( label + '.min_prob', 'min_prob.label_below_floor', 0 ),
+                ( label + '.min_prob_continue', 'label.hysteresis_below_floor', 0.12 ),
+                ( 'reverse.trigger.min_prob', 'reverse_trigger.below_floor', 0 ),
+                ( 'reverse.person_windows.evidence_min_prob', 'person_windows.below_floor', 0 ) ):
+            with self.subTest( path=path ):
+                result = engine.request( 'config.set', { 'values': { path: value }, 'dry_run': True,
+                                                         'include_draft': True } )
+                self.assertError( result, 'config.invalid', { 'problems': [ {
+                    'code': 'config.rule', 'params': dict( path=path, rule=rule, received=value,
+                        comparison_path='global_min_prob', comparison_value=0.12 ),
+                } ] } )
+                self.assertIsNone( self.text() )
+
+        saved = 'encode_crf = 24\nglobal_min_prob = 0\ndefault_min_prob = 0\n'
+        Path( self.local ).write_text( saved, encoding='utf-8' )
+        for request in ( { 'paths': ['default_min_prob'] }, { 'labels': True } ):
+            result = engine.request( 'config.get', request )
+            row = next( row for row in result['data']['settings'] if row['path'] == 'default_min_prob' )
+            self.assertEqual( [ { 'code': 'config.rule', 'params': dict(
+                path='default_min_prob', rule='min_prob.default_below_floor', received=0,
+                comparison_path='global_min_prob', comparison_value=0 ),
+            } ], row['problems'] )
+            self.assertEqual( saved, self.text() )
+        effective_floor = 0.125123456789
+        result = engine.request( 'config.get', { 'overrides': { 'global_min_prob': effective_floor } } )
+        self.assertError( result, 'config.invalid', { 'problems': [ { 'code': 'config.rule', 'params': dict(
+            path='default_min_prob', rule='min_prob.default_below_floor', received=0,
+            comparison_path='global_min_prob', comparison_value=effective_floor ),
+        } ] } )
+        for dry_run in ( True, False ):
+            data = engine.request( 'config.reset', { 'paths': ['default_min_prob'], 'dry_run': dry_run,
+                                                     'include_draft': True } )['data']
+            self.assertIs( not dry_run, data['written'] )
+            if dry_run:
+                self.assertEqual( saved, self.text() )
+                self.assertTrue( all( 'problems' not in row for row in data['draft']['settings'] ) )
+        self.assertEqual( 'encode_crf = 24\nglobal_min_prob = 0\n', self.text() )
+
+    def test_invalid_reverse_operands_remain_readable_and_resettable( self ):
+        engine = self.engine()
+        for path, literal, code, shown in (
+                ( 'global_min_prob', '1e309', 'config.out_of_range', 'inf' ),
+                ( 'global_min_prob', 'True', 'config.bad_type', 'True' ),
+                ( 'reverse.person_windows.evidence_min_prob', '-1e309', 'config.out_of_range', '-inf' ),
+                ( 'reverse.person_windows.evidence_min_prob', 'False', 'config.bad_type', 'False' ) ):
+            with self.subTest( path=path, literal=literal ):
+                reverse = "reverse = {'enabled': True, 'person_windows': {'enabled': True%s}}\n"
+                text = 'encode_crf = 24\n'
+                if path == 'global_min_prob':
+                    text += reverse % '' + f'global_min_prob = {literal}\n'
+                else:
+                    text += reverse % ( ", 'evidence_min_prob': " + literal )
+                Path( self.local ).write_text( text, encoding='utf-8' )
+                result = engine.request( 'config.get', { 'labels': True } )
+                problems = [ problem for row in result['data']['settings'] for problem in row.get( 'problems', [] ) ]
+                problem, = problems
+                self.assertEqual( ( code, path, shown ),
+                                  ( problem['code'], problem['params']['path'], problem['params']['received'] ) )
+                result = engine.request( 'config.set', { 'values': { 'encode_crf': 22 }, 'dry_run': True } )
+                self.assertError( result, 'config.invalid', { 'problems': problems } )
+                self.assertEqual( text, self.text() )
+                self.assertTrue( engine.request( 'config.reset', { 'paths': [path] } )['data']['written'] )
+                self.assertFalse( engine.request( 'config.reset', { 'paths': [path] } )['data']['written'] )
+                rows = engine.request( 'config.get', { 'paths': [path, 'encode_crf'] } )['data']['settings']
+                self.assertTrue( all( 'problems' not in row for row in rows ) )
+                self.assertEqual( 24, next( row for row in rows if row['path'] == 'encode_crf' )['value'] )
+
+    def test_cli_and_saved_config_check_report_the_two_effective_thresholds( self ):
+        saved = "items_to_censor = ['face_masc']\nglobal_min_prob = 0\ndefault_min_prob = 0\n"
+        Path( self.local ).write_text( saved, encoding='utf-8' )
+        check = [ 'tools/setup/local_config.py', 'check' ]
+        def run( args ):
+            return subprocess.run( [ sys.executable, *args ], cwd=REPO, capture_output=True, text=True, timeout=60 )
+
+        for args in ( [ 'betatv.py' ], check ):
+            with self.subTest( args=args ):
+                result = run( args )
+                self.assertEqual( 1, result.returncode, result.stderr + result.stdout )
+                self.assertIn( 'default_min_prob (0) is at or below global_min_prob (0). '
+                               'Raise default_min_prob above global_min_prob.', result.stderr + result.stdout )
+        Path( self.local ).write_text( saved.replace( 'default_min_prob = 0', 'default_min_prob = 0.01' ),
+                                      encoding='utf-8' )
+        result = run( check )
+        self.assertEqual( 0, result.returncode, result.stderr + result.stdout )
 
     def test_an_unknown_path_names_the_closest_real_one( self ):
         engine = self.engine()

@@ -291,7 +291,7 @@
       }
     },
     "config.rule": {
-      "description": "A check between values, or of a structure, failed. rule is a stable id (area.what); path is the setting it is about, or empty.",
+      "description": "A check between values, or of a structure, failed. rule is a stable id (area.what). Threshold rules carry both numeric operands and their setting paths.",
       "properties": {
         "code": { "const": "config.rule" },
         "params": {
@@ -414,8 +414,32 @@
                 "variant_item_overrides.unknown_variant"
               ]
             },
-            "path": { "type": "string" }
+            "path": { "type": "string" },
+            "received": { "type": "number", "minimum": 0, "exclusiveMaximum": 1 },
+            "comparison_path": { "type": "string", "pattern": "^[a-z][a-z0-9_]*(\\.[a-z0-9][a-z0-9_]*)*$" },
+            "comparison_value": { "type": "number", "minimum": 0, "exclusiveMaximum": 1 }
           },
+          "if": {
+            "properties": {
+              "rule": {
+                "enum": [
+                  "label.hysteresis_below_floor",
+                  "label.hysteresis_inverted",
+                  "min_prob.default_below_floor",
+                  "min_prob.label_below_floor",
+                  "person_windows.below_floor",
+                  "reverse_trigger.below_floor"
+                ]
+              }
+            }
+          },
+          "then": {
+            "required": [ "received", "comparison_path", "comparison_value" ],
+            "properties": {
+              "path": { "$ref": "#/$defs/config.rule/properties/params/properties/comparison_path" }
+            }
+          },
+          "else": { "propertyNames": { "enum": [ "rule", "path" ] } },
           "additionalProperties": false
         }
       }

@@ -28,7 +28,7 @@ export function problemText( problem: EngineError ): string {
   if ( problem.code === 'config.rule' ) {
     const rule = problem.params[ 'rule' ];
     if ( typeof rule === 'string' && hasMessage( msgKey( 'rule.', rule ) ) ) {
-      return t( msgKey( 'rule.', rule ) );
+      return t( msgKey( 'rule.', rule ), values( problem.params ) );
     }
   }
   return singleError( problem );
@@ -42,7 +42,8 @@ export function failureLines( error: EngineError ): string[] {
       return problems.map( problemText );
     }
   }
-  return [ singleError( error ) ];
+  return [ error.code === 'config.rule' && typeof error.params[ 'comparison_value' ] === 'number'
+    ? problemText( error ) : singleError( error ) ];
 }
 
 function isError( value: unknown ): value is EngineError {
