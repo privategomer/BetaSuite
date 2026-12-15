@@ -8,6 +8,8 @@ Sets the starting confidence cutoff for labels without a higher-priority cutoff.
 
 **Example.** At `0.4`, a score of 0.35 cannot start a track even if the detection survived the earlier detector floor.
 
+Keep the value above the global detection floor. Detector, model-variant and active reverse overrides can supply more specific label cutoffs. Video-type profiles can tune tracking.
+
 Configuration key: `default_min_prob`
 
 - Type: Number

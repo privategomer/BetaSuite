@@ -4,7 +4,7 @@
 
 Sets how much two YOLO11-seg person candidates must overlap before the weaker one is suppressed.
 
-**Regeneration cost.** Re-render affected media using saved body-part detections when reverse mode and its person windows are on and the person backend in the path is the selected one. The app may also need to recompute the person outlines.
+**Regeneration cost.** Re-render affected media using saved body-part detections when reverse mode and its person windows are on and the person backend in the path is the selected one. A different overlap value can require fresh YOLO11-seg outlines and a new render.
 
 **Example.** At `0.6`, overlapping YOLO person candidates need more overlap to compete than at `0.5`.
 

@@ -6,9 +6,9 @@ Sets the requested preview start time in seconds from the beginning of the video
 
 **Regeneration cost.** A video may need re-detection and re-rendering if its preview slice changes.
 
-**Example.** Set `5` to request a preview starting five seconds into the source, if the full slice still fits.
+**Example.** Set `30.04` to request a fractional start. The app uses an earlier start if needed to fit the length, or processes the whole video in preview mode if the requested start is at or past the end.
 
-See [how to preview a specific moment](../guides/video-preview.md#preview-a-specific-moment).
+Starts of 30.0 and 30.04 seconds identify different windows when both fit. See [how to preview a specific moment](../guides/video-preview.md#preview-a-specific-moment).
 
 Configuration key: `preview_start_seconds`
 

@@ -8,7 +8,7 @@ Chooses a random preview start when an explicit start is unset.
 
 **Example.** Enable it with no explicit start to check a section other than the opening.
 
-See [how to preview a specific moment](../guides/video-preview.md#preview-a-specific-moment).
+An explicit start wins. When a random start is used, copy the exact start in the run log to repeat it. See [how to preview a specific moment](../guides/video-preview.md#preview-a-specific-moment).
 
 Configuration key: `preview_random_slice`
 

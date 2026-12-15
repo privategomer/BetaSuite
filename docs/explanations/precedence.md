@@ -16,13 +16,19 @@ the backend and model variant for command-line runs.
 ![Two precedence ladders. For the same key, a run override wins over a saved value and the shipped value. For normal per-part tuning, a video type override wins over a model variant, detector, shared per-part setting, and general fallback, where the field supports those tiers.](../images/precedence.svg)
 
 For example, [a look for one part](../settings/item_overrides.by-label.censor_style.md)
-wins over the [default look](../settings/default_censor_style.md).
-Some tuning settings, such as [minimum confidence](../glossary.md#confidence),
-can also have a detector-specific, model-variant, or video-type override for
-that part. Look settings themselves are shared across detectors. In
-[reverse mode](../guides/looks.md#show-selected-parts-through-an-obscured-frame),
-a part set to **Show** uses the original image in its window, and reverse-only
-overrides can change the look of a part set to **Hide inside**.
+wins over the [default look](../settings/default_censor_style.md). A video type
+can set supported tracking fields such as the gap between sightings.
+
+[Detection floor](../settings/global_min_prob.md) applies to every part on
+every detector. Downstream label thresholds, `min_prob` and
+`min_prob_continue`, use the general defaults, then the detector, its model
+variant where available, and the active reverse window or censor override.
+Each field inherits separately. Remove those two thresholds from any old
+video-type override. That scope applies after the engine uses them.
+
+In [reverse mode](../guides/looks.md#show-selected-parts-through-an-obscured-frame),
+**Show** uses the original image in its window. Reverse-only overrides can
+change the look of a part set to **Censor this part**.
 
 ## Where to see the effective setting
 
@@ -39,6 +45,12 @@ Use **Reset** to remove a saved override or **Learn more** to read about the
 setting alongside its controls. Close Help or press Escape to return to the
 link that opened it. The
 [settings reference](../settings/README.md) is also available here.
+
+If validation reports a bad local setting, use the reported path to locate
+the override. Correct the value at that scope or remove the override to
+inherit the next applicable value. See the [local configuration
+reference](../../CONFIG_REFERENCE.md#local-config-your-own-settings) for
+file syntax and retired overrides.
 
 ## Which video type is used?
 

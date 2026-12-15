@@ -17,8 +17,8 @@ measured on your computer, and check the result. Complete the
    unfinished chunks, as described under [Verify](#verify-on-a-second-run)
 2. When **Queue** is idle, select just that video and choose **Censor**.
    Time from **Censor** to **Done** and note the settings and conditions,
-   including whether the computer is on battery. Under **Results**, play the
-   output and use **Save as...** to keep a copy for comparison
+   including whether the computer is on battery. Under **Result locations**,
+   play the output and use **Save a copy** to keep it for comparison
 3. While the job runs, check **Performance** for **Speed now**, the worker
    count, and any slowdown reason. **What past runs measured** summarizes
    comparable runs by video size. **Detection** and **Whole run** show speed
@@ -70,8 +70,9 @@ by the field name, such as `nn_batch_size`, and use **For** to select the
 detector. Use the same source, model, video type, look, and run options.
 Keep power and background load comparable. In
 **Library**, select the source and choose **Censor** again. Time it the same
-way, then open the new copy under **Results** and compare the same moments
-with the baseline, including coverage, visible quality, and audio if present.
+way, then open the new copy under **Result locations** and compare the same
+moments with the baseline, including coverage, visible quality, and audio
+if present.
 
 If the second run uses a saved result, detections, or unfinished render chunks
 that the first run had to make, record the reuse and compare elapsed times only

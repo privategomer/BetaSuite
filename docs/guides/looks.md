@@ -60,22 +60,41 @@ For the exact setting and its cost, see [Per-part censor style](../settings/item
 
 ## Try the saved look on a clip
 
-In **Library**, check one video and choose **Preview 20 s**. Open **Play preview**
-in the finished job or use **View previews** in Library to review the
-censored slice. Select
-**Censor** when you want the full result. A [video preview](../glossary.md#preview)
-uses your actual video and detector. The figures use drawn boxes to show how the
-effect looks. If a job holds the queue, choose **Retry** once it clears.
+Apply the look you want to test, then check a video in **Library** and choose
+**Preview 20 s**. Use **Play preview** in the finished job or **View previews**
+in Library. A [video preview](../glossary.md#preview) uses your actual video and
+detector. The figures use drawn boxes to show the effect. For a photo, choose
+**Censor** and open the result. If an artwork preview is busy, choose
+**Retry** after the active job finishes.
 
 ## Show selected parts through an obscured frame
 
-In **What to hide**, switch to **Reverse mode**. Set a part to **Show** for a clear
-[window](../glossary.md#window), **Hide inside** to trigger the obscured frame
-and apply a look to that part, or **Ignore** to leave the part under the frame
-effect. **Customize** edits the window or the reverse-only look for that part.
-Adjust **How the picture is obscured** to set the frame effect. Frame and tile
-comparisons force the frame on for both samples. The full figures follow each
-side's mode, switches and frame triggers.
+In **What to hide**, switch to **Reverse mode**. Choose a role for each part.
+
+| Role | What it does |
+| --- | --- |
+| **Show** | Keeps the part visible through a [window](../glossary.md#window) |
+| **Censor this part** | Applies the part's own reverse look. A censored box activates the background |
+| **Use background** | Leaves the part under the background effect whenever it is active |
+
+A newly created **Show** window activates the background when it becomes
+visible, even below **Trigger confidence**. To keep the window and turn off
+its activation, open **Customize** and clear the checkbox, for example
+**Activate background when Male face is visible**. **Trigger parts** can
+still activate the background independently when detected above **Trigger
+confidence** (0.30 with shipped settings).
+
+Existing saved windows keep their activation behavior until you change it.
+In the reverse mode advanced settings, an explicit **Trigger parts** list
+continues to use its saved entries, including an empty list. **Every censored
+part** follows the parts currently selected for censoring in reverse mode.
+Use **Frames with nothing found** to choose what the background does without
+activation. It stays clear with `passthrough` or stays obscured with `obscure`.
+
+Use **How the picture is obscured** to set the background effect. The full
+figures follow the saved or proposed mode and activation settings using drawn
+boxes. Tile and background comparisons force the frame on to demonstrate the
+effect. Run a photo or preview a video to see actual detections.
 
 When you change a part away from **Show**, any unsaved window customization
 for that part becomes inactive. It stays in the draft but contributes no
@@ -84,9 +103,15 @@ drops the inactive window edits. Choose **Show** again before **Apply**
 to recover the window customization for review. **Discard** clears it. If you try to leave with only inactive
 window edits, choose **Stay** to recover them or **Discard** to leave.
 
-**Show men's whole bodies** uses a separate person outline model. The figure
-previews show the frame and label windows. Use a video preview to check
-whole-person windows on actual footage. See [Reverse mode](../settings/reverse.enabled.md).
+**Show men's whole bodies** uses a separate person outline model in photos
+and videos. A whole-person window requires its own evidence at or above
+0.40 with shipped settings. Changing window activation or **Trigger confidence**
+does not replace that evidence. The artwork omits person outlines.
+
+In **Queue**, **0 qualifying trigger intervals** means the run measured no
+activation intervals. The message says whether the background stayed clear
+or the empty-frame setting kept it obscured. A run without a reported count
+has no measurement to show. See [Reverse mode](../settings/reverse.enabled.md).
 
 ## Change models
 
@@ -103,6 +128,18 @@ Changing the detector can require [fresh detections](../explanations/regeneratio
 In **Stickers**, choose **Import stickers**, select PNG or WebP files, and choose
 **Copy to library** to keep your originals. Assign body-part labels to make
 stickers available to looks that use those labels. In **What to hide**, choose
-the **Stickers** preset for a tagged part to use its library stickers. A custom
-sticker look can also use specific files or a folder. When moving from an older
+the **Stickers** preset for a tagged part to use its library stickers. For
+specific files, open **Customize** and use **Choose sticker images** to
+select PNG or WebP files. **Choose sticker folder** adds the PNGs in that
+folder after the explicit images. Clear both path settings to return to
+tagged copies. If no image can be read, the effect uses a black bar.
+
+The image's transparency defines its outline. **Shape** sets the fallback
+bar's outline and clips the effect to the window in reverse mode. **Feather**
+softens those edges and the edge of a transparent sticker. A different image,
+changed contents at the same path, or a changed selection of images can
+produce a new render when you run the source again.
+
+To stop using a tagged copy for a part, remove that label in **Stickers**.
+Use **Remove sticker** to remove the library copy. When moving from an older
 setup, **Check for legacy stickers** previews which files and looks can be imported.
