@@ -178,6 +178,78 @@ test( 'a rejected edit reports every received value and the exact limits in sett
   expect( errorText( error ) ).toBe( expected.join( '\n' ) );
 } );
 
+test( 'a saved threshold conflict and a rejected draft display the compared values until repair', async () => {
+  vi.useFakeTimers();
+  const path = 'default_min_prob';
+  const { handlers, local, set } = settingsFixture( { [ path ]: 0.2, global_min_prob: 0.12, encode_crf: 17 } );
+  local.set( path, 0.08 );
+  local.set( 'encode_crf', 24 );
+  const problem = ( received: number ) => ( { code: 'config.rule', params: {
+    rule: 'min_prob.default_below_floor', path, received, comparison_path: 'global_min_prob', comparison_value: 0.12,
+  } } );
+  const get = () => {
+    const result = handlers[ 'engine_request/config.get' ]();
+    return { ...result, settings: result.settings.map( item => item.path === path && item.value === 0.08
+      ? { ...item, problems: [ problem( 0.08 ) ] } : item ) };
+  };
+  const host = await allSettings( {
+    ...handlers,
+    'engine_request/config.get': get,
+    'engine_request/config.set': request => {
+      const values = ( request.data as { values?: Record<string, unknown> } ).values;
+      if ( values?.[ path ] === 0.12 ) {
+        return Promise.reject( { code: 'config.invalid', params: { problems: [ problem( 0.12 ) ] } } );
+      }
+      return set( request );
+    },
+  }, path );
+  const setting = row( host, path );
+  const alert = () => setting.querySelector( '[role="alert"]' )?.textContent;
+  expect( alert() ).toBe( 'default_min_prob (0.08) is at or below global_min_prob (0.12). Raise default_min_prob above global_min_prob.' );
+  await change( setting.querySelector( 'input' )!, '0.12' );
+  await checkEdits();
+  expect( alert() ).toContain( 'default_min_prob (0.12) is at or below global_min_prob (0.12). Raise default_min_prob above global_min_prob.' );
+  expect( button( setting, 'Apply' ).disabled ).toBe( true );
+  expect( local.get( path ) ).toBe( 0.08 );
+
+  await change( setting.querySelector( 'input' )!, '0.13' );
+  await checkEdits();
+  await click( button( setting, 'Apply' ) );
+  expect( local.get( path ) ).toBe( 0.13 );
+  expect( local.get( 'encode_crf' ) ).toBe( 24 );
+  expect( alert() ).toBeUndefined();
+} );
+
+test.each( [
+  [ 'min_prob.default_below_floor', 'default_min_prob', 0, 'global_min_prob', 0,
+    'default_min_prob (0) is at or below global_min_prob (0). Raise default_min_prob above global_min_prob.' ],
+  [ 'min_prob.label_below_floor', 'reverse.windows.face_masc.min_prob', 0.12000000001, 'global_min_prob', 0.12000000002,
+    'reverse.windows.face_masc.min_prob (0.12000000001) is at or below global_min_prob (0.12000000002). Raise reverse.windows.face_masc.min_prob above global_min_prob.' ],
+  [ 'label.hysteresis_below_floor', 'default_min_prob_continue', 0.12, 'global_min_prob', 0.12,
+    'default_min_prob_continue (0.12) is at or below global_min_prob (0.12). Set default_min_prob_continue above global_min_prob and at or below its effective start threshold, or use None to disable it.' ],
+  [ 'label.hysteresis_inverted', 'reverse.windows.face_masc.min_prob_continue', 0.25,
+    'detector_backend.nudenet_v3.variants.640m.item_overrides.face_masc.min_prob', 0.24,
+    'reverse.windows.face_masc.min_prob_continue (0.25) exceeds detector_backend.nudenet_v3.variants.640m.item_overrides.face_masc.min_prob (0.24). Set reverse.windows.face_masc.min_prob_continue above global_min_prob and at or below detector_backend.nudenet_v3.variants.640m.item_overrides.face_masc.min_prob, or use None to disable it.' ],
+  [ 'reverse_trigger.below_floor', 'reverse.trigger.min_prob', 0, 'global_min_prob', 0.12,
+    'reverse.trigger.min_prob (0) is below global_min_prob (0.12). Set reverse.trigger.min_prob at or above global_min_prob.' ],
+  [ 'person_windows.below_floor', 'reverse.person_windows.evidence_min_prob', 0.08, 'global_min_prob', 0.12,
+    'reverse.person_windows.evidence_min_prob (0.08) is below global_min_prob (0.12). Set reverse.person_windows.evidence_min_prob at or above global_min_prob.' ],
+] as const )( '%s translates both operands, relation and repair', async ( rule, path, received, comparison_path, comparison_value, expected ) => {
+  const { errorText } = await import( '../../src/i18n/errors' );
+  const problem = { code: 'config.rule', params: { rule, path, received, comparison_path, comparison_value } };
+  expect( errorText( problem ) ).toBe( expected );
+  expect( errorText( { code: 'config.invalid', params: { problems: [ problem ] } } ) ).toBe( expected );
+} );
+
+test( 'ordinary rule errors retain their direct and nested wording', async () => {
+  const { errorText } = await import( '../../src/i18n/errors' );
+  const rule = 'reverse_censor.override_not_censored';
+  const problem = { code: 'config.rule', params: { rule, path: 'reverse.censor.overrides.face_masc' } };
+  expect( errorText( problem ) ).toBe( `The settings break one of their rules (${rule}).` );
+  expect( errorText( { code: 'config.invalid', params: { problems: [ problem ] } } ) )
+    .toBe( 'A reverse mode censor setting is for a label that is not censored there, so it never applies.' );
+} );
+
 test( 'every icon shows a live tray preview before save and sends the saved icon and tray requests', async () => {
   vi.useFakeTimers();
   vi.stubGlobal( 'devicePixelRatio', 1 );

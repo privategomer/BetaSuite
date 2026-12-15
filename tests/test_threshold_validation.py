@@ -36,11 +36,26 @@ class TestThresholdValidation( unittest.TestCase ):
         self.variant = self.backend['variants']['640m']['item_overrides'][FACE]
         self.rule = self.backend['class_promotion']['exposed_vulva'][0]
 
-    def problem( self, path, rule, value ):
+    def problem( self, path, rule, value, *, comparison=None ):
         errors = config._collect_validation_errors()
-        self.assertEqual( [ { 'path': path, 'rule': rule } ], [ e.params for e in errors ], errors )
+        expected = { 'path': path, 'rule': rule }
+        if comparison is not None:
+            expected.update( received=value, comparison_path=comparison[0], comparison_value=comparison[1] )
+        self.assertEqual( [ expected ], [ e.params for e in errors ], errors )
         self.assertIn( repr( value ), errors[0] )
         return errors[0]
+
+    def test_default_start_must_exceed_the_effective_floor_even_at_zero( self ):
+        for start, floor in ( ( 0, 0 ), ( 0.08, 0.12 ), ( 0.12, 0.12 ) ):
+            with self.subTest( start=start, floor=floor ):
+                cfg.global_min_prob = floor
+                cfg.default_min_prob = start
+                problem = self.problem( 'default_min_prob', 'min_prob.default_below_floor', start,
+                                        comparison=( 'global_min_prob', floor ) )
+                self.assertEqual( f'default_min_prob ({start!r}) is at or below global_min_prob ({floor!r}). '
+                                  'Raise default_min_prob above global_min_prob.', problem )
+                cfg.default_min_prob = 0.13
+                self.assertEqual( [], config._collect_validation_errors() )
 
     def test_every_model_checks_the_winning_source_even_without_a_shared_look( self ):
         self.assertNotIn( FACE, cfg.item_overrides )
@@ -48,7 +63,8 @@ class TestThresholdValidation( unittest.TestCase ):
             for value in ( 0, 0.08, cfg.global_min_prob ):
                 with self.subTest( path=path, value=value ), config_harness.preserved():
                     config_harness.set_path( tuple( path.split( '.' ) ), { 'min_prob': value } )
-                    error = self.problem( path + '.min_prob', 'min_prob.label_below_floor', value )
+                    error = self.problem( path + '.min_prob', 'min_prob.label_below_floor', value,
+                                          comparison=( 'global_min_prob', 0.12 ) )
                     self.assertIn( 'global_min_prob', error )
                     self.assertIn( '0.12', error )
 
@@ -58,7 +74,8 @@ class TestThresholdValidation( unittest.TestCase ):
         self.backend['variants']['320n'] = { 'item_overrides': { FACE: { 'min_prob': 0.01 } } }
         self.assertEqual( [], config._collect_validation_errors() )
         del self.backend['variants']['320n']
-        self.problem( LABEL + '.min_prob', 'min_prob.label_below_floor', 0 )
+        self.problem( LABEL + '.min_prob', 'min_prob.label_below_floor', 0,
+                      comparison=( 'global_min_prob', 0 ) )
 
     def test_reverse_only_applies_when_enabled_and_wins_over_the_variant( self ):
         self.backend['model_variant'] = '640m'
@@ -71,7 +88,8 @@ class TestThresholdValidation( unittest.TestCase ):
                 self.assertEqual( [], config._collect_validation_errors() )
                 cfg.reverse['enabled'] = True
                 self.assertEqual( 0.08, config.get_label_settings( FACE )['min_prob'] )
-                self.problem( path + '.' + FACE + '.min_prob', 'min_prob.label_below_floor', 0.08 )
+                self.problem( path + '.' + FACE + '.min_prob', 'min_prob.label_below_floor', 0.08,
+                              comparison=( 'global_min_prob', 0.12 ) )
                 entry['min_prob'] = 0.46
                 cfg.detector_backend['nudenet_v3']['variants']['640m']['item_overrides'][FACE]['min_prob'] = 0
                 self.assertEqual( [], config._collect_validation_errors() )
@@ -84,15 +102,18 @@ class TestThresholdValidation( unittest.TestCase ):
         self.variant['min_prob'] = 0.25
         self.assertEqual( [], config._collect_validation_errors() )
         self.variant['min_prob'] = 0.24
-        error = self.problem( 'reverse.windows.face_masc.min_prob_continue', 'label.hysteresis_inverted', 0.25 )
+        error = self.problem( 'reverse.windows.face_masc.min_prob_continue', 'label.hysteresis_inverted', 0.25,
+                              comparison=( VARIANT + '.min_prob', 0.24 ) )
         self.assertIn( '640m', error )
         self.assertIn( '0.24', error )
 
     def test_default_continuation_is_inherited_per_key_and_none_disables_it( self ):
         cfg.default_min_prob_continue = 0.12
-        self.problem( 'default_min_prob_continue', 'label.hysteresis_below_floor', 0.12 )
+        self.problem( 'default_min_prob_continue', 'label.hysteresis_below_floor', 0.12,
+                      comparison=( 'global_min_prob', 0.12 ) )
         cfg.default_min_prob_continue = 0.15
-        error = self.problem( 'default_min_prob_continue', 'label.hysteresis_inverted', 0.15 )
+        error = self.problem( 'default_min_prob_continue', 'label.hysteresis_inverted', 0.15,
+                              comparison=( VARIANT + '.min_prob', 0.14 ) )
         self.assertIn( '640m', error )
         self.variant['min_prob_continue'] = None
         self.assertEqual( [], config._collect_validation_errors() )
@@ -101,7 +122,8 @@ class TestThresholdValidation( unittest.TestCase ):
         self.face['min_prob_continue'] = 0.14
         cfg.reverse['enabled'] = True
         cfg.reverse['censor']['overrides'] = { FACE: { 'min_prob': 0.13 } }
-        error = self.problem( LABEL + '.min_prob_continue', 'label.hysteresis_inverted', 0.14 )
+        error = self.problem( LABEL + '.min_prob_continue', 'label.hysteresis_inverted', 0.14,
+                              comparison=( 'reverse.censor.overrides.face_masc.min_prob', 0.13 ) )
         self.assertIn( 'reverse', error )
         self.assertIn( '0.13', error )
 
@@ -198,8 +220,14 @@ class TestThresholdValidation( unittest.TestCase ):
                                    defaults['person_windows']['evidence_min_prob'] ) + 0.01
         errors = []
         config._validate_reverse( errors, config._valid_class_names() )
-        self.assertEqual( [ 'reverse.trigger.min_prob', 'reverse.person_windows.evidence_min_prob' ],
-                          [ error.params['path'] for error in errors ] )
+        self.assertEqual( [
+            dict( rule='reverse_trigger.below_floor', path='reverse.trigger.min_prob',
+                  received=defaults['trigger']['min_prob'], comparison_path='global_min_prob',
+                  comparison_value=cfg.global_min_prob ),
+            dict( rule='person_windows.below_floor', path='reverse.person_windows.evidence_min_prob',
+                  received=defaults['person_windows']['evidence_min_prob'], comparison_path='global_min_prob',
+                  comparison_value=cfg.global_min_prob ),
+        ], [ error.params for error in errors ] )
         cfg.reverse['enabled'] = False
         errors = []
         config._validate_reverse( errors, config._valid_class_names() )
@@ -212,7 +240,7 @@ class TestThresholdValidation( unittest.TestCase ):
         for block, key, rule in ( ( 'trigger', 'min_prob', 'reverse_trigger.below_floor' ),
                                   ( 'person_windows', 'evidence_min_prob', 'person_windows.below_floor' ) ):
             cfg.reverse[block][key] = 0.08
-            self.problem( 'reverse.' + block + '.' + key, rule, 0.08 )
+            self.problem( 'reverse.' + block + '.' + key, rule, 0.08, comparison=( 'global_min_prob', 0.12 ) )
             cfg.reverse[block][key] = cfg.global_min_prob
             self.assertEqual( [], config._collect_validation_errors() )
 

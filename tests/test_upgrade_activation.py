@@ -157,6 +157,9 @@ class ActivationTest(unittest.TestCase):
             'params': {
                 'path': 'detector_backend.nudenet_v3.variants.640m.item_overrides.face_masc.min_prob',
                 'rule': 'min_prob.label_below_floor',
+                'received': 0.14,
+                'comparison_path': 'global_min_prob',
+                'comparison_value': 0.19,
             },
         }, [error.as_error() for error in prior.errors])
 

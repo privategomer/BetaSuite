@@ -764,15 +764,12 @@ def _check_reverse_trigger( trigger, valid_classes, errors ):
         errors.append( bu_settings.rule( 'reverse_trigger.empty_list', "%s['labels'] must be None (every censored label) or a non-empty list of "
                        "class names, got %r"%( where, labels ) ) )
     if 'min_prob' in trigger or bu_reverse.enabled():
-        min_prob = trigger.get( 'min_prob', bu_reverse.settings()['trigger']['min_prob'] )
-        global_min_prob = bu_detector.global_min_prob()
-        if ( not isinstance( min_prob, ( int, float ) ) or isinstance( min_prob, bool )
-                or not ( 0 <= min_prob < 1 ) ):
-            pass   # the registry reports it
-        elif isinstance( global_min_prob, ( int, float ) ) and min_prob < global_min_prob:
-            errors.append( bu_settings.rule( 'reverse_trigger.below_floor', "%s['min_prob'] (%r) is below global_min_prob (%r). Detections under the "
-                           "floor are never stored, so the trigger would silently use the floor; set "
-                           "it at or above global_min_prob"%( where, min_prob, global_min_prob ) ) )
+        min_prob = ( trigger['min_prob'] if 'min_prob' in trigger
+                     else bu_reverse.settings()['trigger']['min_prob'] )
+        floor = bu_detector.global_min_prob()
+        if _is_cutoff( min_prob ) and _is_cutoff( floor ) and min_prob < floor:
+            errors.append( bu_settings.threshold_rule( 'reverse_trigger.below_floor', _AT_LEAST_FLOOR,
+                'reverse.trigger.min_prob', min_prob, 'global_min_prob', floor ) )
 
 
 def _check_reverse_censor( censor, windows, valid_classes, errors ):
@@ -844,14 +841,13 @@ def _check_reverse_person_windows( person_windows, valid_classes, errors ):
     both = label_sets.get( 'male_labels', set() ) & label_sets.get( 'female_labels', set() )
     if both:
         errors.append( bu_settings.rule( 'person_windows.male_and_female', "%s: %s can't be male and female evidence at once"%( where, sorted( both ) ) ) )
-    global_min_prob = bu_detector.global_min_prob()
-    floor = person_windows.get( 'evidence_min_prob' )
-    if 'evidence_min_prob' not in person_windows and bu_reverse.person_windows_enabled():
-        floor = bu_reverse.settings()['person_windows']['evidence_min_prob']
-    if ( isinstance( floor, ( int, float ) ) and isinstance( global_min_prob, ( int, float ) )
-            and floor < global_min_prob ):
-        errors.append( bu_settings.rule( 'person_windows.below_floor', "%s['evidence_min_prob'] (%r) is below global_min_prob (%r): detections under the "
-                       "floor are never stored. Set it at or above global_min_prob."%( where, floor, global_min_prob ) ) )
+    if 'evidence_min_prob' in person_windows or bu_reverse.person_windows_enabled():
+        evidence = ( person_windows['evidence_min_prob'] if 'evidence_min_prob' in person_windows
+                     else bu_reverse.settings()['person_windows']['evidence_min_prob'] )
+        floor = bu_detector.global_min_prob()
+        if _is_cutoff( evidence ) and _is_cutoff( floor ) and evidence < floor:
+            errors.append( bu_settings.threshold_rule( 'person_windows.below_floor', _AT_LEAST_FLOOR,
+                'reverse.person_windows.evidence_min_prob', evidence, 'global_min_prob', floor ) )
 
 
 def _validate_person_backend( errors ):
@@ -1997,39 +1993,50 @@ def _is_probability( value ):
     return isinstance( value, ( int, float ) ) and not isinstance( value, bool ) and 0 <= value <= 1
 
 
+def _is_cutoff( value ):
+    # The registry reports bad types and values outside the cutoff range.
+    return _is_probability( value ) and value < 1
+
+
+_ABOVE_FLOOR = ( '{path} ({received!r}) is at or below {comparison_path} ({comparison_value!r}). '
+                 'Raise {path} above {comparison_path}.' )
+_AT_LEAST_FLOOR = ( '{path} ({received!r}) is below {comparison_path} ({comparison_value!r}). '
+                    'Set {path} at or above {comparison_path}.' )
+
+
 def _check_label_thresholds( resolved, sources, floor, errors ):
     """Check each pair after inheritance, reporting the two actual source paths."""
     start, stay = _label_thresholds( resolved )
     start_path = sources.get( 'min_prob', 'default_min_prob' )
-    if 'min_prob' in sources and _is_probability( start ) and start <= floor:
-        errors.append( bu_settings.rule( 'min_prob.label_below_floor',
-            "%s (%r) is at or below global_min_prob (%r). Set min_prob above the global floor "
-            "or lower global_min_prob."%( start_path, start, floor ), path=start_path ) )
+    if 'min_prob' in sources and _is_cutoff( start ) and start <= floor:
+        errors.append( bu_settings.threshold_rule( 'min_prob.label_below_floor', _ABOVE_FLOOR,
+            start_path, start, 'global_min_prob', floor ) )
 
-    if not _is_probability( stay ) or not 0 < stay < 1:
+    if not _is_cutoff( stay ) or stay == 0:
         return  # Disabled or reported by the registry.
     stay_path = sources.get( 'min_prob_continue', 'default_min_prob_continue' )
-    if _is_probability( start ) and stay > start:
-        errors.append( bu_settings.rule( 'label.hysteresis_inverted',
-            "%s (%r) exceeds %s (%r), which inverts hysteresis. Set min_prob_continue at or below "
-            "min_prob, or use None to disable it."%( stay_path, stay, start_path, start ), path=stay_path ) )
+    if _is_cutoff( start ) and stay > start:
+        errors.append( bu_settings.threshold_rule( 'label.hysteresis_inverted',
+            '{path} ({received!r}) exceeds {comparison_path} ({comparison_value!r}). '
+            'Set {path} above global_min_prob and at or below {comparison_path}, or use None to disable it.',
+            stay_path, stay, start_path, start ) )
     if stay <= floor:
-        errors.append( bu_settings.rule( 'label.hysteresis_below_floor',
-            "%s (%r) is at or below global_min_prob (%r). Raise min_prob_continue above the global "
-            "floor or use None to disable it."%( stay_path, stay, floor ), path=stay_path ) )
+        errors.append( bu_settings.threshold_rule( 'label.hysteresis_below_floor',
+            '{path} ({received!r}) is at or below {comparison_path} ({comparison_value!r}). '
+            'Set {path} above {comparison_path} and at or below its effective start threshold, '
+            'or use None to disable it.', stay_path, stay, 'global_min_prob', floor ) )
 
 
 def _validate_min_prob_floor_consistency( errors ):
     """A variant without its own block can be the only reader of a backend threshold."""
     floor = bu_detector.global_min_prob()
-    if not _is_probability( floor ) or floor == 1:
+    if not _is_cutoff( floor ):
         return  # The registry reports it.
 
     default = getattr( betaconfig, 'default_min_prob', None )
-    if _is_probability( default ) and default <= floor:
-        errors.append( bu_settings.rule( 'min_prob.default_below_floor',
-            "default_min_prob (%r) is at or below global_min_prob (%r). Raise default_min_prob "
-            "above the global floor or lower global_min_prob."%( default, floor ) ) )
+    if _is_cutoff( default ) and default <= floor:
+        errors.append( bu_settings.threshold_rule( 'min_prob.default_below_floor', _ABOVE_FLOOR,
+            'default_min_prob', default, 'global_min_prob', floor ) )
 
     # Shared looks need not include a detected, promoted or reverse-only label.
     # Several variants can inherit the same bad setting. Report each conflict once.
