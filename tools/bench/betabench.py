@@ -1946,7 +1946,8 @@ def _geometry_of( boxes, frame_width, frame_height ):
 def _measure_source( source, file_hash, boxes, geometry_label, fps, threshold ):
     """One row: timing from the best cached cut scan, geometry from boxes."""
     duration = bu_video.probe_duration_seconds( source['path'] )
-    cached = bu_video.cached_shot_cuts( file_hash, fps, threshold, duration )
+    cached = ( bu_video.cached_shot_cuts( file_hash, fps, threshold, duration )
+               if betaconfig.shot_cut_detection_enabled else None )
     if cached is None:
         signals = bu_detector.structure_signals( None, None )
         mid_fraction = None
@@ -2017,7 +2018,7 @@ def bench_structure( args, logger ):
     --include-held-back.
     """
     fps = betaconfig.video_censor_fps
-    threshold = getattr( betaconfig, 'shot_cut_threshold', 0.5 )
+    threshold = betaconfig.shot_cut_threshold
     labels = set( getattr( betaconfig, 'items_to_censor', [] ) )
 
     sources = selected_source_videos( args, logger )
@@ -2318,7 +2319,13 @@ def bench_structure_scan( args, logger ):
     import concurrent.futures
 
     fps = betaconfig.video_censor_fps
-    threshold = getattr( betaconfig, 'shot_cut_threshold', 0.5 )
+    threshold = betaconfig.shot_cut_threshold
+    scan_enabled = betaconfig.shot_cut_detection_enabled
+    slices = getattr( args, 'geometry_slices', 0 ) or 0
+    if not scan_enabled:
+        logger.info( "whole-file shot-cut scans disabled by shot_cut_detection_enabled" )
+        if not slices:
+            return { 'structure_scan': [] }
     sources = selected_source_videos( args, logger )
     pending = []
     for source in sources:
@@ -2328,7 +2335,10 @@ def bench_structure_scan( args, logger ):
             logger.warning( "cannot read %s: %s"%( source['path'], err ) )
             continue
         source['file_hash'] = file_hash
-        if os.path.exists( bu_cache.shot_cut_path_for( file_hash, fps, threshold ) ):
+        if not scan_enabled:
+            continue
+        scan_path = bu_cache.shot_cut_path_for( file_hash, fps, threshold )
+        if bu_video.read_shot_cut_cache( scan_path, logger ) is not None:
             logger.debug( "already scanned: %s"%( source['name'], ) )
             continue
         pending.append( source )
@@ -2344,7 +2354,7 @@ def bench_structure_scan( args, logger ):
             const_paths = { name: getattr( betaconst, name )
                             for name in bu_video.SCAN_WORKER_PATHS }
             futures = { pool.submit( bu_video.scan_whole_file_in_worker, s['path'],
-                                     s['file_hash'], fps, threshold, const_paths ): s
+                                     s['file_hash'], fps, threshold, const_paths, enabled=scan_enabled ): s
                         for s in pending }
             for done_count, future in enumerate( concurrent.futures.as_completed( futures ), 1 ):
                 path, cut_count, seconds, error = future.result()
@@ -2359,7 +2369,6 @@ def bench_structure_scan( args, logger ):
                                   'seconds': round( seconds, 1 ), 'error': error } )
         logger.info( "whole-file scans finished in %.0fs"%( time.perf_counter() - started, ) )
 
-    slices = getattr( args, 'geometry_slices', 0 ) or 0
     if slices > 0:
         _detect_geometry_slices( args, logger, [ s for s in sources if s.get( 'file_hash' ) ],
                                  slices )
@@ -2505,7 +2514,7 @@ def _measure_overlap( args, logger, video_path, caches ):
 
     seconds = args.seconds
     fps = betaconfig.video_censor_fps
-    threshold = getattr( betaconfig, 'shot_cut_threshold', 0.5 )
+    threshold = betaconfig.shot_cut_threshold
     file_hash = bu_hash.md5_for_file( video_path, 16 )
     source = bu_video.open_video_source( video_path, file_hash, logger )
     detector = bu_detector.get_detector()
@@ -2588,7 +2597,8 @@ def _run_scan_pool( workers, video_paths, hashes, fps, threshold, seconds, cache
     with concurrent.futures.ProcessPoolExecutor( max_workers=workers ) as pool:
         results = list( pool.map( bu_video.scan_whole_file_in_worker, video_paths, hashes,
                                   [ fps ] * count, [ threshold ] * count,
-                                  [ const_paths ] * count, [ seconds ] * count ) )
+                                  [ const_paths ] * count, [ seconds ] * count,
+                                  [ betaconfig.shot_cut_detection_enabled ] * count ) )
     wall = time.perf_counter() - started
     return wall, [ r[3] for r in results if r[3] ]
 
@@ -2597,7 +2607,7 @@ def _measure_scan_workers( args, logger, video_paths, caches ):
     """structure-scan throughput at several worker counts, on the same files."""
     seconds = args.seconds
     fps = betaconfig.video_censor_fps
-    threshold = getattr( betaconfig, 'shot_cut_threshold', 0.5 )
+    threshold = betaconfig.shot_cut_threshold
     hashes = [ bu_hash.md5_for_file( path, 16 ) for path in video_paths ]
     cores = os.cpu_count() or 1
     counts, untested = _scan_worker_counts( cores, len( video_paths ) )
@@ -2658,6 +2668,9 @@ def bench_concurrency( args, logger ):
     warm-up pass, so no timing is a cache hit and nothing real is read
     or written. --trials repeats the overlap measurement (median kept).
     """
+    if not betaconfig.shot_cut_detection_enabled:
+        logger.info( "shot-cut concurrency measurements disabled by shot_cut_detection_enabled" )
+        return { 'concurrency': {} }
     sources = [ s['path'] for s in selected_source_videos( args, logger ) ]
     if not sources and not args.video:
         logger.warning( "no source videos found" )

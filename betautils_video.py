@@ -39,11 +39,14 @@ import math
 import os
 import shutil
 import subprocess
+import tempfile
 import threading
 import time
+import zlib
 
 import cv2
 
+import betaconfig
 import betaconst
 import betautils_cache_paths as bu_cache
 import betautils_detector as bu_detector
@@ -208,7 +211,7 @@ def iter_sampled_frames( cap, vid_fps, sample_fps, offset_seconds=0.0,
 # Shot-cut detection
 # ---------------------------------------------------------------------------
 
-def detect_shot_cuts( cap, vid_fps, sample_fps, threshold=0.6, max_seconds=None ):
+def detect_shot_cuts( cap, vid_fps, sample_fps, threshold=None, max_seconds=None ):
     """
     Find hard-cut timestamps, so tracking never smooths a box across a
     scene change.
@@ -258,7 +261,8 @@ def detect_shot_cuts( cap, vid_fps, sample_fps, threshold=0.6, max_seconds=None 
         sample_fps: Samples per second. Pass betaconfig.video_censor_fps
             so cut timestamps land on the same grid as detections.
         threshold: Bhattacharyya distance a pair must meet. Higher means
-            fewer, more confident cuts.
+            fewer, more confident cuts. None uses the current configured
+            shot_cut_threshold.
         max_seconds: Stop scanning after this many seconds from the
             capture's current position, or None to scan to EOF. A
             preview run passes its window here; previously a 20-second
@@ -268,6 +272,8 @@ def detect_shot_cuts( cap, vid_fps, sample_fps, threshold=0.6, max_seconds=None 
         A sorted list of cut timestamps in seconds. Each is the
         timestamp of the sample that OPENS the new shot.
     """
+    if threshold is None:
+        threshold = betaconfig.shot_cut_threshold
     step_frames = max( 1, round( vid_fps / sample_fps ) )
     max_frames = None if max_seconds is None else int( math.ceil( max_seconds * vid_fps ) )
 
@@ -1074,8 +1080,60 @@ class CachedShotCuts( object ):
         self.is_whole_file = is_whole_file
 
 
+_SHOT_CUT_CACHE_ERRORS = ( OSError, EOFError, ValueError, OverflowError, RecursionError, zlib.error )
+
+
+def _read_shot_cut_cache( path ):
+    """Read numeric scan timestamps, rejecting corrupt data before profile selection."""
+    cuts = bu_hash.read_json( path )
+    if not isinstance( cuts, list ) or any(
+        type( cut ) not in ( int, float ) or not math.isfinite( cut ) or cut < 0 for cut in cuts
+    ):
+        raise ValueError( 'expected a list of finite, nonnegative cut timestamps' )
+    return sorted( float( cut ) for cut in cuts )
+
+
+def read_shot_cut_cache( path, logger=None ):
+    """Read a scan by exact path, or return None when it is missing or unusable."""
+    try:
+        return _read_shot_cut_cache( path )
+    except FileNotFoundError:
+        return None
+    except _SHOT_CUT_CACHE_ERRORS as err:
+        if logger is not None:
+            logger.warning( "unreadable shot-cut cache %s (%s)"%(path, err) )
+        return None
+
+
+def _write_shot_cut_cache( cuts, path ):
+    """Publish a complete scan even when workers scan duplicate sources concurrently."""
+    folder = os.path.dirname( path )
+    os.makedirs( folder, exist_ok=True )
+    fd, temporary = tempfile.mkstemp( prefix='.shot-cut-', dir=folder )
+    os.close( fd )
+    try:
+        bu_hash.write_json( cuts, temporary )
+        delays = iter( ( 0.01, 0.02, 0.04, 0.08 ) )
+        while True:
+            try:
+                os.replace( temporary, path )
+                break
+            except OSError as err:
+                # Windows can block replacement while a reader holds the destination open.
+                if getattr( err, 'winerror', None ) not in ( 5, 32 ):
+                    raise
+                if read_shot_cut_cache( path ) is not None:
+                    break  # A competing writer already published a usable scan.
+                delay = next( delays, None )
+                if delay is None:
+                    raise
+                time.sleep( delay )
+    finally:
+        _remove_quietly( temporary )
+
+
 def cached_shot_cuts( file_hash, sample_fps, threshold, duration_seconds,
-                      prefer_preview_suffix=None ):
+                      prefer_preview_suffix=None, *, require_preview_suffix=False ):
     """
     The best cached shot-cut scan for one video, for tools that read
     what a run already wrote rather than scanning themselves.
@@ -1095,6 +1153,8 @@ def cached_shot_cuts( file_hash, sample_fps, threshold, duration_seconds,
         prefer_preview_suffix: When given, a scan of exactly that slice
             wins over the default order, so a replay of a slice's
             detections measures the window that slice's run measured.
+            A suffix shared by different windows leaves the scan unknown.
+        require_preview_suffix: Use only the requested suffix.
 
     Returns:
         A CachedShotCuts, or None when no readable cache exists. None
@@ -1102,17 +1162,20 @@ def cached_shot_cuts( file_hash, sample_fps, threshold, duration_seconds,
     """
     candidates = bu_cache.shot_cut_caches_for( file_hash, sample_fps, threshold )
     if prefer_preview_suffix is not None:
-        candidates = ( [ c for c in candidates if c[1]['preview_suffix'] == prefer_preview_suffix ]
-                       + [ c for c in candidates if c[1]['preview_suffix'] != prefer_preview_suffix ] )
+        preferred = [ c for c in candidates if c[1]['preview_suffix'] == prefer_preview_suffix ]
+        windows = { (scan['offset_seconds'], scan['max_seconds']) for _, scan in preferred }
+        if len( windows ) > 1:
+            return None
+        candidates = ( preferred if require_preview_suffix else
+                       preferred + [ c for c in candidates if c[1]['preview_suffix'] != prefer_preview_suffix ] )
     for path, parsed in candidates:
-        try:
-            cuts = sorted( float( t ) for t in bu_hash.read_json( path ) )
-        except Exception:                                  # noqa: BLE001
+        cuts = read_shot_cut_cache( path )
+        if cuts is None:
             continue
         window = bu_detector.scanned_window_seconds(
             duration_seconds, parsed['offset_seconds'], parsed['max_seconds'] )
-        return CachedShotCuts( cuts, window, parsed['offset_seconds'], path,
-                               parsed['max_seconds'] is None )
+        whole = parsed['max_seconds'] is None and parsed['offset_seconds'] == 0
+        return CachedShotCuts( cuts, window, parsed['offset_seconds'], path, whole )
     return None
 
 
@@ -1166,7 +1229,7 @@ class BackgroundShotCutScan( object ):
 
 def shot_cuts_for_source( source, file_hash, sample_fps, threshold,
                           preview_offset_seconds=0.0, preview_max_seconds=None,
-                          preview_suffix='', enabled=True, logger=None ):
+                          preview_suffix='', enabled=None, logger=None ):
     """
     Shot-cut timestamps for one video, cached on disk.
 
@@ -1185,8 +1248,8 @@ def shot_cuts_for_source( source, file_hash, sample_fps, threshold,
             whole file.
         preview_suffix: Cache-key suffix from
             betautils_cache_paths.preview_cache_suffix.
-        enabled: False returns None with no scan and no cache read, so
-            a project that never sees quick-cut footage pays nothing.
+        enabled: None uses the current configured shot_cut_detection_enabled.
+            False returns None without opening a capture or reading the cache.
         logger: Optional logger.
 
     Returns:
@@ -1195,20 +1258,19 @@ def shot_cuts_for_source( source, file_hash, sample_fps, threshold,
         return [] as well, which made "never looked" indistinguishable
         from "looked and found no cuts" for every caller downstream.
     """
-    logger = logger or bu_log.get_logger()
+    if enabled is None:
+        enabled = betaconfig.shot_cut_detection_enabled
     if not enabled:
         return None
 
+    logger = logger or bu_log.get_logger()
     cache_path = bu_cache.shot_cut_path_for(
-        file_hash, sample_fps, threshold, preview_suffix, preview_max_seconds )
-    if os.path.exists( cache_path ):
-        try:
-            cuts = bu_hash.read_json( cache_path )
-            logger.debug( "shot cuts for %s: %d from cache"%(file_hash, len( cuts )) )
-            return cuts
-        except Exception as err:
-            logger.warning( "corrupt shot-cut cache %s (%s), rescanning"%(cache_path, err) )
-            _remove_quietly( cache_path )
+        file_hash, sample_fps, threshold, preview_suffix, preview_max_seconds,
+        preview_offset_seconds=preview_offset_seconds )
+    cuts = read_shot_cut_cache( cache_path, logger )
+    if cuts is not None:
+        logger.debug( "shot cuts for %s at threshold %r: %d from cache"%(file_hash, threshold, len( cuts )) )
+        return cuts
 
     scan_cap = source.open_capture()
     try:
@@ -1220,9 +1282,9 @@ def shot_cuts_for_source( source, file_hash, sample_fps, threshold,
     finally:
         scan_cap.release()
 
-    logger.info( "shot-cut scan for %s: %d cut(s)"%(
-        os.path.basename( source.original_path ), len( cut_times ) ) )
-    bu_hash.write_json( cut_times, cache_path )
+    logger.info( "shot-cut scan for %s at threshold %r: %d cut(s)"%(
+        os.path.basename( source.original_path ), threshold, len( cut_times ) ) )
+    _write_shot_cut_cache( cut_times, cache_path )
     return cut_times
 
 
@@ -1230,7 +1292,7 @@ SCAN_WORKER_PATHS = ( 'shot_cut_dir', 'transcode_cache_dir', 'file_hash_cache_pa
 
 
 def scan_whole_file_in_worker( path, file_hash, fps, threshold, const_paths=None,
-                               max_seconds=None ):
+                               max_seconds=None, enabled=None ):
     """
     A whole-file shot-cut scan for a worker process, written to betatv's
     own cache. Lives here rather than in betabench so a process pool can
@@ -1248,9 +1310,14 @@ def scan_whole_file_in_worker( path, file_hash, fps, threshold, const_paths=None
 
     max_seconds bounds the scan for measurement (betabench concurrency);
     None, the default, scans the whole file.
+    enabled carries the parent's setting through spawn.
 
     Returns (path, cut_count or None, seconds, error or None).
     """
+    if enabled is None:
+        enabled = betaconfig.shot_cut_detection_enabled
+    if not enabled:
+        return ( path, None, 0.0, None )
     for name, value in ( const_paths or {} ).items():
         setattr( betaconst, name, value )
     worker_logger = bu_log.silent_logger( 'betasuite.scan-worker' )
@@ -1260,7 +1327,7 @@ def scan_whole_file_in_worker( path, file_hash, fps, threshold, const_paths=None
         try:
             cuts = shot_cuts_for_source( source, file_hash, fps, threshold,
                                          preview_max_seconds=max_seconds,
-                                         logger=worker_logger )
+                                         enabled=enabled, logger=worker_logger )
         finally:
             source.cap.release()
         return ( path, len( cuts ), time.perf_counter() - started, None )

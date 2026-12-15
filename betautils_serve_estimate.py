@@ -32,7 +32,6 @@ THE PROBE
 """
 
 import copy
-import math
 import os
 import threading
 
@@ -92,8 +91,8 @@ def context():
         'preview_encode_preset': getattr( betaconfig, 'preview_encode_preset', 'ultrafast' ),
         'sample_fps': rules.base_fps,
         'profile_rules': rules,
-        'scan_enabled': getattr( betaconfig, 'shot_cut_detection_enabled', True ),
-        'scan_threshold': getattr( betaconfig, 'shot_cut_threshold', 0.5 ),
+        'scan_enabled': betaconfig.shot_cut_detection_enabled,
+        'scan_threshold': betaconfig.shot_cut_threshold,
         'sizes': sizes,
         # The worker can have different model weights or NMS settings
         # by the time the catalog is read. Pin every size in this view.
@@ -161,22 +160,36 @@ def stream_facts( path, probe=None ):
     return { 'duration': duration, 'fps': fps, 'width': width, 'height': height }
 
 
+def _scan_window( facts, ctx ):
+    """Resolve the exact scan start and bound, with an unknown start for random previews."""
+    import betautils_video as bu_video
+    if not ctx['preview']:
+        return 0.0, None
+    duration = facts['duration']
+    limit = ctx['preview_max']
+    start = ctx.get( 'preview_start' )
+    if start is None and ctx.get( 'preview_random', True ) and duration > limit:
+        # Shorter clips have only one possible slice, even in random mode.
+        return None, limit
+    fps = facts['fps']
+    frames = duration * fps
+    offset, unlimited = bu_video.resolve_preview_slice( fps, frames, True, limit, start )
+    return offset, None if unlimited else limit
+
+
 def _video_window( facts, ctx ):
     """Return the duration and cache suffix without drawing a random preview."""
     import betautils_video as bu_video
     duration = facts['duration']
     if not ctx['preview']:
         return duration, ''
-    limit = ctx['preview_max']
-    start = ctx.get( 'preview_start' )
-    if start is None and ctx.get( 'preview_random', True ) and duration > limit:
-        # Shorter clips have only one possible slice, even in random mode.
-        return bu_estimate.window_seconds( duration, True, limit ), None
+    offset, bound = _scan_window( facts, ctx )
+    window_seconds = bu_estimate.window_seconds( duration, bound is not None, bound )
+    if offset is None:
+        return window_seconds, None
     fps = facts['fps']
-    frames = duration * fps
-    offset, unlimited = bu_video.resolve_preview_slice( fps, frames, True, limit, start )
-    suffix = bu_video.preview_suffix_for_slice( fps, frames, True, limit, offset, unlimited )
-    return bu_estimate.window_seconds( duration, not unlimited, limit ), suffix
+    suffix = bu_video.preview_suffix_for_slice( fps, duration * fps, True, bound, offset, bound is None )
+    return window_seconds, suffix
 
 
 def cache_state( digest, facts, ctx ):
@@ -221,20 +234,16 @@ def _sample_rate( path, digest, facts, duration, suffix, ctx, types ):
 
     if digest is not None and suffix is not None:
         import betautils_cache_paths as bu_cache
-        import betautils_hash as bu_hash
+        import betautils_video as bu_video
 
-        start = ctx.get( 'preview_start' )
-        bound = ctx['preview_max'] if ctx['preview'] and ( start is None or start < facts['duration'] ) else None
-        scan_path = bu_cache.shot_cut_path_for( digest, rules.base_fps, ctx['scan_threshold'], suffix, bound )
-        try:
-            cuts = bu_hash.read_json( scan_path )
-            if isinstance( cuts, list ) and all( type( cut ) in ( int, float ) and math.isfinite( cut ) and cut >= 0
-                                                 for cut in cuts ):
-                signals = bu_detector.structure_signals( cuts, duration )
-                profile, _ = rules.measured( signals.cuts_per_min, signals.short_shot_fraction )
-                return rules.sample_fps( profile ), True
-        except ( OSError, ValueError, OverflowError, EOFError ):
-            pass  # No usable scan of exactly this window, so price fresh work conservatively.
+        offset, bound = _scan_window( facts, ctx )
+        scan_path = bu_cache.shot_cut_path_for( digest, rules.base_fps, ctx['scan_threshold'], suffix, bound,
+                                              preview_offset_seconds=offset )
+        cuts = bu_video.read_shot_cut_cache( scan_path )
+        if cuts is not None:
+            signals = bu_detector.structure_signals( cuts, duration )
+            profile, _ = rules.measured( signals.cuts_per_min, signals.short_shot_fraction )
+            return rules.sample_fps( profile ), True
     return max( rates ), False
 
 

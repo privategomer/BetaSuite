@@ -617,10 +617,10 @@ def process_one_video( root, fname, censored_folder, file_index, total_files, se
         source_path = os.path.join( root, fname )
         shot_cut_args = (
             source, file_hash, betaconfig.video_censor_fps,
-            getattr( betaconfig, 'shot_cut_threshold', 0.5 ),
+            betaconfig.shot_cut_threshold,
             preview_offset_seconds, effective_preview_seconds, preview_suffix )
         shot_cut_kwargs = {
-            'enabled': getattr( betaconfig, 'shot_cut_detection_enabled', True ),
+            'enabled': betaconfig.shot_cut_detection_enabled,
             'logger': logger,
         }
         scanned_seconds = bu_detector.scanned_window_seconds(
