@@ -25,8 +25,8 @@ This module owns the settings and the time axis only. The compositor
 lives in betautils_censor (censor_img_reverse) beside every other
 renderer, and the per-label resolution of a window's settings lives in
 betautils_detector.get_item_overrides, the one place every label's
-settings are resolved. This module imports nothing from the project but
-betaconfig, so any of those can import it without a cycle.
+settings are resolved. This module depends on betaconfig and the
+settings registry, which are independent of the processing stages.
 
 The design, its error economics and the phase 0 cost measurements are in
 CONFIG_REFERENCE.md -> "Reverse mode".
@@ -36,6 +36,7 @@ import bisect
 from copy import deepcopy
 
 import betaconfig
+import betautils_settings as bu_settings
 
 
 # Keys that decide how a region LOOKS. A window never inherits these from
@@ -55,7 +56,7 @@ EMPTY_FRAME_POLICIES = ( 'passthrough', 'obscure' )
 _NESTED = ( 'trigger', 'censor', 'person_windows' )
 _REQUIRED_FLOORS = { 'trigger': 'min_prob', 'person_windows': 'evidence_min_prob' }
 _MISSING = object()
-_DEFAULTS = betaconfig._processor_defaults( 'reverse' )
+_DEFAULTS = bu_settings.processor_defaults( 'reverse' )
 for _name, _key in _REQUIRED_FLOORS.items():
     _DEFAULTS.setdefault( _name, {} ).setdefault( _key, _MISSING )
 DEFAULTS = deepcopy( _DEFAULTS )  # Used by config validation.
@@ -86,7 +87,7 @@ def settings():
             if key in nested:
                 values[key] = nested[key]
             elif default is _MISSING:
-                raise betaconfig._missing_processor_tuning( f'reverse.{name}.{key}' )
+                raise bu_settings.missing_processor_tuning( f'reverse.{name}.{key}' )
             else:
                 values[key] = deepcopy( default )
         resolved[name] = values

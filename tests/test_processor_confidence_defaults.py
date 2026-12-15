@@ -90,6 +90,12 @@ del person_backend['yolo11_seg']['min_prob']
 del person_backend['rf_detr_seg']['min_prob']
 """ )
 
+    def test_missing_backend_blocks_report_each_required_field( self ):
+        self.run_check( 'missing_backend_blocks', person="""
+del person_backend['yolo11_seg']
+del person_backend['rf_detr_seg']
+""" )
+
 
 def load_tests( loader, _tests, _pattern ):
     # The named checks run in fresh interpreters with the fixture's config.
@@ -235,11 +241,16 @@ class ProcessorChecks( unittest.TestCase ):
         self.assertEqual( 0.5, person.resolve_config( 'rf_detr_seg' )['min_prob'] )
 
     def isolated( self ):
+        import betautils_settings as registry
+
+        self.assertNotIn( 'betaconfig', sys.modules )
         import betaconfig
 
         betaconfig.reverse['frame_style']['strength'] = 99
         betaconfig.reverse['person_windows']['male_labels'].append( 'exposed_chest' )
         betaconfig.person_backend['yolo11_seg']['picture_size'] = 96
+        registry.processor_defaults( 'reverse' )['person_windows']['male_labels'].clear()
+        registry.processor_defaults( 'person_backend', 'yolo11_seg' )['picture_size'] = 128
         from segmenters import rf_detr_seg
         import betautils_reverse as reverse
         from segmenters import yolo11_seg
@@ -286,3 +297,28 @@ class ProcessorChecks( unittest.TestCase ):
         self.assertEqual( 0, settings['person_windows']['evidence_min_prob'] )
         self.assertEqual( 0, person.resolve_config( 'yolo11_seg' )['min_prob'] )
         self.assertEqual( 0, person.resolve_config( 'rf_detr_seg' )['min_prob'] )
+
+    def missing_backend_blocks( self ):
+        from segmenters import rf_detr_seg, yolo11_seg
+
+        cases = [
+            ( 'yolo11_seg', yolo11_seg,
+              { 'model_variant': 'n', 'picture_size': 320, 'min_prob': 0, 'nms_iou': 0, 'batch_size': None },
+              { 'model_variant': 'one of m, n, s', 'picture_size': 'a positive multiple of 32',
+                'nms_iou': 'a number above 0 and below 1' } ),
+            ( 'rf_detr_seg', rf_detr_seg,
+              { 'model_variant': 'medium', 'min_prob': 0, 'batch_size': None },
+              { 'model_variant': 'one of medium, nano, small' } ),
+        ]
+        for name, segmenter, supplied, other_expectations in cases:
+            resolved = segmenter.resolve_config( supplied )
+            self.assertEqual( supplied, { key: resolved[key] for key in supplied } )
+            expectations = { 'min_prob': 'a number above 0 and below 1',
+                             'batch_size': 'a whole number at least 1 or None', **other_expectations }
+            for key, expected in expectations.items():
+                with self.subTest( backend=name, key=key ):
+                    partial = { field: value for field, value in supplied.items() if field != key }
+                    with self.assertRaises( RuntimeError ) as error:
+                        segmenter.resolve_config( partial )
+                    self.assertIn( f'person_backend.{name}.{key} is missing', str( error.exception ) )
+                    self.assertIn( f'Expected {expected}.', str( error.exception ) )

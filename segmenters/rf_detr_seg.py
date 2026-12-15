@@ -52,14 +52,13 @@ import os
 import cv2
 import numpy as np
 
-import betaconfig
 import betautils_detector as bu_detector
 import betautils_models as bu_models
+import betautils_settings as bu_settings
 
 
 def _rule( rule_id, text ):
     """An error with a stable rule id for the engine protocol (betautils_settings.rule)."""
-    import betautils_settings as bu_settings
     return bu_settings.rule( rule_id, text )
 
 
@@ -76,7 +75,7 @@ VARIANTS = {
 # small, with about the same outline quality, at 1.9x small's time on a GPU,
 # and every size here is another ~260 MB to host and download.
 
-_DEFAULTS = betaconfig._processor_defaults( 'person_backend', 'rf_detr_seg' )
+_DEFAULTS = bu_settings.processor_defaults( 'person_backend', 'rf_detr_seg' )
 
 # Column of 'person' in the labels output: the export keeps COCO's sparse
 # category ids, where 0 is unused and 1 is person.
@@ -98,7 +97,7 @@ def _resolve_variant( config ):
     name = os.environ.get( bu_person.VARIANT_OVERRIDE_ENV_VAR ) or config.get( 'model_variant' )
     if not name:
         if 'model_variant' not in _DEFAULTS:
-            raise betaconfig._missing_processor_tuning( 'person_backend.rf_detr_seg.model_variant',
+            raise bu_settings.missing_processor_tuning( 'person_backend.rf_detr_seg.model_variant',
                                                         'one of ' + ', '.join( sorted( VARIANTS ) ) )
         name = _DEFAULTS['model_variant']
     if name not in VARIANTS:
@@ -119,7 +118,7 @@ def resolve_config( config ):
             'batch_size':    config['batch_size'],
         }
     except KeyError as err:
-        raise betaconfig._missing_processor_tuning( f'person_backend.rf_detr_seg.{err.args[0]}' ) from None
+        raise bu_settings.missing_processor_tuning( f'person_backend.rf_detr_seg.{err.args[0]}' ) from None
 
 
 def validate_config( config, errors ):

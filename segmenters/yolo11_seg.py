@@ -37,14 +37,13 @@ import os
 import cv2
 import numpy as np
 
-import betaconfig
 import betautils_detector as bu_detector
 import betautils_models as bu_models
+import betautils_settings as bu_settings
 
 
 def _rule( rule_id, text ):
     """An error with a stable rule id for the engine protocol (betautils_settings.rule)."""
-    import betautils_settings as bu_settings
     return bu_settings.rule( rule_id, text )
 
 
@@ -54,7 +53,7 @@ VARIANTS = {
     'm': { 'model_path': '../resources/model/yolo11m-seg.onnx', 'native_size': 640 },
 }
 
-_DEFAULTS = betaconfig._processor_defaults( 'person_backend', 'yolo11_seg' )
+_DEFAULTS = bu_settings.processor_defaults( 'person_backend', 'yolo11_seg' )
 
 PERSON_CLASS = 0
 NUM_CLASSES = 80
@@ -76,7 +75,7 @@ def _resolve_variant( config ):
     name = os.environ.get( bu_person.VARIANT_OVERRIDE_ENV_VAR ) or config.get( 'model_variant' )
     if not name:
         if 'model_variant' not in _DEFAULTS:
-            raise betaconfig._missing_processor_tuning( 'person_backend.yolo11_seg.model_variant',
+            raise bu_settings.missing_processor_tuning( 'person_backend.yolo11_seg.model_variant',
                                                         'one of ' + ', '.join( sorted( VARIANTS ) ) )
         name = _DEFAULTS['model_variant']
     if name not in VARIANTS:
@@ -101,7 +100,7 @@ def resolve_config( config ):
     except KeyError as err:
         key = err.args[0]
         expected = f'a positive multiple of {STRIDE}' if key == 'picture_size' else None
-        raise betaconfig._missing_processor_tuning( f'person_backend.yolo11_seg.{key}', expected ) from None
+        raise bu_settings.missing_processor_tuning( f'person_backend.yolo11_seg.{key}', expected ) from None
 
 
 def validate_config( config, errors ):
