@@ -344,6 +344,40 @@ def play(ui, label, path, *, scrub=False):
     ui.click(CATALOG['nav.library'])
 
 
+def rescan(ui):
+    before = messages()
+    ui.click(CATALOG['library.rescan'])
+    position, request = wait(ui.app, 'rescan command', lambda: next((
+        (position, msg) for position, msg in enumerate(messages()[len(before):], start=len(before))
+        if msg['kind'] == 'cmd' and msg['name'] == 'catalog.rescan'), None))
+    scan_id = request['data'].get('scan_id')
+    require(isinstance(scan_id, str) and re.fullmatch(r'[0-9a-f]{32}', scan_id),
+            f'invalid rescan scan_id: {scan_id!r}')
+    require(not any(msg['kind'] == 'cmd' and msg['name'] == 'catalog.rescan'
+                    and msg['data'].get('scan_id') == scan_id for msg in before),
+            f'reused rescan scan_id: {scan_id}')
+
+    # The engine can finish before it acknowledges scheduling. Search for
+    # both messages from the command onward, fencing off earlier transcript entries.
+    response = wait(ui.app, f'rescan acknowledgement for {scan_id}', lambda: next((
+        msg for msg in messages()[position + 1:] if msg['kind'] == 'result'
+        and msg['name'] == 'catalog.rescan' and msg['id'] == request['id']), None))
+    require(response.get('ok') is True, f'rescan request failed: {response}')
+    require(response['data'].get('scan_id') == scan_id and response['data'].get('accepted') is True,
+            f'rescan request {scan_id} was not acknowledged as accepted: {response}')
+    finished = wait(ui.app, f'rescan completion for {scan_id}', lambda: next((
+        msg['data'] for msg in messages()[position + 1:] if msg['kind'] == 'event'
+        and msg['name'] == 'catalog.rescan_finished' and msg['data'].get('scan_id') == scan_id), None))
+    require(finished.get('ok') is True, f'rescan did not succeed: {finished}')
+
+    success = CATALOG['library.rescan.complete']
+    wait(ui.app, f'visible rescan status {success!r}', lambda: ui.find(
+        lambda node: node.get_role() == Atspi.Role.STATUS_BAR and any(
+            part.get_name() == success or ('Text' in part.get_interfaces()
+                                          and Atspi.Text.get_text(part, 0, -1) == success)
+            for part in nodes(node))))
+
+
 def exercise(ui, binary, child):
     cwd = Path.cwd()
     sources = {name: (cwd / 'input' / name).read_bytes() for name in ('full.mp4', 'waiting.mp4', 'slice.mp4')}
@@ -360,7 +394,7 @@ def exercise(ui, binary, child):
     ui.wire('catalog.add_folder')
     ui.click(CATALOG['library.folders'])
     (cwd / 'input/slice.mp4').rename(watch / 'slice.mp4')
-    ui.click(CATALOG['library.rescan'])
+    rescan(ui)
     ui.named('slice.mp4', Atspi.Role.PUSH_BUTTON)
     check_thumbnail(ui, cwd / 'input/full.mp4')
 
@@ -475,14 +509,8 @@ def exercise(ui, binary, child):
     require(filter_position() > wide_position + 20, 'Library filters did not wrap at the narrow width')
 
     (watch / 'slice.mp4').rename(cwd / 'offline-slice.mp4')
+    rescan(ui)
     index = len(messages())
-    ui.click(CATALOG['library.rescan'])
-    rescan = wait(ui.app, 'rescan command', lambda: next((
-        msg for msg in messages()[index:]
-        if msg['kind'] == 'cmd' and msg['name'] == 'catalog.rescan'), None))
-    wait(ui.app, 'successful rescan', lambda: any(
-        msg['kind'] == 'result' and msg['name'] == 'catalog.rescan'
-        and msg['id'] == rescan['id'] and msg.get('ok') for msg in messages()[index:]))
     ui.click(CATALOG['library.previews'], None)
     ui.wire('catalog.list', lambda data: data['filter'] == {'previews': True}, since=index, kind='cmd')
     ui.wire('catalog.list', lambda data: len(data['items']) == 1
