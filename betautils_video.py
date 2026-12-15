@@ -142,15 +142,17 @@ def sample_progress_total( vid_fps, sample_fps, offset_seconds=0.0,
     return upper
 
 
+_prefetch_context = threading.local()
+
+
 def iter_sampled_frames( cap, vid_fps, sample_fps, offset_seconds=0.0,
-                         num_frames=None, max_seconds=None, start_sample_index=0 ):
+                         num_frames=None, max_seconds=None, start_sample_index=0,
+                         *, check_stop=None ):
     """
     Yield (sample_index, timestamp, frame) for each sampled frame.
 
-    Decodes sequentially: cap.grab() advances past frames we do not want
-    without decoding their contents, cap.retrieve() decodes only the ones
-    we do. Performs at most ONE seek, to position the capture at the
-    first sample (needed for a preview offset or a checkpoint resume).
+    Seek once to the original preview boundary. On resume, grab past
+    already processed frames without retrieving or yielding them.
 
     Stopping conditions, in the same order the earlier loop applied them:
       - the next sample's frame index reaches num_frames
@@ -166,6 +168,8 @@ def iter_sampled_frames( cap, vid_fps, sample_fps, offset_seconds=0.0,
         max_seconds: Stop this many seconds after offset_seconds, or None.
         start_sample_index: First sample to yield; > 0 resumes a
             checkpointed pass without re-detecting what it already has.
+        check_stop: Raise on a stop during resume. Defaults to the
+            shared signal check.
 
     Yields:
         (sample_index, timestamp_seconds, frame) with frame a BGR uint8
@@ -178,18 +182,23 @@ def iter_sampled_frames( cap, vid_fps, sample_fps, offset_seconds=0.0,
 
     sample_index = start_sample_index
     target_frame = sample_frame_index( sample_index, offset_seconds, vid_fps, sample_fps )
-    if start_sample_index > 0:
-        first_frame = sample_frame_index( 0, offset_seconds, vid_fps, sample_fps )
-        # Oversampling a rounded-up preview start can point behind its
-        # first frame. A cold pass still has that frame buffered, so a
-        # resumed pass must seek at least that far to retrieve it too.
-        # An empty frame window has no first frame to carry forward.
-        if num_frames is None or first_frame < num_frames:
-            target_frame = max( first_frame, target_frame )
-    cap.set( cv2.CAP_PROP_POS_FRAMES, target_frame )
-
-    # next_position is the frame index the next grab() will fetch.
     next_position = target_frame
+    last_checkpoint_frame = None
+    producer_stop = getattr( _prefetch_context, 'stop', None )
+    if start_sample_index > 0:
+        if check_stop is None:
+            check_stop = bu_signals.check
+        check_stop()
+        first_frame = sample_frame_index( 0, offset_seconds, vid_fps, sample_fps )
+        # A later OpenCV seek can report success but land on different
+        # pixels for variable frame rates. Only the cold seek and grab
+        # sequence is reproducible from a sample index alone.
+        if num_frames is None or first_frame < num_frames:
+            next_position = first_frame
+            # A cold pass still has the rounded-up first frame buffered.
+            target_frame = max( first_frame, target_frame )
+            previous_frame = sample_frame_index( start_sample_index - 1, offset_seconds, vid_fps, sample_fps )
+            last_checkpoint_frame = max( first_frame, previous_frame )
 
     while True:
         if num_frames is not None and target_frame >= num_frames:
@@ -197,17 +206,33 @@ def iter_sampled_frames( cap, vid_fps, sample_fps, offset_seconds=0.0,
         timestamp = sample_time( sample_index, offset_seconds, sample_fps )
         if max_seconds is not None and timestamp >= offset_seconds + max_seconds:
             return
+        if sample_index == start_sample_index:
+            positioned = cap.set( cv2.CAP_PROP_POS_FRAMES, next_position )
+            if start_sample_index > 0 and positioned is False:
+                raise RuntimeError( "Could not seek to the start of the checkpointed video window" )
 
         # Advance to the target. When sample_fps exceeds the video's own
         # frame rate, consecutive samples can share the buffered frame.
         # This also covers a target behind the rounded preview start.
         while next_position <= target_frame:
-            if not cap.grab():
+            grabbed = cap.grab()
+            if producer_stop is not None and producer_stop.is_set():
+                return
+            if start_sample_index > 0:
+                check_stop()
+            if not grabbed:
+                # EOF after the last processed frame is legitimate. Any
+                # earlier would publish a partial checkpoint as complete.
+                if last_checkpoint_frame is not None and next_position <= last_checkpoint_frame:
+                    raise RuntimeError( "Decoder ended before the last checkpointed frame" )
                 return
             next_position += 1
 
         retrieved, frame = cap.retrieve()
         if not retrieved or frame is None:
+            if start_sample_index > 0:
+                check_stop()
+                raise RuntimeError( "Could not retrieve a sampled frame while resuming" )
             return
 
         yield sample_index, timestamp, frame
@@ -794,6 +819,9 @@ class Prefetched( object ):
         return False
 
     def _produce( self, iterator ):
+        # close() can arrive while next() is still replaying the prefix.
+        # Each producer owns its thread and only sees its own stop event.
+        _prefetch_context.stop = self._stop
         try:
             for item in iterator:
                 if not self._put( item ):

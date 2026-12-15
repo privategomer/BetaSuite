@@ -380,6 +380,11 @@ def persons_for_video( source, fname, file_hash, preview_suffix, preview_offset_
             frames.clear()
             times.clear()
 
+    def check_stop():
+        if stop_event is not None and stop_event.is_set():
+            raise Stopped()
+        bu_signals.check()
+
     total = bu_video.sample_progress_total(
         source.vid_fps, sample_fps, preview_offset_seconds, source.num_frames,
         preview_max_seconds, start_index )
@@ -388,16 +393,14 @@ def persons_for_video( source, fname, file_hash, preview_suffix, preview_offset_
                                        capture, source.vid_fps, sample_fps,
                                        offset_seconds=preview_offset_seconds,
                                        num_frames=source.num_frames, max_seconds=preview_max_seconds,
-                                       start_sample_index=start_index ),
+                                       start_sample_index=start_index, check_stop=check_stop ),
                                    getattr( betaconfig, 'detection_prefetch_frames', 0 ) )
     try:
         with bu_log.ProgressReporter( "persons", total=total ) as progress:
             if start_index:
                 progress.update( start_index )
             for sample_index, timestamp, frame in samples:
-                if stop_event is not None and stop_event.is_set():
-                    raise Stopped()
-                bu_signals.check()
+                check_stop()
                 sample_times.append( timestamp )
                 frames.append( frame )
                 times.append( timestamp )
