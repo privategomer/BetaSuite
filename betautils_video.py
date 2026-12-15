@@ -97,6 +97,47 @@ def sample_frame_index( sample_index, offset_seconds, vid_fps, sample_fps ):
     return int( math.floor( sample_time( sample_index, offset_seconds, sample_fps ) * vid_fps ) )
 
 
+def sample_progress_total( vid_fps, sample_fps, offset_seconds=0.0,
+                           num_frames=None, max_seconds=None, start_sample_index=0 ):
+    """Scheduled sample total, including any samples already checkpointed.
+
+    The iterator can finish earlier on decoder EOF or failure. Without a
+    known frame or time bound there is no scheduled total.
+    """
+    if ( not vid_fps or not math.isfinite( vid_fps ) or vid_fps <= 0
+         or not sample_fps or not math.isfinite( sample_fps ) or sample_fps <= 0 ):
+        return None
+    end_seconds = None if max_seconds is None else offset_seconds + max_seconds
+    frame_bounded = num_frames is not None and num_frames < math.inf
+    time_bounded = end_seconds is not None and end_seconds < math.inf
+    if not frame_bounded and not time_bounded:
+        return None
+
+    def stops_at( index ):
+        return ( frame_bounded and sample_frame_index( index, offset_seconds, vid_fps, sample_fps ) >= num_frames
+                 or time_bounded and sample_time( index, offset_seconds, sample_fps ) >= end_seconds )
+
+    # Sample zero rounds, so it can hit the frame limit even when sample
+    # one (which floors) would be in range. The iterator stops immediately.
+    if stops_at( start_sample_index ):
+        return start_sample_index
+
+    # From sample one onward both stop checks are monotone. Search using
+    # the actual float operations, since inverting either limit can shift
+    # the boundary at an exact timestamp or frame. No decoding is needed.
+    lower = start_sample_index
+    upper = lower + 1
+    while not stops_at( upper ):
+        lower, upper = upper, start_sample_index + 2 * ( upper - start_sample_index )
+    while upper - lower > 1:
+        middle = ( lower + upper ) // 2
+        if stops_at( middle ):
+            upper = middle
+        else:
+            lower = middle
+    return upper
+
+
 def iter_sampled_frames( cap, vid_fps, sample_fps, offset_seconds=0.0,
                          num_frames=None, max_seconds=None, start_sample_index=0 ):
     """

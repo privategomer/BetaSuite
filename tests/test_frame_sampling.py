@@ -15,11 +15,14 @@ WHY THIS MATTERS MORE THAN A NORMAL PERFORMANCE TEST
     whose frames are individually identifiable.
 """
 
+import math
 import os
 import shutil
 import subprocess
 import tempfile
 import unittest
+from contextlib import ExitStack
+from unittest import mock
 
 import numpy as np
 
@@ -108,6 +111,162 @@ class TestIterSampledFramesArguments( unittest.TestCase ):
     def test_rejects_a_non_positive_sample_rate( self ):
         with self.assertRaises( ValueError ):
             list( bu_video.iter_sampled_frames( None, 30, 0 ) )
+
+
+class _SyntheticCapture:
+    """Small indexed frames with an independent decoder EOF."""
+
+    def __init__( self, frame_count ):
+        self.frame_count = frame_count
+
+    def set( self, prop, position ):
+        self.position = position - 1
+
+    def grab( self ):
+        self.position += 1
+        return 0 <= self.position < self.frame_count
+
+    def retrieve( self ):
+        return True, np.full( ( 1, 1, 3 ), self.position, dtype=np.int32 )
+
+    def release( self ):
+        pass
+
+
+class TestSampleProgressTotal( unittest.TestCase ):
+
+    def test_total_matches_the_iterator( self ):
+        # (video fps, sample fps, offset, frame limit, time limit, resume index, total)
+        for case in (
+                ( 30, 9, 0.0, 533, None, 0, 160 ),
+                ( 30, 9, 0.0, 490, None, 0, 148 ),  # sample 147 floors to 489
+                ( 29.97, 29.97, 0.0, 61, None, 0, 62 ),
+                ( 23.976, 29.97, 0.0, 100, None, 0, 125 ),
+                ( 10, 100, 0.46, 5, None, 0, 0 ),  # sample zero rounds out of range
+                ( 10, 100, 0.46, 5, None, 1, 4 ),  # resume uses the floor rule
+                ( 10, 100, 0.45, 5, None, 0, 5 ),  # round ties to even
+                ( 10, 100, 0.46, 6, None, 0, 14 ),  # sample one can target an earlier frame
+                ( 10, 3, 0.0, 100, math.nextafter( 1/3, math.inf ), 0, 2 ),
+                ( 10, 9, 1.0, 100, math.nextafter( 1.0, math.inf ), 0, 9 ),
+                ( 10, 6.5, 2.0, 23, 3.0, 1, 2 ),  # preview clipped by frame limit
+                ( 10, 6.5, 2.0, 23, 3.0, 2, 2 ),  # checkpoint at the end
+                ( 10, 6.5, 2.0, 23, 0.0, 0, 0 ),
+                ( 10, 6.5, 2.0, 23, 1e-17, 0, 0 ),  # end rounds to the offset
+                ( 10, 6.5, 0.0, 0, None, 0, 0 ),
+                ( 10, 6.5, 0.0, None, 1.0, 0, 7 ),
+        ):
+            with self.subTest( case=case ):
+                vid_fps, sample_fps, offset, frame_limit, time_limit, start, expected = case
+                args = ( vid_fps, sample_fps, offset, frame_limit, time_limit, start )
+                capture = _SyntheticCapture( 600 )
+                actual = list( bu_video.iter_sampled_frames( capture, *args ) )
+                self.assertEqual( start + len( actual ), expected )
+                self.assertEqual( bu_video.sample_progress_total( *args ), expected )
+
+    def test_unbounded_iterator_counts_until_decoder_eof( self ):
+        self.assertIsNone( bu_video.sample_progress_total( 10, 10 ) )
+        actual = list( bu_video.iter_sampled_frames( _SyntheticCapture( 3 ), 10, 10 ) )
+        self.assertEqual( len( actual ), 3 )
+
+
+class TestSamplePassProgress( unittest.TestCase ):
+
+    def _exercise( self, run_kind, vid_fps, sample_fps, offset, frame_limit, time_limit,
+                   decoder_frames, resume_at=None, *, scheduled_total=None ):
+        import betaconfig
+        import betatv
+        import betautils_detector as bu_detector
+        import betautils_governor_run as bu_gov_run
+        import betautils_log as bu_log
+        import betautils_person as bu_person
+        import betautils_signals as bu_signals
+
+        source = mock.Mock( vid_fps=vid_fps, num_frames=frame_limit )
+        source.open_capture.side_effect = lambda: _SyntheticCapture( decoder_frames )
+        reference = list( bu_video.iter_sampled_frames( source.open_capture(), vid_fps, sample_fps,
+                                                       offset, frame_limit, time_limit ) )
+        expected_times = [ timestamp for _index, timestamp, _frame in reference ]
+        expected_frames = [ int( frame[0, 0, 0] ) for _index, _timestamp, frame in reference ]
+        inferred_frames, progress_events = [], []
+
+        def detect( frames, size, session, times ):
+            inferred_frames.extend( int( frame[0, 0, 0] ) for frame in frames )
+            return [ { 't': timestamp } for timestamp in times ]
+
+        def segment( frames, times, session, backend ):
+            inferred_frames.extend( int( frame[0, 0, 0] ) for frame in frames )
+            return []
+
+        with tempfile.TemporaryDirectory() as directory, ExitStack() as stack:
+            def patch( *args, **kwargs ):
+                return stack.enter_context( mock.patch.object( *args, **kwargs ) )
+
+            reporter = bu_log.ProgressReporter
+            patch( bu_log, 'ProgressReporter', side_effect=lambda label, total: reporter( label, total, min_interval=0 ) )
+            patch( betaconfig, 'detection_prefetch_frames', 0 )
+            patch( bu_gov_run, 'active' )
+            previous_sink = bu_log.set_progress_sink(
+                lambda _label, current, total, _rate: progress_events.append( ( current, total ) ) )
+            stack.callback( bu_log.set_progress_sink, previous_sink )
+            if run_kind == 'detection':
+                model = mock.Mock( raw_boxes_for_imgs=detect )
+                patch( bu_detector, 'get_detector', return_value=model )
+                patch( bu_detector, 'get_nn_batch_size', return_value=3 )
+                patch( betatv.bu_cache, 'box_hash_path_for', return_value=os.path.join( directory, 'boxes.json' ) )
+
+                def run():
+                    boxes = betatv.detect_boxes_for_size( source, 'clip', 320, None, 'hash', '',
+                                                          offset, time_limit, mock.Mock(), sample_fps )
+                    return [ box['t'] for box in boxes ]
+            else:
+                patch( bu_person, 'identity', return_value='test' )
+                patch( bu_person, 'get_session' )
+                patch( bu_person, 'batch_size', return_value=3 )
+                patch( bu_person, 'persons_for_imgs', side_effect=segment )
+                patch( betatv.bu_cache, 'person_cache_path_for', return_value=os.path.join( directory, 'people.npz' ) )
+
+                def run():
+                    times, _people = bu_person.persons_for_video( source, 'clip', 'hash', '',
+                                                                  offset, time_limit, mock.Mock(), sample_fps )
+                    return times
+            expected_total = scheduled_total
+            if expected_total is None and ( frame_limit is not None or time_limit is not None ):
+                expected_total = len( reference )
+            if resume_at is not None:
+                with mock.patch.object( bu_signals, 'check',
+                                        side_effect=[ None ] * resume_at + [ bu_signals.Interrupted() ] ):
+                    with self.assertRaises( bu_signals.Interrupted ):
+                        run()
+                self.assertEqual( progress_events[-1], ( resume_at, expected_total ) )
+                progress_events.clear()
+            self.assertEqual( run(), expected_times )
+            self.assertEqual( inferred_frames, expected_frames )
+            start = resume_at or 0
+            expected_updates = list( range( start + 1, len( reference ) + 1 ) )
+            if resume_at is not None:
+                expected_updates.insert( 0, resume_at )
+            expected_updates.append( len( reference ) )  # finish notification
+            self.assertEqual( progress_events, [ ( done, expected_total ) for done in expected_updates ] )
+
+    def test_full_preview_empty_and_unbounded_passes( self ):
+        for run_kind in ( 'detection', 'segmentation' ):
+            for case in ( ( 30, 9, 0.0, 533, None, 533 ), ( 10, 6.5, 2.0, 23, 3.0, 23 ),
+                          ( 10, 100, 0.46, 5, 1.0, 5 ), ( 10, 9, 0.0, None, None, 13 ),
+                          ( 23.976, 6.5, 0.25, None, 0.5, 25 ) ):
+                with self.subTest( run_kind=run_kind, case=case ):
+                    self._exercise( run_kind, *case )
+
+    def test_resumed_full_and_preview_passes_keep_absolute_progress( self ):
+        for run_kind in ( 'detection', 'segmentation' ):
+            for case in ( ( 30, 9, 0.0, 533, None, 533, 3 ),
+                          ( 10, 29.97, 0.25, 15, 1.5, 15, 10 ) ):
+                with self.subTest( run_kind=run_kind, case=case ):
+                    self._exercise( run_kind, *case )
+
+    def test_early_decoder_eof_keeps_actual_done_and_scheduled_total( self ):
+        for run_kind in ( 'detection', 'segmentation' ):
+            with self.subTest( run_kind=run_kind ):
+                self._exercise( run_kind, 10, 10, 0.0, 10, None, 3, scheduled_total=10 )
 
 
 @unittest.skipUnless( _ffmpeg_available(), "ffmpeg is needed to build the test clip" )

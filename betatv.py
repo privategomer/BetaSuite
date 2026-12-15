@@ -338,11 +338,9 @@ def detect_boxes_for_size( source, fname, size, session, file_hash, preview_suff
     time_buffer = []
     last_checkpoint_sample = start_sample_index
 
-    total_samples = None
-    if source.vid_fps:
-        span_seconds = ( preview_max_seconds if preview_max_seconds is not None
-                         else source.num_frames / source.vid_fps - preview_offset_seconds )
-        total_samples = max( 1, int( span_seconds * sample_fps ) )
+    total_samples = bu_video.sample_progress_total(
+        source.vid_fps, sample_fps, preview_offset_seconds, source.num_frames,
+        preview_max_seconds, start_sample_index )
 
     def flush():
         """Run the model over whatever is buffered, and clear the buffer."""
@@ -373,6 +371,8 @@ def detect_boxes_for_size( source, fname, size, session, file_hash, preview_suff
                                   getattr( betaconfig, 'detection_prefetch_frames', 0 ) )
     try:
         with bu_log.ProgressReporter( "detect %d"%(size), total=total_samples ) as progress:
+            if start_sample_index:
+                progress.update( start_sample_index )
             for sample_index, timestamp, frame in frames:
                 bu_signals.check()
 
