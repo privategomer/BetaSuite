@@ -431,7 +431,7 @@ def main():
             # A preview configuration groups every slice; this reads one
             # slice per video, at the configured rate as before.
             videos, _rates = bu_cache.videos_across_sample_rates(
-                config, getattr( betaconfig, 'global_min_prob', betaconst.global_min_prob ),
+                config, bu_detector.global_min_prob(),
                 rates=[ getattr( betaconfig, 'video_censor_fps', 9 ) ] )
             raw_boxes = []
             for paths in videos.values():

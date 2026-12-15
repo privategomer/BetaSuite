@@ -174,7 +174,7 @@ def main():
         print( "couldn't read frame dimensions from %s"%(video_path) )
         sys.exit(1)
 
-    global_min_prob = getattr( betaconfig, 'global_min_prob', betaconst.global_min_prob )
+    global_min_prob = bu_detector.global_min_prob()
     file_hash = bu_hash.md5_for_file( video_path, 16 )
     # The slice betatv.py actually ran for this file: a start past the end
     # is the whole file, and a start too late for the full length is moved

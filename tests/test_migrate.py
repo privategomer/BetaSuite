@@ -319,6 +319,20 @@ class TestReport( _TreeCase ):
         refs = self.plan().config_refs
         self.assertEqual( refs, [ ( 'default_sticker.dir', '../resources/custom/stickers/' ) ] )
 
+    def test_retired_floor_is_reported_without_rewriting_either_copy( self ):
+        text = b"detector_backend = {'nudenet_v3': {'candidate_floor': 0.16, 'nms_iou': 0.49}}\n"
+        with open( self.local_config, 'wb' ) as handle:
+            handle.write( text )
+        for _ in range( 2 ):
+            plan, outcome, errors = self.run_migration()
+            self.assertEqual( ( bu_migrate.COMPLETE, [] ), ( outcome, errors ) )
+            lines = bu_migrate.summary_lines( bu_migrate.report( plan, outcome ) )
+            self.assertTrue( any( 'detector_backend.nudenet_v3.candidate_floor' in line and
+                                  '0.16' in line and 'global_min_prob' in line for line in lines ) )
+            for path in ( self.local_config, os.path.join( self.targets['config'], 'betaconfig_local.py' ) ):
+                with open( path, 'rb' ) as handle:
+                    self.assertEqual( text, handle.read() )
+
     def test_the_summary_is_plain_lines( self ):
         lines = bu_migrate.summary_lines( bu_migrate.report( self.plan(), bu_migrate.DRY_RUN ) )
         self.assertTrue( lines[0].startswith( '1.x tree: ' ) )

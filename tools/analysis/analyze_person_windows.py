@@ -51,7 +51,6 @@ import sys
 sys.path.insert( 0, os.path.dirname( os.path.dirname( os.path.dirname(
     os.path.abspath( __file__ ) ) ) ) )
 
-import betaconfig
 import betaconst
 import betautils_cache_paths as bu_cache
 import betautils_detector as bu_detector
@@ -286,7 +285,7 @@ def main( argv=None ):
     caches = person_caches( bu_cache.VID_HASH_DIR )
     detector_backend = bu_detector.selected_backend_name()
     picture_sizes = bu_cache.resolve_picture_sizes( None, detector_backend )
-    min_prob = getattr( betaconfig, 'global_min_prob', betaconst.global_min_prob )
+    min_prob = bu_detector.global_min_prob()
     print( "%d person cache(s) in %s; detections from %s at %s"%(
         len( caches ), bu_cache.VID_HASH_DIR, detector_backend, picture_sizes ) )
     hash_to_path = bu_cache.build_hash_to_video_path( { parsed['hash'] for _path, parsed in caches } ) if caches else {}

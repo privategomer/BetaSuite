@@ -22,6 +22,7 @@
  "error.config.local_changed": "The local settings file changed during the queue restart. Review the saved settings and try again.",
  "error.config.not_settable": "{path} cannot be changed on its own. Change {setting} as a whole instead.",
  "error.config.out_of_range": "The value for {path} is outside its allowed range{odd, select, true { and must be an odd number} other {}}.",
+ "error.config.retired_setting": "Remove the retired setting {path} = {received}. Set {replacement} separately to change the floor for all models.",
  "error.config.rule": "The settings break one of their rules ({rule}).",
  "error.config.unknown_key": "There is no setting called {path}.",
  "error.disk.full": "A disk is full, so the queue stopped. Free some space and run the job again; finished files are kept.",

@@ -123,6 +123,7 @@ class LocalConfig( object ):
             A setting path is a tuple: ( 'render_workers', ) or
             ( 'detector_backend', 'nudenet_v3', 'nn_batch_size' ).
         replaced: { setting path: betaconfig.py's value, or MISSING }.
+        run_paths: explicit overrides on top of this file, including values equal to defaults.
         new_keys: [ ( setting path, closest existing key or None, line ) ]
             for merged keys betaconfig.py's dict does not have.
         problems: Human-readable strings, one per skipped line.
@@ -140,6 +141,7 @@ class LocalConfig( object ):
         self.exists = False
         self.applied = {}
         self.replaced = {}
+        self.run_paths = set()
         self.new_keys = []
         self.problems = []
         self.retired = []
@@ -230,6 +232,27 @@ RETIRED = dict.fromkeys(
     'the BetaVision screen-capture scripts were removed in 2.0' )
 RETIRED[ 'input_delete_probability' ] = ( 'deleting sources after a render was retired in 2.0; '
                                           'move_completed_sources moves them instead' )
+
+
+RETIRED_FLOOR = ( 'detector_backend', 'nudenet_v3', 'candidate_floor' )
+
+
+def retired_floor_message( value ):
+    return ( f"{'.'.join( RETIRED_FLOOR )} = {value!r} was removed. Remove this key. "
+             "Set global_min_prob separately to change the detection floor for all models." )
+
+
+def without_retired_floor( entries, filename, warnings ):
+    """Skip just the retired leaf, keeping siblings in the same assignment."""
+    for name, value, lineno in entries:
+        if name == RETIRED_FLOOR[0] and isinstance( value, dict ):
+            block = value.get( RETIRED_FLOOR[1] )
+            if isinstance( block, dict ) and RETIRED_FLOOR[2] in block:
+                block = block.copy()
+                removed = block.pop( RETIRED_FLOOR[2] )
+                warnings.append( f"{filename} line {lineno}: {retired_floor_message( removed )}" )
+                value = { **value, RETIRED_FLOOR[1]: block }
+        yield name, value, lineno
 
 
 def _unknown_name_message( name, known ):
@@ -416,6 +439,7 @@ def apply( namespace, path=None, environ=None, stderr=None, legacy_path=None, re
         result.retired = [ "%s line %d: %s"%( filename, lineno, _unknown_name_message( name, () ) )
                            for name, _value, lineno in entries if name in RETIRED ]
         entries = [ entry for entry in entries if entry[0] not in RETIRED ]
+        entries = without_retired_floor( entries, filename, result.retired )
         updates, new_keys, resolve_problems = resolve( entries, namespace, filename )
         result.problems.extend( problems + resolve_problems )
         result.new_keys = new_keys

@@ -11,12 +11,6 @@ Do not rename or reorder anything here without checking every caller.
 import betautils_labels as _bu_labels
 import betautils_paths as _bu_paths
 
-# --- Detection confidence floor (fallback only) -----------------------------
-
-# Fallback for betaconfig.global_min_prob. Only read if betaconfig.py
-# does not define it. See CONFIG_REFERENCE.md -> global_min_prob.
-global_min_prob = 0.20
-
 # --- Cache / versioning ------------------------------------------------
 
 # Bumped whenever the on-disk shape of a cached raw box record changes,

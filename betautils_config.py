@@ -788,7 +788,7 @@ def _check_reverse_trigger( trigger, valid_classes, errors ):
                        "class names, got %r"%( where, labels ) ) )
     if 'min_prob' in trigger or bu_reverse.enabled():
         min_prob = trigger.get( 'min_prob', bu_reverse.settings()['trigger']['min_prob'] )
-        global_min_prob = getattr( betaconfig, 'global_min_prob', betaconst.global_min_prob )
+        global_min_prob = bu_detector.global_min_prob()
         if ( not isinstance( min_prob, ( int, float ) ) or isinstance( min_prob, bool )
                 or not ( 0 <= min_prob < 1 ) ):
             pass   # the registry reports it
@@ -867,7 +867,7 @@ def _check_reverse_person_windows( person_windows, valid_classes, errors ):
     both = label_sets.get( 'male_labels', set() ) & label_sets.get( 'female_labels', set() )
     if both:
         errors.append( bu_settings.rule( 'person_windows.male_and_female', "%s: %s can't be male and female evidence at once"%( where, sorted( both ) ) ) )
-    global_min_prob = getattr( betaconfig, 'global_min_prob', betaconst.global_min_prob )
+    global_min_prob = bu_detector.global_min_prob()
     floor = person_windows.get( 'evidence_min_prob' )
     if 'evidence_min_prob' not in person_windows and bu_reverse.person_windows_enabled():
         floor = bu_reverse.settings()['person_windows']['evidence_min_prob']
@@ -1189,7 +1189,8 @@ def _validate_class_promotion( errors, valid_classes ):
 def _warn_promotion_threshold( block, where, warnings ):
     """Omitting a gate deliberately accepts any surviving raw detection."""
     value = block.get( 'min_prob' )
-    floor = getattr( betaconfig, 'global_min_prob', betaconst.global_min_prob )
+    # The registry diagnoses a missing floor before processing can start.
+    floor = getattr( betaconfig, 'global_min_prob', None )
     if _is_probability( value ) and _is_probability( floor ) and value <= floor:
         warnings.append( "%s['min_prob'] (%r) accepts every score above global_min_prob (%r). "
                          "Omit min_prob to accept any surviving detection or set it above "
@@ -1963,6 +1964,8 @@ def _warn_local_config( warnings ):
                      bu_local.encoder_scale_warning( loaded ) ]:
         if warning:
             warnings.append( warning )
+    if loaded is not None:
+        warnings.extend( loaded.retired )
     warnings.extend( bu_local.new_key_warnings( loaded ) )
 
 
@@ -2038,7 +2041,7 @@ def _check_label_thresholds( resolved, sources, floor, errors ):
 
 def _validate_min_prob_floor_consistency( errors ):
     """A variant without its own block can be the only reader of a backend threshold."""
-    floor = getattr( betaconfig, 'global_min_prob', betaconst.global_min_prob )
+    floor = bu_detector.global_min_prob()
     if not _is_probability( floor ) or floor == 1:
         return  # The registry reports it.
 
@@ -2069,7 +2072,7 @@ def _validate_detector_backend( errors ):
     module defines an optional validate_backend_config(config, errors)
     hook, also calls it with that backend's own block from
     detector_backend - this is how a model-specific setting (e.g.
-    nudenet_v3's candidate_floor/nms_iou) gets validated without this
+    nudenet_v3's nms_iou) gets validated without this
     generic function needing to know anything about any one adapter's
     own config keys.
     """
@@ -2078,6 +2081,10 @@ def _validate_detector_backend( errors ):
         errors.append( bu_settings.rule( 'detector_backend.not_a_mapping', "detector_backend must be a dict, got %r"%(backend_setting,) ) )
         return
 
+    retired = bu_local.current_value( vars( betaconfig ), bu_local.RETIRED_FLOOR )
+    if retired is not bu_local.MISSING:
+        errors.append( bu_settings.rule( 'local_config.line_not_applied', bu_local.retired_floor_message( retired ),
+                                         path='.'.join( bu_local.RETIRED_FLOOR ) ) )
     known_names = set( bu_detector.registered_backend_names() )
     unknown_sections = set( backend_setting.keys() ) - known_names - { 'selected', 'defaults' }
     if unknown_sections:
@@ -2108,6 +2115,9 @@ def _validate_registry( errors ):
     list) is checked by its own checker below, which reads the
     registry's field tables.
     """
+    if not hasattr( betaconfig, 'global_min_prob' ):
+        errors.append( bu_settings.Problem( str( bu_settings.missing_processor_tuning( 'global_min_prob' ) ),
+                                           'config.bad_type', path='global_min_prob', expected='number' ) )
     for path, value, entry in bu_settings.concrete_leaves( vars( betaconfig ) ):
         if entry is None or len( entry.path ) != len( path ):
             continue

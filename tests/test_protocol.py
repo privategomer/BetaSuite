@@ -60,6 +60,8 @@ EXAMPLE_PARAMS = {
                                       'path': 'detector_backend.nudenet_v3.item_overrides.exposed_breast' },
     'config.invalid':               { 'problems': [ { 'code': 'config.bad_type',
                                                       'params': { 'path': 'encode_crf', 'expected': 'int' } } ] },
+    'config.retired_setting':       { 'path': 'detector_backend.nudenet_v3.candidate_floor',
+                                      'received': '0.17', 'replacement': 'global_min_prob' },
     'config.unknown_key':           { 'path': 'render_worker', 'suggestion': 'render_workers' },
     'config.not_settable':          { 'path': 'item_overrides.exposed_breast.censor_style.0',
                                       'setting': 'item_overrides.exposed_breast.censor_style' },

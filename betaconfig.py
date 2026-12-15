@@ -16,7 +16,6 @@ detector_backend = {
     'nudenet_v3': {
         'model_variant': '320n',
         'nn_batch_size': 4,
-        'candidate_floor': 0.15,
         'nms_iou': 0.45,
         'nms_mode': 'per_class',
 
@@ -561,5 +560,12 @@ check_updates_on_launch = False
 # --- Local overrides ----------------------------------------------------
 
 # Processor defaults are captured before local overrides.
-_processor_defaults: dict = _deepcopy( { 'reverse': reverse, 'person_backend': person_backend } )
+_processor_defaults: dict = _deepcopy( {
+    'reverse': reverse,
+    'person_backend': person_backend,
+    'detector_backend': detector_backend,
+} )
+
+# Archived draw order only. Never used to admit detections.
+_archived_face_draw_boundary = 0.15
 __import__( 'betautils_local' ).apply( globals() )

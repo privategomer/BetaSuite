@@ -328,7 +328,7 @@ def main():
     # which labels are worth checking is a per-backend question - the
     # labels are resolved inside the backend loop below, not once here
     # from whichever backend happens to be selected.
-    global_min_prob = getattr( betaconfig, 'global_min_prob', betaconst.global_min_prob )
+    global_min_prob = bu_detector.global_min_prob()
 
     if args.include_preview:
         print( "!!! --include-preview is on: videos with no real (non-preview) cache will use a preview-slice "

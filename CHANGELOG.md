@@ -81,7 +81,8 @@ This fork's releases. Versions follow [semantic versioning](https://semver.org/)
 
 ### Changed
 
-- NudeNet 640m admits Male face candidates at 0.14 with per-class overlap removal. When both face scores exceed their cutoffs and the boxes uniquely match each other at the same instant with at least 0.95 IoU, only the original Male face detection survives. Selecting only Female face leaves that pair uncensored. The next 640m run with these defaults detects and renders again
+- Both detectors now keep raw scores strictly above `global_min_prob` (0.12 by default) for every label. Remove the retired NudeNet `candidate_floor` entry from local overrides. Both backends detect and render again once because the detection key now distinguishes exact cutoffs, including NudeNet overlap thresholds. Previous outputs, history and caches stay available
+- NudeNet 640m uses 0.14 for Male face and 0.30 for Female face. When both face scores exceed their cutoffs and the boxes uniquely match each other at the same instant with at least 0.95 IoU, only the original Male face detection survives. Selecting only Female face leaves that pair uncensored. Seeded effects for other labels preserve the earlier face draw order
 
 - **Settings** groups advanced controls behind controls that show how many settings they reveal. **All settings** searches across topics. Settings show valid values, units and starting points. Art style, app icon, tray visibility, update checks on launch, log and console levels, console color and palette save automatically with status and retry. Settings that require review stay in a shared draft with a regeneration summary and **Apply**, **Discard** and **Stay** choices before leaving, closing or starting work
 

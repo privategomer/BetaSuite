@@ -8,7 +8,7 @@ Covers:
       class - same invariant class as retinanet_v2's
       test_model_class_order_matches_canonical_vocabulary_exactly)
     - every _CLASS_MAP value is a real betaconst.classes key
-    - validate_backend_config catches out-of-range candidate_floor/
+    - registry validation catches out-of-range global_min_prob/
       nms_iou values
     - _decode_output correctly thresholds, decodes cxcywh->xywh, scales
       padded-model-space back to original-image pixels, and runs NMS,
@@ -88,6 +88,9 @@ class TestValidateBackendConfig( unittest.TestCase ):
         import betautils_config as bu_config
         from tests import config_harness as harness
         with harness.preserved():
+            if 'global_min_prob' in values:
+                betaconfig.global_min_prob = values.pop( 'global_min_prob' )
+                return [ e for e in bu_config._collect_validation_errors() if e.params.get( 'path' ) == 'global_min_prob' ]
             betaconfig.detector_backend['nudenet_v3'].update( values )
             bu_config.invalidate_config_caches()
             return [ error for error in bu_config._collect_validation_errors() if 'nudenet_v3' in error ]
@@ -98,10 +101,10 @@ class TestValidateBackendConfig( unittest.TestCase ):
         self.assertEqual( errors, [] )
         self.assertEqual( self.errors_with(), [] )
 
-    def test_candidate_floor_out_of_range_is_caught( self ):
-        errors = self.errors_with( candidate_floor=1.5 )
+    def test_global_min_prob_out_of_range_is_caught( self ):
+        errors = self.errors_with( global_min_prob=1.5 )
         self.assertEqual( len( errors ), 1 )
-        self.assertIn( 'candidate_floor', errors[0] )
+        self.assertIn( 'global_min_prob', errors[0] )
         self.assertEqual( 'config.out_of_range', errors[0].code )
 
     def test_negative_nms_iou_is_caught( self ):
@@ -109,8 +112,8 @@ class TestValidateBackendConfig( unittest.TestCase ):
         self.assertEqual( len( errors ), 1 )
         self.assertIn( 'nms_iou', errors[0] )
 
-    def test_non_numeric_candidate_floor_is_caught( self ):
-        errors = self.errors_with( candidate_floor='high' )
+    def test_non_numeric_global_min_prob_is_caught( self ):
+        errors = self.errors_with( global_min_prob='high' )
         self.assertEqual( len( errors ), 1 )
         self.assertEqual( 'config.bad_type', errors[0].code )
 
@@ -128,7 +131,7 @@ class TestDecodeOutput( unittest.TestCase ):
         rows = np.array( [ self._row( 160, 160, 40, 40, 3, 0.9 ) ], dtype=np.float32 )
         decoded = nudenet_v3.decode_output(
             rows.T, pad_w=0, pad_h=0, max_size=320, size=320,
-            candidate_floor=0.2, nms_iou=0.45 )
+            global_min_prob=0.2, nms_iou=0.45 )
         self.assertEqual( len( decoded ), 1 )
         x, y, w, h, score, class_index = decoded[0]
         self.assertAlmostEqual( x, 140.0, places=3 )
@@ -138,18 +141,18 @@ class TestDecodeOutput( unittest.TestCase ):
         self.assertAlmostEqual( score, 0.9, places=3 )
         self.assertEqual( class_index, 3 )
 
-    def test_below_candidate_floor_is_dropped( self ):
+    def test_below_global_min_prob_is_dropped( self ):
         rows = np.array( [ self._row( 160, 160, 40, 40, 3, 0.05 ) ], dtype=np.float32 )
         decoded = nudenet_v3.decode_output(
             rows.T, pad_w=0, pad_h=0, max_size=320, size=320,
-            candidate_floor=0.2, nms_iou=0.45 )
+            global_min_prob=0.2, nms_iou=0.45 )
         self.assertEqual( decoded, [] )
 
     def test_no_rows_returns_empty_list( self ):
         rows = np.zeros( (0, 22), dtype=np.float32 )
         decoded = nudenet_v3.decode_output(
             rows.T, pad_w=0, pad_h=0, max_size=320, size=320,
-            candidate_floor=0.2, nms_iou=0.45 )
+            global_min_prob=0.2, nms_iou=0.45 )
         self.assertEqual( decoded, [] )
 
     def test_padding_scale_maps_back_to_original_image_space( self ):
@@ -160,7 +163,7 @@ class TestDecodeOutput( unittest.TestCase ):
         rows = np.array( [ self._row( 90, 50, 20, 20, 0, 0.8 ) ], dtype=np.float32 )
         decoded = nudenet_v3.decode_output(
             rows.T, pad_w=0, pad_h=320, max_size=640, size=320,
-            candidate_floor=0.2, nms_iou=0.45 )
+            global_min_prob=0.2, nms_iou=0.45 )
         self.assertEqual( len( decoded ), 1 )
         x, y, w, h, score, class_index = decoded[0]
         # cx=90,cy=50,w=20,h=20 (model space) -> top-left (80,40) -> x2 scale -> (160,80), w/h -> (40,40)
@@ -177,7 +180,7 @@ class TestDecodeOutput( unittest.TestCase ):
         ], dtype=np.float32 )
         decoded = nudenet_v3.decode_output(
             rows.T, pad_w=0, pad_h=0, max_size=320, size=320,
-            candidate_floor=0.2, nms_iou=0.45 )
+            global_min_prob=0.2, nms_iou=0.45 )
         self.assertEqual( len( decoded ), 2 )
         kept_classes = sorted( d[5] for d in decoded )
         self.assertEqual( kept_classes, [ 3, 5 ] )
@@ -203,6 +206,11 @@ class TestRawBoxesFromDecoded( unittest.TestCase ):
         decoded = [ ( 10.0, 10.0, 50.0, 50.0, 0.3, 3 ) ]
         raw = nudenet_v3._raw_boxes_from_decoded( decoded, t=0.0, size=320, min_prob_floor=0.5 )
         self.assertEqual( raw, [] )
+
+    def test_final_admission_is_strict( self ):
+        decoded = [ ( 10, 10, 50, 50, score, 3 ) for score in ( 0.124, 0.125, 0.126 ) ]
+        raw = nudenet_v3._raw_boxes_from_decoded( decoded, t=0.0, size=320, min_prob_floor=0.125 )
+        self.assertEqual( [ 0.126 ], [ box['score'] for box in raw ] )
 
     def test_out_of_range_class_index_is_skipped_not_raised( self ):
         decoded = [ ( 10.0, 10.0, 50.0, 50.0, 0.9, 999 ) ]

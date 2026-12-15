@@ -244,8 +244,7 @@ def run_one_backend( backend_name, args, video_files, global_min_prob ):
             find_video_files() - discovered once in main() and passed
             in, not re-walked per backend, since the set of files on
             disk doesn't depend on which backend is being tested.
-        global_min_prob: betaconfig.global_min_prob (or its
-            betaconst.py fallback), resolved once in main().
+        global_min_prob: betaconfig.global_min_prob, resolved once in main().
     """
     env = dict( os.environ )
     env[ 'BETASUITE_DETECTOR_BACKEND_OVERRIDE' ] = backend_name
@@ -544,7 +543,7 @@ def main():
 
     backends = args.backends or sorted( bu_detector._BACKENDS.keys() )
 
-    global_min_prob = getattr( betaconfig, 'global_min_prob', betaconst.global_min_prob )
+    global_min_prob = bu_detector.global_min_prob()
 
     video_files = find_video_files()
     if not video_files:

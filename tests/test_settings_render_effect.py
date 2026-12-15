@@ -406,8 +406,7 @@ class TestFingerprintsSeeChanges( unittest.TestCase ):
 
     def test_the_detection_fingerprint_sees_the_global_floor_in_each_backend( self ):
         with harness.shipped():
-            # Both cutoffs are above the backend candidate gates. Each
-            # of the four frames has the same scores and overlaps.
+            # Each of the four frames has the same scores and overlaps.
             for floor, expected in (
                     ( 0.4, { 'nudenet_v3': [ 0.455, 0.605, 0.68, 0.905 ],
                              'retinanet_v2': [ 0.44, 0.53, 0.62, 0.71, 0.8, 0.89 ] } ),
@@ -424,10 +423,10 @@ class TestFingerprintsSeeChanges( unittest.TestCase ):
             betaconfig.detector_backend['nudenet_v3']['nms_iou'] = 0.05
         self.assertTrue( self.changed( detection_fingerprint, lower_iou ) )
 
-    def test_the_detection_fingerprint_sees_nudenet_candidate_floor( self ):
-        def raise_candidate_floor():
-            betaconfig.detector_backend['nudenet_v3']['candidate_floor'] = 0.6
-        self.assertTrue( self.changed( detection_fingerprint, raise_candidate_floor ) )
+    def test_the_detection_fingerprint_sees_nudenet_global_floor( self ):
+        def raise_global_floor():
+            betaconfig.global_min_prob = 0.6
+        self.assertTrue( self.changed( lambda: detection_rows()['nudenet_v3'], raise_global_floor ) )
 
     def test_the_fingerprints_are_repeatable( self ):
         with harness.shipped():

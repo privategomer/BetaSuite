@@ -136,7 +136,7 @@ def _log_run_banner( logger ):
         bu_detector.get_picture_sizes( backend ),
         betaconfig.video_censor_fps,
         bu_detector.get_nn_batch_size( backend ),
-        getattr( betaconfig, 'global_min_prob', betaconst.global_min_prob ) ) )
+        bu_detector.global_min_prob() ) )
 
     if bu_reverse.enabled():
         reverse = bu_reverse.settings()
@@ -304,7 +304,7 @@ def detect_boxes_for_size( source, fname, size, session, file_hash, preview_suff
     """
     backend_name = bu_detector.selected_backend_name()
     sample_fps = sample_fps or betaconfig.video_censor_fps
-    global_min_prob = getattr( betaconfig, 'global_min_prob', betaconst.global_min_prob )
+    global_min_prob = bu_detector.global_min_prob()
     cache_path = bu_cache.box_hash_path_for(
         file_hash, size, sample_fps, global_min_prob,
         backend_name, preview_suffix )
@@ -424,7 +424,7 @@ def detection_cache_state( file_hash, picture_sizes, sample_fps, preview_suffix 
     or 'fresh'. Only a fresh detection's time says how fast the model is.
     """
     backend_name = bu_detector.selected_backend_name()
-    global_min_prob = getattr( betaconfig, 'global_min_prob', betaconst.global_min_prob )
+    global_min_prob = bu_detector.global_min_prob()
     paths = [ bu_cache.box_hash_path_for( file_hash, size, sample_fps, global_min_prob, backend_name, preview_suffix )
               for size in picture_sizes ]
     if paths and all( os.path.exists( path ) for path in paths ):
@@ -993,7 +993,7 @@ def _stats_record( fname, paths, preview_mode_enabled, preview_offset_seconds,
         'video_censor_fps': paths.get( 'sample_fps',
                                        getattr( betaconfig, 'video_censor_fps', None ) ),
         'nn_batch_size': bu_detector.get_nn_batch_size( backend_name ),
-        'global_min_prob': getattr( betaconfig, 'global_min_prob', betaconst.global_min_prob ),
+        'global_min_prob': bu_detector.global_min_prob(),
         'detection_key': paths['detection_key'],
         'censor_key': paths['censor_key'],
         'encode_key': paths['encode_key'],

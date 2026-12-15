@@ -568,9 +568,6 @@ _ENTRIES = [
        moves=( DETECTION, ), when=( 'backend_selected', ), probe='../resources/model/other.onnx' ),
     S( 'detector_backend.nudenet_v3.native_size', 'int', 'native_size', 'picture_sizes-per-backend',
        minimum=32, moves=( DETECTION, ), when=( 'backend_selected', ), probe=416 ),
-    S( 'detector_backend.nudenet_v3.candidate_floor', 'number', 'candidate_floor',
-       'candidate_floor-nudenet_v3-per-backend', minimum=0, maximum=1,
-       moves=( DETECTION, ), when=( 'backend_selected', ), probe=0.18 ),
     S( 'detector_backend.nudenet_v3.nms_iou', 'number', 'nms_iou', 'nms_iou-nudenet_v3-per-backend',
        minimum=0, maximum=1, moves=( DETECTION, ), when=( 'backend_selected', ), probe=0.5 ),
     S( 'detector_backend.nudenet_v3.nms_mode', 'choice', 'nms_mode', 'nms_mode-nudenet_v3-per-backend',
@@ -1295,9 +1292,9 @@ def check_value( where, value, spec, params_path=None ):
     if kind in ( 'int', 'number' ):
         if not ( _is_whole( value ) if kind == 'int' else _is_number( value ) ):
             return bad_type()
-        if spec.get( 'family' ) in ( 'preview_max_seconds', 'preview_start_seconds' ):
-            # Slice arithmetic uses floating-point seconds, even for
-            # whole numbers supplied by the CLI or a protocol client.
+        if spec.get( 'family' ) in ( 'preview_max_seconds', 'preview_start_seconds', 'global_min_prob', 'nms_iou' ):
+            # Slices and detector cutoffs require finite floating-point values.
+            # NaN passes ordinary range comparisons against both endpoints.
             try:
                 finite = math.isfinite( value )
             except OverflowError:

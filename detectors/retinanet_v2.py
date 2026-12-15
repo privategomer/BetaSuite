@@ -23,7 +23,6 @@ import math
 import cv2
 import numpy as np
 
-import betaconfig
 import betaconst
 import betautils_detector as bu_detector
 import betautils_models as bu_models
@@ -228,7 +227,7 @@ def raw_boxes_from_model_output( model_output, scale_array, t_array, size_array=
     Returns:
         A list with one list of raw box dicts per image.
     """
-    min_prob_floor = getattr( betaconfig, 'global_min_prob', betaconst.global_min_prob )
+    min_prob_floor = bu_detector.global_min_prob()
     boxes, scores, classes = model_output
     if size_array is None:
         size_array = [ 0 ] * len( boxes )

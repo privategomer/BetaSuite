@@ -247,7 +247,7 @@ def main():
         print( "couldn't read frame dimensions from %s"%(video_path) )
         sys.exit(1)
 
-    global_min_prob = getattr( betaconfig, 'global_min_prob', betaconst.global_min_prob )
+    global_min_prob = bu_detector.global_min_prob()
     # a video shorter than --preview-start-seconds falls back (in betatv.py)
     # to processing the whole file, suffix '-preview+all' instead of
     # '-preview@<offset>s+<length>s' - resolve_preview_slice and

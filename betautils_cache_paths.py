@@ -28,7 +28,7 @@ more. All three appear in the final output filename.
   detection key  "d<6 hex>"   what raw detections come out of the model
       backend, model variant/path, detection size, sample fps,
       global_min_prob, and the backend's own detection-affecting
-      tunables (nudenet_v3: candidate_floor / nms_iou / nms_mode).
+      tunables (nudenet_v3: nms_iou / nms_mode).
       Deliberately NOT nn_batch_size: batching changes how many frames
       per inference call, never the detections themselves. That claim is
       enforced by tests/test_batch_size_invariance.py rather than
@@ -241,15 +241,20 @@ def detection_identity( backend_name=None, size=None, fps=None, min_prob=None ):
     if fps is None:
         fps = getattr( betaconfig, 'video_censor_fps', None )
     if min_prob is None:
-        min_prob = getattr( betaconfig, 'global_min_prob', betaconst.global_min_prob )
-    return {
+        min_prob = bu_detector.global_min_prob()
+    identity = {
         'box_version':     betaconst.picture_saved_box_version,
         'backend':         backend_name,
         'size':            size,
         'sample_fps':      fps,
-        'global_min_prob': round( float( min_prob ), 6 ),
+        'global_min_prob': float( min_prob ),
         'backend_tunables': bu_detector.get_detection_identity( backend_name ),
     }
+    # Even a shipped value could previously match a rounded override.
+    # NudeNet already changes schema by dropping its backend floor.
+    if backend_name == 'retinanet_v2':
+        identity['threshold_precision'] = 'exact'
+    return identity
 
 
 def detection_key( backend_name=None, size=None, fps=None, min_prob=None ):
@@ -1186,7 +1191,7 @@ def discover_cached_configurations( fps=None, min_prob=None, include_preview=Fal
     if fps is None:
         fps = getattr( betaconfig, 'video_censor_fps', None )
     if min_prob is None:
-        min_prob = getattr( betaconfig, 'global_min_prob', betaconst.global_min_prob )
+        min_prob = bu_detector.global_min_prob()
     names = backend_names or bu_detector.registered_backend_names()
 
     # {(backend, size, key, preview): set(file_hash)}
@@ -1237,7 +1242,7 @@ def all_detection_caches( backend_names=None, min_prob=None, include_preview=Fal
     different floor is a different set of raw detections.
     """
     if min_prob is None:
-        min_prob = getattr( betaconfig, 'global_min_prob', betaconst.global_min_prob )
+        min_prob = bu_detector.global_min_prob()
     names = set( backend_names or bu_detector.registered_backend_names() )
     found = []
     for path in glob.glob( os.path.join( VID_HASH_DIR, '*.gz' ) ):
@@ -1446,7 +1451,7 @@ def videos_for_configuration( configuration, fps=None, min_prob=None, include_pr
         rates the videos came from.
     """
     if min_prob is None:
-        min_prob = getattr( betaconfig, 'global_min_prob', betaconst.global_min_prob )
+        min_prob = bu_detector.global_min_prob()
     if include_preview:
         rate = fps if fps is not None else betaconfig.video_censor_fps
         videos, preview_used_for = discover_full_run_videos(

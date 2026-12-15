@@ -14,7 +14,6 @@
   "selected",
   "model_variant-nudenet_v3-per-backend",
   "nn_batch_size-per-backend-with-a-shared-default",
-  "candidate_floor-nudenet_v3-per-backend",
   "nms_iou-nudenet_v3-per-backend",
   "nms_mode-nudenet_v3-per-backend",
   "picture_sizes-per-backend",
@@ -22,7 +21,7 @@
   "video_censor_fps",
   "detection_prefetch_frames",
   "global_min_prob",
-  "confidence-and-the-three-gates",
+  "detection-and-label-thresholds",
   "default_min_prob-and-per-label-min_prob-per-backend",
   "min_prob_continue-per-label-per-backend-score-hysteresis",
   "geometry-sanity-filter",
@@ -179,7 +178,6 @@
   "detection_checkpoint_frames",
   "detection_prefetch_frames",
   "detector_backend.defaults.nn_batch_size",
-  "detector_backend.nudenet_v3.candidate_floor",
   "detector_backend.nudenet_v3.class_promotion",
   "detector_backend.nudenet_v3.class_suppression",
   "detector_backend.nudenet_v3.class_suppression_refused",
@@ -1063,28 +1061,6 @@
     "scope": "backend",
     "screen": "models",
     "tip": "setting.native_size.tip",
-    "when": [
-     "backend_selected"
-    ]
-   },
-   {
-    "help": "candidate_floor-nudenet_v3-per-backend",
-    "kind": "number",
-    "label": "setting.candidate_floor.label",
-    "level": "advanced",
-    "maximum": 1,
-    "may_move": [],
-    "minimum": 0,
-    "moves": [
-     "detection"
-    ],
-    "path": "detector_backend.nudenet_v3.candidate_floor",
-    "per_run": false,
-    "requires": [],
-    "saving": "reviewed",
-    "scope": "backend",
-    "screen": "other",
-    "tip": "setting.candidate_floor.tip",
     "when": [
      "backend_selected"
     ]

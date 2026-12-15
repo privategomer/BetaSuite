@@ -52,7 +52,6 @@ sys.path.insert( 0, CORE_DIR )
 sys.path.insert( 0, os.path.dirname( os.path.abspath( __file__ ) ) )
 
 import betaconfig
-import betaconst
 import betautils_cache_paths as bu_cache
 import betautils_detector as bu_detector
 import betautils_paths as bu_paths
@@ -657,7 +656,7 @@ def round_status( out_dir ):
 # --- phases ---------------------------------------------------------------------------
 
 def _configuration( args, logger ):
-    min_prob = getattr( betaconfig, 'global_min_prob', betaconst.global_min_prob )
+    min_prob = bu_detector.global_min_prob()
     backend_name = args.backend or bu_detector.selected_backend_name()
     configurations = list( bu_cache.configurations_to_analyse(
         None, backend_names=[ backend_name ], min_prob=min_prob, include_preview=False,

@@ -41,7 +41,6 @@ PROBE_POLL_SECONDS = 0.1
 def fingerprint():
     """Settings that distinguish probe measurements within one engine lifetime."""
     import betaconfig
-    import betaconst
     import betautils_cache_paths as bu_cache
     import betautils_detector as bu_detector
     import betautils_models as bu_models
@@ -61,7 +60,7 @@ def fingerprint():
         'model_path': path,
         'model_stat': model_stat,
         'detector': bu_detector.get_detection_identity(),
-        'min_prob': getattr( betaconfig, 'global_min_prob', betaconst.global_min_prob ),
+        'min_prob': bu_detector.global_min_prob(),
         'cuda_device_id': getattr( betaconfig, 'cuda_device_id', 0 ),
         'encode': encode,
         'render_workers': getattr( betaconfig, 'render_workers', 0 ),

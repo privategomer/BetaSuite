@@ -167,7 +167,7 @@ def main():
         print( "couldn't read frame dimensions/fps from %s"%(video_path) )
         sys.exit(1)
 
-    global_min_prob = getattr( betaconfig, 'global_min_prob', betaconst.global_min_prob )
+    global_min_prob = bu_detector.global_min_prob()
     preview_offset_seconds, preview_window_unlimited = bu_video.resolve_preview_slice(
         vid_fps, num_frames_total, True, args.preview_seconds, args.preview_start_seconds )
     cache_suffix = bu_video.preview_suffix_for_slice(

@@ -53,6 +53,8 @@ With `dry_run: true`, send `include_draft: true` to also receive `draft: {settin
 
 Each setting in `config.schema` has a `saving` policy for desktop editors. `automatic` applies to `art_style`, `app_icon`, `tray_icon_shown`, `check_updates_on_launch`, `log_level`, `console_level`, `console_color` and `console_palette`. `reviewed` means the editor asks the user to apply the change. Treat a missing policy as `reviewed`. Saving policy is independent of both regeneration costs and `app_only` and uses the existing config write commands.
 
+Supplying a removed detector floor returns `config.retired_setting` with its `path`, `received` value and `replacement`. Remove the obsolete key and choose `global_min_prob` separately if the floor should change for all detectors.
+
 A change that would fail validation answers `config.invalid`, listing every problem as `config.bad_type`, `config.out_of_range`, `config.bad_choice`, `config.invalid_strength`, or `config.rule` with a stable rule id. Nothing is written then. The rule ids are listed in `v1/errors.schema.json`; a test keeps that list equal to the ids the checks return.
 
 `config.get` returns a saved nonfinite blur or pixel strength as text such as `"inf"`. This lets the client read other settings and reset or replace the invalid look.
