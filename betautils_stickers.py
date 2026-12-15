@@ -238,8 +238,8 @@ def with_path_stickers( style ):
 
     import betautils_settings as bu_settings
     fields = bu_settings.STYLE_TYPE_FIELDS['sticker']
-    # Validation also resolves looks while collecting warnings. Let it
-    # report invalid path settings before they can reach the filesystem.
+    # An identity query can see unvalidated settings. Leave errors to
+    # the config validator so it can name the invalid setting.
     if any( bu_settings.check_value( key, style[key], fields[key] ) for key in keys ):
         return style
     return dict( style, **{ PATH_STICKERS_KEY: path_stickers( style ) } )
@@ -253,33 +253,34 @@ def style_identity( style ):
         return dict( style, **{ LIBRARY_KEY: [ digest for digest, _ in style[LIBRARY_KEY] ] } )
     style = with_path_stickers( style )
     if isinstance( style, dict ) and PATH_STICKERS_KEY in style:
-        source = style[PATH_STICKERS_KEY]
-        return dict( without_library( style ), path_contents={ 'images': source.explicit, 'dir': source.folder } )
+        identity = dict( style )
+        source = identity.pop( PATH_STICKERS_KEY )
+        identity['path_contents'] = { 'images': source.explicit, 'dir': source.folder }
+        return identity
     return style
 
 
 def has_resolved_library( style ):
-    """Whether a resolved style depends on files that can change between runs."""
     if isinstance( style, list ):
         return any( has_resolved_library( one ) for one in style )
-    return isinstance( style, dict ) and ( LIBRARY_KEY in style or PATH_STICKERS_KEY in style )
+    return isinstance( style, dict ) and LIBRARY_KEY in style
 
 
 def with_library( style, label ):
-    """Attach the effective tagged files or path-based snapshot to each sticker look."""
+    """Attach the effective tagged files to each library sticker look."""
     if isinstance( style, list ):
         return [ with_library( one, label ) for one in style ]
     if is_library_style( style ):
         return dict( style, **{ LIBRARY_KEY: tagged_files( label ) } )
-    return with_path_stickers( style )
+    return style
 
 
 def without_library( style ):
     """with_library undone: the censor_style value as configured."""
     if isinstance( style, list ):
         return [ without_library( one ) for one in style ]
-    if isinstance( style, dict ) and ( LIBRARY_KEY in style or PATH_STICKERS_KEY in style ):
-        return { key: value for key, value in style.items() if key not in ( LIBRARY_KEY, PATH_STICKERS_KEY ) }
+    if isinstance( style, dict ) and LIBRARY_KEY in style:
+        return { key: value for key, value in style.items() if key != LIBRARY_KEY }
     return style
 
 

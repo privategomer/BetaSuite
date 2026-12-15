@@ -119,10 +119,10 @@ def resolve_censor_style( style_config, rng=None ):
     Returns:
         One concrete style dict.
     """
-    if isinstance( style_config, dict ):
-        return style_config
-    weights = [ one_style.get( 'weight', 1 ) for one_style in style_config ]
-    return ( rng or random ).choices( style_config, weights=weights, k=1 )[0]
+    if not isinstance( style_config, dict ):
+        weights = [ one_style.get( 'weight', 1 ) for one_style in style_config ]
+        style_config = ( rng or random ).choices( style_config, weights=weights, k=1 )[0]
+    return bu_stickers.with_path_stickers( style_config )
 
 
 def resolve_censor_shape( resolved_style, item_default_shape ):

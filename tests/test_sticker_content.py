@@ -155,6 +155,28 @@ class TestStickerContent( unittest.TestCase ):
                 self.assertIn( ( 'config.bad_type', "default_censor_style['%s']"%( field, ) ),
                                [ ( problem.code, problem.params.get( 'path' ) ) for problem in problems ] )
 
+    def test_effective_styles_stay_configured_and_json_safe( self ):
+        normal = [ { 'type': 'bar' }, { 'type': 'sticker', 'images': [ self.png( 'normal.png', 24 ) ] } ]
+        overridden = { 'type': 'sticker', 'images': [ self.png( 'reverse.png', 172 ) ] }
+        self.use_style( normal )
+
+        def read_styles():
+            return ( config.get_label_settings( LABEL )['censor_style'],
+                     config.get_parts_to_blur()[LABEL]['censor_style'] )
+
+        in_operation = stickers.snapshot_path_stickers( read_styles )
+        reverse = { 'enabled': True, 'censor': { 'labels': [ LABEL ] } }
+        reverse_override = { 'enabled': True, 'censor': { 'labels': [ LABEL ], 'overrides': {
+            LABEL: { 'censor_style': overridden } } } }
+        with mock.patch.object( stickers, '_snapshot_paths', side_effect=AssertionError( 'settings read a sticker' ) ):
+            for block, expected in ( ( {}, normal ), ( reverse, normal ), ( reverse_override, overridden ) ):
+                betaconfig.reverse = block
+                config.invalidate_config_caches()
+                for read in ( read_styles, in_operation ):
+                    settings, table = read()
+                    self.assertEqual( settings, expected )
+                    self.assertEqual( json.loads( json.dumps( table ) ), expected )
+
     def test_data_root_move_preserves_key_and_observes_different_asset( self ):
         logical = '../resources/stickers/pack/a.png'
         first = self.folder / 'first'
@@ -208,11 +230,11 @@ class TestStickerContent( unittest.TestCase ):
     def test_resolved_style_keeps_its_key_and_pixels_without_render_io( self ):
         path = self.png( 'pack/a.png', 24 )
         style = { 'type': 'sticker', 'dir': str( self.folder / 'pack' ), 'images': [ path ] }
-        resolved = stickers.with_library( style, LABEL )
+        resolved = censor.resolve_censor_style( stickers.with_library( style, LABEL ) )
         identity = stickers.style_identity( resolved )
         self.assertEqual( self.pixel( resolved ), ( 24, 24, 24 ) )
         self.png( 'pack/a.png', 172 )
-        replacement = stickers.with_library( style, LABEL )
+        replacement = censor.resolve_censor_style( stickers.with_library( style, LABEL ) )
         self.assertNotEqual( stickers.style_identity( replacement ), identity )
         with mock.patch( 'builtins.open', side_effect=AssertionError( 'render reads sticker bytes' ) ), \
                 mock.patch( 'glob.glob', side_effect=AssertionError( 'render scans sticker folder' ) ):
@@ -267,8 +289,46 @@ class TestStickerContent( unittest.TestCase ):
         for entry, value in ( ( during, 24 ), ( after, 172 ) ):
             np.testing.assert_array_equal( cv2.imread( entry['path'] )[32, 32], [ value ] * 3 )
 
+    def test_reverse_preview_uses_the_snapshot_of_the_effective_override( self ):
+        normal = { 'type': 'sticker', 'images': [ self.png( 'normal.png', 50 ) ] }
+        asset = Path( self.png( 'reverse.png', 24 ) )
+        override = { 'type': 'sticker', 'images': [ str( asset ) ] }
+        self.use_style( normal )
+        betaconfig.reverse = { 'enabled': True, 'frame_style': { 'type': 'bar', 'color': ( 0, 0, 0 ) },
+                               'censor': { 'labels': [ LABEL ], 'overrides': { LABEL: { 'censor_style': override } } } }
+
+        def run( directory ):
+            return preview.preview( self.frame, self.raw, [ LABEL ], cache_dir=str( self.folder / directory ),
+                                     mode=preview.REVERSE, frame=preview.FRAME_ON )
+
+        initial = json.loads( json.dumps( cache.censor_identity() ) )
+        initial_key = cache.censor_key()
+        before = run( 'before' )
+        key = preview.preview_key
+
+        def replace_before_key( *args, **kwargs ):
+            self.png( 'reverse.png', 172 )
+            return key( *args, **kwargs )
+
+        with mock.patch.object( preview, 'preview_key', side_effect=replace_before_key ):
+            during = run( 'during' )
+        after = run( 'during' )
+        final = json.loads( json.dumps( cache.censor_identity() ) )
+        style = final['labels'][LABEL]['censor_style']
+        self.assertEqual( style, dict( override, path_contents={
+            'images': [ hashlib.sha256( asset.read_bytes() ).hexdigest() ], 'dir': [] } ) )
+        self.assertNotEqual( final, initial )
+        self.assertNotEqual( cache.censor_key(), initial_key )
+        self.assertEqual( during['key'], before['key'] )
+        self.assertNotEqual( after['key'], before['key'] )
+        for entry, value in ( ( during, 24 ), ( after, 172 ) ):
+            pixels = cv2.imread( entry['path'] )
+            np.testing.assert_array_equal( pixels[32, 32], [ value ] * 3 )
+            np.testing.assert_array_equal( pixels[0, 0], [ 0 ] * 3 )
+
     def test_video_uses_the_named_sticker_snapshot_even_after_a_shot_cut( self ):
-        self.use_style( { 'type': 'sticker', 'images': [ self.png( 'look.png', 24 ) ] } )
+        self.use_style( [ { 'type': 'bar', 'weight': 0 },
+                         { 'type': 'sticker', 'images': [ self.png( 'look.png', 24 ) ] } ] )
         betaconfig.move_completed_sources = False
         betaconfig.force_structure_profile = 'quick_cut'
         profile = betaconfig.detector_backend['nudenet_v3']['profiles']['variants']['quick_cut']
