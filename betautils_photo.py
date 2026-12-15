@@ -45,6 +45,7 @@ import betautils_person as bu_person
 import betautils_reverse as bu_reverse
 import betautils_run_record as bu_run_record
 import betautils_signals as bu_signals
+import betautils_stickers as bu_stickers
 import betautils_still as bu_still
 
 
@@ -166,6 +167,7 @@ def _write( path, image ):
     os.replace( partial, path )
 
 
+@bu_stickers.snapshot_path_stickers
 def process_one_photo( root, fname, censored_folder, file_index, total_files, session, logger,
                        reporter=None ):
     """
