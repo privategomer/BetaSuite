@@ -380,11 +380,9 @@ def persons_for_video( source, fname, file_hash, preview_suffix, preview_offset_
             frames.clear()
             times.clear()
 
-    total = None
-    if source.vid_fps:
-        span = ( preview_max_seconds if preview_max_seconds is not None
-                 else source.num_frames / source.vid_fps - preview_offset_seconds )
-        total = max( 1, int( span * sample_fps ) )
+    total = bu_video.sample_progress_total(
+        source.vid_fps, sample_fps, preview_offset_seconds, source.num_frames,
+        preview_max_seconds, start_index )
     capture = source.open_capture()
     samples = bu_video.prefetched( bu_video.iter_sampled_frames(
                                        capture, source.vid_fps, sample_fps,
@@ -394,6 +392,8 @@ def persons_for_video( source, fname, file_hash, preview_suffix, preview_offset_
                                    getattr( betaconfig, 'detection_prefetch_frames', 0 ) )
     try:
         with bu_log.ProgressReporter( "persons", total=total ) as progress:
+            if start_index:
+                progress.update( start_index )
             for sample_index, timestamp, frame in samples:
                 if stop_event is not None and stop_event.is_set():
                     raise Stopped()
