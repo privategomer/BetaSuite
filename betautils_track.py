@@ -1103,8 +1103,8 @@ class _LabelSettings:
     """Every tracking knob for one label, resolved once per label."""
 
     __slots__ = ( 'label', 'alpha', 'interpolation_enabled', 'interpolation_max_gap',
-                  'max_gap', 'match_distance_multiplier', 'time_safety', 'item_x_safety',
-                  'item_y_safety', 'paired_style', 'paired_style_max_distance',
+                  'max_gap', 'match_distance_multiplier', 'time_safety', 'profile_sets_time_safety',
+                  'item_x_safety', 'item_y_safety', 'paired_style', 'paired_style_max_distance',
                   'paired_style_tiebreak_margin', 'paired_style_max_age',
                   'min_track_hits', 'confirm_score', 'unresolved_censor_style', 'size_alpha',
                   'style_min_dwell_seconds', 'profile_name' )
@@ -1115,8 +1115,9 @@ class _LabelSettings:
         # A profile layers ON TOP of the backend's own item_overrides, so
         # it only states the keys whose right value depends on how the
         # footage is cut. See betautils_detector.get_profiles.
-        overrides.update(
-            bu_detector.get_profile_item_overrides( profile_name, label, backend_name ) )
+        profile_overrides = bu_detector.get_profile_item_overrides( profile_name, label, backend_name )
+        self.profile_sets_time_safety = 'time_safety' in profile_overrides
+        overrides.update( profile_overrides )
         # Reverse mode's own keys (a window entry, a censored label's
         # overrides) win over the profile too: they are reverse-specific
         # tuning (a window wants precision where the normal censor wants
@@ -1342,9 +1343,9 @@ def smooth_boxes( boxes, shot_cut_times=None, backend_name=None, profile_name=No
 
     Args:
         boxes: Censorable boxes from process_raw_box, any order, all
-            labels. Mutated in place (position, style, shape) - the
-            returned list is a filtered view of the same dicts plus new
-            interpolated ones.
+            labels. Mutated in place (position, style, shape, display bounds).
+            The returned list is a filtered view of the same dicts plus
+            new interpolated ones.
         shot_cut_times: Sorted cut timestamps in seconds, or None.
         backend_name: Backend whose per-label settings apply.
         profile_name: Structure profile whose overrides apply, or None.
@@ -1437,6 +1438,7 @@ def _smooth_boxes( boxes, shot_cut_times, backend_name, profile_name, sample_fps
 
     for label, boxes_for_label, draws in _style_groups( boxes, rng, advance ):
         settings = _LabelSettings( label, backend_name, frame_step, profile_name )
+        half_time_safety = settings.time_safety / 2
 
         frames, changed_order = _tracking_frames( boxes_for_label, archive is not None )
         archived_looks = {}
@@ -1542,8 +1544,8 @@ def _smooth_boxes( boxes, shot_cut_times, backend_name, profile_name, sample_fps
                         fraction = step / steps
                         synthetic_t = track['t'] + fraction*gap
                         synthetic = {
-                            'start': max( synthetic_t - settings.time_safety/2, 0 ),
-                            'end':   synthetic_t + settings.time_safety/2,
+                            'start': max( synthetic_t - half_time_safety, 0 ),
+                            'end':   synthetic_t + half_time_safety,
                             't': synthetic_t,
                             'x': int( track['x'] + fraction*( box['x']-track['x'] ) ),
                             'y': int( track['y'] + fraction*( box['y']-track['y'] ) ),
@@ -1885,6 +1887,7 @@ def _smooth_boxes( boxes, shot_cut_times, backend_name, profile_name, sample_fps
         # real exposure far more often than a misfire; the hit count
         # exists for the low-scoring single hits.
         dropped_here = 0
+        first_retained = len( output_boxes )
         for track_id, track_boxes in boxes_by_track.items():
             if track_hits.get( track_id, 0 ) >= settings.min_track_hits:
                 output_boxes.extend( track_boxes )
@@ -1897,6 +1900,15 @@ def _smooth_boxes( boxes, shot_cut_times, backend_name, profile_name, sample_fps
             else:
                 dropped_here += len( track_boxes )
         stats['dropped_unconfirmed'] += dropped_here
+
+        # The prepared bounds still govern match gaps and style pairing.
+        # Use the resolved profile timing only once those decisions are final.
+        if settings.profile_sets_time_safety:
+            for index in range( first_retained, len( output_boxes ) ):
+                box = output_boxes[index]
+                if 't' in box and not box.get( 'interpolated' ):
+                    box['start'] = max( box['t'] - half_time_safety, 0 )
+                    box['end'] = box['t'] + half_time_safety
 
         # This label's own count: stats is shared across labels, so its
         # running total would credit the second label with the first's.
