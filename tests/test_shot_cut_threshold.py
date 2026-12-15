@@ -183,7 +183,7 @@ class TestShotCutScanArtifacts( unittest.TestCase ):
         with mock.patch.object( bu_cache.os, 'stat', side_effect=stat_candidate ):
             self.assertEqual( [ path for path, _ in bu_cache.discover_shot_cut_caches( 0.4 ) ], [ usable ] )
 
-    def test_close_preview_offsets_use_separate_scans_and_estimates( self ):
+    def test_close_preview_offsets_use_separate_scans_despite_matching_suffixes( self ):
         suffix = '-preview@30.0s+8.0s'
         windows = [ dict( preview_suffix=suffix, preview_max_seconds=8, preview_offset_seconds=t )
                     for t in (30.0, 30.04) ]
@@ -192,14 +192,34 @@ class TestShotCutScanArtifacts( unittest.TestCase ):
             self.assertEqual( [ self.scan( **window ) for window in windows + windows ], cuts + cuts )
         self.assertEqual( detect.call_count, 2 )
         self.assertIsNone( self.load( prefer=suffix ) )
-        with shipped(), mock.patch.multiple( betaconfig, video_censor_fps=9, preview_mode_enabled=True,
-                                            preview_max_seconds=8, shot_cut_threshold=0.4 ):
+
+    def test_estimate_reads_the_exact_scan_for_each_preview_offset( self ):
+        digest, cadence, bound = 'abcd', 9, 8
+        facts = { 'duration': 60.0, 'fps': 30 }
+        fps = facts['fps']
+        frames = facts['duration'] * fps
+        fixtures = (
+            ( 30.0, [], (9, True) ),
+            ( 30.04, [ n * 0.5 for n in range( 1, 12 ) ], (18, True) ),
+        )
+        with shipped(), mock.patch.multiple( betaconfig, video_censor_fps=cadence, preview_mode_enabled=True,
+                                            preview_max_seconds=bound, shot_cut_threshold=0.4 ):
             ctx = bu_estimate.context()
-            facts = { 'duration': 60.0, 'fps': 30 }
+
             def estimate( start, threshold ):
                 settings = dict( ctx, preview_start=start, scan_threshold=threshold )
                 duration, estimate_suffix = bu_estimate._video_window( facts, settings )
-                return bu_estimate._sample_rate( 'synthetic.mp4', 'abca', facts, duration, estimate_suffix, settings, None )
+                return bu_estimate._sample_rate( 'synthetic.mp4', digest, facts, duration, estimate_suffix,
+                                                settings, None )
+
+            for offset, cuts, expected in fixtures:
+                with self.subTest( offset=offset ):
+                    self.assertEqual( estimate( offset, 0.4 ), (18, False) )
+                    suffix = bu_video.preview_suffix_for_slice( fps, frames, True, bound, offset, False )
+                    path = bu_cache.shot_cut_path_for( digest, cadence, 0.4, suffix, bound,
+                                                      preview_offset_seconds=offset )
+                    bu_hash.write_json( cuts, path )
+                    self.assertEqual( estimate( offset, 0.4 ), expected )
             self.assertEqual( estimate( 30.0, 0.4 ), (9, True) )
             self.assertEqual( estimate( 30.04, 0.4 ), (18, True) )
             self.assertEqual( estimate( 30.04, 0.4004 ), (18, False) )
