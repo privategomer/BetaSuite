@@ -213,10 +213,38 @@ class TestValidation( _BurstConfig ):
         for key, value in ( ( 'shot_cut_burst_window', -0.1 ), ( 'shot_cut_burst_window', True ),
                             ( 'shot_cut_burst_window', '0.35' ), ( 'shot_cut_burst_max_span', 0 ),
                             ( 'shot_cut_burst_max_span', False ), ( 'shot_cut_burst_keep', 'middle' ) ):
-            self.setUp()
-            setattr( betaconfig, key, value )
-            self.assertEqual( len( self.errors() ), 1, "%s = %r should fail"%( key, value ) )
-            self.tearDown()
+            with self.subTest( key=key, value=value ), mock.patch.object( betaconfig, key, value, create=True ):
+                self.assertEqual( len( self.errors() ), 1, "%s = %r should fail"%( key, value ) )
+
+
+class TestValidationIsolation( unittest.TestCase ):
+
+    def test_bad_values_restore_burst_settings_and_censor_key( self ):
+        original = { key: getattr( betaconfig, key ) for key in _KEYS if hasattr( betaconfig, key ) }
+        custom = dict( zip( _KEYS, ( 0.5, 0.8, 'last' ) ) )
+        self.addCleanup( bu_config.invalidate_config_caches )
+        for settings in ( original, {}, custom, { 'shot_cut_burst_window': 0.5 } ):
+            for fail in ( False, True ):
+                with self.subTest( settings=settings, fail=fail ), mock.patch.dict( vars( betaconfig ) ):
+                    for key in _KEYS:
+                        vars( betaconfig ).pop( key, None )
+                    vars( betaconfig ).update( settings )
+                    bu_config.invalidate_config_caches()
+                    censor_key = bu_cache.censor_key()
+
+                    case = TestValidation( 'test_bad_values_fail' )
+                    if fail:
+                        with mock.patch.object( case, 'errors', return_value=[] ):
+                            result = case.run()
+                        self.assertTrue( result.failures )
+                        self.assertFalse( result.errors )
+                    else:
+                        result = case.run()
+                        self.assertTrue( result.wasSuccessful(), ( result.failures, result.errors ) )
+
+                    self.assertEqual( { key: getattr( betaconfig, key ) for key in _KEYS
+                                        if hasattr( betaconfig, key ) }, settings )
+                    self.assertEqual( bu_cache.censor_key(), censor_key )
 
 
 class TestReplaysFollowTheConfig( _BurstConfig ):
