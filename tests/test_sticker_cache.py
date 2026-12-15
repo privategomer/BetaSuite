@@ -125,6 +125,17 @@ class TestStickerCache( unittest.TestCase ):
         newest, _ = next( reversed( bu_censor._processed_stickers.values() ) )
         self.assertEqual( newest.shape[:2], ( 44, 79 ) )
 
+    def test_a_size_in_use_survives_sixty_other_sizes( self ):
+        self.enterContext( patch.object( bu_censor, '_PROCESSED_STICKER_BUDGET_BYTES', 400 * 1024 ) )
+        for w in range( 20, 80 ):
+            bu_censor.sticker_image( self.frame.copy(), 40, 30, 30, 30, self.style(),
+                                     sticker_seed=0.0 )
+            bu_censor.sticker_image( self.frame.copy(), 40, 30, w, 44, self.style(),
+                                     sticker_seed=0.0 )
+        sizes = [ plane.shape[:2] for plane, _ in bu_censor._processed_stickers.values() ]
+        self.assertIn( ( 30, 30 ), sizes )
+        self.assertLess( len( sizes ), 60, "the workload must cause eviction" )
+
     def test_a_size_in_use_is_not_evicted_for_newer_ones( self ):
         # Each size has 1,200 pixels with four float32 values per pixel.
         # The fifth distinct size must evict the least recently used entry.
