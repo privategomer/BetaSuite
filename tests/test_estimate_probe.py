@@ -154,6 +154,7 @@ class _Jobs:
 
     def __init__( self, idle=True ):
         self.idle = idle
+        self.busy = not idle
         self.probing = False
         self.started = []
 
@@ -210,8 +211,8 @@ class TestMaybeProbe( unittest.TestCase ):
 
     def maybe( self, jobs=None, result=None, files=( '/a.mp4', '/b.mp4' ), rates=None ):
         result = result or self.result()
-        bu_serve_estimate.maybe_probe( self.server, jobs or _Jobs(), self.CTX, self.plan( files, result ),
-                                       result, {}, measure=self.measure( rates ) )
+        bu_serve_estimate.maybe_probe( self.server, jobs or _Jobs(), files, self.CTX, lambda path: None, result,
+                                       measure=self.measure( rates ), plan=self.plan( files, result ), settings={} )
         return result
 
     def plan( self, files, result ):
@@ -234,8 +235,9 @@ class TestMaybeProbe( unittest.TestCase ):
         self.maybe()
         result = self.result()
         changed = dict( self.CTX, identity=dict( IDENTITY, variant='640m' ) )
-        bu_serve_estimate.maybe_probe( self.server, _Jobs(), changed, self.plan( [ '/a.mp4' ], result ),
-                                       result, {}, measure=self.measure() )
+        files = [ '/a.mp4' ]
+        bu_serve_estimate.maybe_probe( self.server, _Jobs(), files, changed, lambda path: None, result,
+                                       measure=self.measure(), plan=self.plan( files, result ), settings={} )
         self.assertEqual( len( self.measured ), 2 )
 
     def test_a_probe_that_measured_nothing_tries_the_next_file_then_stops( self ):
@@ -250,8 +252,9 @@ class TestMaybeProbe( unittest.TestCase ):
         def boom( *args ):
             raise RuntimeError( 'x' )
         result = self.result()
-        bu_serve_estimate.maybe_probe( self.server, _Jobs(), self.CTX, self.plan( [ '/a.mp4' ], result ), result, {},
-                                       measure=boom )
+        files = [ '/a.mp4' ]
+        bu_serve_estimate.maybe_probe( self.server, _Jobs(), files, self.CTX, lambda path: None, result,
+                                       measure=boom, plan=self.plan( files, result ), settings={} )
         self.assertEqual( self.server.events, [ ( 'job.probed', { 'ok': False } ) ] )
         self.assertFalse( self.maybe( files=( '/a.mp4', ) )['probing'] )
 
@@ -284,17 +287,45 @@ class TestMaybeProbe( unittest.TestCase ):
         result = self.result()
         original = dict( self.CTX, probe_fingerprint={ 'detector': { 'model_sha256': 'original' } } )
         changed = dict( self.CTX, probe_fingerprint={ 'detector': { 'model_sha256': 'changed' } } )
-        plan = self.plan( [ '/a.mp4' ], result )
-        bu_serve_estimate.maybe_probe( self.server, _Jobs(), original, plan, result, {}, measure=self.measure() )
+        files = [ '/a.mp4' ]
+        plan = self.plan( files, result )
+        bu_serve_estimate.maybe_probe( self.server, _Jobs(), files, original, lambda path: None, result,
+                                       measure=self.measure(), plan=plan, settings={} )
         self.assertIsNone( bu_serve_estimate.probed_for( changed ) )
-        bu_serve_estimate.maybe_probe( self.server, _Jobs(), changed, plan, result, {}, measure=self.measure() )
+        bu_serve_estimate.maybe_probe( self.server, _Jobs(), files, changed, lambda path: None, result,
+                                       measure=self.measure(), plan=plan, settings={} )
         self.assertEqual( len( self.measured ), 2 )
 
     def test_a_probe_uses_the_chosen_files_cadence_instead_of_the_global_rate( self ):
         result = self.result()
         plan = { 'videos': { '/different.mp4': ( 18, 'clip' ) }, 'missing': set( result['missing'] ) }
-        bu_serve_estimate.maybe_probe( self.server, _Jobs(), self.CTX, plan, result, {}, measure=self.measure() )
+        hash_of = mock.Mock( side_effect=AssertionError( 'the plan already carries the hash' ) )
+        bu_serve_estimate.maybe_probe( self.server, _Jobs(), [ '/different.mp4' ], self.CTX, hash_of, result,
+                                       measure=self.measure(), plan=plan, settings={} )
         self.assertEqual( self.measured, [ ( '/different.mp4', 'clip', 18, ( 'detect', 'render' ) ) ] )
+        hash_of.assert_not_called()
+
+    def test_positional_call_measures_only_the_video_with_the_supplied_hash( self ):
+        from betautils_config_store import ConfigStore
+
+        result = self.result()
+        hash_of = mock.Mock( return_value='clip' )
+        with mock.patch( 'betautils_serve_config.store', return_value=ConfigStore( path=None ) ):
+            bu_serve_estimate.maybe_probe( self.server, _Jobs(), [ '/still.JPG', '/clip.mp4' ], self.CTX, hash_of,
+                                           result, self.measure() )
+        self.assertTrue( result['probing'] )
+        hash_of.assert_called_once_with( '/clip.mp4' )
+        self.assertEqual( self.measured, [ ( '/clip.mp4', 'clip', 5.0, ( 'detect', 'render' ) ) ] )
+
+    def test_prepared_plan_does_not_probe_a_photo_or_an_unreadable_video( self ):
+        result = self.result()
+        plan = { 'videos': { '/still.jpg': ( 5.0, 'photo' ) }, 'missing': { 'detect' } }
+        jobs = _Jobs()
+        bu_serve_estimate.maybe_probe( self.server, jobs, [ '/still.jpg', '/broken.mp4' ], self.CTX,
+                                       lambda path: None, result, measure=self.measure(), plan=plan, settings={} )
+        self.assertFalse( result['probing'] )
+        self.assertEqual( jobs.started, [] )
+        self.assertEqual( self.measured, [] )
 
 
 class TestProbedRates( unittest.TestCase ):
@@ -556,7 +587,7 @@ class TestQueueHoldsJobsWhileProbing( _QueueTest ):
         ready = Path( self.tmp ) / 'child-ready'
         children = []
         ctx = dict( estimate_tests.TestAnswer.CTX, probe_fingerprint={} )
-        result = { 'seconds': None, 'probing': False }
+        result = { 'seconds': None, 'missing': [ 'detect' ], 'probing': False }
         source = self.files['a.mp4']
         plan = { 'videos': { source: ( 5, None ) }, 'missing': { 'detect' } }
         child_code = '''
@@ -578,7 +609,8 @@ time.sleep(60)
         with mock.patch.object( subprocess, 'Popen', side_effect=stall ), \
                 mock.patch.object( tempfile, 'tempdir', self.tmp ), \
                 mock.patch.object( self.server.jobs, '_load_session', side_effect=AssertionError( 'live load' ) ):
-            bu_serve_estimate.maybe_probe( self.server, self.server.jobs, ctx, plan, result, {} )
+            bu_serve_estimate.maybe_probe( self.server, self.server.jobs, [ source ], ctx, lambda path: None, result,
+                                           plan=plan, settings={} )
             try:
                 self.assertTrue( result['probing'] )
                 deadline = time.monotonic() + 10

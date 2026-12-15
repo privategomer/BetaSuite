@@ -377,23 +377,44 @@ def probed_for( ctx ):
         return PROBED.get( _key( ctx ) )
 
 
-def maybe_probe( server, jobs, ctx, plan, result, settings, measure=None ):
+def maybe_probe( server, jobs, files, ctx, hash_of, result, measure=None, *, plan=None, settings=None ):
     """
     Start a probe when the estimate lacks a rate no probe has given yet
     for these settings, the queue is idle and no command-line run holds
     the library. The first file not tried yet is measured. Sets
     result['probing']. job.probed { ok } says when it has ended; asking
     again then gives the measured estimate.
+
+    A prepared plan limits the candidates to readable videos and supplies
+    their cadences, hashes and missing rates. Settings carry the same
+    evaluated config into the child, including any request overrides.
     """
     if jobs.probing:
         result['probing'] = True
         return
-    if result['seconds'] is not None or not plan['missing']:
+    if result['seconds'] is not None:
+        return
+    missing = plan['missing'] if plan is not None else result['missing']
+    if not missing:
+        return
+    import betautils_catalog_index as bu_index
+
+    # Photo estimates can borrow a video's timings, but only videos are measured.
+    videos = [ path for path in files if not bu_index.is_photo_name( os.path.basename( path ) ) ]
+    if not videos:
         return
     key = _key( ctx )
     with _PROBE_LOCK:
-        remaining = plan['missing'] - PROBED.get( key, {} ).keys()
-        for path, ( sample_fps, digest ) in plan['videos'].items():
+        remaining = set( missing ) - PROBED.get( key, {} ).keys()
+        if not remaining:
+            return
+        for path in videos:
+            if plan is not None:
+                if path not in plan['videos']:
+                    continue
+                sample_fps, digest = plan['videos'][path]
+            else:
+                sample_fps, digest = ctx['sample_fps'], hash_of( path )
             needed = tuple( rate for rate in sorted( remaining ) if ( key, path, digest, rate ) not in _TRIED )
             if needed:
                 break
@@ -402,6 +423,15 @@ def maybe_probe( server, jobs, ctx, plan, result, settings, measure=None ):
     import betautils_runlock as bu_runlock
     if bu_runlock.library_held():
         return
+    if settings is None:
+        with bu_serve_config.config_access( server ):
+            if jobs.busy:
+                return
+            store = bu_serve_config.store()
+            evaluation = store.evaluate( store.text() )
+            if not evaluation.ok:
+                return
+            settings = evaluation.values
     import betautils_estimate_probe as bu_probe
     measure = measure or bu_probe.measure_in_child
     cancel = threading.Event()
@@ -487,7 +517,7 @@ def job_estimate( server, data ):
     result = answer( files, ctx, timings, hash_of, censor_seen, probed=probed_for( ctx ), photo_of=photo_of,
                      types=types, probe_plan=plan if busy_context is None else None )
     if busy_context is None:
-        maybe_probe( server, jobs, ctx, plan, result, evaluation.values )
+        maybe_probe( server, jobs, files, ctx, hash_of, result, plan=plan, settings=evaluation.values )
     else:
         result['probing'] = jobs.probing
     return result
