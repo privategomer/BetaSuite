@@ -49,15 +49,18 @@ function dateText( seconds: number ): string {
     .format( new Date( seconds * 1000 ) );
 }
 
-function FoldersPanel( { onFailure }: { onFailure: ( error: unknown ) => void } ) {
+function FoldersPanel( { onFailure, scanGeneration }: { onFailure: ( error: unknown ) => void; scanGeneration: number } ) {
   const [ folders, setFolders ] = useState<readonly Folder[]>( [] );
   const [ byFolder, setByFolder ] = useState( false );
   const [ generation, setGeneration ] = useState( 0 );
 
   useEffect( () => onEvent( 'catalog.changed', () => { setGeneration( ( value ) => value + 1 ); } ), [] );
   useEffect( () => {
-    listFolders().then( setFolders, ( error: unknown ) => { log.warn( `catalog.folders: ${describeError( error )}` ); } );
-  }, [ generation ] );
+    let live = true;
+    listFolders().then( values => { if ( live ) { setFolders( values ); } },
+      ( error: unknown ) => { log.warn( `catalog.folders: ${describeError( error )}` ); } );
+    return () => { live = false; };
+  }, [ generation, scanGeneration ] );
 
   const add = () => {
     pickFolder( t( 'library.folder_dialog' ) ).then( async ( path ) => {
@@ -121,8 +124,15 @@ export function LibraryView( { active = true, onPlay, onViewPhoto, onHelp, refre
   const [ problem, setProblem ] = useState<EngineError | null>( null );
   const [ notice, setNotice ] = useState<string | null>( null );
   const [ generation, setGeneration ] = useState( 0 );
+  const scanRequest = useRef<AbortController | null>( null );
+  const [ scan, setScan ] = useState<{
+    state: 'pending' | 'complete' | 'failed' | 'busy' | 'unconfirmed'; error?: EngineError;
+  } | null>( null );
+  const [ scanGeneration, setScanGeneration ] = useState( 0 );
   const [ versions, setVersions ] = useState<Readonly<Record<string, number>>>( {} );
   const ready = engine.state === 'ready';
+
+  useEffect( () => () => { scanRequest.current?.abort(); }, [] );
 
   const filter = useMemo( (): Filters => {
     const out: Filters = {};
@@ -325,8 +335,25 @@ export function LibraryView( { active = true, onPlay, onViewPhoto, onHelp, refre
     }
   };
   const scanFolders = () => {
+    if ( engine.state !== 'ready' || scanRequest.current !== null ) { return; }
+    const request = new AbortController();
+    scanRequest.current = request;
     setProblem( null );
-    rescan().catch( folderChangeFailed );
+    setScan( { state: 'pending' } );
+    rescan( engine.pid, request.signal ).then( state => {
+      if ( request.signal.aborted ) { return; }
+      scanRequest.current = null;
+      setScan( { state } );
+      if ( state !== 'busy' ) {
+        setGeneration( value => value + 1 );
+        setScanGeneration( value => value + 1 );
+      }
+    }, ( error: unknown ) => {
+      if ( request.signal.aborted ) { return; }
+      scanRequest.current = null;
+      log.warn( `catalog.rescan: ${describeError( error )}` );
+      setScan( { state: 'unconfirmed', error: isEngineError( error ) ? error : undefined } );
+    } );
   };
 
   const toggle = ( item: string ) => {
@@ -359,14 +386,24 @@ export function LibraryView( { active = true, onPlay, onViewPhoto, onHelp, refre
         <h2 id="library-title">{t( 'library.title' )}</h2>
         <div className="library-actions">
           <button type="button" className="primary" onClick={chooseFiles}>{t( 'library.add_files' )}</button>
-          <button type="button" onClick={scanFolders}>{t( 'library.rescan' )}</button>
+          <button type="button" aria-disabled={!ready || scan?.state === 'pending'} onClick={scanFolders}>{t( 'library.rescan' )}</button>
           <button type="button" aria-expanded={folders} onClick={() => { setFolders( !folders ); }}>{t( 'library.folders' )}</button>
         </div>
       </div>
       <p className="library-hint">{t( 'library.drop_hint' )}</p>
+      <div role="status">
+        {scan?.state === 'pending' && <p>{t( 'library.rescan.pending' )}</p>}
+        {scan?.state === 'complete' && <p>{t( 'library.rescan.complete' )}</p>}
+      </div>
+      {( scan?.state === 'failed' || scan?.state === 'busy' || scan?.state === 'unconfirmed' ) && <p className="run-problem" role="alert">
+        {scan.error === undefined ? null : <>{errorText( scan.error )}{' '}</>}
+        {scan.state === 'failed' && t( 'library.rescan.failed' )}
+        {scan.state === 'busy' && t( 'library.rescan.busy' )}
+        {scan.state === 'unconfirmed' && t( 'library.rescan.unconfirmed' )}
+      </p>}
       {notice !== null && <p role="status">{notice}</p>}
       {problem !== null && <p className="run-problem" role="alert">{errorText( problem )}</p>}
-      {active && folders && <FoldersPanel onFailure={folderChangeFailed} />}
+      {active && folders && <FoldersPanel onFailure={folderChangeFailed} scanGeneration={scanGeneration} />}
 
       {listError !== null && <p className="run-problem" role="alert">{errorText( listError )}</p>}
       <div className="library-quick-filters" role="group" aria-label={t( 'library.quick_filters' )}>

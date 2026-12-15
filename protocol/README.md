@@ -142,7 +142,7 @@ The library: every video and photo the engine knows (`kind`, by the file name's 
 | `catalog.add_folder` | watch a folder; with `type_from_folder` its subfolder names pick the video type, as a 1.x `uncensored_vids` tree did |
 | `catalog.remove_folder` | stop watching a folder; its items keep their history and pins and come back with it |
 | `catalog.add_files` | index chosen files, ahead of everything else; a moved file is found again as the same item, so this is also how a client locates a missing one |
-| `catalog.rescan` | a pass over every watched folder now |
+| `catalog.rescan` | schedule a pass over every watched folder, optionally with a client-generated `scan_id` |
 | `catalog.pin_type` | pin an item's video type, or unpin it (Auto) |
 | `catalog.thumbnail` | an item's blurred thumbnail, or with `reveal` its clear frame, made in memory and written nowhere; or its censored output's thumbnail |
 | `catalog.forget` | remove an item, its history and its feedback; its files are not touched |
@@ -167,6 +167,8 @@ The library: every video and photo the engine knows (`kind`, by the file name's 
 **Scrub strips** are built in two passes. The keyframes pass decodes only keyframes, which is quick even on long-GOP 4K, so the player has pictures within seconds. When keyframes are sparser than one every 2 seconds, an even pass follows: the whole stream is decoded and a frame kept at an even interval (four frames a second at most), at most 1200. The even pass waits while a run is on. Each pass's end is announced by `catalog.strip_ready`. A file the catalog lists as a present censored output gets a clear strip. Any other file's frames are shrunk and blurred as a source thumbnail is before anything is written.
 
 `catalog.changed` says which items changed (`items`, or `all` when another process wrote the catalog or more than 1000 changed at once) and why (`reasons`: scan, job, pin, external). It is merged to a few a second and never dropped. `catalog.strip_ready` says a strip pass for a `path` was written (`ok`) or could not be made.
+
+For `catalog.rescan`, a command without `scan_id` keeps the empty reply and has no completion event. With a `scan_id` (32 lowercase hexadecimal characters), the reply echoes that ID with `accepted`. A full notification queue returns `accepted: false` and the client can retry. For an accepted request, `catalog.rescan_finished` reports the ID and `ok` for the completed pass. Subscribe before sending the command because the event can precede the reply. Requests waiting to start can share a pass. A request received during a running pass waits for a subsequent pass. An unchanged pass can succeed without `catalog.changed`, and an offline folder remains marked offline. Files found by the pass can still be waiting to hash. Notifications are scoped to the current engine process.
 
 ### Feedback
 

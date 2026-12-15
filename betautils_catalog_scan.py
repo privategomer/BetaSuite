@@ -46,6 +46,7 @@ DEFAULT_SETTLE_SECONDS = 5.0
 BUSY_RECHECK_SECONDS = 2.0
 EXTERNAL_CHECK_SECONDS = 2.0
 PHOTOS_PER_TURN = 20
+MAX_RESCAN_NOTIFICATIONS = 64
 
 
 def default_hasher( path, should_stop=None ):
@@ -133,6 +134,7 @@ class Scanner:
         self._stop = threading.Event()
         self._thread = None
         self._pass_requested = False
+        self._pass_callbacks = []
         self._last_pass_end = None
         self._last_pass_seconds = 0.0
         self._watched_outputs = {}
@@ -371,10 +373,15 @@ class Scanner:
 
     # --- the thread ---------------------------------------------------------------
 
-    def rescan( self ):
+    def rescan( self, on_finished=None ):
         with self._mutex:
+            if on_finished is not None:
+                if len( self._pass_callbacks ) >= MAX_RESCAN_NOTIFICATIONS:
+                    return False
+                self._pass_callbacks.append( on_finished )
             self._pass_requested = True
         self._wake.set()
+        return True
 
     def next_pass_due( self, now ):
         """When the next scheduled pass may start (monotonic seconds), or None."""
@@ -397,14 +404,30 @@ class Scanner:
 
     def _run( self, watch_external ):
         last_external = time.monotonic()
-        while not self._stop.is_set():
+        while True:
+            # Clear before checking stop so a concurrent stop cannot lose its wake.
+            self._wake.clear()
+            if self._stop.is_set():
+                return
             try:
                 now = time.monotonic()
                 due = self.next_pass_due( now )
                 with self._mutex:
                     requested, self._pass_requested = self._pass_requested, False
+                    # Requests made during this pass belong to the next one.
+                    callbacks, self._pass_callbacks = self._pass_callbacks, []
                 if requested or ( due is not None and now >= due ):
-                    self.pass_now()
+                    ok = False
+                    try:
+                        self.pass_now()
+                        ok = True
+                    finally:
+                        for finished in callbacks:
+                            try:
+                                finished( ok )
+                            except Exception:
+                                if self.logger is not None:
+                                    self.logger.exception( "catalog: could not report rescan completion" )
                 if not self.busy() and ( self.pending_count() or self.index.photos_to_decode(
                         skip=self._undecodable, limit=1 ) ):
                     self.hash_ready()
@@ -417,7 +440,6 @@ class Scanner:
                 if self.logger is not None:
                     self.logger.exception( "catalog: scan failed" )
             self._wake.wait( self._sleep_for() )
-            self._wake.clear()
 
     def _sleep_for( self ):
         now = time.monotonic()

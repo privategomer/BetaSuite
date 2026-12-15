@@ -36,13 +36,25 @@ test( 'a late clear thumbnail cannot replace the blurred frame after pointer dep
   expect( thumb ).toHaveBeenCalledTimes( 3 );
 } );
 
-test( 'the Library can scan with Watched folders closed and reports a rejected request', async () => {
-  const rescan = vi.fn()
-    .mockRejectedValueOnce( { code: 'engine.stopping', params: {} } )
-    .mockResolvedValueOnce( undefined );
+type ScanData = { scan_id: string };
+type ScanResult = ScanData & { accepted: boolean };
+const scanReady = { state: 'ready', version: '1.2.3', pid: 42, protocol: 1 };
+const scanData = ( args: Record<string, unknown> ) => args.data as ScanData;
+const acceptedScan = ( args: Record<string, unknown> ) => ( { ...scanData( args ), accepted: true } );
+const scanFinished = ( data: ScanData, ok: boolean ) => send( 'engine-event', {
+  name: 'catalog.rescan_finished', data: { ...data, ok },
+} );
+
+async function renderRescan( rescan: ( args: Record<string, unknown> ) => unknown ) {
+  let nextId = 1;
+  vi.spyOn( crypto, 'getRandomValues' ).mockImplementation( array => {
+    if ( array instanceof Uint32Array ) { array.fill( nextId++ ); }
+    return array;
+  } );
+  const list = vi.fn( () => ( { items: [], total: 0, pending: 0 } ) );
   ipc( {
-    engine_status: () => ( { state: 'ready', version: '1.2.3', pid: 42, protocol: 1 } ),
-    'engine_request/catalog.list': () => ( { items: [], total: 0, pending: 0 } ),
+    engine_status: () => scanReady,
+    'engine_request/catalog.list': list,
     'engine_request/catalog.rescan': rescan,
     'engine_request/config.get': () => ( { settings: [] } ),
     'engine_request/config.schema': () => ( { settings: [], screens: [] } ),
@@ -52,16 +64,109 @@ test( 'the Library can scan with Watched folders closed and reports a rejected r
   mockWindows( 'main' );
   const { LibraryView } = await import( '../../src/library/LibraryView' );
   const host = await render( <LibraryView onPlay={vi.fn()} onHelp={vi.fn()} refreshMs={null} /> );
-  expect( button( host, 'Watched folders' ).getAttribute( 'aria-expanded' ) ).toBe( 'false' );
-  const scan = button( host, 'Look for changes now' );
+  return { host, list, scan: button( host, 'Look for changes now' ),
+    status: () => host.querySelector( '[role="status"]' )?.textContent,
+    alert: () => host.querySelector( '[role="alert"]' )?.textContent };
+}
 
+test( 'the Library can scan with Watched folders closed and reports a rejected request', async () => {
+  const rescan = vi.fn( acceptedScan ).mockRejectedValueOnce( { code: 'engine.stopping', params: {} } );
+  const { host, scan, status, alert } = await renderRescan( rescan );
+  expect( button( host, 'Watched folders' ).getAttribute( 'aria-expanded' ) ).toBe( 'false' );
   await click( scan );
-  expect( rescan ).toHaveBeenCalledExactlyOnceWith( { name: 'catalog.rescan', data: {} } );
-  expect( host.querySelector( '[role="alert"]' )?.textContent ).toContain( 'The engine is shutting down.' );
+  expect( rescan ).toHaveBeenCalledExactlyOnceWith( { name: 'catalog.rescan', data: { scan_id: expect.stringMatching( /^[0-9a-f]{32}$/u ) } } );
+  expect( alert() ).toContain( 'The engine is shutting down.' );
 
   await click( scan );
   expect( rescan ).toHaveBeenCalledTimes( 2 );
-  expect( host.querySelector( '[role="alert"]' ) ).toBeNull();
+  expect( alert() ).toBeUndefined();
+  expect( status() ).toBe( 'Checking watched folders…' );
+} );
+
+test( 'only the matching scan finishes pending, with focus and filters preserved', async () => {
+  const rescan = vi.fn( acceptedScan );
+  const { host, scan, status, list } = await renderRescan( rescan );
+  await click( button( host, 'Failed' ) );
+  scan.focus();
+  await click( scan );
+  await click( scan );
+  expect( rescan ).toHaveBeenCalledTimes( 1 );
+  expect( scan.getAttribute( 'aria-disabled' ) ).toBe( 'true' );
+  const request = scanData( rescan.mock.calls[ 0 ]![ 0 ] );
+  await send( 'engine-event', { name: 'catalog.changed', data: { all: true, reasons: [ 'scan' ] } } );
+  await scanFinished( { scan_id: `${request.scan_id}-other` }, true );
+  await send( 'engine-event', { name: 'catalog.rescan_finished', data: { ...request, ok: 'true' } } );
+  expect( status() ).toBe( 'Checking watched folders…' );
+  const calls = list.mock.calls.length;
+  await scanFinished( request, true );
+  expect( status() ).toBe( 'Finished checking watched folders.' );
+  expect( scan.getAttribute( 'aria-disabled' ) ).toBe( 'false' );
+  expect( document.activeElement ).toBe( scan );
+  expect( list ).toHaveBeenCalledTimes( calls + 1 );
+  expect( list ).toHaveBeenLastCalledWith( expect.objectContaining( { data: expect.objectContaining( { filter: { status: [ 'failed' ] } } ) } ) );
+} );
+
+test( 'completion before acknowledgement is retained, including failure followed by a fresh no-op', async () => {
+  let reply!: ( result: ScanResult ) => void;
+  const rescan = vi.fn( ( _args: Record<string, unknown> ) => new Promise<ScanResult>( resolve => { reply = resolve; } ) );
+  const { scan, status, alert } = await renderRescan( rescan );
+  await click( scan );
+  const first = scanData( rescan.mock.calls[ 0 ]![ 0 ] );
+  await scanFinished( first, false );
+  expect( status() ).toBe( 'Checking watched folders…' );
+  await act( () => { reply( { ...first, accepted: true } ); } );
+  expect( alert() ).toContain( 'Check that your watched folders are accessible, then try again.' );
+  await click( scan );
+  const second = scanData( rescan.mock.calls[ 1 ]![ 0 ] );
+  expect( second.scan_id ).not.toBe( first.scan_id );
+  await scanFinished( first, false );
+  await scanFinished( second, true );
+  await act( () => { reply( { ...second, accepted: true } ); } );
+  expect( status() ).toBe( 'Finished checking watched folders.' );
+  expect( alert() ).toBeUndefined();
+} );
+
+test.each( [ false, true ] )( 'relaunch clears an undelivered scan with acknowledgement received %s', async ( acknowledged ) => {
+  let lateReply!: ( result: ScanResult ) => void;
+  const rescan = vi.fn( ( args: Record<string, unknown> ): ScanResult | Promise<ScanResult> => acceptedScan( args ) );
+  if ( !acknowledged ) {
+    rescan.mockImplementationOnce( () => new Promise<ScanResult>( resolve => { lateReply = resolve; } ) );
+  }
+  const { scan, status, alert } = await renderRescan( rescan );
+  await click( scan );
+  const first = scanData( rescan.mock.calls[ 0 ]![ 0 ] );
+  await send( 'engine-status', { state: 'exited', code: 1 } );
+  expect( alert() ).toContain( 'Restart it to continue.' );
+  expect( status() ).toBe( '' );
+  await click( scan );
+  expect( rescan ).toHaveBeenCalledTimes( 1 );
+  await send( 'engine-status', { ...scanReady, pid: 43 } );
+  await click( scan );
+  const second = scanData( rescan.mock.calls[ 1 ]![ 0 ] );
+  if ( !acknowledged ) { await act( () => { lateReply( { ...first, accepted: true } ); } ); }
+  await scanFinished( first, true );
+  expect( status() ).toBe( 'Checking watched folders…' );
+  await scanFinished( second, true );
+  expect( status() ).toBe( 'Finished checking watched folders.' );
+} );
+
+test( 'no matching acknowledgement, a full queue and missing completion all allow retries', async () => {
+  vi.useFakeTimers();
+  const rescan = vi.fn( ( args: Record<string, unknown> ): unknown => acceptedScan( args ) )
+    .mockReturnValueOnce( {} )
+    .mockImplementationOnce( args => ( { ...scanData( args ), accepted: false } ) );
+  const { scan, status, alert } = await renderRescan( rescan );
+  await click( scan );
+  expect( alert() ).toContain( 'Could not confirm the folder check.' );
+  await click( scan );
+  expect( alert() ).toContain( 'Too many folder checks are waiting.' );
+  await click( scan );
+  expect( status() ).toBe( 'Checking watched folders…' );
+  await act( () => vi.advanceTimersByTimeAsync( 5 * 60 * 1000 ) );
+  expect( alert() ).toContain( 'Could not confirm the folder check.' );
+  await click( scan );
+  await scanFinished( scanData( rescan.mock.calls[ 3 ]![ 0 ] ), true );
+  expect( status() ).toBe( 'Finished checking watched folders.' );
 } );
 
 test( 'the estimate refreshes on probe completion and the new look offers a bounded preview', async () => {

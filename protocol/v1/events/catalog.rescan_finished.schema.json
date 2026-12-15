@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://betasuite.invalid/protocol/v1/events/catalog.rescan_finished.schema.json",
+  "title": "catalog.rescan_finished",
+  "description": "The pass that took the tagged catalog.rescan request finished. This event may precede the command result. Hashing newly found files runs separately.",
+  "$defs": {
+    "data": {
+      "type": "object",
+      "required": ["scan_id", "ok"],
+      "properties": {
+        "scan_id": { "$ref": "../commands/catalog.rescan.schema.json#/$defs/scan_id" },
+        "ok": { "type": "boolean" }
+      }
+    }
+  }
+}

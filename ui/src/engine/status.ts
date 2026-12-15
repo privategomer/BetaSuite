@@ -46,7 +46,8 @@ export function useEngineStatus(): EngineStatus {
   return useSyncExternalStore( subscribe, () => current );
 }
 
-export function followEngineStatus( handler: ( status: EngineStatus ) => void ): void {
-  subscribe( () => { handler( current ); } );
+export function followEngineStatus( handler: ( status: EngineStatus ) => void ): () => void {
+  const off = subscribe( () => { handler( current ); } );
   handler( current );
+  return off;
 }

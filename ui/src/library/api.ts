@@ -2,7 +2,8 @@
 // and the shell commands that go with them. Shapes are the engine's
 // (protocol/v1/commands/*.schema.json); errors arrive as EngineError codes.
 import { invoke } from '@tauri-apps/api/core';
-import { engineRequest } from '../engine/client';
+import { engineRequest, onEngineEvent } from '../engine/client';
+import { followEngineStatus } from '../engine/status';
 import type { PlayableVideo } from '../shell';
 
 export type Status = 'new' | 'queued' | 'processing' | 'done' | 'failed';
@@ -119,8 +120,47 @@ export async function removeFolder( folder: number ): Promise<void> {
   await engineRequest( 'catalog.remove_folder', { folder } );
 }
 
-export async function rescan(): Promise<void> {
-  await engineRequest( 'catalog.rescan' );
+const RESCAN_WAIT_MS = 5 * 60 * 1000;
+
+export async function rescan( pid: number, signal: AbortSignal ): Promise<'complete' | 'failed' | 'busy'> {
+  // getRandomValues is available on desktop WebView schemes without randomUUID.
+  const scan_id = Array.from( crypto.getRandomValues( new Uint32Array( 4 ) ),
+    word => word.toString( 16 ).padStart( 8, '0' ) ).join( '' );
+  let finish!: ( ok: boolean ) => void;
+  const finished = new Promise<boolean>( resolve => { finish = resolve; } );
+  let interrupt!: ( error: unknown ) => void;
+  const interrupted = new Promise<never>( ( _resolve, reject ) => { interrupt = reject; } );
+  const abort = () => { interrupt( signal.reason ); };
+  const timer = window.setTimeout( () => { interrupt( new Error( 'Catalog rescan confirmation timed out' ) ); }, RESCAN_WAIT_MS );
+  // Register before sending so even a pass that finishes before its reply is heard.
+  const listen = onEngineEvent( ( { name, data } ) => {
+    if ( name === 'catalog.rescan_finished' && data.scan_id === scan_id && typeof data.ok === 'boolean' ) {
+      finish( data.ok );
+    }
+  } );
+  const offStatus = followEngineStatus( status => {
+    if ( status.state !== 'ready' || status.pid !== pid ) {
+      interrupt( { code: 'ui.engine.exited', params: {} } );
+    }
+  } );
+  signal.addEventListener( 'abort', abort, { once: true } );
+  try {
+    if ( signal.aborted ) { abort(); }
+    await Promise.race( [ interrupted, listen ] );
+    const reply = await Promise.race( [ interrupted, engineRequest( 'catalog.rescan', { scan_id } ) ] ) as {
+      scan_id?: string; accepted?: boolean;
+    } | null | undefined;
+    if ( reply?.scan_id !== scan_id || typeof reply.accepted !== 'boolean' ) {
+      throw new Error( 'Catalog rescan acknowledgement did not match the request' );
+    }
+    if ( !reply.accepted ) { return 'busy'; }
+    return await Promise.race( [ interrupted, finished ] ) ? 'complete' : 'failed';
+  } finally {
+    window.clearTimeout( timer );
+    offStatus();
+    signal.removeEventListener( 'abort', abort );
+    void listen.then( off => { off(); }, () => undefined );
+  }
 }
 
 // The video types (structure profiles) the selected detector backend has,
