@@ -9,7 +9,11 @@ byte, including boxes hanging off each frame edge, every feather, and a
 sticker scale.
 """
 
+from collections import OrderedDict
+from pathlib import Path
+import tempfile
 import unittest
+from unittest.mock import patch
 
 import cv2
 import numpy as np
@@ -47,23 +51,20 @@ def reference_sticker_image( image, x, y, w, h, sticker, scale=1.0, feather=0 ):
 
 class TestStickerCache( unittest.TestCase ):
 
-    KEY = 'test-sticker-cache'
-
     def setUp( self ):
+        self.directory = self.enterContext( tempfile.TemporaryDirectory() )
+        self.enterContext( patch.multiple(
+            bu_censor, _sticker_cache={}, _processed_stickers=OrderedDict(),
+            _processed_stickers_bytes=0 ) )
         rng = np.random.default_rng( 3 )
         sticker = rng.integers( 0, 256, ( 61, 67, 4 ), dtype=np.uint8 )
         sticker[ :, :, 3 ] = cv2.GaussianBlur( sticker[ :, :, 3 ], ( 9, 9 ), 0 )
         self.sticker = sticker
-        bu_censor._sticker_cache[ self.KEY ] = [ sticker ]
+        self.assertTrue( cv2.imwrite( str( Path( self.directory ) / 'sticker.png' ), sticker ) )
         self.frame = rng.integers( 0, 256, ( 120, 160, 3 ), dtype=np.uint8 )
-        bu_censor.clear_processed_sticker_cache()
-
-    def tearDown( self ):
-        bu_censor._sticker_cache.pop( self.KEY, None )
-        bu_censor.clear_processed_sticker_cache()
 
     def style( self, **extra ):
-        return dict( { 'type': 'sticker', 'dir': self.KEY }, **extra )
+        return dict( { 'type': 'sticker', 'dir': self.directory }, **extra )
 
     def assert_matches_reference( self, x, y, w, h, scale=1.0, feather=0, repeats=2 ):
         expected = reference_sticker_image( self.frame.copy(), x, y, w, h, self.sticker,
@@ -101,52 +102,53 @@ class TestStickerCache( unittest.TestCase ):
     def test_cached_planes_are_read_only( self ):
         bu_censor.sticker_image( self.frame.copy(), 40, 30, 50, 44, self.style(), feather=0.2,
                                  sticker_seed=0.0 )
+        self.assertTrue( bu_censor._processed_stickers )
         for premultiplied, inverse_alpha in bu_censor._processed_stickers.values():
             self.assertFalse( premultiplied.flags.writeable )
             self.assertFalse( inverse_alpha.flags.writeable )
 
     def test_the_cache_stays_inside_its_byte_budget( self ):
-        saved = bu_censor._PROCESSED_STICKER_BUDGET_BYTES
-        bu_censor._PROCESSED_STICKER_BUDGET_BYTES = 400 * 1024
-        try:
-            for w in range( 20, 80 ):
-                bu_censor.sticker_image( self.frame.copy(), 40, 30, w, 44, self.style(),
-                                         sticker_seed=0.0 )
-            used = sum( a.nbytes + b.nbytes for a, b in bu_censor._processed_stickers.values() )
-            self.assertLessEqual( used, bu_censor._PROCESSED_STICKER_BUDGET_BYTES )
-            self.assertEqual( used, bu_censor._processed_stickers_bytes )
-            self.assertGreater( len( bu_censor._processed_stickers ), 0 )
-        finally:
-            bu_censor._PROCESSED_STICKER_BUDGET_BYTES = saved
+        self.enterContext( patch.object( bu_censor, '_PROCESSED_STICKER_BUDGET_BYTES', 400 * 1024 ) )
+        for w in range( 20, 80 ):
+            bu_censor.sticker_image( self.frame.copy(), 40, 30, w, 44, self.style(),
+                                     sticker_seed=0.0 )
+        used = sum( a.nbytes + b.nbytes for a, b in bu_censor._processed_stickers.values() )
+        self.assertLessEqual( used, bu_censor._PROCESSED_STICKER_BUDGET_BYTES )
+        self.assertEqual( used, bu_censor._processed_stickers_bytes )
+        self.assertGreater( len( bu_censor._processed_stickers ), 0 )
 
     def test_the_most_recent_size_survives_eviction( self ):
-        saved = bu_censor._PROCESSED_STICKER_BUDGET_BYTES
-        bu_censor._PROCESSED_STICKER_BUDGET_BYTES = 400 * 1024
-        try:
-            for w in range( 20, 80 ):
-                bu_censor.sticker_image( self.frame.copy(), 40, 30, w, 44, self.style(),
-                                         sticker_seed=0.0 )
-            newest = list( bu_censor._processed_stickers )[-1]
-            self.assertEqual( newest[2], 79 )
-        finally:
-            bu_censor._PROCESSED_STICKER_BUDGET_BYTES = saved
+        self.enterContext( patch.object( bu_censor, '_PROCESSED_STICKER_BUDGET_BYTES', 400 * 1024 ) )
+        for w in range( 20, 80 ):
+            bu_censor.sticker_image( self.frame.copy(), 40, 30, w, 44, self.style(),
+                                     sticker_seed=0.0 )
+        newest, _ = next( reversed( bu_censor._processed_stickers.values() ) )
+        self.assertEqual( newest.shape[:2], ( 44, 79 ) )
+
+    def test_a_size_in_use_survives_sixty_other_sizes( self ):
+        self.enterContext( patch.object( bu_censor, '_PROCESSED_STICKER_BUDGET_BYTES', 400 * 1024 ) )
+        for w in range( 20, 80 ):
+            bu_censor.sticker_image( self.frame.copy(), 40, 30, 30, 30, self.style(),
+                                     sticker_seed=0.0 )
+            bu_censor.sticker_image( self.frame.copy(), 40, 30, w, 44, self.style(),
+                                     sticker_seed=0.0 )
+        sizes = [ plane.shape[:2] for plane, _ in bu_censor._processed_stickers.values() ]
+        self.assertIn( ( 30, 30 ), sizes )
+        self.assertLess( len( sizes ), 60, "the workload must cause eviction" )
 
     def test_a_size_in_use_is_not_evicted_for_newer_ones( self ):
-        # LRU, not FIFO: a track that keeps its size keeps its planes even
-        # while other tracks churn through sizes.
-        saved = bu_censor._PROCESSED_STICKER_BUDGET_BYTES
-        bu_censor._PROCESSED_STICKER_BUDGET_BYTES = 400 * 1024
-        try:
-            for w in range( 20, 80 ):
-                bu_censor.sticker_image( self.frame.copy(), 40, 30, 30, 30, self.style(),
-                                         sticker_seed=0.0 )
-                bu_censor.sticker_image( self.frame.copy(), 40, 30, w, 44, self.style(),
-                                         sticker_seed=0.0 )
-            widths = [ key[2] for key in bu_censor._processed_stickers ]
-            self.assertIn( 30, widths )
-            self.assertLess( len( widths ), 60, "eviction must have happened for this to mean anything" )
-        finally:
-            bu_censor._PROCESSED_STICKER_BUDGET_BYTES = saved
+        # Each size has 1,200 pixels with four float32 values per pixel.
+        # The fifth distinct size must evict the least recently used entry.
+        self.enterContext( patch.object( bu_censor, '_PROCESSED_STICKER_BUDGET_BYTES',
+                                        4 * 1200 * 16 ) )
+        first, second, third, fourth, fifth = ( ( 24, 50 ), ( 25, 48 ), ( 30, 40 ),
+                                              ( 40, 30 ), ( 48, 25 ) )
+        for w, h in ( first, second, third, fourth, first, fifth ):
+            bu_censor.sticker_image( self.frame.copy(), 40, 30, w, h, self.style(),
+                                     sticker_seed=0.0 )
+        sizes = [ ( plane.shape[1], plane.shape[0] )
+                  for plane, _ in bu_censor._processed_stickers.values() ]
+        self.assertEqual( sizes, [ third, fourth, first, fifth ] )
 
 
 if __name__ == '__main__':
