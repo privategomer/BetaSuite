@@ -2,11 +2,11 @@
 
 # Minimum confidence
 
-Detections of this body part below this score are ignored.
+Validation rejects this key in a video profile because the engine checks starting confidence before tracking.
 
 **Regeneration cost.** Re-render affected media using saved body-part detections when the backend in the path is the selected one.
 
-**Example.** At `0.4`, a score of 0.35 cannot start a track even if the detection survived the earlier detector floor.
+**Example.** Move `min_prob` to the label's detector or model variant overrides and choose a value above `global_min_prob`.
 
 Configuration key: `detector_backend.<backend>.profiles.variants.<profile>.item_overrides.<label>.min_prob`
 

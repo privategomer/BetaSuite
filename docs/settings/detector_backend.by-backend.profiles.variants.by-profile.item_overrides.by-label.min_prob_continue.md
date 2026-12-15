@@ -2,11 +2,11 @@
 
 # Keep-tracking confidence
 
-Sets a lower confidence threshold for keeping an existing track alive.
+Validation rejects this key in a video profile because the engine checks continuation confidence before tracking.
 
 **Regeneration cost.** Re-render affected media using saved body-part detections when the backend in the path is the selected one.
 
-**Example.** With a start cutoff of `0.4` and a continuation cutoff of `0.2`, a score of 0.3 can extend an existing track.
+**Example.** Move `min_prob_continue` to the label's detector or model variant overrides and choose a value above `global_min_prob` and at or below `min_prob`.
 
 Configuration key: `detector_backend.<backend>.profiles.variants.<profile>.item_overrides.<label>.min_prob_continue`
 
