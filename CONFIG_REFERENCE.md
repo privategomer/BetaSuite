@@ -809,7 +809,9 @@ history and cache files remain available.
 ### `default_min_prob` and per-label `min_prob` (per-backend)
 
 The confidence a detection needs before it can start a censor track.
-Its score must exceed the threshold. The default, backend and model
+Its score must exceed the threshold. Set the cutoff below `1` because
+even a score of `1` cannot exceed it. If a local setting contains `1`,
+lower it or reset it to inherit the cutoff. The default, backend and model
 variant supply `min_prob` and `min_prob_continue` independently, in that
 order. An active reverse window or censored label overrides only the
 keys it sets. Validation checks the resulting pair for every model
