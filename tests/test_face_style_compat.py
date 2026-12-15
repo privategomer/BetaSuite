@@ -19,6 +19,7 @@ import betautils_still as still
 import betautils_track as track
 import betautils_tuning as tuning
 from tests import config_harness as harness
+from tools.analysis import diagnose_style_variety as variety
 
 
 FEMALE = 'face_femme'
@@ -249,7 +250,7 @@ class TestFaceStyles( unittest.TestCase ):
         before, _ = self.previous( video, self.rows )
         self.assertEqual( before, video( self.rows )[0] )
 
-    def test_filtered_analysis_and_held_styles( self ):
+    def test_filtered_analysis( self ):
         rows = [ self.rows[0], self.rows[2] ]
 
         def analyze( detections ):
@@ -260,10 +261,42 @@ class TestFaceStyles( unittest.TestCase ):
                 return track.smooth_boxes( boxes )[0]
 
         self.assertEqual( self.previous( analyze, rows ), analyze( rows ) )
+
+    def test_held_styles( self ):
+        rows = [ self.rows[0], self.rows[2] ]
         with tuning._style_choice_held_fixed():
             held, _ = video( rows )
         self.assertEqual( max( betaconfig.item_overrides[WEIGHTED]['censor_style'],
                                key=lambda style: style['weight'] ), others( held )[0]['censor_style'] )
+
+    def test_cut_opens_a_new_track_and_dwell_controls_the_next_draw( self ):
+        self.backend['item_overrides'][WEIGHTED]['style_min_dwell_seconds'] = 0.4
+        betaconfig.shot_cut_burst_window = 0
+        rows = [ self.rows[0] ] + [ raw( WEIGHTED, 270, t=t ) for t in ( 0.0, 0.1, 0.2, 0.6 ) ]
+        observer = mock.Mock()
+        with track.tracking_observer( observer ):
+            boxes, _ = video( rows )
+        group = others( boxes )
+        self.assertEqual( [ 0, 0, 1, 2 ], [ box['_track_id'] for box in group ] )
+        self.assertEqual( [ 0.0, 0.6 ], [ call.args[1]['t'] for call in
+                          observer.on_independent_style_resolve.call_args_list if call.args[0] == WEIGHTED ] )
+        for field in ( 'censor_style', 'censor_sticker_seed' ):
+            self.assertEqual( group[0][field], group[1][field] )
+            self.assertEqual( group[0][field], group[2][field] )
+        self.assertNotEqual( group[0]['censor_sticker_seed'], group[3]['censor_sticker_seed'] )
+        self.assertEqual( others( self.previous( video, rows )[0] ), group )
+
+    def test_diagnostic_counts_only_actual_rolls( self ):
+        rows = [ raw( FEMALE, 10 ), self.rows[1], self.rows[2], self.rows[0] ]
+        logger = mock.Mock()
+        with track.seeded_styles( SEED ), mock.patch( 'sys.argv', [ 'diagnose' ] ), \
+             mock.patch.object( variety, 'build_logger', return_value=logger ), \
+             mock.patch.object( variety, 'find_shot_cut_caches', return_value=[] ), \
+             mock.patch.object( variety, 'find_detection_caches', return_value=[ 'synthetic' ] ), \
+             mock.patch.object( variety.bu_hash, 'read_json', return_value=rows ):
+            variety.main()
+        logger.info.assert_any_call( '      %s', 'style resolves WITHOUT cuts : 3' )
+        logger.info.assert_any_call( '      %s', 'style resolves WITH    cuts : 3' )
 
     def test_no_discarded_tracking_after_the_last_nonface_draw( self ):
         # The new male is absent from the earlier sequence and the

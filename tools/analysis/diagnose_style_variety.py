@@ -49,7 +49,6 @@ sys.path.insert( 0, _REPO_ROOT )
 import betaconfig
 import betaconst
 import betautils_cache_paths as bu_cache
-import betautils_censor as bu_censor
 import betautils_detector as bu_detector
 import betautils_hash as bu_hash
 import betautils_log as bu_log
@@ -208,27 +207,25 @@ def main():
         width = max( width, 1920 )
         height = max( height, 1080 )
 
-        rolls = { 'count': 0 }
-        original_resolve = bu_censor.resolve_censor_style
+        # A resolver wrapper would count discarded compatibility draws.
+        class RollCounter:
+            count = 0
 
-        def counting_resolve( style ):
-            rolls['count'] += 1
-            return original_resolve( style )
+            def on_independent_style_resolve( self, label, box, tracks, settings ):
+                self.count += 1
 
-        bu_censor.resolve_censor_style = counting_resolve
-        try:
+        rolls = RollCounter()
+        with bu_track.tracking_observer( rolls ):
             with_cuts, stats_with = bu_track.prepare_boxes_for_render(
                 [ dict( b ) for b in raw_boxes ], width, height,
                 cut_times or None, backend_name=backend, logger=logger )
-            rolls_with = rolls['count']
+            rolls_with = rolls.count
 
-            rolls['count'] = 0
+            rolls.count = 0
             without_cuts, stats_without = bu_track.prepare_boxes_for_render(
                 [ dict( b ) for b in raw_boxes ], width, height,
                 None, backend_name=backend, logger=logger )
-            rolls_without = rolls['count']
-        finally:
-            bu_censor.resolve_censor_style = original_resolve
+            rolls_without = rolls.count
 
         record( 4, 'cuts change tracking',
                 stats_with['tracks'] > stats_without['tracks'],

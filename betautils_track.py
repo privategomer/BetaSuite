@@ -741,8 +741,7 @@ class TrackingObserver:
 
     def on_independent_style_resolve( self, label, box, tracks, settings ):
         """
-        A box rolled its own style rather than sharing a pair's: a new
-        track, or a continuing one re-rolled at a shot cut. tracks is the
+        A new track rolled its own style. tracks is the list of
         OTHER tracks of the label live beside it (live_track_indices),
         the candidates paired style had, not every track in the video.
         """
@@ -1125,10 +1124,6 @@ class _LabelSettings:
             overrides.update( bu_reverse.censor_override( label ) or {} )
         self.profile_name = profile_name
 
-        # The UNRESOLVED censor_style (the weighted list), kept so a shot
-        # cut can re-roll a surviving track's look. censor_style always
-        # comes from the shared item_overrides block, never a backend's -
-        # see ITEM_OVERRIDE_BACKEND_TUNABLE_KEYS.
         # How long a style is held before a shot cut may re-roll it.
         # Without it, footage cut faster than the dwell changes style
         # every shot - which on a dressing scene, where a subject is
@@ -1138,12 +1133,7 @@ class _LabelSettings:
             'style_min_dwell_seconds',
             getattr( betaconfig, 'default_style_min_dwell_seconds', 0.0 ) )
 
-        # Read from the resolved overrides rather than the shared block
-        # directly: in normal mode that is the same value (no lower tier
-        # may set a look key), and in reverse mode it is the window's
-        # style, or a censored label's override. Reading the shared block
-        # re-rolled a window into the label's normal-mode look at every
-        # shot cut.
+        # Observers can inspect the effective look, including reverse windows.
         self.unresolved_censor_style = overrides.get(
             'censor_style', betaconfig.default_censor_style )
 
@@ -1377,11 +1367,6 @@ def smooth_boxes( boxes, shot_cut_times=None, backend_name=None, profile_name=No
         smooth_boxes( group, shot_cut_times, backend_name, profile_name, sample_fps,
                       logger=bu_log.silent_logger( 'betasuite.styles' ), cut_bursts=False, rng=draws )
 
-    def resolve_style( configured ):
-        if draws is None:
-            return bu_censor.resolve_censor_style( configured )
-        return bu_censor.resolve_censor_style( configured, draws )
-
     # The rate the detections were actually SAMPLED at, which a profile
     # can raise above the global one. Every frame-count rule below
     # (interpolation steps, the default track_max_gap of two frames)
@@ -1593,67 +1578,12 @@ def smooth_boxes( boxes, shot_cut_times=None, backend_name=None, profile_name=No
                 box['y'] = max( 0, min( box['y'], box['_vid_h'] - 1 ) )
                 box['w'] = max( 1, min( box['w'], box['_vid_w'] - box['x'] ) )
                 box['h'] = max( 1, min( box['h'], box['_vid_h'] - box['y'] ) )
-                # A shot cut re-rolls the style WITHOUT ending the track.
-                #
-                # Style variety and censor continuity pull in opposite
-                # directions, and separating them is the point here. A
-                # style is resolved once per track and held for its
-                # lifetime, which is right: re-rolling mid-shot is the
-                # flicker this whole module exists to prevent. But a
-                # long-lived track then wears one style for as long as it
-                # survives, and on compilation footage that is the whole
-                # file: measured on real caches, exposed_breast continued
-                # 99.7% of its boxes (46315/46470) and opened only 155 new
-                # tracks across 77 minutes - about ONE new track, and so
-                # ONE style roll, per 30 seconds. That is why a 30s slice
-                # comes out a single style even though the configured mix
-                # is hex 33% / mosaic 33% / sticker 15% / blur 13% / bar 6%
-                # and the resolver samples those weights correctly.
-                #
-                # The obvious lever, a shorter track_max_gap, is the wrong
-                # one: auto_tune measured 27.0s -> 13.5s as +92 track
-                # resets, and a reset mid-scene is a censor that blinks
-                # off and back on. Never trade censor continuity for
-                # cosmetic variety.
-                #
-                # A shot cut is the one moment where a new style costs
-                # nothing, because the picture has already changed
-                # completely - nobody reads it as the censor flickering.
-                # The track itself continues, so coverage is untouched;
-                # only the look is re-rolled.
-                # Compare the two frames' real timestamps, NOT box['start']:
-                # time_safety back-dates 'start' by half its value, so
-                # box['start'] can land BEFORE track['t'] and the cut then
-                # falls outside the interval and is never seen.
-                # A cut re-rolls the style only once the current one has
-                # been showing for style_min_dwell_seconds. Without that,
-                # footage cut faster than the dwell re-rolls every shot.
-                box_t = box.get( 't', box['start'] )
-                style_age = box_t - track.get( 'style_since', track['t'] )
-                crossed_cut = ( style_age >= settings.style_min_dwell_seconds
-                                and cut_between( track['t'], box_t ) )
-                if crossed_cut:
-                    box['censor_style'] = resolve_style( settings.unresolved_censor_style )
-                    box['censor_shape'] = bu_censor.resolve_censor_shape(
-                        box['censor_style'], box.get( 'censor_shape', 'box' ) )
-                    box['censor_sticker_seed'] = ( draws or random ).random()
-                    box['_style_since'] = box_t
-                    last_style.update( style=box['censor_style'],
-                                       shape=box['censor_shape'],
-                                       seed=box['censor_sticker_seed'],
-                                       since=box_t )
-                    if _observed( 'on_independent_style_resolve' ):
-                        _notify( 'on_independent_style_resolve', label, box,
-                                 [ tracks[index] for index in live_track_indices(
-                                     tracks, box['start'], box_t,
-                                     min( settings.paired_style_max_age, settings.max_gap ),
-                                     cut_between, track_index ) ],
-                                 settings )
-                else:
-                    box['_style_since'] = track.get( 'style_since', track['t'] )
-                    box['censor_style'] = track['censor_style']
-                    box['censor_shape'] = track['censor_shape']
-                    box['censor_sticker_seed'] = track['censor_sticker_seed']
+                # Matching already excluded cuts. Only a new track can
+                # roll a style, and dwell can carry the last look across a cut.
+                box['_style_since'] = track.get( 'style_since', track['t'] )
+                box['censor_style'] = track['censor_style']
+                box['censor_shape'] = track['censor_shape']
+                box['censor_sticker_seed'] = track['censor_sticker_seed']
                 box['style_scale_w'] = track['style_scale_w']
                 box['style_scale_h'] = track['style_scale_h']
                 box['_track_id'] = track['id']
@@ -1668,15 +1598,10 @@ def smooth_boxes( boxes, shot_cut_times=None, backend_name=None, profile_name=No
                     'id': track['id'],
                     'x': box['x'], 'y': box['y'], 'w': box['w'], 'h': box['h'],
                     'end': box['end'], 't': box.get( 't', box['start'] ), 'score': box['score'],
-                    # Taken from the BOX, not the track: a shot cut may
-                    # have just re-rolled these, and the new style has to
-                    # persist for the rest of the track or the next frame
-                    # would revert to the old one - which would be a real
-                    # one-frame flicker.
                     'censor_style': box['censor_style'],
                     'censor_shape': box['censor_shape'],
                     'censor_sticker_seed': box['censor_sticker_seed'],
-                    'style_since': box.get( '_style_since', track.get( 'style_since', track['t'] ) ),
+                    'style_since': box['_style_since'],
                     # Deliberately NOT updated from box: holding it is
                     # the point.
                     'style_scale_w': track['style_scale_w'],
@@ -1855,7 +1780,7 @@ def smooth_boxes( boxes, shot_cut_times=None, backend_name=None, profile_name=No
                         box['censor_shape'] = last_style['shape']
                         box['censor_sticker_seed'] = last_style['seed']
                     else:
-                        box['censor_style'] = resolve_style( box['censor_style'] )
+                        box['censor_style'] = bu_censor.resolve_censor_style( box['censor_style'], draws )
                         box['censor_shape'] = bu_censor.resolve_censor_shape(
                             box['censor_style'], box.get( 'censor_shape', 'box' ) )
                         # censor_sticker_seed keeps whatever

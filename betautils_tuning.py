@@ -158,11 +158,11 @@ def _style_choice_held_fixed():
     """
     original = bu_censor.resolve_censor_style
 
-    def held( style_config ):
+    def held( style_config, rng=None ):
         if isinstance( style_config, dict ):
             return style_config
         if not style_config:
-            return original( style_config )
+            return original( style_config, rng )
         return max( style_config, key=lambda entry: entry.get( 'weight', 1 ) )
 
     bu_censor.resolve_censor_style = held
@@ -469,7 +469,7 @@ def replay_tracking_inputs( file_hash, video_path, cache_paths, raw_boxes, vid_w
         boxes, _stats = bu_track.prepare_tracking_inputs( raw_boxes, vid_w, vid_h, backend_name,
                                                           logger=_QUIET_LOGGER )
     if labels:
-        boxes = [ box for box in boxes if box['label'] in labels ]
+        boxes = bu_track.select_tracking_inputs( boxes, lambda box: box['label'] in labels )
     return boxes, tracking
 
 
