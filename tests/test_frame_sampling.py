@@ -118,6 +118,7 @@ class _SyntheticCapture:
 
     def __init__( self, frame_count ):
         self.frame_count = frame_count
+        self.retrieved_positions = []
 
     def set( self, prop, position ):
         self.position = position - 1
@@ -127,6 +128,7 @@ class _SyntheticCapture:
         return 0 <= self.position < self.frame_count
 
     def retrieve( self ):
+        self.retrieved_positions.append( self.position )
         return True, np.full( ( 1, 1, 3 ), self.position, dtype=np.int32 )
 
     def release( self ):
@@ -135,14 +137,27 @@ class _SyntheticCapture:
 
 class TestSamplingResume( unittest.TestCase ):
 
+    @staticmethod
+    def _decoder_trace( seek_frame, frames, eof_frame ):
+        calls = [ mock.call.set( bu_video.cv2.CAP_PROP_POS_FRAMES, seek_frame ) ]
+        position = seek_frame - 1
+        for frame in frames:
+            calls.extend( [ mock.call.grab() ] * ( frame - position ) )
+            calls.append( mock.call.retrieve() )
+            position = frame
+        if eof_frame is not None:
+            calls.extend( [ mock.call.grab() ] * ( eof_frame - position ) )
+        return calls
+
     def test_every_split_keeps_frame_selection_and_progress( self ):
-        for args, decoder_frames, expected_frames, total in (
-                ( ( 6, 18, 0.1, 4, 0.4 ), 4, [ 1, 1, 1, 1, 1, 2, 2, 2 ], 8 ),
-                ( ( 4, 10, 0.14, 4, 0.43 ), 4, [ 1, 1, 1, 1, 2 ], 5 ),
-                ( ( 10, 100, 0.46, 6, None ), 6, [ 5 ] * 14, 14 ),
-                ( ( 30, 18, 0.1, 8, None ), 8, [ 3, 4, 6 ], 3 ),
-                ( ( 6, 18, 0.1, 6, 0.4 ), 2, [ 1 ] * 5, 8 ),
-                ( ( 6, 18, 0.1, None, None ), 2, [ 1 ] * 5, None ) ):
+        # stop_frame is the first excluded target. Only decoder EOF needs a failed grab.
+        for args, decoder_frames, expected_frames, total, stop_frame, decoder_eof in (
+                ( ( 6, 18, 0.1, 4, 0.4 ), 4, [ 1, 1, 1, 1, 1, 2, 2, 2 ], 8, 3, False ),
+                ( ( 4, 10, 0.14, 4, 0.43 ), 4, [ 1, 1, 1, 1, 2 ], 5, 2, False ),
+                ( ( 10, 100, 0.46, 6, None ), 6, [ 5 ] * 14, 14, 6, False ),
+                ( ( 30, 18, 0.1, 8, None ), 8, [ 3, 4, 6 ], 3, 8, False ),
+                ( ( 6, 18, 0.1, 6, 0.4 ), 2, [ 1 ] * 5, 8, 2, True ),
+                ( ( 6, 18, 0.1, None, None ), 2, [ 1 ] * 5, None, 2, True ) ):
             with self.subTest( args=args, decoder_frames=decoder_frames ):
                 cold = [ ( index, timestamp, int( frame[0, 0, 0] ) ) for index, timestamp, frame
                          in bu_video.iter_sampled_frames( _SyntheticCapture( decoder_frames ), *args ) ]
@@ -151,15 +166,25 @@ class TestSamplingResume( unittest.TestCase ):
                                           for index, frame in enumerate( expected_frames ) ] )
                 for split in range( len( cold ) + 1 ):
                     with self.subTest( split=split ):
-                        capture = mock.Mock( wraps=_SyntheticCapture( decoder_frames ) )
+                        decoder = _SyntheticCapture( decoder_frames )
+                        capture = mock.Mock( wraps=decoder )
                         resumed = [ ( index, timestamp, int( frame[0, 0, 0] ) ) for index, timestamp, frame
                                     in bu_video.iter_sampled_frames( capture, *args, split ) ]
                         self.assertEqual( resumed, cold[split:] )
-                        if resumed:
-                            capture.set.assert_called_once_with( bu_video.cv2.CAP_PROP_POS_FRAMES,
-                                                                 expected_frames[split] )
+                        suffix_frames = expected_frames[split:]
+                        self.assertEqual( decoder.retrieved_positions, suffix_frames )
                         self.assertEqual( capture.retrieve.call_count, len( resumed ) )
                         self.assertEqual( bu_video.sample_progress_total( *args, split ), total )
+                        if suffix_frames or decoder_eof:
+                            # Allow direct seek and replay from the original preview boundary.
+                            first_target = suffix_frames[0] if suffix_frames else stop_frame
+                            eof_frame = stop_frame if decoder_eof else None
+                            expected_traces = [ self._decoder_trace( seek_frame, suffix_frames, eof_frame )
+                                                for seek_frame in ( first_target, expected_frames[0] ) ]
+                        else:
+                            # Bounds can be checked before seeking. Neither ordering reads a frame.
+                            expected_traces = [ [], self._decoder_trace( stop_frame, [], None ) ]
+                        self.assertIn( capture.mock_calls, expected_traces )
 
 
 class TestSampleProgressTotal( unittest.TestCase ):
