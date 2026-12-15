@@ -8,7 +8,10 @@ import { matches } from '../settings/model';
 import { SettingRow } from '../settings/SettingRow';
 import { SettingRows } from '../settings/SettingsFold';
 import { Comparison, type Sample } from './Comparison';
-import { ART_STYLE_PATH, ITEMS_PATH, showPath, stylePath, unavailableReason, type LabelInfo, type Role } from './model';
+import {
+  activatesBackground, activationPath, ART_STYLE_PATH, ITEMS_PATH, showPath, stylePath, unavailableReason,
+  without, type LabelInfo, type Role,
+} from './model';
 import { StyleEditor } from './StyleEditor';
 
 export function lookPath( label: string, role?: Role ): string {
@@ -19,7 +22,7 @@ export function lookPath( label: string, role?: Role ): string {
 
 // The custom controls replace registry rows. Keep the ability to remove
 // a local override, including returning reverse labels to inheritance.
-export function SettingActions( { data, path, onHelp }: { data: Editing; path: string; onHelp: OpenHelp } ) {
+export function SettingActions( { data, path, onHelp, onCancel }: { data: Editing; path: string; onHelp: OpenHelp; onCancel?: () => void } ) {
   const { draft } = data;
   const entry = data.schema.settings.find( item => matches( item.path, path ) );
   const pending = draft.reviewed[ path ] !== undefined;
@@ -29,8 +32,34 @@ export function SettingActions( { data, path, onHelp }: { data: Editing; path: s
       {entry && <button type="button" className="link" onClick={event => { onHelp( entry.path, entry.help, event.currentTarget ); }}>
         {t( 'settings.learn_more' )}
       </button>}
-      {pending ? <button type="button" onClick={() => { draft.cancel( path ); }}>{t( 'settings.cancel' )}</button>
+      {pending ? <button type="button" onClick={onCancel ?? ( () => { draft.cancel( path ); } )}>{t( 'settings.cancel' )}</button>
         : local && <button type="button" disabled={draft.saving} onClick={() => { draft.edit( path, { reset: true } ); }}>{t( 'settings.reset' )}</button>}
+    </div>
+  );
+}
+
+function WindowActivation( { data, label, savedWindow, onHelp }: Pick<Props, 'data' | 'label' | 'savedWindow' | 'onHelp'> ) {
+  const id = useId();
+  const { draft } = data;
+  const path = activationPath( label );
+  const name = labelName( label );
+  const triggers = data.values.get( 'reverse.trigger.labels' )?.value;
+  const listed = Array.isArray( triggers ) && triggers.includes( label );
+  return (
+    <div>
+      <label className="person-windows-switch">
+        <input type="checkbox" name="activates_background" aria-describedby={id} disabled={draft.locked}
+          checked={activatesBackground( data, label, draft.reviewed )}
+          onChange={event => {
+            if ( savedWindow && !event.target.checked && !draft.saved?.values.has( path ) ) { draft.cancel( path ); }
+            else { draft.edit( path, { set: event.target.checked } ); }
+          }} />
+        <span>{t( 'hide.activation.switch', { label: name } )}</span>
+      </label>
+      <p id={id} className="hide-hint">
+        {t( 'hide.activation.about' )} {listed && t( 'hide.activation.listed', { label: name } )}
+      </p>
+      {savedWindow && <SettingActions data={data} path={path} onHelp={onHelp} />}
     </div>
   );
 }
@@ -40,6 +69,7 @@ interface Props {
   readonly labels: readonly LabelInfo[];
   readonly label: string;
   readonly role?: Role;
+  readonly savedWindow: boolean;
   readonly hidden: boolean;
   readonly value: unknown;
   readonly context: EditorContext;
@@ -50,7 +80,7 @@ interface Props {
   readonly back: () => void;
 }
 
-export function Customize( { data, labels, label, role, hidden, context, sample, value, onHelp, select, picker, back }: Props ) {
+export function Customize( { data, labels, label, role, savedWindow, hidden, context, sample, value, onHelp, select, picker, back }: Props ) {
   const { draft } = data;
   const id = useId();
   const pattern = lookPath( '<label>', role );
@@ -62,6 +92,7 @@ export function Customize( { data, labels, label, role, hidden, context, sample,
   const source = view?.fields[ 'censor_style' ]?.source;
   const working = draft.count > 0 && draft.effective === null;
   const pending = draft.reviewed[ path ] !== undefined;
+  const newWindow = role === 'show' && !savedWindow;
   return (
     <section className="hide-customize setting-row" data-path={pattern} aria-labelledby={`${id}-title`}>
       <div className="setting-head">
@@ -88,12 +119,16 @@ export function Customize( { data, labels, label, role, hidden, context, sample,
           </details>
         )}
       </div>
+      {role === 'show' && unavailable === undefined && <WindowActivation data={data} label={label} savedWindow={savedWindow} onHelp={onHelp} />}
       {role === 'ignore' ? <Comparison sample={sample} alt={t( 'hide.tile.alt', { label: name } )} /> : entry && (
         <>
           <StyleEditor key={path} entry={entry} schema={data.schema} context={context} value={value} sample={sample}
             path={path} inputId={id} disabled={draft.locked || unavailable !== undefined}
             onChange={next => { draft.edit( path, { set: next } ); }} />
-          <SettingActions data={data} path={path} onHelp={onHelp} />
+          <SettingActions data={data} path={path} onHelp={onHelp} onCancel={newWindow ? () => {
+            // Cancelling a new Show choice must not leave a flag-only window.
+            draft.replace( without( draft.reviewed, path, activationPath( label ) ) );
+          } : undefined} />
         </>
       )}
     </section>

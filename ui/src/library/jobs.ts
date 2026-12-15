@@ -23,9 +23,32 @@ export interface Progress {
 
 export type FileOutcome = 'processed' | 'skipped' | 'failed';
 
+interface ReverseResult {
+  readonly intervals: number;
+  readonly emptyFrame: 'passthrough' | 'obscure';
+}
+
+function reverseResult( measurement: unknown ): ReverseResult | undefined {
+  if ( typeof measurement !== 'object' || measurement === null
+    || !( 'trigger_intervals' in measurement ) || !( 'empty_frame' in measurement ) ) { return undefined; }
+  const { trigger_intervals: intervals, empty_frame: emptyFrame } = measurement;
+  if ( typeof intervals !== 'number' || !Number.isSafeInteger( intervals ) || intervals < 0
+    || ( emptyFrame !== 'passthrough' && emptyFrame !== 'obscure' ) ) { return undefined; }
+  return { intervals, emptyFrame };
+}
+
 interface JobDetails {
-  readonly files: Readonly<Record<number, { outcome?: FileOutcome; error?: EngineError }>>;
+  readonly files: Readonly<Record<number, { outcome?: FileOutcome; error?: EngineError; reverse?: ReverseResult }>>;
   readonly error?: EngineError;
+}
+
+// Restored jobs can retain earlier outcomes, but job.list cannot confirm
+// a measurement after the engine that reported it has disconnected.
+function withoutMeasurements( details: Queue['details'] ): Queue['details'] {
+  return Object.fromEntries( Object.entries( details ).map( ( [ job, detail ] ) => {
+    const files = Object.entries( detail.files ).map( ( [ index, file ] ) => [ index, { ...file, reverse: undefined } ] as const );
+    return [ job, { ...detail, files: Object.fromEntries( files ) } ];
+  } ) );
 }
 
 export interface Queue {
@@ -223,10 +246,14 @@ function start(): void {
   onEvent( 'job.file', ( data ) => {
     const { job, file, state, output } = data;
     if ( session === null || typeof job !== 'string' ) { return; }
-    if ( typeof file === 'number' && ( state === 'processed' || state === 'skipped' || state === 'failed' ) ) {
+    if ( typeof file === 'number' && Number.isSafeInteger( file ) && file >= 0 ) {
       const details = current.details[ job ] ?? { files: {} };
-      const files: JobDetails['files'] = { ...details.files, [ file ]: { ...details.files[ file ], outcome: state } };
-      publish( { ...current, details: { ...current.details, [ job ]: { ...details, files } } } );
+      if ( state === 'processed' || state === 'skipped' || state === 'failed' || ( state === 'started' && details.files[ file ] ) ) {
+        const { [ file ]: previous, ...others } = details.files;
+        const reverse = state === 'processed' ? reverseResult( data[ 'reverse' ] ) : undefined;
+        const files: JobDetails['files'] = state === 'started' ? others : { ...others, [ file ]: { ...previous, outcome: state, reverse } };
+        publish( { ...current, details: { ...current.details, [ job ]: { ...details, files } } } );
+      }
     }
     if ( typeof output === 'string' ) {
       const paths = current.outputs[ job ] ?? [];
@@ -272,7 +299,7 @@ function start(): void {
       ? { pid: status.pid, refresh: null, again: false, rowsRevision: 0, stateRevision: 0 }
       : null;
     publish( {
-      ...current,
+      ...current, details: withoutMeasurements( current.details ),
       ...( session !== null ? { rows: [], progress: {}, busy: false } : {} ),
       connection: current.connection + 1, online: session !== null, state: null,
       controls: status.state === 'ready' && QUEUE_COMMANDS.every( ( name ) => status.commands?.includes( name ) ),

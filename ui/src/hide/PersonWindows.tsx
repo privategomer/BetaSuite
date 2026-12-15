@@ -16,11 +16,12 @@ const NEEDS_DOWNLOAD = new Set( [ 'absent', 'partial' ] );
 
 interface PersonWindowsProps {
   readonly on: boolean;
+  readonly evidence?: string;
   readonly disabled: boolean;
   readonly onChange: ( on: boolean ) => void;
 }
 
-export function PersonWindows( { on, disabled, onChange }: PersonWindowsProps ) {
+export function PersonWindows( { on, evidence, disabled, onChange }: PersonWindowsProps ) {
   const id = useId();
   const events = useModelEvents();
   const [ models, setModels ] = useState<ModelsList | null>( null );
@@ -88,7 +89,9 @@ export function PersonWindows( { on, disabled, onChange }: PersonWindowsProps ) 
           <button type="button" onClick={download}>{failure === undefined ? t( 'hide.person.download' ) : t( 'hide.person.retry' )}</button>
         )}
       </div>
-      <p id={`${id}-about`} className="hide-hint">{t( 'hide.person.about' )}</p>
+      <p id={`${id}-about`} className="hide-hint">
+        {t( 'hide.person.about', { evidence: evidence === undefined ? t( 'hide.person.unknown' ) : t( 'hide.person.evidence', { evidence } ) } )}
+      </p>
       {status !== null && <p className="person-windows-status" role="status">{status}</p>}
       {progress !== undefined && progress !== null && (
         <progress className="model-progress" max={progress.total} value={progress.bytes}

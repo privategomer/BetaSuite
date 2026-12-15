@@ -125,10 +125,8 @@ export function boxPercent( box: { x: number; y: number; w: number; h: number },
 }
 
 // --- reverse mode ------------------------------------------------------------
-// In reverse mode the whole frame is obscured while something it censors is
-// on screen. Each label then has one role: shown through a window
-// (reverse.windows), hidden inside with its own look (reverse.censor.labels,
-// None meaning items_to_censor), or ignored, left under the frame style.
+// The role controls how a part is drawn. Explicit triggers are independent
+// of this choice, including when a window opts out of activation.
 
 export type Role = 'show' | 'hide' | 'ignore';
 export const ROLES: readonly Role[] = [ 'show', 'hide', 'ignore' ];
@@ -138,11 +136,23 @@ export const FRAME_STYLE_PATH = 'reverse.frame_style';
 export const PERSON_WINDOWS_PATH = 'reverse.person_windows.enabled';
 export const SHOW_STYLE = { type: 'show' } as const;
 
-// A new window is its show style. A window is every setting under
-// reverse.windows.<label> (its look and any tuning keys), so removing one
-// resets each of them; the engine prunes the emptied entry.
+// Removing a window resets every field so the engine prunes the entry.
 export function showPath( label: string ): string {
   return `reverse.windows.${label}.censor_style`;
+}
+
+export function activationPath( label: string ): string {
+  return `reverse.windows.${label}.activates_background`;
+}
+
+export function activatesBackground( data: Loaded, label: string, pending: HeldChanges ): boolean {
+  const path = activationPath( label );
+  // During a dry run the label view can still describe the saved window.
+  if ( pending[ path ] === undefined ) {
+    const resolved = data.labels.get( label )?.activates_background;
+    if ( resolved !== undefined ) { return resolved; }
+  }
+  return data.values.get( path )?.value === true;
 }
 
 export function windowLabel( path: string ): string | null {
@@ -192,13 +202,18 @@ export interface ReverseState {
 // Each saved window's label with the paths it is set by.
 export type SavedWindows = ReadonlyMap<string, readonly string[]>;
 
-export function savedWindows( paths: Iterable<string> ): Map<string, string[]> {
+export function savedWindows( paths: Iterable<string>, views: Iterable<LabelView> = [] ): Map<string, string[]> {
   const out = new Map<string, string[]>();
   for ( const path of paths ) {
     const label = windowLabel( path );
     if ( label !== null ) {
       out.set( label, [ ...( out.get( label ) ?? [] ), path ] );
     }
+  }
+  // An empty legacy window inherits every field and has no settings row.
+  // Resetting its implicit style lets the engine prune the empty entry.
+  for ( const view of views ) {
+    if ( view.window && !out.has( view.label ) ) { out.set( view.label, [ showPath( view.label ) ] ); }
   }
   return out;
 }
@@ -264,12 +279,16 @@ export function withRole( held: HeldChanges, label: string, role: Role, saved: S
         for ( const [ path, change ] of restore ) { active.set( path, change ); }
       } else if ( !saved.has( label ) ) {
         active.set( showPath( label ), { set: SHOW_STYLE } );
+        active.set( activationPath( label ), { set: true } );
       }
     } else {
       // Show recreates a plain new window. Only keep actual customizations,
       // including explicit resets, before generating the removal resets.
-      const customized = saved.has( label ) || edits.some( ( [ path, edit ] ) =>
-        path !== showPath( label ) || 'reset' in edit || canonical( edit.set ) !== canonical( SHOW_STYLE ) );
+      const customized = saved.has( label ) || edits.some( ( [ path, edit ] ) => {
+        if ( 'reset' in edit ) { return true; }
+        if ( path === activationPath( label ) ) { return edit.set !== true; }
+        return path !== showPath( label ) || canonical( edit.set ) !== canonical( SHOW_STYLE );
+      } );
       if ( edits.length && customized ) { suspended.set( label, edits ); }
       for ( const path of saved.get( label ) ?? [] ) { active.set( path, { reset: true } ); }
     }
@@ -280,7 +299,7 @@ export function withRole( held: HeldChanges, label: string, role: Role, saved: S
   } else {
     censored.delete( label );
   }
-  // A temporary Hide inside needs an explicit list. Returning to the
+  // Temporarily censoring a part needs an explicit list. Returning to the
   // inherited selection must restore a pending reset.
   let inherit = held[ inheritLabels ] === true;
   if ( !sameSet( censored, state.censored ) ) {
