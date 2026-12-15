@@ -4,8 +4,8 @@ import { FeedbackPanel } from '../feedback/FeedbackPanel';
 import { listMarks } from '../feedback/api';
 import { t } from '../i18n/format';
 import { describeError, log } from '../log';
-import { getItem, openVideo } from '../library/api';
-import { firstCensoredPhoto, firstOriginalPhoto, photoOrder, type LibraryPhotoSession } from '../library/photos';
+import { getItem, openVideo, type OutputFile } from '../library/api';
+import { firstCensoredPhoto, firstOriginalPhoto, photoOrder, photoVersionLabel, type LibraryPhotoSession } from '../library/photos';
 import type { PlayableVideo } from '../shell';
 
 interface Direction {
@@ -18,6 +18,7 @@ interface PhotoViewerProps {
   readonly name: string;
   readonly originalPath: string | null;
   readonly resultPath: string | null;
+  readonly versions?: readonly OutputFile[];
   readonly startOriginal: boolean;
   readonly prepared?: PlayableVideo;
   readonly onClose: () => void;
@@ -27,17 +28,19 @@ interface PhotoViewerProps {
   readonly navigationError?: boolean;
 }
 
-function PhotoImage( { path, prepared, original, onLoaded }: {
+function PhotoImage( { path, prepared, original, onLoaded, onRetry }: {
   path: string;
   prepared?: PlayableVideo;
   original: boolean;
   onLoaded: ( loaded: boolean ) => void;
+  onRetry: () => void;
 } ) {
   const [ file, setFile ] = useState( prepared?.path === path ? prepared : null );
   const [ failed, setFailed ] = useState( false );
+  const [ attempt, setAttempt ] = useState( 0 );
 
   useEffect( () => {
-    if ( prepared?.path === path ) { return; }
+    if ( attempt === 0 && prepared?.path === path ) { return; }
     let live = true;
     openVideo( path ).then( opened => {
       if ( live ) { setFile( opened ); }
@@ -46,13 +49,25 @@ function PhotoImage( { path, prepared, original, onLoaded }: {
       if ( live ) { setFailed( true ); }
     } );
     return () => { live = false; };
-  }, [ path, prepared ] );
+  }, [ path, prepared, attempt ] );
 
   useEffect( () => {
     if ( file !== null ) { log.info( `showing ${file.name}` ); }
   }, [ file ] );
 
-  if ( failed ) { return <p className="player-error" role="alert">{t( 'photo.error' )}</p>; }
+  if ( failed ) {
+    return (
+      <div className="photo-load-error">
+        <p className="player-error" role="alert">{t( 'photo.error' )}</p>
+        <button type="button" onClick={() => {
+          onRetry();
+          setFailed( false );
+          setFile( null );
+          setAttempt( value => value + 1 );
+        }}>{t( 'photo.retry' )}</button>
+      </div>
+    );
+  }
   if ( file === null ) { return <p role="status">{t( 'photo.loading' )}</p>; }
   return (
     <div className="player-frame">
@@ -71,15 +86,32 @@ function PhotoImage( { path, prepared, original, onLoaded }: {
   );
 }
 
-function PhotoComparison( { originalPath, resultPath, startOriginal, prepared }: Pick<PhotoViewerProps,
-  'originalPath' | 'resultPath' | 'startOriginal' | 'prepared'> ) {
+function PhotoComparison( { originalPath, resultPath: startResult, startOriginal, prepared, versions }: Pick<PhotoViewerProps,
+  'originalPath' | 'resultPath' | 'startOriginal' | 'prepared' | 'versions'> ) {
   const [ showOriginal, setShowOriginal ] = useState( startOriginal );
+  const [ resultPath, setResultPath ] = useState( startResult );
   const [ resultLoaded, setResultLoaded ] = useState( false );
+  const stage = useRef<HTMLDivElement>( null );
   const path = showOriginal ? originalPath : resultPath;
   return (
     <>
-      <div className="player-stage">
+      {versions !== undefined && versions.filter( version => version.present ).length > 1 && (
+        <label className="photo-version">
+          <span>{t( 'photo.result_version' )}</span>
+          <select value={resultPath ?? ''} onChange={event => {
+            setResultLoaded( false );
+            setResultPath( event.currentTarget.value );
+            setShowOriginal( false );
+          }}>
+            {versions.map( ( version, index ) => version.present && (
+              <option key={version.path} value={version.path}>{photoVersionLabel( index )}</option>
+            ) )}
+          </select>
+        </label>
+      )}
+      <div className="player-stage" ref={stage} tabIndex={-1}>
         {path !== null && <PhotoImage key={path} path={path} prepared={prepared} original={showOriginal}
+          onRetry={() => { stage.current?.focus( { preventScroll: true } ); }}
           onLoaded={loaded => { if ( !showOriginal ) { setResultLoaded( loaded ); } }} />}
       </div>
       {originalPath !== null && resultPath !== null && (
@@ -194,6 +226,7 @@ export function LibraryPhotoViewer( { session, onClose }: { session: LibraryPhot
   return <PhotoViewer selectionKey={detail.item} name={detail.name} onClose={onClose}
     originalPath={original ? path : firstOriginalPhoto( detail )}
     resultPath={original ? firstCensoredPhoto( detail ) : path}
+    versions={detail.output_files}
     startOriginal={original} previous={{ available: available( -1 ), move: () => { move( -1 ); } }}
     next={{ available: available( 1 ), move: () => { move( 1 ); } }} moving={moving} navigationError={navigationError} />;
 }

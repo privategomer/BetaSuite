@@ -1,4 +1,5 @@
 import { isEngineError } from '../engine/client';
+import { t } from '../i18n/format';
 import { getItem, type Item, type ItemDetail, type ListPage } from './api';
 
 export interface PhotoSelection {
@@ -20,6 +21,11 @@ function hasCensoredPhoto( item: Item ): boolean {
 
 export function firstCensoredPhoto( detail: ItemDetail ): string | null {
   return detail.output_files.find( file => file.present )?.path ?? null;
+}
+
+// Number results in catalog order so the drawer and viewer agree even if a file is missing.
+export function photoVersionLabel( index: number ): string {
+  return t( 'photo.version', { number: index + 1 } );
 }
 
 export function firstOriginalPhoto( detail: ItemDetail ): string | null {

@@ -50,6 +50,18 @@ async function key( name: string, target: Element = document.activeElement!, ini
 
 function image( host: ParentNode ) { return host.querySelector<HTMLImageElement>( 'img.photo' ); }
 
+function versionControl( host: ParentNode ): HTMLSelectElement {
+  const control = Array.from( host.querySelectorAll( 'select' ) ).find( select =>
+    Array.from( select.labels ?? [] ).some( label => label.querySelector( 'span' )?.textContent === 'Result version' ) );
+  expect( control, 'Result version combobox' ).toBeDefined();
+  return control!;
+}
+
+function descriptionParts( control: HTMLElement ) {
+  return control.getAttribute( 'aria-describedby' )?.split( /\s+/ )
+    .map( id => document.getElementById( id )?.textContent );
+}
+
 async function imageEvent( host: ParentNode, name: 'load' | 'error' ) {
   expect( image( host ) ).not.toBeNull();
   await act( () => { image( host )!.dispatchEvent( new Event( name ) ); } );
@@ -153,6 +165,108 @@ test( 'comparison marks only a successfully loaded selected render and scopes ar
   expect( list.mock.calls ).toHaveLength( 2 );
 } );
 
+test( 'choosing a version keeps the current photo, its comparison and exact-result feedback', async () => {
+  const first = '/newer/start.png';
+  const missing = '/missing/start.png';
+  const older = '/older/start.png';
+  const start = detail( 'start', [ output( first ), output( missing, false ), output( older ) ] );
+  const next = detail( 'next' );
+  const pending = deferred<PlayableVideo>();
+  const open = vi.fn( ( { path } ) => Promise.resolve( file( String( path ) ) ) )
+    .mockResolvedValueOnce( file( older ) ).mockReturnValueOnce( pending.promise );
+  const get = vi.fn( () => next );
+  const list = vi.fn( () => marks );
+  const add = vi.fn( () => ( {
+    id: 1, time: null, at_seconds: null, verdict: 'missed', label: null, keys, preview: false, created_at: 0,
+  } ) );
+  ipc( { open_video: open, 'engine_request/catalog.get': get, 'engine_request/feedback.list': list,
+    'engine_request/feedback.add': add } );
+  const host = await viewer( {
+    selection: { detail: start, path: older, original: false }, items: [ start, next ], total: 2, fetchPage: vi.fn(),
+  } );
+  const control = versionControl( host );
+  expect( Array.from( control.options, option => [ option.value, option.text ] ) ).toEqual( [
+    [ first, 'Version 1' ], [ older, 'Version 3' ],
+  ] );
+  expect( control.value ).toBe( older );
+  expect( open ).toHaveBeenCalledExactlyOnceWith( { path: older } );
+  await imageEvent( host, 'load' );
+  const previousImage = image( host )!;
+  expect( list ).toHaveBeenLastCalledWith( expect.objectContaining( { data: { path: older } } ) );
+  control.focus();
+  await key( 'ArrowLeft' );
+  await key( 'ArrowRight' );
+  expect( document.activeElement ).toBe( control );
+  expect( get ).not.toHaveBeenCalled();
+  await change( control, first );
+  expect( document.activeElement ).toBe( control );
+  expect( host.querySelector( '.player-file' )?.textContent ).toBe( 'start.png' );
+  expect( image( host ) ).toBeNull();
+  await act( () => { previousImage.dispatchEvent( new Event( 'load' ) ); } );
+  expect( host.querySelector( '.feedback' ) ).toBeNull();
+  expect( list ).toHaveBeenCalledOnce();
+  await act( () => { pending.resolve( file( first ) ); } );
+  expect( image( host )?.src ).toBe( `file://${first}` );
+  await click( button( host, 'Show original' ) );
+  expect( image( host )?.alt ).toBe( 'Original photo: start.png' );
+  expect( control.value ).toBe( first );
+  await click( button( host, 'Show censored' ) );
+  expect( image( host )?.src ).toBe( `file://${first}` );
+  expect( host.querySelector( '.feedback' ) ).toBeNull();
+  await imageEvent( host, 'load' );
+  expect( list ).toHaveBeenLastCalledWith( expect.objectContaining( { data: { path: first } } ) );
+  await click( button( host, 'Missed something' ) );
+  await click( button( host, 'Not sure' ) );
+  expect( add ).toHaveBeenCalledExactlyOnceWith( expect.objectContaining( {
+    data: { path: first, time: null, verdict: 'missed', label: null },
+  } ) );
+  await click( button( host, 'Show original' ) );
+  await change( control, older );
+  expect( image( host )?.src ).toBe( `file://${older}` );
+  expect( host.querySelector( '.feedback' ) ).toBeNull();
+  await click( button( host, 'Next photo' ) );
+  expect( host.querySelector( '.player-file' )?.textContent ).toBe( 'next.png' );
+  expect( button( host, 'Next photo' ).getAttribute( 'aria-disabled' ) ).toBe( 'true' );
+  expect( host.querySelector( 'select' ) ).toBeNull();
+  await click( button( host, 'Next photo' ) );
+  expect( get ).toHaveBeenCalledOnce();
+  expect( open.mock.calls.map( ( [ args ] ) => args.path ) ).toEqual( [
+    older, first, '/start.png', first, '/start.png', older, '/censored-next.png',
+  ] );
+} );
+
+test( 'rapid version changes discard stale loads and retry the selected result after an error', async () => {
+  const first = '/newer/start.png';
+  const older = '/older/start.png';
+  const start = detail( 'start', [ output( first ), output( older ) ] );
+  const slow = deferred<PlayableVideo>();
+  const open = vi.fn().mockReturnValueOnce( slow.promise )
+    .mockRejectedValueOnce( new Error( 'File unavailable' ) ).mockResolvedValue( file( older ) );
+  const list = vi.fn( () => marks );
+  ipc( { open_video: open, 'engine_request/feedback.list': list } );
+  const host = await viewer( {
+    selection: { detail: start, path: first, original: false }, items: [ start ], total: 1, fetchPage: vi.fn(),
+  } );
+  expect( host.querySelector( '[role="status"]' )?.textContent ).toContain( 'Loading photo' );
+  await change( versionControl( host ), older );
+  expect( host.querySelector( '[role="alert"]' )?.textContent ).toContain( 'This photo could not be shown' );
+  await act( () => { slow.resolve( file( first ) ); } );
+  expect( image( host ) ).toBeNull();
+  expect( list ).not.toHaveBeenCalled();
+  await click( button( host, 'Retry photo' ) );
+  expect( image( host )?.src ).toBe( `file://${older}` );
+  expect( host.querySelector( '[role="alert"]' ) ).toBeNull();
+  expect( document.activeElement ).toBe( host.querySelector( '.player-stage' ) );
+  await imageEvent( host, 'error' );
+  expect( image( host ) ).toBeNull();
+  await click( button( host, 'Retry photo' ) );
+  expect( image( host )?.src ).toBe( `file://${older}` );
+  expect( list ).not.toHaveBeenCalled();
+  await imageEvent( host, 'load' );
+  expect( list ).toHaveBeenCalledExactlyOnceWith( expect.objectContaining( { data: { path: older } } ) );
+  expect( open.mock.calls ).toEqual( [ [ { path: first } ], [ { path: older } ], [ { path: older } ], [ { path: older } ] ] );
+} );
+
 test( 'an inaccessible censored file surfaces an error and never falls back to its original', async () => {
   const row = detail( 'broken' );
   const open = vi.fn().mockRejectedValueOnce( new Error( 'Missing file' ) )
@@ -224,7 +338,7 @@ test( 'the Library passes its filter and sort through the next page and Close re
       else { Object.defineProperty( prototype, method, original ); }
     }
   } );
-  const start = detail( 'start' );
+  const start = detail( 'start', [ output( '/censored-start.png' ), output( '/older/start.png' ) ] );
   const next = detail( 'next' );
   const rows = [ ...Array.from( { length: 99 }, ( _, i ) => detail( `older-${String( i )}`, [] ) ), start, next ];
   const fixture = settingsFixture( {} );
@@ -297,6 +411,25 @@ test( 'the Library passes its filter and sort through the next page and Close re
   expect( drawer.querySelector( 'h3' )?.textContent ).toBe( 'start.png' );
   await key( 'ArrowRight' );
   expect( open.mock.calls.map( ( [ args ] ) => args.path ) ).toEqual( [ '/start.png', '/censored-start.png', '/censored-next.png' ] );
+
+  const resultRows = Array.from( drawer.querySelectorAll( '.item-results li' ) );
+  const [ newerRow, olderRow ] = resultRows;
+  expect( newerRow?.querySelector( '.item-result-name' )?.textContent ).toContain( 'Version 1' );
+  expect( olderRow?.querySelector( '.item-result-name' )?.textContent ).toContain( 'Version 2' );
+  const newerOpener = button( newerRow!, 'View censored' );
+  const olderOpener = button( olderRow!, 'View censored' );
+  expect( descriptionParts( newerOpener ) ).toEqual( [ 'Version 1', '/censored-start.png' ] );
+  expect( descriptionParts( olderOpener ) ).toEqual( [ 'Version 2', '/older/start.png' ] );
+  for ( const action of [ 'Show result in folder', 'Save a copy' ] ) {
+    expect( descriptionParts( button( olderRow!, action ) ) ).toEqual( [ '/older/start.png' ] );
+  }
+  await click( olderOpener );
+  expect( image( host )?.src ).toBe( 'file:///older/start.png' );
+  expect( versionControl( host ).value ).toBe( '/older/start.png' );
+  await change( versionControl( host ), '/censored-start.png' );
+  expect( image( host )?.src ).toBe( 'file:///censored-start.png' );
+  await click( button( host, 'Close photo' ) );
+  expect( document.activeElement ).toBe( olderOpener );
 } );
 
 test( 'a delayed video open and a late play event respect the Library photo viewer, then playback works normally', async () => {
@@ -333,7 +466,9 @@ test( 'a delayed video open and a late play event respect the Library photo view
     await click( button( host, 'Play original' ) );
     await click( button( nav, 'Library' ) );
     await click( button( host, 'start.png' ) );
-    await click( button( host, 'View censored' ) );
+    const photoOpener = button( host, 'View censored' );
+    expect( descriptionParts( photoOpener ) ).toEqual( [ '/censored-start.png' ] );
+    await click( photoOpener );
     expect( image( host )?.src ).toBe( 'file:///censored-start.png' );
     expect( host.querySelector( 'video' ) ).toBeNull();
     await act( () => { slow.resolve( file( '/video.mp4' ) ); } );

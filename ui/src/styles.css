@@ -202,6 +202,32 @@ button.primary:disabled {
   gap: 0.5rem;
 }
 
+.photo-version {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.photo-version select {
+  max-inline-size: 100%;
+  font: inherit;
+  padding: 0.25rem;
+}
+
+.photo-load-error {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 1rem;
+}
+
+.photo-load-error .player-error {
+  margin: 0;
+  padding: 0;
+}
+
 .player-scrub {
   flex: 1;
   min-inline-size: 6rem;
@@ -2108,6 +2134,11 @@ button.nudged {
   flex-basis: 100%;
   user-select: text;
   white-space: pre-wrap;
+}
+
+.item-result-version {
+  margin-inline-start: 0.25em;
+  color: var(--color-text-muted);
 }
 
 .item-results li + li {

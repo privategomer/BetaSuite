@@ -12,7 +12,7 @@ import { labelName } from '../i18n/labels';
 import { describeError, log } from '../log';
 import { answerCopy, type CopyWarning, getItem, pinType, saveAs, showResult, videoTypes, type ItemDetail } from './api';
 import { lookName, statusName, typeHint, typeName, typeWhy } from './names';
-import type { PhotoSelection } from './photos';
+import { photoVersionLabel, type PhotoSelection } from './photos';
 
 interface ItemDrawerProps {
   readonly item: string;
@@ -166,22 +166,28 @@ export function ItemDrawer( { item, active, onPlay, onViewPhoto, onClose }: Item
           <ul className="item-results">
             {detail.output_files.map( ( output, index ) => {
               const pathId = `result-path-${String( index )}`;
+              const versionId = photo && detail.output_files.length > 1 ? `result-version-${String( index )}` : null;
+              const viewDescription = versionId === null ? pathId : [ versionId, pathId ].join( ' ' );
               return (
                 <li key={output.path}>
                   <span className="item-result-name">
                     {t( 'library.result_name', { name: stemAndExtension( detail.name ).stem } )}
+                    {versionId !== null && (
+                      <> <span className="item-result-version" id={versionId}>{photoVersionLabel( index )}</span></>
+                    )}
                   </span>
                   <span className="item-path" id={pathId}>{output.path}</span>
                   {output.present
                     ? (
                       <>
-                        <button type="button" className="primary" aria-describedby={pathId} disabled={photoPending} onClick={( event ) => {
-                          if ( photo ) {
-                            photoOrigin.current = event.currentTarget;
-                            onViewPhoto( { detail, path: output.path, original: false } );
-                          }
-                          else { onPlay( output.path ); }
-                        }}>
+                        <button type="button" className="primary" aria-describedby={viewDescription} disabled={photoPending}
+                          onClick={( event ) => {
+                            if ( photo ) {
+                              photoOrigin.current = event.currentTarget;
+                              onViewPhoto( { detail, path: output.path, original: false } );
+                            }
+                            else { onPlay( output.path ); }
+                          }}>
                           {photo ? t( 'library.view' ) : t( 'library.play' )}
                         </button>
                         <ResultActions key={`${String( generation )}-${String( active )}`} item={item}
