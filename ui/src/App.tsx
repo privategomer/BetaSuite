@@ -13,7 +13,7 @@ import { useAppIcon } from './appIcon';
 import { JobBenchmark } from './benchmark';
 import { useBackground } from './library/background';
 import { queueNow } from './library/jobs';
-import { LibraryView } from './library/LibraryView';
+import { LibraryView, type PlaybackOrigin } from './library/LibraryView';
 import type { LibraryPhotoSession } from './library/photos';
 import { RunCloseDialog } from './library/RunCloseDialog';
 import { ModelsView } from './models/ModelsView';
@@ -63,18 +63,21 @@ export function App( { startup }: AppProps ) {
   // A library video to play: the path, and a count so the same one plays again.
   const [ playing, setPlaying ] = useState<{ path: string; nonce: number } | null>( null );
   const [ photo, setPhoto ] = useState<LibraryPhotoSession | null>( null );
+  const [ playback, setPlayback ] = useState<{ origin: PlaybackOrigin; viewer: 'player' | 'photo' } | null>( null );
   const [ closingRun, setClosingRun ] = useState( false );
   const updates = useReleaseUpdates( startup?.native_updates === true );
   useBackground();
   useAppIcon();
-  const play = useCallback( ( path: string ) => {
+  const play = useCallback( ( path: string, origin: PlaybackOrigin ) => {
     protect( 'leave', () => {
+      setPlayback( { origin, viewer: 'player' } );
       setPlaying( ( current ) => ( { path, nonce: ( current?.nonce ?? 0 ) + 1 } ) );
       setView( 'player' );
     } );
   }, [] );
-  const viewPhoto = useCallback( ( session: LibraryPhotoSession ) => {
+  const viewPhoto = useCallback( ( session: LibraryPhotoSession, origin: PlaybackOrigin ) => {
     protect( 'leave', () => {
+      setPlayback( { origin, viewer: 'photo' } );
       setPhoto( session );
       setView( 'photo' );
     } );
@@ -99,6 +102,7 @@ export function App( { startup }: AppProps ) {
     if ( target !== view ) {
       protect( 'leave', () => {
         if ( target === 'library' ) { setLibraryVisited( true ); }
+        if ( view === 'library' ) { setPlayback( null ); }
         if ( view === 'photo' ) { setPhoto( null ); }
         setView( target );
       } );
@@ -163,9 +167,13 @@ export function App( { startup }: AppProps ) {
       <main className="app-main">
         {/* The player stays mounted, so a video keeps its place across views. */}
         <div className="view" hidden={view !== 'player'}>
-          <Player openAtStart={startup?.open ?? null} openError={startup?.open_error ?? null} request={playing} suspendPlayback={view === 'photo'} measureScrub={startup?.measure_scrub ?? false} measureScrubOnce={startup?.measure_scrub_once ?? false} />
+          <Player openAtStart={startup?.open ?? null} openError={startup?.open_error ?? null} request={playing}
+            suspendPlayback={view !== 'player'} onBack={view === 'player' && playback?.viewer === 'player' ? () => { go( 'library' ); } : undefined}
+            onPicked={() => { setPlayback( null ); }} measureScrub={startup?.measure_scrub ?? false}
+            measureScrubOnce={startup?.measure_scrub_once ?? false} />
         </div>
-        {libraryVisited && <LibraryView active={view === 'library'} onPlay={play} onViewPhoto={viewPhoto} onHelp={onHelp} refreshMs={startup?.measure_library_scroll ?? null} />}
+        {libraryVisited && <LibraryView active={view === 'library'} returnOrigin={view === 'library' ? playback?.origin ?? null : null}
+          onPlay={play} onViewPhoto={viewPhoto} onHelp={onHelp} refreshMs={startup?.measure_library_scroll ?? null} />}
         {view === 'photo' && photo !== null && <LibraryPhotoViewer session={photo} onClose={() => { go( 'library' ); }} />}
         {view === 'what_to_hide' && <WhatToHide onHelp={onHelp} />}
         {view === 'models' && <ModelsView />}

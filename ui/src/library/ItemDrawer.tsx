@@ -17,8 +17,9 @@ import { photoVersionLabel, type PhotoSelection } from './photos';
 interface ItemDrawerProps {
   readonly item: string;
   readonly active: boolean;
-  readonly onPlay: ( path: string ) => void;
-  readonly onViewPhoto: ( selection: PhotoSelection ) => void;
+  readonly returnFocus?: HTMLButtonElement | null;
+  readonly onPlay: ( path: string, control: HTMLButtonElement ) => void;
+  readonly onViewPhoto: ( selection: PhotoSelection, control: HTMLButtonElement ) => void;
   readonly onClose: () => void;
 }
 
@@ -33,10 +34,9 @@ function dateText( seconds: number ): string {
     .format( new Date( seconds * 1000 ) );
 }
 
-export function ItemDrawer( { item, active, onPlay, onViewPhoto, onClose }: ItemDrawerProps ) {
+export function ItemDrawer( { item, active, returnFocus = null, onPlay, onViewPhoto, onClose }: ItemDrawerProps ) {
   const heading = useRef<HTMLHeadingElement>( null );
-  const photoOrigin = useRef<HTMLButtonElement>( null );
-  const restorePhotoFocus = useRef( false );
+  const pendingFocus = useRef<{ opener: HTMLButtonElement; previous: Element | null } | null>( null );
   useLayoutEffect( () => { heading.current?.focus( { preventScroll: true } ); }, [] );
   const [ detail, setDetail ] = useState<ItemDetail | null>( null );
   const [ problem, setProblem ] = useState<EngineError | null>( null );
@@ -50,18 +50,19 @@ export function ItemDrawer( { item, active, onPlay, onViewPhoto, onClose }: Item
   const [ types, setTypes ] = useState<readonly string[]>( [] );
 
   useLayoutEffect( () => {
-    if ( !active ) {
-      restorePhotoFocus.current = photoOrigin.current !== null;
-    } else if ( restorePhotoFocus.current && ( verifiedGeneration === generation || detail === null ) ) {
-      restorePhotoFocus.current = false;
-      const origin = photoOrigin.current;
-      photoOrigin.current = null;
-      // The file may have disappeared while the photo was open.
-      if ( document.activeElement === document.body ) {
-        ( origin?.isConnected === true && !origin.disabled ? origin : heading.current )?.focus( { preventScroll: true } );
-      }
+    pendingFocus.current = returnFocus === null ? null : { opener: returnFocus, previous: document.activeElement };
+  }, [ returnFocus ] );
+
+  useLayoutEffect( () => {
+    const pending = pendingFocus.current;
+    if ( !active || pending === null || ( verifiedGeneration !== generation && detail !== null ) ) { return; }
+    pendingFocus.current = null;
+    // The opener may disappear during revalidation. Keep any focus the user moved meanwhile.
+    if ( document.activeElement === document.body || document.activeElement === pending.previous ) {
+      ( pending.opener.isConnected && !pending.opener.disabled ? pending.opener : heading.current )
+        ?.focus( { preventScroll: true } );
     }
-  }, [ active, detail, generation, verifiedGeneration ] );
+  }, [ active, detail, generation, returnFocus, verifiedGeneration ] );
 
   useEffect( () => {
     videoTypes().then( setTypes, ( error: unknown ) => { log.warn( `video types: ${describeError( error )}` ); } );
@@ -105,7 +106,7 @@ export function ItemDrawer( { item, active, onPlay, onViewPhoto, onClose }: Item
   const source = detail?.locations.find( ( location ) => location.availability === 'present' )?.path ?? null;
   const photo = detail?.kind === 'photo';
   const previews = detail?.preview_files ?? [];
-  const photoPending = photo && verifiedGeneration !== generation;
+  const playbackPending = verifiedGeneration !== generation;
 
   return (
     <aside className="item-drawer" aria-labelledby="item-drawer-title">
@@ -150,7 +151,7 @@ export function ItemDrawer( { item, active, onPlay, onViewPhoto, onClose }: Item
                 {previews.map( ( preview, index ) => (
                   <li key={preview.path}>
                     <button type="button" disabled={verifiedGeneration !== generation}
-                      onClick={() => { onPlay( preview.path ); }}>
+                      onClick={event => { onPlay( preview.path, event.currentTarget ); }}>
                       {t( 'library.play_preview', { number: index + 1 } )}
                     </button>
                     <span>{dateText( preview.ended_at )}</span>
@@ -180,13 +181,10 @@ export function ItemDrawer( { item, active, onPlay, onViewPhoto, onClose }: Item
                   {output.present
                     ? (
                       <>
-                        <button type="button" className="primary" aria-describedby={viewDescription} disabled={photoPending}
+                        <button type="button" className="primary" aria-describedby={viewDescription} disabled={playbackPending}
                           onClick={( event ) => {
-                            if ( photo ) {
-                              photoOrigin.current = event.currentTarget;
-                              onViewPhoto( { detail, path: output.path, original: false } );
-                            }
-                            else { onPlay( output.path ); }
+                            if ( photo ) { onViewPhoto( { detail, path: output.path, original: false }, event.currentTarget ); }
+                            else { onPlay( output.path, event.currentTarget ); }
                           }}>
                           {photo ? t( 'library.view' ) : t( 'library.play' )}
                         </button>
@@ -222,12 +220,9 @@ export function ItemDrawer( { item, active, onPlay, onViewPhoto, onClose }: Item
                 <span className="item-path">{location.path}</span>
                 <span className="item-why">{t( msgKey( 'availability.', location.availability ) )}</span>
                 {location.availability === 'present' && (
-                  <button type="button" disabled={photoPending} onClick={( event ) => {
-                    if ( photo ) {
-                      photoOrigin.current = event.currentTarget;
-                      onViewPhoto( { detail, path: location.path, original: true } );
-                    }
-                    else { onPlay( location.path ); }
+                  <button type="button" disabled={playbackPending} onClick={( event ) => {
+                    if ( photo ) { onViewPhoto( { detail, path: location.path, original: true }, event.currentTarget ); }
+                    else { onPlay( location.path, event.currentTarget ); }
                   }}>
                     {photo ? t( 'library.view_source' ) : t( 'library.play_source' )}
                   </button>
@@ -243,7 +238,7 @@ export function ItemDrawer( { item, active, onPlay, onViewPhoto, onClose }: Item
               <li key={`${String( run.started_at )}-${run.outcome}`}>
                 <span>{dateText( run.ended_at )}</span>
                 <span>{t( msgKey( 'history.outcome.', run.outcome ) )}</span>
-                {run.preview && <span>{t( 'queue.preview' )}</span>}
+                {!photo && run.preview && <span>{t( 'queue.preview' )}</span>}
               </li>
             ) )}
           </ul>

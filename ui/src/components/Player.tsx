@@ -23,7 +23,7 @@
 // PHOTOS. A photo (by its extension, as the catalog decides) is shown by
 // the photo viewer instead: no timeline, no strip, a before and after switch.
 import { convertFileSrc } from '@tauri-apps/api/core';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { isEngineError, type EngineError } from '../engine/client';
 import { FeedbackPanel } from '../feedback/FeedbackPanel';
 import { errorText } from '../i18n/errors';
@@ -79,30 +79,54 @@ interface PlayerProps {
   // A library video to play (a result or a source); nonce changes to play it again.
   request: { path: string; nonce: number } | null;
   suspendPlayback?: boolean;
+  onBack?: (() => void) | undefined;
+  onPicked?: () => void;
   // --measure-scrub: sweep the scrub track once per strip pass and log what it showed.
   measureScrub?: boolean;
   measureScrubOnce?: boolean;
 }
 
-export function Player( { openAtStart, openError, request, suspendPlayback = false, measureScrub = false, measureScrubOnce = false }: PlayerProps ) {
+export function Player( { openAtStart, openError, request, suspendPlayback = false, onBack, onPicked, measureScrub = false, measureScrubOnce = false }: PlayerProps ) {
   const [ video, setVideo ] = useState<PlayableVideo | null>( openAtStart );
   const [ playbackNonce, setPlaybackNonce ] = useState( 0 );
   const [ autoPlay, setAutoPlay ] = useState( openAtStart !== null );
   // Only --open starts muted: it plays with no one having asked.
   const [ muted, setMuted ] = useState( openAtStart !== null );
   const [ error, setError ] = useState<string | null>( openError === null ? null : errorText( openError ) );
+  const [ openingMedia, setOpeningMedia ] = useState( request !== null );
+  const [ previousRequest, setPreviousRequest ] = useState( request );
   const element = useRef<HTMLVideoElement>( null );
   const picker = useRef<HTMLButtonElement>( null );
+  const back = useRef<HTMLButtonElement>( null );
   const pickRequest = useRef( 0 );
   const openRequest = useRef( 0 );
+  const pausedRequest = useRef<PlayerProps['request']>( null );
 
-  // A pending open can resolve while the photo viewer is up. Consume its
+  // Clear the previous result while the shell authorizes the next file.
+  if ( request !== previousRequest ) {
+    setPreviousRequest( request );
+    if ( request !== null ) {
+      setVideo( null );
+      setError( null );
+      setAutoPlay( false );
+      setOpeningMedia( true );
+    }
+  }
+  // A pending open can resolve while the player is hidden. Consume its
   // autoplay request so returning to the retained video also stays paused.
   if ( suspendPlayback && autoPlay ) { setAutoPlay( false ); }
 
-  useEffect( () => {
+  useLayoutEffect( () => {
     if ( suspendPlayback && element.current?.paused === false ) { element.current.pause(); }
   }, [ suspendPlayback, video ] );
+
+  useLayoutEffect( () => { back.current?.focus( { preventScroll: true } ); }, [ request ] );
+  useLayoutEffect( () => {
+    if ( suspendPlayback ) {
+      pickRequest.current++;
+      pausedRequest.current = request;
+    }
+  }, [ request, suspendPlayback ] );
 
   useEffect( () => {
     if ( request === null ) {
@@ -113,8 +137,9 @@ export function Player( { openAtStart, openError, request, suspendPlayback = fal
     pickRequest.current++;
     openVideo( request.path ).then( ( playable ) => {
       if ( live && openRequest.current === opening ) {
+        setOpeningMedia( false );
         setError( null );
-        setAutoPlay( true );
+        setAutoPlay( pausedRequest.current !== request );
         setMuted( false );
         setVideo( playable );
         setPlaybackNonce( nonce => nonce + 1 );
@@ -122,6 +147,7 @@ export function Player( { openAtStart, openError, request, suspendPlayback = fal
     }, ( reason: unknown ) => {
       log.warn( `open_video failed: ${describeError( reason )}` );
       if ( live && openRequest.current === opening ) {
+        setOpeningMedia( false );
         setError( isEngineError( reason ) ? errorText( reason ) : t( 'player.error.open_failed' ) );
       }
     } );
@@ -159,7 +185,9 @@ export function Player( { openAtStart, openError, request, suspendPlayback = fal
     pickVideo( t( 'player.dialog_title' ), t( 'player.dialog_filter' ), MEDIA_EXTENSIONS ).then(
       ( picked ) => {
         if ( picked !== null && pickRequest.current === picking ) {
+          onPicked?.();
           openRequest.current++;
+          setOpeningMedia( false );
           setError( null );
           setAutoPlay( false );
           setMuted( false );
@@ -170,7 +198,9 @@ export function Player( { openAtStart, openError, request, suspendPlayback = fal
       ( reason: unknown ) => {
         log.error( `pick_video failed: ${describeError( reason )}` );
         if ( pickRequest.current === picking ) {
+          onPicked?.();
           openRequest.current++;
+          setOpeningMedia( false );
           setError( t( 'player.error.open_failed' ) );
         }
       },
@@ -404,11 +434,15 @@ export function Player( { openAtStart, openError, request, suspendPlayback = fal
   return (
     <section className="player">
       <div className="player-bar">
+        {onBack !== undefined && !( error === null && photo ) && (
+          <button ref={back} type="button" onClick={onBack}>{t( 'player.back_library' )}</button>
+        )}
         <button ref={picker} type="button" className="primary" onClick={open}>{t( 'player.open' )}</button>
         {video !== null && !photo && <span className="player-file">{video.name}</span>}
       </div>
       {error === null && video !== null && photo && (
         <StandalonePhotoViewer key={`${video.path}:${String( playbackNonce )}`} photo={video} onClose={() => {
+          if ( onBack !== undefined ) { onBack(); return; }
           pickRequest.current++;
           openRequest.current++;
           setVideo( null );
@@ -417,7 +451,9 @@ export function Player( { openAtStart, openError, request, suspendPlayback = fal
       )}
       {!( error === null && photo ) && <div className="player-stage">
         {error !== null && <p className="player-error" role="alert">{error}</p>}
-        {error === null && video === null && <p className="player-empty">{t( 'player.empty' )}</p>}
+        {error === null && video === null && ( openingMedia
+          ? <p className="player-empty" role="status">{t( 'player.loading' )}</p>
+          : <p className="player-empty">{t( 'player.empty' )}</p> )}
         {error === null && video !== null && (
           <div className="player-frame">
             {/* eslint-disable-next-line jsx-a11y-x/media-has-caption -- the user's own files come with no caption track */}

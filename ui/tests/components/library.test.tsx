@@ -232,7 +232,60 @@ test( 'the estimate refreshes on probe completion and the new look offers a boun
   expect( submit ).toHaveBeenCalledExactlyOnceWith( expect.objectContaining( {
     data: { files: [ '/fixture.mp4' ], overrides: { preview_mode_enabled: true, preview_max_seconds: 20 } },
   } ) );
-  expect( submitted ).toHaveBeenCalledOnce();
+  expect( submitted ).toHaveBeenCalledExactlyOnceWith( [ 'item' ] );
+} );
+
+test( 'returning to a previous selection still requires fresh paths and discards a late estimate', async () => {
+  let lookup!: ( item: { kind: string; locations: { path: string; availability: string }[] } ) => void;
+  const olderEstimates: (( estimate: { seconds: number; look_seen: boolean } ) => void)[] = [];
+  const found = ( path: string ) => ( { kind: 'video', locations: [ { path, availability: 'present' } ] } );
+  const get = vi.fn<() => ReturnType<typeof found> | Promise<ReturnType<typeof found>>>( () => found( '/other.mp4' ) )
+    .mockReturnValueOnce( found( '/old.mp4' ) )
+    .mockImplementationOnce( () => found( '/other.mp4' ) )
+    .mockImplementationOnce( () => new Promise( resolve => { lookup = resolve; } ) );
+  const estimate = vi.fn( ( { data } ) => {
+    const { files } = data as { files: string[] };
+    if ( files[ 0 ] === '/other.mp4' ) { return new Promise( resolve => { olderEstimates.push( resolve ); } ); }
+    return { seconds: 12, look_seen: true };
+  } );
+  const submit = vi.fn();
+  ipc( {
+    engine_status: () => scanReady,
+    'engine_request/catalog.get': get,
+    'engine_request/job.estimate': estimate,
+    'engine_request/job.submit': submit,
+    'engine_request/job.list': () => ( { jobs: [] } ),
+    ui_log: vi.fn(),
+  } );
+  const { RunBar } = await import( '../../src/library/RunBar' );
+  function Selection() {
+    const [ item, setItem ] = useState( 'first' );
+    return <>
+      <button type="button" onClick={() => { setItem( item === 'first' ? 'other' : 'first' ); }}>Change selection</button>
+      <RunBar items={[ item ]} onSubmitted={vi.fn()} />
+    </>;
+  }
+  const host = await render( <Selection /> );
+  const toggle = button( host, 'Change selection' );
+  const run = button( host, 'Censor' );
+  const preview = button( host, 'Preview 20 s' );
+  expect( run.disabled || preview.disabled ).toBe( false );
+  await click( toggle );
+  await click( toggle );
+  expect( run.disabled && preview.disabled ).toBe( true );
+  await click( run );
+  await click( preview );
+  expect( submit ).not.toHaveBeenCalled();
+  await act( () => { lookup( found( '/current.mp4' ) ); } );
+  expect( olderEstimates ).toHaveLength( 2 );
+  await act( () => { olderEstimates.forEach( resolve => { resolve( { seconds: 59, look_seen: false } ); } ); } );
+  expect( host.textContent ).not.toContain( '59' );
+  expect( estimate.mock.calls.slice( -2 ).map( ( [ request ] ) => ( request.data as { files: string[] } ).files ) )
+    .toEqual( [ [ '/current.mp4' ], [ '/current.mp4' ] ] );
+  await click( preview );
+  expect( submit ).toHaveBeenCalledExactlyOnceWith( { name: 'job.submit', data: {
+    files: [ '/current.mp4' ], overrides: { preview_mode_enabled: true, preview_max_seconds: 20 },
+  } } );
 } );
 
 function job( name: string, state: JobRow['state'], position: number | null, preview = false ): JobRow {
@@ -269,8 +322,10 @@ test( 'Up targets the waiting position and a finished preview plays the path rep
   expect( finished.textContent ).toContain( 'next.mp4Cancelled' );
   const button = finished.querySelector( 'button' )!;
   expect( button.textContent ).toBe( 'Play preview' );
+  expect( button.getAttribute( 'aria-label' ) ).toBe( 'Play keyed.mp4' );
+  expect( document.getElementById( button.getAttribute( 'aria-describedby' )! )?.textContent ).toBe( 'Play preview' );
   await act( () => { button.click(); } );
-  expect( play ).toHaveBeenCalledExactlyOnceWith( '/output/keyed.mp4' );
+  expect( play ).toHaveBeenCalledExactlyOnceWith( '/output/keyed.mp4', button );
 } );
 
 test( 'dragging draws the preceding strip tile and releases to the precise media position', async () => {
@@ -495,9 +550,11 @@ test( 'preview slices use catalog detail paths independently of source, history 
   const previews = host.querySelector( '[aria-labelledby="item-previews-title"]' )!;
   expect( Array.from( previews.querySelectorAll( 'button' ), control => control.textContent ) )
     .toEqual( [ 'Play preview 1', 'Play preview 2' ] );
-  await click( button( previews, 'Play preview 2' ) );
-  await click( button( previews, 'Play preview 1' ) );
-  expect( play.mock.calls ).toEqual( [ [ previewFiles[ 1 ]!.path ], [ previewFiles[ 0 ]!.path ] ] );
+  const secondPreview = button( previews, 'Play preview 2' );
+  const firstPreview = button( previews, 'Play preview 1' );
+  await click( secondPreview );
+  await click( firstPreview );
+  expect( play.mock.calls ).toEqual( [ [ previewFiles[ 1 ]!.path, secondPreview ], [ previewFiles[ 0 ]!.path, firstPreview ] ] );
   expect( host.textContent ).toContain( 'Deleted' );
   expect( host.querySelector( '.item-locations button' ) ).toBeNull();
   expect( copyButtons() ).toHaveLength( 0 );
@@ -521,7 +578,7 @@ test( 'preview slices use catalog detail paths independently of source, history 
   expect( copyButtons() ).toEqual( [ copy ] );
   expect( copy.matches( ':enabled' ) ).toBe( true );
   await click( playFull );
-  expect( play ).toHaveBeenLastCalledWith( '/output/full.mp4' );
+  expect( play ).toHaveBeenLastCalledWith( '/output/full.mp4', playFull );
   await send( 'engine-event', { name: 'catalog.changed', data: { all: true } } );
   expect( host.textContent ).toContain( 'Not censored yet.' );
   expect( copyButtons() ).toHaveLength( 0 );
@@ -568,5 +625,41 @@ test( 'opening the same preview again restarts the video element', async () => {
     } else {
       Object.defineProperty( HTMLVideoElement.prototype, 'requestVideoFrameCallback', original );
     }
+  }
+} );
+
+test( 'returning before a video authorization completes stops that request from autoplaying later', async () => {
+  const path = '/slow.mp4';
+  const playable = { path, name: 'slow.mp4', file_url: 'file:///slow.mp4' };
+  let finish!: ( file: typeof playable ) => void;
+  const frameCallback = Object.getOwnPropertyDescriptor( HTMLVideoElement.prototype, 'requestVideoFrameCallback' );
+  Object.defineProperty( HTMLVideoElement.prototype, 'requestVideoFrameCallback', { configurable: true, value: vi.fn() } );
+  ipc( {
+    engine_status: () => scanReady, ui_log: vi.fn(),
+    open_video: () => new Promise( resolve => { finish = resolve; } ),
+    'engine_request/catalog.strip': () => ( { ready: false, building: false } ),
+    'engine_request/feedback.list': () => ( { result: null, labels: [], records: [] } ),
+  } );
+  try {
+    const { Player } = await import( '../../src/components/Player' );
+    const request = { path, nonce: 1 };
+    function Playback() {
+      const [ visible, setVisible ] = useState( true );
+      return <>
+        <button type="button" onClick={() => { setVisible( true ); }}>Player tab</button>
+        <div hidden={!visible}>
+          <Player openAtStart={null} openError={null} request={request} suspendPlayback={!visible} onBack={() => { setVisible( false ); }} />
+        </div>
+      </>;
+    }
+    const host = await render( <Playback /> );
+    expect( host.querySelector( '.player [role="status"]' )?.textContent ).toBe( 'Opening file…' );
+    await click( button( host, 'Back to Library' ) );
+    await click( button( host, 'Player tab' ) );
+    await act( () => { finish( playable ); } );
+    expect( host.querySelector( 'video' ) ).toMatchObject( { src: playable.file_url, autoplay: false } );
+  } finally {
+    if ( frameCallback === undefined ) { Reflect.deleteProperty( HTMLVideoElement.prototype, 'requestVideoFrameCallback' ); }
+    else { Object.defineProperty( HTMLVideoElement.prototype, 'requestVideoFrameCallback', frameCallback ); }
   }
 } );

@@ -310,7 +310,7 @@ test( 'a busy long queue shows real progress and every retained result, includin
   const output = details.querySelectorAll<HTMLButtonElement>( '[aria-label="Play result.mp4"]' );
   expect( output ).toHaveLength( 1 );
   await click( output[ 0 ]! );
-  expect( play ).toHaveBeenCalledExactlyOnceWith( '/result.mp4' );
+  expect( play ).toHaveBeenCalledExactlyOnceWith( '/result.mp4', output[ 0 ] );
   jobs = [ ...live.slice( 1 ), { ...live[ 0 ]!, position: null, state: 'completed' }, ...ended ];
   await event( 'job.state', { job: 'active', state: 'completed' } );
   expect( host.querySelector( 'progress' ) ).toBeNull();

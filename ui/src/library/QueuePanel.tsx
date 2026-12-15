@@ -2,7 +2,7 @@
 // cancel. A running job shows its stage's progress and the time left at its
 // current rate, the way the command line's progress line does. Jobs kept
 // from the last session come back paused, marked as such.
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { isEngineError, type EngineError } from '../engine/client';
 import { errorText } from '../i18n/errors';
 import { msgKey, t } from '../i18n/format';
@@ -10,7 +10,7 @@ import { describeError, log } from '../log';
 import { protect } from '../unsaved';
 import { jobCommand, moveJob, type JobRow, type QueueCommand } from './api';
 import { controlQueue, queueNow, refreshJobs, stageSecondsLeft, useQueue, type Progress, type Queue } from './jobs';
-import { formatSeconds } from './names';
+import { formatSeconds, isPhotoPath } from './names';
 
 const REQUEST_TEXT = {
   'job.pause_all': () => t( 'queue.request.pause' ),
@@ -29,7 +29,8 @@ function jobName( row: JobRow ): string {
 }
 
 function isPreview( row: JobRow ): boolean {
-  return row.overrides[ 'preview_mode_enabled' ] === true;
+  return row.overrides[ 'preview_mode_enabled' ] === true && row.files.length > 0
+    && row.files.every( path => !isPhotoPath( path ) );
 }
 
 function jobStatus( row: JobRow ): string {
@@ -124,10 +125,11 @@ function CancelAllDialog( { onKeep, onCancelAll }: { onKeep: () => void; onCance
   );
 }
 
-export function QueuePanel( { onPlay }: { onPlay: ( path: string ) => void } ) {
+export function QueuePanel( { active = true, onPlay }: { active?: boolean; onPlay: ( path: string, control: HTMLButtonElement ) => void } ) {
   const queue = useQueue();
   const [ problem, setProblem ] = useState<{ error: EngineError; connection: number } | null>( null );
   const [ confirming, setConfirming ] = useState<number | null>( null );
+  const previewDescription = useId();
   const live = queue.rows.filter( ( row ) => row.position !== null );
   const ended = queue.rows.filter( ( row ) => row.position === null );
   const endedWithProblems = ended.filter( row => row.counts.failed > 0 || row.code !== undefined || queue.details[ row.job ]?.error !== undefined ).length;
@@ -169,7 +171,8 @@ export function QueuePanel( { onPlay }: { onPlay: ( path: string ) => void } ) {
 
   return (
     <section className="queue" aria-labelledby="queue-title">
-      <h3 id="queue-title">{t( 'queue.title' )}</h3>
+      <h3 id="queue-title" tabIndex={-1}>{t( 'queue.title' )}</h3>
+      <span id={previewDescription} hidden>{t( 'queue.play_preview' )}</span>
       {queue.controls && (
         <div className="queue-actions">
           <button type="button" aria-disabled={pauseDisabled} onClick={() => {
@@ -252,10 +255,16 @@ export function QueuePanel( { onPlay }: { onPlay: ( path: string ) => void } ) {
                 <div className="queue-tags">
                   <span>{jobName( row )}</span>
                   <span>{jobStatus( row )}</span>
-                  {( queue.outputs[ row.job ] ?? [] ).map( ( output ) => (
-                    <button key={output} type="button" aria-label={t( 'queue.play_label', { name: baseName( output ) } )}
-                      onClick={() => { onPlay( output ); }}>{isPreview( row ) ? t( 'queue.play_preview' ) : t( 'queue.play' )}</button>
-                  ) )}
+                  {( queue.outputs[ row.job ] ?? [] ).map( ( output ) => {
+                    const photo = isPhotoPath( output );
+                    const preview = !photo && row.overrides[ 'preview_mode_enabled' ] === true;
+                    const name = baseName( output );
+                    const label = photo ? t( 'queue.view_label', { name } ) : t( 'queue.play_label', { name } );
+                    return (
+                      <button key={output} type="button" aria-label={label} aria-describedby={preview ? previewDescription : undefined}
+                        onClick={event => { onPlay( output, event.currentTarget ); }}>{photo ? t( 'queue.view' ) : preview ? t( 'queue.play_preview' ) : t( 'queue.play' )}</button>
+                    );
+                  } )}
                 </div>
                 <JobResults row={row} details={queue.details[ row.job ]} />
               </li>
@@ -263,7 +272,7 @@ export function QueuePanel( { onPlay }: { onPlay: ( path: string ) => void } ) {
           </ul>
         </details>
       )}
-      {confirming === queue.connection && (
+      {active && confirming === queue.connection && (
         <CancelAllDialog onKeep={() => { setConfirming( null ); }} onCancelAll={() => {
           setConfirming( null );
           if ( !unavailable ) {
