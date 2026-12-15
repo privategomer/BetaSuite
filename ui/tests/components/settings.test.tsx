@@ -244,6 +244,23 @@ test( 'Other groups preferences and hides advanced detection while All settings 
   expect( row( detection!, 'global_min_prob' ) ).not.toBeNull();
 } );
 
+test( 'the face condition explains the score rule and keeps margin inputs on ordinary rules', async () => {
+  const path = 'detector_backend.nudenet_v3.class_suppression';
+  const { handlers } = settingsFixture( {
+    [ path ]: {
+      face_femme: [ { suppressed_by: 'face_masc', condition: '640m_face_thresholds', min_iou: 0.95 } ],
+      exposed_breast: [ { suppressed_by: 'covered_breast', margin: 0.1, min_iou: 0.5 } ],
+    },
+  } );
+  const host = await allSettings( handlers, 'class_suppression' );
+  const suppression = row( host, 'detector_backend.<backend>.class_suppression' );
+  const [ face, ordinary ] = suppression.querySelectorAll( '.rule' );
+  expect( face?.textContent ).toContain( '640m face thresholds' );
+  expect( face?.querySelector( '[data-field="margin"]' ) ).toBeNull();
+  expect( face?.querySelector<HTMLInputElement>( '[data-field="min_iou"] input' )?.value ).toBe( '0.95' );
+  expect( ordinary?.querySelector<HTMLInputElement>( '[data-field="margin"] input' )?.value ).toBe( '0.1' );
+} );
+
 test( 'looks expose type-specific starting strengths and promotion rules retain boolean values', async () => {
   vi.useFakeTimers();
   const rulePath = 'detector_backend.nudenet_v3.class_promotion';

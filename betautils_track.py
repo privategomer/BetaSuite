@@ -398,16 +398,31 @@ def relevant_labels_for_suppression( suppression_rules, censorable_labels ):
     return relevant
 
 
-def apply_class_suppression( raw_boxes, suppression_rules=None, parts_to_blur=None ):
-    """
-    Drop detections that look like a misclassification of a nearby,
-    more confident detection of a different label.
+def _unique_face_matches( raw_boxes, indices, thresholds, min_iou ):
+    """Count both ends before dropping anything so input order cannot resolve a tie."""
+    eligible = { label: [ i for i in indices if raw_boxes[i]['class_id'] == label
+                          and raw_boxes[i]['score'] > threshold ]
+                 for label, threshold in thresholds.items() }
+    partners = {}
+    for target in eligible['face_femme']:
+        for other in eligible['face_masc']:
+            if intersection_over_union( raw_boxes[target], raw_boxes[other] ) >= min_iou:
+                partners.setdefault( target, [] ).append( other )
+                partners.setdefault( other, [] ).append( target )
+    matches = {}
+    for target in eligible['face_femme']:
+        options = partners.get( target, [] )
+        if len( options ) == 1 and len( partners[options[0]] ) == 1:
+            matches[target] = options[0]
+    return matches
 
-    A rule reads: label L is suppressed by label S when an S detection
-    at the same instant overlaps it by at least min_iou AND outscores it
-    by at least margin. Both thresholds are required by config
-    validation; the .get() fallbacks below are a safety net, not the
-    intended path.
+
+def apply_class_suppression( raw_boxes, suppression_rules=None, parts_to_blur=None, *,
+                             backend_name=None, logger=None ):
+    """
+    A margin rule requires the suppressor to outscore the target by
+    at least the margin. The 640m face condition instead requires each
+    score to clear its own threshold and a unique match both ways.
 
     Only boxes from the exact same instant are ever compared. Grouping
     by timestamp up front turns what used to be an O(n^2) scan over every
@@ -435,7 +450,7 @@ def apply_class_suppression( raw_boxes, suppression_rules=None, parts_to_blur=No
         it suppressed was below min_prob and headed for the bin anyway.
     """
     if suppression_rules is None:
-        suppression_rules = bu_detector.get_class_suppression()
+        suppression_rules = bu_detector.get_class_suppression( backend_name )
     if not suppression_rules:
         return raw_boxes, {}
 
@@ -455,12 +470,15 @@ def apply_class_suppression( raw_boxes, suppression_rules=None, parts_to_blur=No
         settings = parts_to_blur.get( raw['class_id'] )
         return bool( settings ) and raw['score'] > settings['min_prob']
 
+    thresholds = bu_config.suppression_thresholds( suppression_rules, backend_name )
+    face_rule = bu_config.face_threshold_rule( suppression_rules )
     suppressed = set()
     suppression_counts = {}
 
     for indices in _group_by_instant( raw_boxes ).values():
         if len( indices ) < 2:
             continue
+        matches = _unique_face_matches( raw_boxes, indices, thresholds, face_rule['min_iou'] ) if face_rule else {}
         for index in indices:
             raw = raw_boxes[index]
             rules = rules_for( raw['class_id'] )
@@ -473,11 +491,13 @@ def apply_class_suppression( raw_boxes, suppression_rules=None, parts_to_blur=No
                 matching_rules = [ r for r in rules if r['suppressed_by'] == other['class_id'] ]
                 if not matching_rules:
                     continue
-                box_iou = intersection_over_union( raw, other )
                 for rule in matching_rules:
-                    if box_iou < rule.get( 'min_iou', 0.3 ):
-                        continue
-                    if other['score'] - raw['score'] >= rule.get( 'margin', 0.0 ):
+                    if 'condition' in rule:
+                        fires = rule is face_rule and matches.get( index ) == other_index
+                    else:
+                        fires = ( intersection_over_union( raw, other ) >= rule.get( 'min_iou', 0.3 )
+                                  and other['score'] - raw['score'] >= rule.get( 'margin', 0.0 ) )
+                    if fires:
                         suppressed.add( index )
                         rule_key = '%s<-%s'%( raw['class_id'], other['class_id'] )
                         _notify( 'on_suppressed', raw, rule_key, other )
@@ -490,6 +510,10 @@ def apply_class_suppression( raw_boxes, suppression_rules=None, parts_to_blur=No
                 if index in suppressed:
                     break
 
+    if face_rule and logger:
+        logger.info( "suppression face_femme<-face_masc: %d unique pairs, IoU >= %s, scores > %s"%(
+            suppression_counts.get( 'face_femme<-face_masc', {} ).get( 'total', 0 ),
+            face_rule['min_iou'], thresholds ) )
     if not suppressed:
         return raw_boxes, suppression_counts
     surviving = [ raw for index, raw in enumerate( raw_boxes ) if index not in suppressed ]
@@ -1878,7 +1902,7 @@ def filter_raw_detections( raw_boxes, vid_w, vid_h, labels, backend_name=None, l
     stats['irrelevant_labels_dropped'] = before_relevance - len( raw_boxes )
 
     raw_boxes, suppression_counts = apply_class_suppression(
-        raw_boxes, suppression_rules, parts_to_blur )
+        raw_boxes, suppression_rules, parts_to_blur, backend_name=backend_name, logger=logger )
     stats['suppression_counts'] = suppression_counts
     stats['after_suppression'] = len( raw_boxes )
     return raw_boxes, stats

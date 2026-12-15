@@ -313,6 +313,7 @@
                 "class_promotion.unknown_label",
                 "class_suppression.bad_refused_pair",
                 "class_suppression.duplicate_suppressor",
+                "class_suppression.invalid_condition",
                 "class_suppression.missing_margin",
                 "class_suppression.missing_min_iou",
                 "class_suppression.missing_suppressed_by",

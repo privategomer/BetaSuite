@@ -21,7 +21,7 @@ This fork's releases. Versions follow [semantic versioning](https://semver.org/)
 
 - The `jav` folder selects a manual-only profile with a 6 s breast track gap, 1 s breast interpolation gap, and 3 s breast style dwell for both detector backends. The profile uses the user's label selection
 
-- NudeNet now sets a confidence cutoff for all 18 labels. At 640m, the cutoffs change for covered belly (0.222), covered buttocks (0.256), covered feet (0.197), covered vulva (0.36), exposed belly (0.30), exposed buttocks (0.316), exposed chest (0.40), exposed feet (0.186), exposed penis (0.292), and female face (0.30). At 320n, exposed armpits use 0.266 and exposed chest, feet and penis each use 0.35. The cutoffs affect the censor key. Local overrides at the NudeNet backend or model-variant tier can still set a cutoff
+- NudeNet now sets a confidence cutoff for all 18 labels. At 640m, the cutoffs change for covered belly (0.222), covered buttocks (0.256), covered feet (0.197), covered vulva (0.36), exposed belly (0.30), exposed buttocks (0.316), exposed chest (0.40), exposed feet (0.186), exposed penis (0.292), female face (0.30), and male face (0.14). At 320n, exposed armpits use 0.266 and exposed chest, feet and penis each use 0.35. The cutoffs affect the censor key. Local overrides at the NudeNet backend or model-variant tier can still set a cutoff
 
 - NudeNet's shipped promotion from `covered_vulva` to `exposed_vulva` runs only when the target label is selected, so `covered_vulva` can be censored on its own. The profile and promotion changes move the censor key. Upgrade cost is one re-render using matching detection caches
 
@@ -80,6 +80,8 @@ This fork's releases. Versions follow [semantic versioning](https://semver.org/)
 - `tools/setup/catalog_backup.sh` (`.ps1` on Windows): backs up the library catalog (watched folders, type pins, run history, feedback), safely while the app runs, and restores a backup with the app closed. A file to restore is checked first (readable whole, a catalog, not from a newer version); the replaced catalog is kept as `catalog.sqlite.pre-restore.bak`, and a backup from an older version takes the schema steps since. Upgrade cost: none
 
 ### Changed
+
+- NudeNet 640m admits Male face candidates at 0.14 with per-class overlap removal. When both face scores exceed their cutoffs and the boxes uniquely match each other at the same instant with at least 0.95 IoU, only the original Male face detection survives. Selecting only Female face leaves that pair uncensored. The next 640m run with these defaults detects and renders again
 
 - **Settings** groups advanced controls behind controls that show how many settings they reveal. **All settings** searches across topics. Settings show valid values, units and starting points. Art style, app icon, tray visibility, update checks on launch, log and console levels, console color and palette save automatically with status and retry. Settings that require review stay in a shared draft with a regeneration summary and **Apply**, **Discard** and **Stay** choices before leaving, closing or starting work
 

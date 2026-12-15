@@ -169,7 +169,7 @@ def proposed_rules( configured, suggestions, refused=(), additions=True, min_win
             pair = '%s<-%s'%( label, rule['suppressed_by'] )
             configured_pairs.add( pair )
             row = by_pair.get( pair )
-            if row is None:
+            if row is None or 'condition' in rule:
                 proposed.setdefault( label, [] ).append( dict( rule ) )
                 continue
             if row.get( 'suggested_min_iou' ) is None:
@@ -312,7 +312,7 @@ class SuppressionExperiment( Experiment ):
     chosen_file = 'chosen_rules.json'
 
     def current( self, backend_name ):
-        return copy.deepcopy( bu_detector.get_class_suppression( backend_name ) or {} )
+        return copy.deepcopy( bu_detector.get_class_suppression( backend_name, include_inactive=True ) or {} )
 
     def propose( self, args, logger, config, betabench ):
         import argparse

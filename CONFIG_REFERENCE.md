@@ -617,8 +617,11 @@ python3 tools/bench/betabench.py detect --batch-sizes 1 2 4 8
 
 ### `candidate_floor` (nudenet_v3, per-backend)
 
-The per-anchor score an output has to reach to be considered for NMS at
-all.
+The per-anchor score an output has to reach to be considered for NMS.
+With per-class NMS, NudeNet 640m uses the lower of this setting and
+0.14 for a winning Male face prediction at both extraction and NMS.
+Other classes and class-agnostic NMS use the configured floor.
+Every surviving score must still exceed `global_min_prob`.
 
 **The analogy.** A first-pass sift before the real sorting. Set too
 high, you throw away things the second pass would have kept; set too
@@ -1042,9 +1045,25 @@ Reads as: **`exposed_breast` is suppressed by `covered_breast` when a
 `covered_breast` detection at the same instant overlaps it by at least
 0.55 IoU AND outscores it by at least 0.10.**
 
-Both thresholds are required. A missing `margin` would fall back to 0.0,
-the loosest possible gate, not a neutral "off", so validation rejects
-a rule without one.
+A margin rule requires both `min_iou` and `margin`. A zero margin allows a tie.
+
+NudeNet 640m has one additional rule under `face_femme`:
+
+```python
+{ 'suppressed_by': 'face_masc', 'condition': '640m_face_thresholds', 'min_iou': 0.95 }
+```
+
+This condition takes the place of a margin. At the same instant, both
+scores must strictly exceed their effective `min_prob` values (Female
+face 0.30, Male face 0.14 by default). Each box must have exactly one
+eligible counterpart with intersection over union at least `min_iou`.
+The pair keeps the original Male face score and box. Selecting only
+Female face leaves that pair uncensored. The surviving detection still
+has to qualify independently for a reverse trigger or a person window.
+Set a different Male face cutoff in
+`detector_backend['nudenet_v3']['variants']['640m']['item_overrides']['face_masc']`.
+This changes rendering, including decisions that use an unselected face
+as evidence. The candidate floor still limits which detections reach the rule.
 
 Rules are **per-backend**, resolved as
 `detector_backend[<name>]['class_suppression']` →

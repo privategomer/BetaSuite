@@ -9,7 +9,8 @@ betaconfig.py numbers were picked. min_iou and margin are separate,
 AND'd gates in apply_class_suppression (betatv.py) - IoU says "these two
 boxes are probably the same spot"; margin says "and the suppressing
 label was clearly more confident than the suppressed one" - so this
-reports both, from the same overlapping-pair population.
+reports both, from the same overlapping-pair population. The 640m face
+condition uses individual score thresholds, so it has no margin proposal.
 
 Run this from inside BetaSuite-0.2.4/ (same place you run betatv.py from),
 with the venv active, e.g.:
@@ -34,6 +35,7 @@ import sys as _sys, os as _os
 _sys.path.insert( 0, _os.path.dirname( _os.path.dirname( _os.path.dirname( _os.path.abspath( __file__ ) ) ) ) )  # so 'import betaconst'/'betaconfig'/etc still resolve after this script moved into tools/analysis or tools/tuning
 
 import betaconst
+import betautils_config as bu_config
 import betautils_detector as bu_detector
 import betautils_cache_paths as bu_cache
 
@@ -97,7 +99,7 @@ def pairs_to_check():
     """
     pairs = list( PAIRS_OF_INTEREST )
     for backend_name in bu_detector.registered_backend_names():
-        for label, rules in sorted( ( bu_detector.get_class_suppression( backend_name ) or {} ).items() ):
+        for label, rules in sorted( ( bu_detector.get_class_suppression( backend_name, include_inactive=True ) or {} ).items() ):
             for rule in ( [ rules ] if isinstance( rules, dict ) else rules or [] ):
                 pair = ( label, rule.get( 'suppressed_by' ) )
                 if pair[1] and pair not in pairs:
@@ -261,6 +263,8 @@ def print_report_for( sources, classes, label_names ):
 def _print_report( report ):
     sizes_by_label = report.sizes_by_label
     label_names = report.label_names
+    face_rule = bu_config.face_threshold_rule(
+        bu_detector.get_class_suppression( 'nudenet_v3', include_inactive=True ) )
 
     print( "=== Box size stats per label (all cached detections, any score) ===" )
     for label in sorted( sizes_by_label.keys() ):
@@ -300,6 +304,11 @@ def _print_report( report ):
                 survive = sum( 1 for v in ious if v >= threshold )
                 print( "    fraction of overlapping pairs with IoU >= %.2f: %d/%d (%.0f%%)"%(threshold, survive, len(ious), 100*survive/len(ious)) )
 
+            if face_rule and ( label_a, label_b ) == ( 'face_femme', 'face_masc' ):
+                close = sum( 1 for value in ious if value >= face_rule['min_iou'] )
+                print( "  640m reference IoU >= %g: %d pairs before score and uniqueness checks. "
+                       "Use betabench suppression for actual removals."%( face_rule['min_iou'], close ) )
+                continue
             print( "  score(%s) - score(%s), overlapping pairs only:  %s"%(label_b, label_a, fmt_stats(score_deltas, '%.3f')) )
             # what fraction of overlapping pairs would survive each candidate margin, i.e. what
             # fraction has score(suppressed_by) - score(label) >= margin - directly answers "if I

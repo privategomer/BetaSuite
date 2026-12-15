@@ -4,7 +4,7 @@
 
 Detections of this body part below this score are ignored.
 
-**Regeneration cost.** Re-render affected media using saved body-part detections when the backend in the path is the selected one and the label in the path is censored (or a reverse-mode window).
+**Regeneration cost.** Re-render affected media using saved body-part detections when the backend in the path is the selected one and the label is drawn or its score cutoff participates in face suppression.
 
 **Example.** At `0.4`, a score of 0.35 cannot start a track even if the detection survived the earlier detector floor.
 

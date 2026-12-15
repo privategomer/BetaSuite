@@ -2,11 +2,11 @@
 
 # Candidate floor
 
-Detections scoring below this are dropped before overlap removal.
+Minimum score before overlap removal.
 
 **Regeneration cost.** Re-detect and re-render affected media when the backend in the path is the selected one.
 
-**Example.** At `0.18`, a candidate scoring 0.17 is discarded before overlap removal.
+**Example.** At `0.18`, a Female face scoring 0.17 is discarded before overlap removal.
 
 Configuration key: `detector_backend.nudenet_v3.candidate_floor`
 

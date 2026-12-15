@@ -300,6 +300,7 @@
   "detector_backend.nudenet_v3.variants.640m.item_overrides.exposed_chest.min_prob",
   "detector_backend.nudenet_v3.variants.640m.item_overrides.exposed_feet.min_prob",
   "detector_backend.nudenet_v3.variants.640m.item_overrides.exposed_penis.min_prob",
+  "detector_backend.nudenet_v3.variants.640m.item_overrides.face_masc.min_prob",
   "detector_backend.retinanet_v2.class_suppression",
   "detector_backend.retinanet_v2.item_overrides.exposed_breast.height_area_safety",
   "detector_backend.retinanet_v2.item_overrides.exposed_breast.interpolation_max_gap",
@@ -474,7 +475,8 @@
    "person_windows_on",
    "preview_off",
    "preview_on",
-   "reverse_on"
+   "reverse_on",
+   "threshold_relevant"
   ],
   "first_run_items": [
    "exposed_vulva",
@@ -838,6 +840,14 @@
     }
    },
    "suppression": {
+    "condition": {
+     "choices": [
+      "640m_face_thresholds"
+     ],
+     "kind": "choice",
+     "label": "setting.rule_condition.label",
+     "tip": "setting.rule_condition.tip"
+    },
     "margin": {
      "kind": "number",
      "label": "setting.rule_margin.label",
@@ -4200,7 +4210,7 @@
     "tip": "setting.min_prob.tip",
     "when": [
      "backend_selected",
-     "label_rendered"
+     "threshold_relevant"
     ]
    },
    {
@@ -4224,7 +4234,7 @@
     "when": [
      "backend_selected",
      "model_variant_selected",
-     "label_rendered"
+     "threshold_relevant"
     ]
    },
    {
