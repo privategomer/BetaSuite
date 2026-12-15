@@ -367,6 +367,7 @@ test( 'the standalone picker keeps its label and Close returns focus without ope
   const original = detail( 'start' );
   const open = vi.fn( ( { path } ) => file( String( path ) ) );
   ipc( {
+    engine_status: () => ( { state: 'starting' } ),
     pick_video: () => file( '/second.png' ), open_video: open,
     'engine_request/feedback.list': () => marks, 'engine_request/catalog.get': () => original,
   } );
