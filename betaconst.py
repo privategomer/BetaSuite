@@ -26,6 +26,8 @@ picture_saved_box_version = 3
 # Hex characters kept from each short hash embedded in a filename.
 ptb_hash_len = 4          # legacy censor hash width (betastare.py filenames)
 detection_key_len = 6     # detection-identity key   -> "d<key>"
+legacy_person_cache_key_len = 6
+person_cache_key_len = 8  # Wider so rounded-rate masks and checkpoints cannot match.
 censor_key_len = 6        # censor/tracking key      -> "c<key>"
 encode_key_len = 4        # final-encode key         -> "e<key>"
 

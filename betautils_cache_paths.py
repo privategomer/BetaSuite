@@ -652,9 +652,12 @@ def person_cache_path_for( file_hash, fps, backend_name, person_identity, previe
     detection are independent, so retuning either leaves the other's
     cache valid.
     """
-    key = _keyed( 'person', person_identity, betaconst.detection_key_len )
-    return os.path.join( VID_HASH_DIR, '%s-person-%s-%g-p%s%s.npz'%(
-        file_hash, backend_name, fps, key, preview_suffix ) )
+    # The wider key keeps both masks and checkpoints out of the old namespace.
+    # Even a rate formerly spelled "10" could have held masks from 10.00004.
+    key = _keyed( 'person', person_identity, betaconst.person_cache_key_len )
+    rate = repr( fps ).removesuffix( '.0' )
+    return os.path.join( VID_HASH_DIR, '%s-person-%s-%s-p%s%s.npz'%(
+        file_hash, backend_name, rate, key, preview_suffix ) )
 
 
 def pic_hash_path_for( image_hash, size, min_prob, backend_name, det_key=None ):
@@ -2078,7 +2081,7 @@ def build_hash_to_video_path( target_hashes ):
 
 
 def load_cached_raw_boxes( file_hash, picture_sizes, fps, min_prob, backend_name,
-                           preview_suffix='' ):
+                           preview_suffix='', *, require_exact_fps=False ):
     """
     Load and flatten every size's cached raw boxes for one video.
 
@@ -2089,6 +2092,9 @@ def load_cached_raw_boxes( file_hash, picture_sizes, fps, min_prob, backend_name
     analysis tooling, which wants to read whatever is on disk, and is
     why missing_sizes is returned: a caller that needs to know it got a
     partial or mismatched picture can say so.
+
+    With require_exact_fps, fallback caches must record the requested
+    sample rate in their run key. The rounded filename can match another rate.
 
     Returns:
         A (raw_boxes, missing_sizes) pair.
@@ -2101,9 +2107,12 @@ def load_cached_raw_boxes( file_hash, picture_sizes, fps, min_prob, backend_name
             path = None
             for candidate in sorted( glob.glob( _cache_glob( backend_name, size, fps, min_prob ) ) ):
                 parsed = parse_cache_name( candidate, backend_name, size, fps, min_prob )
-                if parsed and parsed[0] == file_hash and parsed[2] == preview_suffix:
-                    path = candidate
-                    break
+                if not parsed or parsed[0] != file_hash or parsed[2] != preview_suffix:
+                    continue
+                if require_exact_fps and _identity_for_detection_key( parsed[1] ).get( 'sample_fps' ) != fps:
+                    continue
+                path = candidate
+                break
         if path is None:
             missing_sizes.append( size )
             continue
