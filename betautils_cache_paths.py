@@ -118,22 +118,30 @@ def preview_cache_suffix( preview_mode_enabled, preview_offset_seconds, preview_
     """
     if not preview_mode_enabled:
         return ''
-    offset = preview_offset_seconds or 0.0
-    to_end = ( not preview_seconds
-               or ( duration_seconds is not None
-                    and offset + preview_seconds >= duration_seconds - 1e-6 ) )
-    start = '@%.1fs'%( offset, ) if offset else ''
-    length = '+all' if to_end else '+%.1fs'%( preview_seconds, )
+    offset = float( preview_offset_seconds or 0.0 )
+    seconds = float( preview_seconds ) if preview_seconds is not None else None
+    to_end = seconds is None
+    if duration_seconds is not None and seconds is not None:
+        # Subtract the larger operand to avoid rounding a short window up to EOF.
+        larger, smaller = ( offset, seconds ) if offset > seconds else ( seconds, offset )
+        to_end = smaller >= duration_seconds - larger
+    start = f'@{offset!r}s' if offset else ''
+    length = '+all' if to_end else f'+{seconds!r}s'
     return '-preview' + start + length
 
 
-_PREVIEW_SUFFIX = re.compile(
-    r'^-preview(?:@(?P<offset>[0-9.]+)s)?(?:\+(?:(?P<seconds>[0-9.]+)s|(?P<all>all)))?$' )
+_FILENAME_NUMBER = r'[0-9]+(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?'
+_PREVIEW_PATTERN = (
+    rf'-preview(?:@(?P<offset>{_FILENAME_NUMBER})s)?'
+    rf'(?:\+(?:(?P<seconds>{_FILENAME_NUMBER})s|(?P<all>all)))?' )
+_PREVIEW_SUFFIX = re.compile( _PREVIEW_PATTERN )
+_PREVIEW_OUTPUT_TAIL = re.compile( _PREVIEW_PATTERN + r'(?=-|\Z)' )
 
 
-def parse_preview_suffix( suffix ):
+def parse_preview_suffix( suffix, *, output_tail=False ):
     """
     Pull a preview suffix apart: the inverse of preview_cache_suffix.
+    An output tail can also carry a mode marker or a user label.
 
     Returns:
         None for '' or anything that is not a preview suffix, else a dict
@@ -141,13 +149,18 @@ def parse_preview_suffix( suffix ):
         the end or the length is unknown), to_end and length_known
         (False for a name written before lengths were added).
     """
-    match = _PREVIEW_SUFFIX.match( suffix or '' )
+    match = ( _PREVIEW_OUTPUT_TAIL.match( suffix or '' ) if output_tail else
+              _PREVIEW_SUFFIX.fullmatch( suffix or '' ) )
     if not match:
         return None
+    offset = float( match.group( 'offset' ) or 0.0 )
     seconds = match.group( 'seconds' )
+    length = float( seconds ) if seconds is not None else None
+    if not math.isfinite( offset ) or ( length is not None and not math.isfinite( length ) ):
+        return None
     return {
-        'offset_seconds': float( match.group( 'offset' ) or 0.0 ),
-        'preview_seconds': float( seconds ) if seconds else None,
+        'offset_seconds': offset,
+        'preview_seconds': length,
         'to_end': bool( match.group( 'all' ) ),
         'length_known': bool( seconds or match.group( 'all' ) ),
     }
@@ -167,7 +180,7 @@ def longest_preview_suffix( suffixes ):
     """
     parsed = [ ( suffix, parse_preview_suffix( suffix ) ) for suffix in suffixes ]
     parsed = [ item for item in parsed if item[1] is not None ]
-    if not parsed or len( { round( info['offset_seconds'], 1 ) for _s, info in parsed } ) != 1:
+    if not parsed or len( { info['offset_seconds'] for _s, info in parsed } ) != 1:
         return None
 
     def rank( item ):
@@ -575,8 +588,8 @@ def encode_identity( preview_mode_enabled=None ):
     its own short key rather than invalidating detection or render work.
     """
     if preview_mode_enabled is None:
-        preview_mode_enabled = bool( getattr( betaconfig, 'preview_mode_enabled', False ) )
-    preset = ( getattr( betaconfig, 'preview_encode_preset', 'ultrafast' )
+        preview_mode_enabled = betaconfig.preview_mode_enabled
+    preset = ( betaconfig.preview_encode_preset
                if preview_mode_enabled
                else getattr( betaconfig, 'encode_preset', 'fast' ) )
     return {
@@ -668,9 +681,8 @@ def shot_cut_path_for( file_hash, fps, threshold, preview_suffix='',
     so this is its own cache rather than folded into the detection one.
 
     The numbers round-trip at full precision. The preview suffix is kept
-    for replay lookup. Pass the resolved offset separately to distinguish
-    previews whose display suffix rounds to the same value. A caller with
-    only a suffix can still use the offset recorded in that suffix.
+    for replay lookup. A caller with only a suffix can use the offset
+    recorded there. Archived suffixes may carry rounded values.
     """
     fps = _shot_cut_number( fps, 'sample_fps', positive=True )
     prefix = _shot_cut_prefix( file_hash, fps, threshold )
@@ -707,16 +719,14 @@ def _shot_cut_prefix( file_hash, fps, threshold ):
              f"-t{_shot_cut_number( threshold, 'shot_cut_threshold', upper=1 )!r}-" )
 
 
-_SHOT_CUT_NUMBER = r'[0-9]+(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?'
 _SHOT_CUT_TAIL = (
-    rf'(?:-max(?P<max>{_SHOT_CUT_NUMBER})s)?'
-    r'(?P<preview>-preview(?:@(?P<suffix_offset>[0-9]+(?:\.[0-9]+)?)s)?'
-    r'(?:\+(?:[0-9]+(?:\.[0-9]+)?s|all))?)?\.gz' )
+    rf'(?:-max(?P<max>{_FILENAME_NUMBER})s)?'
+    rf'(?P<preview>{_PREVIEW_PATTERN})?\.gz' )
 _SHOT_CUT_NAME = re.compile(
-    rf'(?P<hash>[0-9a-f]+)-{_SHOT_CUT_MARKER}-(?P<fps>{_SHOT_CUT_NUMBER})-t(?P<threshold>{_SHOT_CUT_NUMBER})'
-    rf'-at(?P<offset>{_SHOT_CUT_NUMBER})' + _SHOT_CUT_TAIL )
+    rf'(?P<hash>[0-9a-f]+)-{_SHOT_CUT_MARKER}-(?P<fps>{_FILENAME_NUMBER})-t(?P<threshold>{_FILENAME_NUMBER})'
+    rf'-at(?P<scan_offset>{_FILENAME_NUMBER})' + _SHOT_CUT_TAIL )
 _LEGACY_SHOT_CUT_NAME = re.compile(
-    rf'(?P<hash>[0-9a-f]+)-(?P<fps>{_SHOT_CUT_NUMBER})-(?P<threshold>[0-9]+\.[0-9]{{3}})'
+    rf'(?P<hash>[0-9a-f]+)-(?P<fps>{_FILENAME_NUMBER})-(?P<threshold>[0-9]+\.[0-9]{{3}})'
     + _SHOT_CUT_TAIL )
 
 
@@ -736,10 +746,12 @@ def parse_shot_cut_path( path ):
     if not match:
         return None
     fields = match.groupdict()
+    if fields['preview'] and parse_preview_suffix( fields['preview'] ) is None:
+        return None
     try:
         fps = _shot_cut_number( float( fields['fps'] ), 'sample_fps', positive=True )
         threshold = _shot_cut_number( float( fields['threshold'] ), 'shot_cut_threshold', upper=1 )
-        offset = _shot_cut_number( float( fields.get( 'offset' ) or fields['suffix_offset'] or 0 ),
+        offset = _shot_cut_number( float( fields.get( 'scan_offset' ) or fields['offset'] or 0 ),
                                    'preview_offset_seconds' )
         bound = ( None if fields['max'] is None else
                   _shot_cut_number( float( fields['max'] ), 'preview_max_seconds' ) )
@@ -935,6 +947,18 @@ def video_output_paths( censored_folder, stem, file_hash, sizes, fps,
     """
     base = video_output_basename( stem, file_hash, sizes, fps, det_key,
                                   cen_key, enc_key, preview_suffix, output_label, mode_marker )
+    if preview_suffix:
+        # Keep the exact slice in the name even when a long source stem would
+        # push the chunk metadata's atomic write past a 255-byte component.
+        reserve = len( os.fsencode( f'.video.part0000.{chunk_container}.meta.json.tmp' ) )
+        if len( os.fsencode( base ) ) + reserve > 255:
+            tail = base[len( stem ):]
+            stem_key = '-' + bu_hash.dictionary_hash( stem, 16 )
+            budget = 255 - reserve - len( os.fsencode( stem_key + tail ) )
+            if budget >= 0:
+                while len( os.fsencode( stem ) ) > budget:
+                    stem = stem[:-1]
+                base = stem + stem_key + tail
     final_path = os.path.join( censored_folder, base + '.mp4' )
     intermediate_path = os.path.join( censored_folder, base + '.video.' + chunk_container )
     return final_path, intermediate_path

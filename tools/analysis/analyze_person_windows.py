@@ -61,7 +61,7 @@ import betautils_tuning as bu_tuning
 
 
 PERSON_CACHE = re.compile( r'^(?P<hash>[0-9a-f]+)-person-(?P<backend>[A-Za-z0-9_]+)-(?P<fps>[0-9.]+)'
-                           r'-p(?P<key>[0-9a-f]+)(?P<suffix>(-preview(@[0-9.]+s)?(\+([0-9.]+s|all))?)?)\.npz$' )
+                           r'-p(?P<key>[0-9a-f]+)(?P<suffix>.*)\.npz$' )
 
 OUTLINE_KINDS = ( ( 'shown', 'shown as a man' ),
                   ( 'female', 'hidden: female evidence' ),
@@ -72,10 +72,12 @@ OUTLINE_KINDS = ( ( 'shown', 'shown as a man' ),
 
 def parse_person_cache_name( name ):
     """{'hash', 'backend', 'fps', 'key', 'suffix'} for a person cache filename, or None."""
-    match = PERSON_CACHE.match( name )
+    match = PERSON_CACHE.fullmatch( name )
     if not match:
         return None
     parsed = match.groupdict()
+    if parsed['suffix'] and bu_cache.parse_preview_suffix( parsed['suffix'] ) is None:
+        return None
     parsed['fps'] = float( parsed['fps'] )
     return parsed
 
@@ -90,14 +92,6 @@ def person_caches( directory ):
     return without_superseded_legacy( found )
 
 
-def _slice_of( suffix ):
-    """(offset, length or None) of a preview suffix; length None for a legacy name without one."""
-    match = re.match( r'^-preview(?:@(?P<offset>[0-9.]+)s)?(?:\+(?P<length>[0-9.]+s|all))?$', suffix )
-    if not match:
-        return None
-    return ( float( match.group( 'offset' ) or 0.0 ), match.group( 'length' ) )
-
-
 def without_superseded_legacy( caches ):
     """
     caches less every legacy preview name (no length, '-preview') that a
@@ -109,14 +103,14 @@ def without_superseded_legacy( caches ):
     """
     named = set()
     for _path, parsed in caches:
-        window = _slice_of( parsed['suffix'] ) if parsed['suffix'] else None
-        if window and window[1] is not None:
-            named.add( ( parsed['hash'], parsed['backend'], parsed['key'], parsed['fps'], window[0] ) )
+        window = bu_cache.parse_preview_suffix( parsed['suffix'] )
+        if window and window['length_known']:
+            named.add( ( parsed['hash'], parsed['backend'], parsed['key'], parsed['fps'], window['offset_seconds'] ) )
     kept = []
     for path, parsed in caches:
-        window = _slice_of( parsed['suffix'] ) if parsed['suffix'] else None
-        if ( window and window[1] is None
-                and ( parsed['hash'], parsed['backend'], parsed['key'], parsed['fps'], window[0] ) in named ):
+        window = bu_cache.parse_preview_suffix( parsed['suffix'] )
+        if ( window and not window['length_known'] and
+                ( parsed['hash'], parsed['backend'], parsed['key'], parsed['fps'], window['offset_seconds'] ) in named ):
             continue
         kept.append( ( path, parsed ) )
     return kept

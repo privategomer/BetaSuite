@@ -147,7 +147,7 @@ def main():
     parser.add_argument( '--preview-start-seconds', type=float, required=True,
         help="must match the preview-start-seconds both caches were built with" )
     parser.add_argument( '--preview-seconds', type=float,
-        default=float( os.environ.get( 'PREVIEW_SECONDS', getattr( betaconfig, 'preview_max_seconds', 20.0 ) ) ),
+        default=float( os.environ.get( 'PREVIEW_SECONDS', betaconfig.preview_max_seconds ) ),
         help="must match the preview-seconds both caches were built with (default: "
              "$PREVIEW_SECONDS, else betaconfig.preview_max_seconds)" )
     parser.add_argument( '--sizes-a', type=int, nargs='+', required=True )

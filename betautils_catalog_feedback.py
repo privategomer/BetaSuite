@@ -30,25 +30,20 @@ item removes its feedback with the rest of what the catalog knew of it
 
 import math
 import os
-import re
 
+import betautils_cache_paths as bu_cache
 import betautils_catalog_index as bu_index
 import betautils_catalog_store as bu_store
 
 VERDICTS = ( 'missed', 'too_much' )
-
-# '-preview@600.0s+20.0s' (betautils_cache_paths.preview_cache_suffix);
-# no '@' is a slice from the start.
-_PREVIEW_OFFSET = re.compile( r'^-preview@([0-9]+(?:\.[0-9]+)?)s' )
-
 
 def preview_offset( name ):
     """The slice offset in seconds a preview output's file name carries, or 0.0."""
     fields = _parse_name( name )
     if fields is None:
         return 0.0
-    match = _PREVIEW_OFFSET.match( fields['tail'] )
-    return float( match.group( 1 ) ) if match else 0.0
+    preview = bu_cache.parse_preview_suffix( fields['tail'], output_tail=True )
+    return preview['offset_seconds'] if preview else 0.0
 
 
 def _parse_name( name ):
