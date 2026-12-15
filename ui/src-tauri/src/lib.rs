@@ -555,6 +555,7 @@ pub fn run(#[cfg(target_os = "linux")] renderer: &str) -> i32 {
             files::pick_files,
             files::pick_folder,
             files::save_as,
+            files::show_result,
             files::open_video,
             tray::tray_setup,
             tray::tray_status,

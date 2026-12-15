@@ -1,6 +1,6 @@
 // One video or photo in detail: where it is, a video's type and why (with
 // the pin; a photo has no video type), its results with Play (View for a
-// photo) and Save as, and its runs. A result has a friendly
+// photo) and Save a copy, and its runs. A result has a friendly
 // name here and when saved; its keyed file name stays underneath as the
 // cache identity (spec section 4).
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
@@ -10,7 +10,7 @@ import { errorText } from '../i18n/errors';
 import { msgKey, t } from '../i18n/format';
 import { labelName } from '../i18n/labels';
 import { describeError, log } from '../log';
-import { getItem, pinType, saveAs, videoTypes, type ItemDetail } from './api';
+import { answerCopy, type CopyWarning, getItem, pinType, saveAs, showResult, videoTypes, type ItemDetail } from './api';
 import { lookName, statusName, typeHint, typeName, typeWhy } from './names';
 import type { PhotoSelection } from './photos';
 
@@ -40,7 +40,6 @@ export function ItemDrawer( { item, active, onPlay, onViewPhoto, onClose }: Item
   useLayoutEffect( () => { heading.current?.focus( { preventScroll: true } ); }, [] );
   const [ detail, setDetail ] = useState<ItemDetail | null>( null );
   const [ problem, setProblem ] = useState<EngineError | null>( null );
-  const [ saved, setSaved ] = useState<string | null>( null );
   const [ generation, setGeneration ] = useState( 0 );
   const [ verifiedGeneration, setVerifiedGeneration ] = useState<number | null>( null );
   const [ wasActive, setWasActive ] = useState( active );
@@ -108,14 +107,6 @@ export function ItemDrawer( { item, active, onPlay, onViewPhoto, onClose }: Item
   const previews = detail?.preview_files ?? [];
   const photoPending = photo && verifiedGeneration !== generation;
 
-  const save = ( output: string ) => {
-    const { stem, ext } = stemAndExtension( source ?? detail?.name ?? output );
-    const outputExt = stemAndExtension( output ).ext;
-    setSaved( null );
-    saveAs( output, t( 'library.save_title' ), t( 'library.save_name', { stem, ext: outputExt === '' ? ext : outputExt } ) )
-      .then( ( where ) => { setSaved( where ); }, fail( 'save_as' ) );
-  };
-
   return (
     <aside className="item-drawer" aria-labelledby="item-drawer-title">
       <div className="item-drawer-head">
@@ -173,31 +164,36 @@ export function ItemDrawer( { item, active, onPlay, onViewPhoto, onClose }: Item
             <p>{previews.length > 0 ? t( 'library.no_full_result' ) : t( 'library.no_results' )}</p>
           )}
           <ul className="item-results">
-            {detail.output_files.map( ( output ) => (
-              <li key={output.path}>
-                <span className="item-result-name">
-                  {t( 'library.result_name', { name: stemAndExtension( detail.name ).stem } )}
-                </span>
-                {output.present
-                  ? (
-                    <>
-                      <button type="button" className="primary" disabled={photoPending} onClick={( event ) => {
-                        if ( photo ) {
-                          photoOrigin.current = event.currentTarget;
-                          onViewPhoto( { detail, path: output.path, original: false } );
-                        }
-                        else { onPlay( output.path ); }
-                      }}>
-                        {photo ? t( 'library.view' ) : t( 'library.play' )}
-                      </button>
-                      <button type="button" onClick={() => { save( output.path ); }}>{t( 'library.save_as' )}</button>
-                    </>
-                  )
-                  : <span>{t( 'library.result_missing' )}</span>}
-              </li>
-            ) )}
+            {detail.output_files.map( ( output, index ) => {
+              const pathId = `result-path-${String( index )}`;
+              return (
+                <li key={output.path}>
+                  <span className="item-result-name">
+                    {t( 'library.result_name', { name: stemAndExtension( detail.name ).stem } )}
+                  </span>
+                  <span className="item-path" id={pathId}>{output.path}</span>
+                  {output.present
+                    ? (
+                      <>
+                        <button type="button" className="primary" aria-describedby={pathId} disabled={photoPending} onClick={( event ) => {
+                          if ( photo ) {
+                            photoOrigin.current = event.currentTarget;
+                            onViewPhoto( { detail, path: output.path, original: false } );
+                          }
+                          else { onPlay( output.path ); }
+                        }}>
+                          {photo ? t( 'library.view' ) : t( 'library.play' )}
+                        </button>
+                        <ResultActions key={`${String( generation )}-${String( active )}`} item={item}
+                          pathId={pathId} output={output.path} original={source ?? detail.name}
+                          enabled={active && verifiedGeneration === generation} />
+                      </>
+                    )
+                    : <span>{t( 'library.result_missing' )}</span>}
+                </li>
+              );
+            } )}
           </ul>
-          {saved !== null && <p role="status">{t( 'library.saved', { path: saved } )}</p>}
 
           {detail.censors.length > 0 && (
             <>
@@ -248,5 +244,101 @@ export function ItemDrawer( { item, active, onPlay, onViewPhoto, onClose }: Item
         </>
       )}
     </aside>
+  );
+}
+
+// Scope each reply to one keyed output and drawer generation. A late
+// completion must never report success against a refreshed result.
+function ResultActions( { item, output, original, pathId, enabled }: {
+  item: string; output: string; original: string; pathId: string; enabled: boolean;
+} ) {
+  const [ pending, setPending ] = useState( false );
+  const [ saved, setSaved ] = useState<string | null>( null );
+  const [ problem, setProblem ] = useState<EngineError | null>( null );
+
+  const [ warning, setWarning ] = useState<CopyWarning | null>( null );
+  const waiting = useRef<CopyWarning | null>( null );
+  const live = useRef( true );
+
+  const answer = ( choice: CopyWarning, accepted: boolean ) => {
+    void answerCopy( choice, accepted ).catch( ( error: unknown ) => {
+      log.warn( `copy decision failed: ${describeError( error )}` );
+      setProblem( { code: 'ui.files.changed', params: {} } );
+    } );
+  };
+
+  useLayoutEffect( () => {
+    live.current = true;
+    return () => {
+      live.current = false;
+      if ( waiting.current !== null ) { answer( waiting.current, false ); }
+    };
+  }, [] );
+
+  const run = async ( action: 'copy' | 'show' ) => {
+    setPending( true );
+    setProblem( null );
+    setSaved( null );
+    try {
+      if ( action === 'show' ) {
+        await showResult( item, output );
+      } else {
+        const { stem } = stemAndExtension( original );
+        const { ext } = stemAndExtension( output );
+        setSaved( await saveAs( item, output, t( 'library.save_title' ), t( 'library.save_name', { stem, ext } ),
+          choice => {
+            if ( !live.current ) { answer( choice, false ); return; }
+            waiting.current = choice;
+            setWarning( choice );
+          } ) );
+      }
+    } catch ( error ) {
+      log.warn( `${action} result failed: ${describeError( error )}` );
+      setProblem( isEngineError( error ) ? error : { code: 'unknown', params: {} } );
+    } finally {
+      waiting.current = null;
+      setWarning( null );
+      setPending( false );
+    }
+  };
+
+  return (
+    <>
+      <button type="button" aria-describedby={pathId} disabled={!enabled || pending}
+        onClick={() => { void run( 'show' ); }}>{t( 'library.show_result' )}</button>
+      <button type="button" aria-describedby={pathId} disabled={!enabled || pending}
+        onClick={() => { void run( 'copy' ); }}>{t( 'library.save_as' )}</button>
+      {warning !== null && <CopyDialog warning={warning} decide={accepted => {
+        waiting.current = null;
+        setWarning( null );
+        answer( warning, accepted );
+      }} />}
+      {pending && <span role="status">{t( 'library.loading' )}</span>}
+      {saved !== null && <span className="item-path" role="status">{t( 'library.saved', { path: saved } )}</span>}
+      {problem !== null && <span className="run-problem" role="alert">{errorText( problem )}</span>}
+    </>
+  );
+}
+
+function CopyDialog( { warning, decide }: { warning: CopyWarning; decide: ( accepted: boolean ) => void } ) {
+  const dialog = useRef<HTMLDialogElement>( null );
+  const cancel = useRef<HTMLButtonElement>( null );
+  useEffect( () => {
+    const element = dialog.current;
+    element?.showModal();
+    cancel.current?.focus();
+    return () => { element?.close(); };
+  }, [] );
+  return (
+    <dialog ref={dialog} className="queue-confirm" aria-labelledby="copy-title" aria-describedby="copy-warning copy-path"
+      onCancel={event => { event.preventDefault(); decide( false ); }}>
+      <h2 id="copy-title">{t( 'library.save_title' )}</h2>
+      <p id="copy-warning">{warning.watch === 'watched' ? t( 'library.save_warning' ) : t( 'library.save_uncertain' )}</p>
+      <p className="item-path" id="copy-path">{warning.path}</p>
+      <div className="queue-actions">
+        <button ref={cancel} type="button" onClick={() => { decide( false ); }}>{t( 'library.save_cancel' )}</button>
+        <button type="button" onClick={() => { decide( true ); }}>{t( 'library.save_anyway' )}</button>
+      </div>
+    </dialog>
   );
 }
