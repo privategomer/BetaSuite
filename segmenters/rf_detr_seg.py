@@ -52,6 +52,7 @@ import os
 import cv2
 import numpy as np
 
+import betaconfig
 import betautils_detector as bu_detector
 import betautils_models as bu_models
 
@@ -75,9 +76,7 @@ VARIANTS = {
 # small, with about the same outline quality, at 1.9x small's time on a GPU,
 # and every size here is another ~260 MB to host and download.
 
-DEFAULT_VARIANT = 'nano'
-DEFAULT_MIN_PROB = 0.35
-DEFAULT_BATCH_SIZE = None    # automatic: see betautils_person.batch_size
+_DEFAULTS = betaconfig._processor_defaults( 'person_backend', 'rf_detr_seg' )
 
 # Column of 'person' in the labels output: the export keeps COCO's sparse
 # category ids, where 0 is unused and 1 is person.
@@ -96,9 +95,12 @@ IMPLEMENTED = True
 def _resolve_variant( config ):
     """(variant name, descriptor): env override, then config, then default."""
     import betautils_person as bu_person
-    name = ( os.environ.get( bu_person.VARIANT_OVERRIDE_ENV_VAR )
-             or config.get( 'model_variant' )
-             or DEFAULT_VARIANT )
+    name = os.environ.get( bu_person.VARIANT_OVERRIDE_ENV_VAR ) or config.get( 'model_variant' )
+    if not name:
+        if 'model_variant' not in _DEFAULTS:
+            raise betaconfig._missing_processor_tuning( 'person_backend.rf_detr_seg.model_variant',
+                                                        'one of ' + ', '.join( sorted( VARIANTS ) ) )
+        name = _DEFAULTS['model_variant']
     if name not in VARIANTS:
         raise ValueError( "person_backend['rf_detr_seg']['model_variant'] = %r is not a known variant "
                           "- valid choices: %s"%( name, ', '.join( sorted( VARIANTS ) ) ) )
@@ -107,13 +109,17 @@ def _resolve_variant( config ):
 
 def resolve_config( config ):
     """This adapter's settings with defaults filled in."""
+    config = { **_DEFAULTS, **config }
     variant_name, variant = _resolve_variant( config )
-    return {
-        'model_variant': variant_name,
-        'model_path':    config.get( 'model_path', variant['model_path'] ),
-        'min_prob':      config.get( 'min_prob', DEFAULT_MIN_PROB ),
-        'batch_size':    config.get( 'batch_size', DEFAULT_BATCH_SIZE ),
-    }
+    try:
+        return {
+            'model_variant': variant_name,
+            'model_path':    config.get( 'model_path', variant['model_path'] ),
+            'min_prob':      config['min_prob'],
+            'batch_size':    config['batch_size'],
+        }
+    except KeyError as err:
+        raise betaconfig._missing_processor_tuning( f'person_backend.rf_detr_seg.{err.args[0]}' ) from None
 
 
 def validate_config( config, errors ):
@@ -253,8 +259,8 @@ def persons_for_imgs( imgs, session, ts, config ):
     Images in a batch may differ in size; each is stretched to the
     model's square input on its own.
     """
-    _variant_name, variant = _resolve_variant( config )
     resolved = resolve_config( config )
+    variant = VARIANTS[resolved['model_variant']]
     model_input = session.get_inputs()[0]
     # The export fixes the size; the file is the authority.
     size = model_input.shape[3] if isinstance( model_input.shape[3], int ) else variant['native_size']

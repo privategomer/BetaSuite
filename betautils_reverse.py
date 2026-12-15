@@ -33,6 +33,7 @@ CONFIG_REFERENCE.md -> "Reverse mode".
 """
 
 import bisect
+from copy import deepcopy
 
 import betaconfig
 
@@ -49,35 +50,15 @@ SHOW_STYLE = { 'type': 'show' }
 
 EMPTY_FRAME_POLICIES = ( 'passthrough', 'obscure' )
 
-DEFAULTS = {
-    'enabled': False,
-    'frame_style': { 'type': 'blur', 'method': 'triple_box', 'strength': 7, 'dim': 0.4 },
-    'empty_frame': 'passthrough',
-    'fade_seconds': 0.25,
-    'trigger': {
-        'labels': None,
-        'min_prob': 0.30,
-        'hold_seconds': 0.5,
-    },
-    'censor': {
-        'labels': None,
-        'overrides': {},
-    },
-    'windows': {},
-    'person_windows': {
-        'enabled': False,
-        'male_labels': [ 'face_masc', 'exposed_chest' ],
-        'female_labels': [ 'face_femme', 'exposed_breast', 'exposed_vulva' ],
-        'evidence_min_prob': 0.40,
-        'track_iou': 0.30,
-        'track_max_gap_seconds': 1.0,
-        'shrink': 0.02,
-    },
-}
-
 # The nested blocks settings() fills key by key, so a config that sets
 # one key keeps the defaults of the rest.
 _NESTED = ( 'trigger', 'censor', 'person_windows' )
+_REQUIRED_FLOORS = { 'trigger': 'min_prob', 'person_windows': 'evidence_min_prob' }
+_MISSING = object()
+_DEFAULTS = betaconfig._processor_defaults( 'reverse' )
+for _name, _key in _REQUIRED_FLOORS.items():
+    _DEFAULTS.setdefault( _name, {} ).setdefault( _key, _MISSING )
+DEFAULTS = deepcopy( _DEFAULTS )  # Used by config validation.
 
 
 def raw_block():
@@ -90,18 +71,25 @@ def settings():
     """
     The reverse block with every default filled in.
 
-    A fresh dict on every call; mutating it changes nothing. 'trigger'
-    and 'censor' are filled key by key, so a config that sets only the
-    trigger's min_prob keeps the default hold.
+    Nested blocks are filled key by key, so setting only the trigger's
+    min_prob keeps the default hold. Copy fallback values to keep the
+    shipped defaults isolated from callers.
     """
     block = raw_block()
-    resolved = { key: block.get( key, default ) for key, default in DEFAULTS.items()
+    resolved = { key: block[key] if key in block else deepcopy( default ) for key, default in _DEFAULTS.items()
                  if key not in _NESTED }
     for name in _NESTED:
         nested = block.get( name )
         nested = nested if isinstance( nested, dict ) else {}
-        resolved[name] = { key: nested.get( key, default )
-                           for key, default in DEFAULTS[name].items() }
+        values = {}
+        for key, default in _DEFAULTS[name].items():
+            if key in nested:
+                values[key] = nested[key]
+            elif default is _MISSING:
+                raise betaconfig._missing_processor_tuning( f'reverse.{name}.{key}' )
+            else:
+                values[key] = deepcopy( default )
+        resolved[name] = values
     windows = resolved.get( 'windows' )
     resolved['windows'] = dict( windows ) if isinstance( windows, dict ) else {}
     overrides = resolved['censor'].get( 'overrides' )
@@ -111,7 +99,7 @@ def settings():
 
 def enabled():
     """Whether reverse mode is on for this run."""
-    return bool( raw_block().get( 'enabled', False ) )
+    return bool( raw_block().get( 'enabled', _DEFAULTS['enabled'] ) )
 
 
 def person_windows_enabled():

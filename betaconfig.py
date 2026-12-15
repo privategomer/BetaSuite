@@ -1,6 +1,8 @@
 # BetaSuite shipped defaults
 # See CONFIG_REFERENCE.md. Set overrides in betaconfig_local.py.
 
+from copy import deepcopy as _deepcopy
+
 # --- Detector backend ---------------------------------------------------
 
 detector_backend = {
@@ -557,5 +559,24 @@ tray_icon_shown = True
 check_updates_on_launch = False
 
 # --- Local overrides ----------------------------------------------------
+
+# Processor defaults are captured before local overrides.
+def _processor_defaults( *path, _snapshot=_deepcopy( { 'reverse': reverse, 'person_backend': person_backend } ) ):
+    value = _snapshot
+    for key in path:
+        value = value[key]
+    return _deepcopy( value )
+
+
+def _missing_processor_tuning( path, expected=None ):
+    if expected is None:
+        import betautils_settings as _settings
+        spec = _settings.find( path )
+        bounds = { key: getattr( spec, key ) for key in ( 'minimum', 'maximum', 'min_open', 'max_open' ) }
+        expected = f'{_settings._EXPECTED[spec.kind]} {_settings._range_text( bounds )}'.strip()
+        if spec.nullable:
+            expected += ' or None'
+    return RuntimeError( f'{path} is missing from the supplied settings and betaconfig.py. Expected {expected}.' )
+
 
 __import__( 'betautils_local' ).apply( globals() )

@@ -37,6 +37,7 @@ import os
 import cv2
 import numpy as np
 
+import betaconfig
 import betautils_detector as bu_detector
 import betautils_models as bu_models
 
@@ -53,10 +54,7 @@ VARIANTS = {
     'm': { 'model_path': '../resources/model/yolo11m-seg.onnx', 'native_size': 640 },
 }
 
-DEFAULT_VARIANT = 's'
-DEFAULT_MIN_PROB = 0.35
-DEFAULT_NMS_IOU = 0.5
-DEFAULT_BATCH_SIZE = 4
+_DEFAULTS = betaconfig._processor_defaults( 'person_backend', 'yolo11_seg' )
 
 PERSON_CLASS = 0
 NUM_CLASSES = 80
@@ -75,9 +73,12 @@ IMPLEMENTED = True
 def _resolve_variant( config ):
     """(variant name, descriptor): env override, then config, then default."""
     import betautils_person as bu_person
-    name = ( os.environ.get( bu_person.VARIANT_OVERRIDE_ENV_VAR )
-             or config.get( 'model_variant' )
-             or DEFAULT_VARIANT )
+    name = os.environ.get( bu_person.VARIANT_OVERRIDE_ENV_VAR ) or config.get( 'model_variant' )
+    if not name:
+        if 'model_variant' not in _DEFAULTS:
+            raise betaconfig._missing_processor_tuning( 'person_backend.yolo11_seg.model_variant',
+                                                        'one of ' + ', '.join( sorted( VARIANTS ) ) )
+        name = _DEFAULTS['model_variant']
     if name not in VARIANTS:
         raise ValueError( "person_backend['yolo11_seg']['model_variant'] = %r is not a known variant "
                           "- valid choices: %s"%( name, ', '.join( sorted( VARIANTS ) ) ) )
@@ -86,15 +87,21 @@ def _resolve_variant( config ):
 
 def resolve_config( config ):
     """This adapter's settings with defaults filled in."""
+    config = { **_DEFAULTS, **config }
     variant_name, variant = _resolve_variant( config )
-    return {
-        'model_variant': variant_name,
-        'model_path':    config.get( 'model_path', variant['model_path'] ),
-        'picture_size':  config.get( 'picture_size', variant['native_size'] ),
-        'min_prob':      config.get( 'min_prob', DEFAULT_MIN_PROB ),
-        'nms_iou':       config.get( 'nms_iou', DEFAULT_NMS_IOU ),
-        'batch_size':    config.get( 'batch_size', DEFAULT_BATCH_SIZE ),
-    }
+    try:
+        return {
+            'model_variant': variant_name,
+            'model_path':    config.get( 'model_path', variant['model_path'] ),
+            'picture_size':  config['picture_size'],
+            'min_prob':      config['min_prob'],
+            'nms_iou':       config['nms_iou'],
+            'batch_size':    config['batch_size'],
+        }
+    except KeyError as err:
+        key = err.args[0]
+        expected = f'a positive multiple of {STRIDE}' if key == 'picture_size' else None
+        raise betaconfig._missing_processor_tuning( f'person_backend.yolo11_seg.{key}', expected ) from None
 
 
 def validate_config( config, errors ):
