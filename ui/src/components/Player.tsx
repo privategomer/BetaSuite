@@ -101,6 +101,7 @@ export function Player( { openAtStart, openError, request, suspendPlayback = fal
   const pickRequest = useRef( 0 );
   const openRequest = useRef( 0 );
   const pausedRequest = useRef<PlayerProps['request']>( null );
+  const initialFileRead = useRef<{ video: PlayableVideo; canPlay: boolean } | null>( null );
 
   // Clear the previous result while the shell authorizes the next file.
   if ( request !== previousRequest ) {
@@ -123,6 +124,7 @@ export function Player( { openAtStart, openError, request, suspendPlayback = fal
   useLayoutEffect( () => { back.current?.focus( { preventScroll: true } ); }, [ request ] );
   useLayoutEffect( () => {
     if ( suspendPlayback ) {
+      initialFileRead.current = null;
       pickRequest.current++;
       pausedRequest.current = request;
     }
@@ -134,6 +136,7 @@ export function Player( { openAtStart, openError, request, suspendPlayback = fal
     }
     let live = true;
     const opening = ++openRequest.current;
+    initialFileRead.current = null;
     pickRequest.current++;
     openVideo( request.path ).then( ( playable ) => {
       if ( live && openRequest.current === opening ) {
@@ -187,6 +190,7 @@ export function Player( { openAtStart, openError, request, suspendPlayback = fal
         if ( picked !== null && pickRequest.current === picking ) {
           onPicked?.();
           openRequest.current++;
+          initialFileRead.current = picked.file_url?.startsWith( 'file:' ) === true ? { video: picked, canPlay: false } : null;
           setOpeningMedia( false );
           setError( null );
           setAutoPlay( false );
@@ -226,6 +230,7 @@ export function Player( { openAtStart, openError, request, suspendPlayback = fal
   const seek = useCallback( ( seconds: number ) => {
     const node = element.current;
     if ( node !== null && Number.isFinite( seconds ) ) {
+      initialFileRead.current = null;
       node.currentTime = seconds;
     }
   }, [] );
@@ -249,6 +254,7 @@ export function Player( { openAtStart, openError, request, suspendPlayback = fal
   }, [ seek ] );
 
   const startDrag = () => {
+    initialFileRead.current = null;
     drag.current = { started: performance.now(), drawn: 0 };
     setDragTime( current );
   };
@@ -342,6 +348,7 @@ export function Player( { openAtStart, openError, request, suspendPlayback = fal
     if ( node === null ) {
       return;
     }
+    initialFileRead.current = null;
     if ( node.paused ) {
       node.play().catch( ( reason: unknown ) => { log.warn( `play failed: ${describeError( reason )}` ); } );
     } else {
@@ -464,10 +471,29 @@ export function Player( { openAtStart, openError, request, suspendPlayback = fal
               autoPlay={autoPlay && !suspendPlayback}
               muted={muted}
               preload="auto"
-              onPlay={event => { if ( suspendPlayback ) { event.currentTarget.pause(); } }}
+              onPlay={event => {
+                initialFileRead.current = null;
+                if ( suspendPlayback ) { event.currentTarget.pause(); }
+              }}
+              onCanPlay={() => {
+                const read = initialFileRead.current;
+                if ( read?.video === video ) { read.canPlay = true; }
+              }}
               onClick={togglePlay}
               onError={( event ) => {
-                const code = event.currentTarget.error?.code;
+                const node = event.currentTarget;
+                if ( node !== element.current ) { return; }
+                const code = node.error?.code;
+                const read = initialFileRead.current;
+                initialFileRead.current = null;
+                // WebKit can report a read error after canplay while a picked file
+                // is still waiting for Play. Reload only before play or seek can
+                // be interrupted. Keep the node so controls and feedback stay put.
+                if ( code === MediaError.MEDIA_ERR_NETWORK && read?.video === video && read.canPlay ) {
+                  log.warn( `retrying initial read of ${video.name}: media error ${String( code )} after canplay` );
+                  node.load();
+                  return;
+                }
                 log.warn( `cannot play ${video.name}: media error ${String( code )}` );
                 setError( errorMessage( code ) );
               }}
