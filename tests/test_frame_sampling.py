@@ -133,6 +133,35 @@ class _SyntheticCapture:
         pass
 
 
+class TestSamplingResume( unittest.TestCase ):
+
+    def test_every_split_keeps_frame_selection_and_progress( self ):
+        for args, decoder_frames, expected_frames, total in (
+                ( ( 6, 18, 0.1, 4, 0.4 ), 4, [ 1, 1, 1, 1, 1, 2, 2, 2 ], 8 ),
+                ( ( 4, 10, 0.14, 4, 0.43 ), 4, [ 1, 1, 1, 1, 2 ], 5 ),
+                ( ( 10, 100, 0.46, 6, None ), 6, [ 5 ] * 14, 14 ),
+                ( ( 30, 18, 0.1, 8, None ), 8, [ 3, 4, 6 ], 3 ),
+                ( ( 6, 18, 0.1, 6, 0.4 ), 2, [ 1 ] * 5, 8 ),
+                ( ( 6, 18, 0.1, None, None ), 2, [ 1 ] * 5, None ) ):
+            with self.subTest( args=args, decoder_frames=decoder_frames ):
+                cold = [ ( index, timestamp, int( frame[0, 0, 0] ) ) for index, timestamp, frame
+                         in bu_video.iter_sampled_frames( _SyntheticCapture( decoder_frames ), *args ) ]
+                _vid_fps, sample_fps, offset, _frame_limit, _time_limit = args
+                self.assertEqual( cold, [ ( index, offset + index / sample_fps, frame )
+                                          for index, frame in enumerate( expected_frames ) ] )
+                for split in range( len( cold ) + 1 ):
+                    with self.subTest( split=split ):
+                        capture = mock.Mock( wraps=_SyntheticCapture( decoder_frames ) )
+                        resumed = [ ( index, timestamp, int( frame[0, 0, 0] ) ) for index, timestamp, frame
+                                    in bu_video.iter_sampled_frames( capture, *args, split ) ]
+                        self.assertEqual( resumed, cold[split:] )
+                        if resumed:
+                            capture.set.assert_called_once_with( bu_video.cv2.CAP_PROP_POS_FRAMES,
+                                                                 expected_frames[split] )
+                        self.assertEqual( capture.retrieve.call_count, len( resumed ) )
+                        self.assertEqual( bu_video.sample_progress_total( *args, split ), total )
+
+
 class TestSampleProgressTotal( unittest.TestCase ):
 
     def test_total_matches_the_iterator( self ):
@@ -189,13 +218,24 @@ class TestSamplePassProgress( unittest.TestCase ):
         expected_frames = [ int( frame[0, 0, 0] ) for _index, _timestamp, frame in reference ]
         inferred_frames, progress_events = [], []
 
+        def frame_ids( frames ):
+            return [ int( frame[0, 0, 0] ) for frame in frames ]
+
+        def mask_for_frame( frame_id ):
+            return np.array( [ [ 255 ] + [ 255 * (( frame_id >> bit ) & 1) for bit in range( 10 ) ] ],
+                             dtype=np.uint8 )
+
         def detect( frames, size, session, times ):
-            inferred_frames.extend( int( frame[0, 0, 0] ) for frame in frames )
-            return [ { 't': timestamp } for timestamp in times ]
+            ids = frame_ids( frames )
+            inferred_frames.extend( ids )
+            return [ { 't': timestamp, 'frame': frame_id } for timestamp, frame_id in zip( times, ids ) ]
 
         def segment( frames, times, session, backend ):
-            inferred_frames.extend( int( frame[0, 0, 0] ) for frame in frames )
-            return []
+            ids = frame_ids( frames )
+            inferred_frames.extend( ids )
+            return [ { 't': timestamp, 'x': 0, 'y': 0, 'w': 1, 'h': 1, 'score': 1,
+                       'mask_box': ( 0, 0, 1, 1 ), 'mask': mask_for_frame( frame_id ) }
+                     for timestamp, frame_id in zip( times, ids ) ]
 
         with tempfile.TemporaryDirectory() as directory, ExitStack() as stack:
             def patch( *args, **kwargs ):
@@ -217,6 +257,7 @@ class TestSamplePassProgress( unittest.TestCase ):
                 def run():
                     boxes = betatv.detect_boxes_for_size( source, 'clip', 320, None, 'hash', '',
                                                           offset, time_limit, mock.Mock(), sample_fps )
+                    self.assertEqual( [ box['frame'] for box in boxes ], expected_frames )
                     return [ box['t'] for box in boxes ]
             else:
                 patch( bu_person, 'identity', return_value='test' )
@@ -226,8 +267,11 @@ class TestSamplePassProgress( unittest.TestCase ):
                 patch( betatv.bu_cache, 'person_cache_path_for', return_value=os.path.join( directory, 'people.npz' ) )
 
                 def run():
-                    times, _people = bu_person.persons_for_video( source, 'clip', 'hash', '',
-                                                                  offset, time_limit, mock.Mock(), sample_fps )
+                    times, people = bu_person.persons_for_video( source, 'clip', 'hash', '',
+                                                                offset, time_limit, mock.Mock(), sample_fps )
+                    self.assertEqual( [ person['t'] for person in people ], expected_times )
+                    for person, frame_id in zip( people, expected_frames ):
+                        np.testing.assert_array_equal( bu_person.mask_of( person ), mask_for_frame( frame_id ) )
                     return times
             expected_total = scheduled_total
             if expected_total is None and ( frame_limit is not None or time_limit is not None ):
@@ -267,6 +311,12 @@ class TestSamplePassProgress( unittest.TestCase ):
         for run_kind in ( 'detection', 'segmentation' ):
             with self.subTest( run_kind=run_kind ):
                 self._exercise( run_kind, 10, 10, 0.0, 10, None, 3, scheduled_total=10 )
+
+    def test_resumed_oversampled_pass_matches_detections_and_masks( self ):
+        for run_kind in ( 'detection', 'segmentation' ):
+            for split in range( 1, 8 ):
+                with self.subTest( run_kind=run_kind, split=split ):
+                    self._exercise( run_kind, 6, 18, 0.1, 4, 0.4, 4, split )
 
 
 @unittest.skipUnless( _ffmpeg_available(), "ffmpeg is needed to build the test clip" )
@@ -387,6 +437,30 @@ class TestSamplingMatchesTheReferenceImplementation( unittest.TestCase ):
         capture.release()
 
         self.assertEqual( resumed, whole[resume_at:] )
+
+    def _sampled_pixels( self, path, sample_fps, offset, duration, split ):
+        capture = bu_video.open_capture_with_threads( path, 1 )
+        try:
+            vid_fps = capture.get( bu_video.cv2.CAP_PROP_FPS )
+            return list( bu_video.iter_sampled_frames( capture, vid_fps, sample_fps, offset,
+                                                       max_seconds=duration, start_sample_index=split ) )
+        finally:
+            capture.release()
+
+    def test_oversampled_fractional_previews_resume_with_the_same_pixels( self ):
+        for offset, duration, frame_count in ( ( 0.105, 0.08, 8 ), ( 5.945, None, 6 ) ):
+            with self.subTest( offset=offset ):
+                cold = self._sampled_pixels( self.path, 100, offset, duration, 0 )
+                self.assertEqual( len( cold ), frame_count )
+                np.testing.assert_array_equal( cold[0][2], cold[1][2] )
+                for split in range( len( cold ) + 1 ):
+                    with self.subTest( split=split ):
+                        resumed = self._sampled_pixels( self.path, 100, offset, duration, split )
+                        self.assertEqual( len( resumed ), len( cold ) - split )
+                        for ( index, timestamp, frame ), ( want_index, want_time, want_frame ) in zip(
+                                resumed, cold[split:] ):
+                            self.assertEqual( ( index, timestamp ), ( want_index, want_time ) )
+                            np.testing.assert_array_equal( frame, want_frame )
 
 
 if __name__ == '__main__':

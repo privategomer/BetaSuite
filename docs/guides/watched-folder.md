@@ -5,15 +5,16 @@
 1. In **Library**, open **Watched folders**. Select **Watch a folder...** and
    choose a folder that contains your source files
 2. Wait for the files to appear or choose **Look for changes now** at the top
-   of **Library** to request a scan. New files can take a moment to settle and
-   be read. The [watched folder](../glossary.md#watched-folder) brings files
-   into the Library while leaving them where they are
+   of **Library**. Wait for **Finished checking watched folders** after
+   **Checking watched folders…**. New files may still be read after the
+   check finishes. The [watched folder](../glossary.md#watched-folder) brings
+   files into the Library while leaving them where they are
 3. Use **Kind**, **Status**, and the other Library filters to find the files you
    want. Check the rows, then select **Censor**. Watching indexes files as they
    arrive. Checking rows and choosing **Censor** starts processing
 4. In **Queue**, follow the current stage. You can pause or resume a job, reorder
    waiting jobs, or cancel a job. When a job finishes, open a file's row and
-   inspect **Results**. If a folder or result is missing, see
+   inspect **Result locations**. If a folder or result is missing, see
    [Troubleshooting](../troubleshooting.md#files-from-my-folder-are-missing)
 
 Open **Running options** or **Library options** below the queue for more
@@ -34,8 +35,9 @@ its run history and video type pins.
   was paused, it stays paused
 
 Expand **finished jobs** to see all results the queue still remembers, including
-cancelled and stopped jobs. Open a completed video's **Play** or **Play preview**
-button from that list when available.
+cancelled and stopped jobs. Use **Play** or **Play preview** for a video
+or **View** for a photo. **Back to Library** in the player or **Close photo**
+in the viewer returns you to the originating Queue control when it is available.
 
 ## Let subfolder names choose a video type
 

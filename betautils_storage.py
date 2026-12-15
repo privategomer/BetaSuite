@@ -37,6 +37,8 @@ categories, bytes and file counts).
 import os
 import shutil
 
+import betaconst
+
 SAFE = 'safe'
 COSTLY = 'costly'
 RESUME = 'resume'
@@ -57,7 +59,9 @@ DOWNLOAD_CACHE = 'setup-downloads'
 RELOCATED_CACHE_NAMES = {
     'vid_hashes': (
         r'[0-9a-f]{16}-.+-[0-9]+-[0-9]+-[0-9.e+]+-[0-9]+\.[0-9]{3}-d[0-9a-f]{6}(?:-preview[^/]*)?\.gz',
-        r'[0-9a-f]{16}-person-.+-[0-9.e+]+-p[0-9a-f]{6}(?:-preview[^/]*)?\.npz',
+        r'[0-9a-f]{16}-person-.+-[0-9.]+(?:e[+-][0-9]+)?-p'
+        rf'(?:[0-9a-f]{{{betaconst.legacy_person_cache_key_len}}}|[0-9a-f]{{{betaconst.person_cache_key_len}}})'
+        r'(?:-preview[^/]*)?\.npz',
     ),
     'pic_hashes': (r'[0-9a-f]{16}-.+-[0-9]+-[0-9]+-[0-9]+\.[0-9]{3}-d[0-9a-f]{6}\.gz',),
     'shot_cuts': (r'[0-9a-f]{16}-[0-9.e+]+-[0-9]+\.[0-9]{3}(?:-max[0-9.e+]+s)?(?:-preview[^/]*)?\.gz',),

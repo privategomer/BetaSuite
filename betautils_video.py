@@ -77,14 +77,15 @@ def sample_time( sample_index, offset_seconds, sample_fps ):
 
 def sample_frame_index( sample_index, offset_seconds, vid_fps, sample_fps ):
     """
-    Video frame index for one sample.
+    Nominal video frame index for one sample.
 
     Sample 0 rounds the offset to the nearest frame; every later sample
     floors its own timestamp. That asymmetry is inherited from the
     earlier loop and is preserved deliberately: changing it would shift
     every sampled frame by up to one frame, which would invalidate every
     cached detection and every tuning number derived from one. For an
-    offset of 0 the two agree anyway.
+    offset of 0 the two agree anyway. The iterator keeps the first
+    decoded frame buffered if a later nominal index is earlier.
 
     Args:
         sample_index: 0-based sample number.
@@ -175,15 +176,22 @@ def iter_sampled_frames( cap, vid_fps, sample_fps, offset_seconds=0.0,
     if not sample_fps or sample_fps <= 0:
         raise ValueError( "sample_fps must be positive, got %r"%(sample_fps,) )
 
-    first_frame = sample_frame_index( start_sample_index, offset_seconds, vid_fps, sample_fps )
-    cap.set( cv2.CAP_PROP_POS_FRAMES, first_frame )
+    sample_index = start_sample_index
+    target_frame = sample_frame_index( sample_index, offset_seconds, vid_fps, sample_fps )
+    if start_sample_index > 0:
+        first_frame = sample_frame_index( 0, offset_seconds, vid_fps, sample_fps )
+        # Oversampling a rounded-up preview start can point behind its
+        # first frame. A cold pass still has that frame buffered, so a
+        # resumed pass must seek at least that far to retrieve it too.
+        # An empty frame window has no first frame to carry forward.
+        if num_frames is None or first_frame < num_frames:
+            target_frame = max( first_frame, target_frame )
+    cap.set( cv2.CAP_PROP_POS_FRAMES, target_frame )
 
     # next_position is the frame index the next grab() will fetch.
-    next_position = first_frame
-    sample_index = start_sample_index
+    next_position = target_frame
 
     while True:
-        target_frame = sample_frame_index( sample_index, offset_seconds, vid_fps, sample_fps )
         if num_frames is not None and target_frame >= num_frames:
             return
         timestamp = sample_time( sample_index, offset_seconds, sample_fps )
@@ -191,9 +199,8 @@ def iter_sampled_frames( cap, vid_fps, sample_fps, offset_seconds=0.0,
             return
 
         # Advance to the target. When sample_fps exceeds the video's own
-        # frame rate consecutive targets can repeat; the loop then does
-        # not run and retrieve() re-decodes the already-buffered frame,
-        # matching what a repeated seek used to do.
+        # frame rate, consecutive samples can share the buffered frame.
+        # This also covers a target behind the rounded preview start.
         while next_position <= target_frame:
             if not cap.grab():
                 return
@@ -205,6 +212,7 @@ def iter_sampled_frames( cap, vid_fps, sample_fps, offset_seconds=0.0,
 
         yield sample_index, timestamp, frame
         sample_index += 1
+        target_frame = sample_frame_index( sample_index, offset_seconds, vid_fps, sample_fps )
 
 
 # ---------------------------------------------------------------------------

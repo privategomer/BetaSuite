@@ -2,7 +2,7 @@
 
 # Frames with nothing found
 
-Controls whether reverse mode obscures frames without an active trigger.
+Controls whether the reverse-mode background stays clear or obscured without activation.
 
 **Regeneration cost.** Re-render affected media using saved body-part detections when reverse mode is on.
 

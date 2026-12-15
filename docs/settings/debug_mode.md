@@ -2,11 +2,13 @@
 
 # Debug mode
 
-Controls whether output shows labeled detection boxes and whether the run writes additional debug information.
+Controls the diagnostic overlay and additional debug output. The overlay uses the effective label settings for all detector classes.
 
 **Regeneration cost.** Re-render affected media using saved body-part detections when the overlay switches on or off.
 
 **Example.** Use `1` to check the labels and locations of the boxes drawn by a debug run.
+
+A qualifying part outside the normal censor selection can have a labeled box in this mode. Changing its cutoff, padding or tracking can change the overlay. Older overlays are redrawn once. An overlay-only change can reuse matching raw detections.
 
 Configuration key: `debug_mode`
 

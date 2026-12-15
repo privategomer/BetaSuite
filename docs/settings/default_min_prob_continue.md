@@ -8,6 +8,8 @@ Sets a lower confidence threshold for keeping an existing track alive.
 
 **Example.** With a start cutoff of `0.4` and a continuation cutoff of `0.2`, a score of 0.3 can extend an existing track.
 
+An enabled continuation cutoff must be above the detection floor and at or below the effective start cutoff. Use `None` to disable it.
+
 Configuration key: `default_min_prob_continue`
 
 - Type: Number

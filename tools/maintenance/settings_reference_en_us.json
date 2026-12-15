@@ -192,10 +192,10 @@
     "picture_sizes": "Use `[0]` to run at the selected detector model's native size.",
     "position_smoothing": "Try `0.5` instead of `0.8` when the box visibly jumps on small detection movements.",
     "preview_encode_preset": "Choose `'ultrafast'` for a quick check of how the censoring looks.",
-    "preview_max_seconds": "Set `30` for a source-install preview that honors the saved length. The desktop **Preview 20 s** button sets its own length.",
+    "preview_max_seconds": "Set `8.04` for a source-install preview that honors the saved length. The desktop **Preview 20 s** button sets its own length.",
     "preview_mode_enabled": "Enable it for a source-install run that should use preview mode by default. In the desktop Library, **Preview 20 s** and **Censor** each set the mode for their job.",
     "preview_random_slice": "Enable it with no explicit start to check a section other than the opening.",
-    "preview_start_seconds": "Set `5` to request a preview starting five seconds into the source, if the full slice still fits.",
+    "preview_start_seconds": "Set `30.04` to request a fractional start. The app uses an earlier start if needed to fit the length, or processes the whole video in preview mode if the requested start is at or past the end.",
     "profile_by_path_pattern": "Use `{'*compilation*': 'compilation'}` to select the compilation type for paths containing that word.",
     "profile_by_source_dir": "Map the source folder `'compilations'` to `'compilation'` so matching videos receive that type.",
     "profile_default": "Set `'scene'` to use the scene type on videos for which no other rule selects a type.",
@@ -263,7 +263,8 @@
     },
     "debug_mode": {
       "cost_condition": "the overlay switches on or off",
-      "effect": "Controls whether output shows labeled detection boxes and whether the run writes additional debug information."
+      "effect": "Controls the diagnostic overlay and additional debug output. The overlay uses the effective label settings for all detector classes.",
+      "example_detail": "A qualifying part outside the normal censor selection can have a labeled box in this mode. Changing its cutoff, padding or tracking can change the overlay. Older overlays are redrawn once. An overlay-only change can reuse matching raw detections."
     },
     "default_area_safety": {
       "effect": "Sets the default padding on both axes of a detection box.",
@@ -284,7 +285,11 @@
       "example_detail": "See [the one-track and shot-cut examples](../guides/short-gaps.md#what-counts-as-a-gap)."
     },
     "default_min_prob": {
-      "effect": "Sets the starting confidence cutoff for labels without a higher-priority cutoff."
+      "effect": "Sets the starting confidence cutoff for labels without a higher-priority cutoff.",
+      "example_detail": "Keep the value above the global detection floor. Detector, model-variant and active reverse overrides can supply more specific label cutoffs. Video-type profiles can tune tracking."
+    },
+    "default_min_prob_continue": {
+      "example_detail": "An enabled continuation cutoff must be above the detection floor and at or below the effective start cutoff. Use `None` to disable it."
     },
     "default_paired_style_max_age": {
       "example_detail": "See [when tracks share a look](../guides/matching-pairs.md#when-tracks-share-a-look)."
@@ -421,6 +426,10 @@
     "force_structure_profile": {
       "example_detail": "See [how Auto chooses a video type](../guides/video-types.md#how-auto-chooses)."
     },
+    "global_min_prob": {
+      "effect": "Keeps only raw scores strictly above this value for every label on both detector backends.",
+      "example_detail": "The later label cutoffs still apply. Remove any retired NudeNet `candidate_floor` entry and set the global value separately if needed. See [the configuration reference](../../CONFIG_REFERENCE.md#global_min_prob) for valid values and scope."
+    },
     "item_overrides.<label>.censor_shape": {
       "example_detail": "See [the shape and padding comparisons](../guides/mask-coverage.md#change-the-outline-or-add-room-at-the-edges)."
     },
@@ -432,7 +441,8 @@
       "example": "Select `['exposed_breast', 'exposed_vulva']` to censor those two labels in normal mode. First-use setup can save a selection even though the shipped list is empty."
     },
     "person_backend.<person_backend>.min_prob": {
-      "cost_note": "The app may also need to recompute the person outlines."
+      "cost_note": "New mask confidence can require fresh person outlines and a new render.",
+      "example_detail": "This controls the outline model's confidence. Reverse person evidence uses a separate cutoff for body-part detections inside the outline."
     },
     "person_backend.<person_backend>.model_path": {
       "cost_note": "The app may also need to recompute the person outlines.",
@@ -447,7 +457,7 @@
       "effect": "Selects the model family that outlines people for reverse-mode person windows."
     },
     "person_backend.yolo11_seg.nms_iou": {
-      "cost_note": "The app may also need to recompute the person outlines."
+      "cost_note": "A different overlap value can require fresh YOLO11-seg outlines and a new render."
     },
     "person_backend.yolo11_seg.picture_size": {
       "cost_note": "The app may also need to recompute the person outlines."
@@ -457,17 +467,17 @@
       "example_detail": "See [what regenerates for a preview](../guides/video-preview.md#what-regenerates)."
     },
     "preview_max_seconds": {
-      "example_detail": "See [how the desktop submits previews and full runs](../guides/video-preview.md)."
+      "example_detail": "Matching cached work uses the exact resolved start and length. Requests that start at the same place and both reach the end can share that window. See [how the desktop submits previews and full runs](../guides/video-preview.md)."
     },
     "preview_mode_enabled": {
       "cost_condition": "switching modes changes the effective encoder preset",
       "example_detail": "See [how the desktop submits previews and full runs](../guides/video-preview.md)."
     },
     "preview_random_slice": {
-      "example_detail": "See [how to preview a specific moment](../guides/video-preview.md#preview-a-specific-moment)."
+      "example_detail": "An explicit start wins. When a random start is used, copy the exact start in the run log to repeat it. See [how to preview a specific moment](../guides/video-preview.md#preview-a-specific-moment)."
     },
     "preview_start_seconds": {
-      "example_detail": "See [how to preview a specific moment](../guides/video-preview.md#preview-a-specific-moment)."
+      "example_detail": "Starts of 30.0 and 30.04 seconds identify different windows when both fit. See [how to preview a specific moment](../guides/video-preview.md#preview-a-specific-moment)."
     },
     "profile_by_path_pattern": {
       "example_detail": "See [how Auto chooses a video type](../guides/video-types.md#how-auto-chooses)."
@@ -492,10 +502,11 @@
       "example_detail": "Each blur or pixel look must use a finite strength greater than 0 when a strength is set."
     },
     "reverse.empty_frame": {
-      "effect": "Controls whether reverse mode obscures frames without an active trigger."
+      "effect": "Controls whether the reverse-mode background stays clear or obscured without activation."
     },
     "reverse.enabled": {
-      "effect": "Applies a whole-frame censor during a trigger and reveals only the areas configured as windows."
+      "effect": "Applies the background effect when activated and reveals the areas configured as windows.",
+      "example_detail": "Trigger detections, activating Show windows and censored boxes can activate the background independently. See [how to set up reverse mode](../guides/looks.md#show-selected-parts-through-an-obscured-frame)."
     },
     "reverse.fade_seconds": {
       "effect": "Sets how long reverse mode takes to fade the frame style in or out."
@@ -503,22 +514,27 @@
     "reverse.frame_style": {
       "example_detail": "Blur and pixel strength must be a finite number greater than 0.\n\nSee [the blur strength and frame dimming comparisons](../guides/mask-coverage.md#change-how-much-detail-shows-through)."
     },
+    "reverse.person_windows.evidence_min_prob": {
+      "example_detail": "With the shipped cutoff of 0.40, a body-part score must reach 0.40 to count as evidence inside a person outline. This requirement is separate from window activation, explicit trigger confidence and the segmentation model's confidence."
+    },
     "reverse.trigger.hold_seconds": {
       "effect": "Sets how long the video background stays obscured after a trigger detection or the end of a visible activating window."
     },
     "reverse.trigger.labels": {
-      "effect": "Selects which detections activate the background above the trigger confidence. Visible activating windows and censored boxes apply independently."
+      "effect": "Selects which detections activate the background above the trigger confidence. Visible activating windows and censored boxes apply independently.",
+      "example_detail": "Every censored part follows the reverse censor selection. A saved explicit list keeps its entries, and an empty list supplies no explicit triggers."
     },
     "reverse.windows.<label>.censor_shape": {
       "effect": "Sets the outline of the area that stays visible around this label in reverse mode.",
       "label": "Window shape"
     },
     "shot_cut_detection_enabled": {
-      "cost_note": "A new shot-cut scan may also be needed.",
+      "cost_note": "Turning scanning on can require a shot-cut scan. Turning it off skips that scan and its cached results.",
       "example_detail": "See [the one-track and shot-cut examples](../guides/short-gaps.md#what-counts-as-a-gap)."
     },
     "shot_cut_threshold": {
-      "cost_note": "A new shot-cut scan may also be needed."
+      "cost_note": "Changing the threshold can require a new shot-cut scan. Compatible raw part detections can still be reused.",
+      "example_detail": "The shipped value is 0.40. The scan uses the exact threshold, so 0.4004 and 0.40 have different cached scans. Zero is a valid threshold. Use the shot-cut detection switch to turn scanning off."
     },
     "type_default_shapes.<style_type>": {
       "example_detail": "See [the shape and padding comparisons](../guides/mask-coverage.md#change-the-outline-or-add-room-at-the-edges)."

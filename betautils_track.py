@@ -1359,6 +1359,56 @@ def smooth_boxes( boxes, shot_cut_times=None, backend_name=None, profile_name=No
         'interpolated', 'dropped_provisional', 'dropped_unconfirmed',
         'tracks' and 'cuts_merged' (cuts the burst merge removed).
     """
+    return _smooth_boxes( boxes, shot_cut_times, backend_name, profile_name, sample_fps,
+                          logger, cut_bursts, rng )
+
+
+def _tracking_frames( boxes, archive_start_times ):
+    """Group detections and bound pruning by the earliest remaining padded start."""
+    frames = {}
+    for box in boxes:
+        # Padding can clamp different samples to zero. Only boxes from
+        # the same detection pass should compete for the same track.
+        # Legacy boxes without a timestamp use their start as before.
+        instant = box['start'] if archive_start_times else box.get( 't', box['start'] )
+        frames.setdefault( instant, [] ).append( box )
+
+    # With differing padding or legacy boxes, starts can go backwards
+    # in detection order. Preserve any track that can still match.
+    ordered = []
+    earliest_start = math.inf
+    changed_order = False
+    for instant in sorted( frames, reverse=True ):
+        group = frames[instant]
+        start = group[0]['start']
+        frame_start = start
+        for box in group:
+            padded_start = box['start']
+            changed_order = changed_order or padded_start != start or padded_start >= earliest_start
+            frame_start = min( frame_start, padded_start )
+        earliest_start = min( earliest_start, frame_start )
+        ordered.append( ( earliest_start, group ) )
+    ordered.reverse()
+    return ordered, changed_order
+
+
+def _archived_tracking_looks( boxes, cuts, backend_name, profile_name, sample_fps, draws ):
+    """Preserve rolls used by unaffected tracks and the following labels."""
+    # Matching can change the number of rolls, and a style's geometry
+    # can affect later matches. Use copies and keep only fresh draws.
+    copies = [ dict( box ) for box in boxes ]
+    looks = {}
+    with tracking_observer( None ):
+        _smooth_boxes( copies, cuts, backend_name, profile_name, sample_fps,
+                       bu_log.silent_logger( 'betasuite.styles' ), False, draws, archive=looks )
+    new_draws = random.Random( 0 )
+    new_draws.setstate( ( draws or random ).getstate() )
+    return { id(box): looks[id(archived)] for box, archived in zip( boxes, copies )
+             if id(archived) in looks }, new_draws
+
+
+def _smooth_boxes( boxes, shot_cut_times, backend_name, profile_name, sample_fps,
+                   logger, cut_bursts, rng, *, archive=None ):
     scanned_cut_count = len( shot_cut_times or [] )
     shot_cut_times = tracking_cut_times( shot_cut_times, cut_bursts )
     logger = logger or bu_log.get_logger()
@@ -1388,13 +1438,11 @@ def smooth_boxes( boxes, shot_cut_times=None, backend_name=None, profile_name=No
     for label, boxes_for_label, draws in _style_groups( boxes, rng, advance ):
         settings = _LabelSettings( label, backend_name, frame_step, profile_name )
 
-        # Every box from one detection pass shares an identical 'start'
-        # (derived only from t and the label's fixed time_safety), so
-        # grouping on 'start' reliably reconstructs "what was detected
-        # together in this frame".
-        frames = {}
-        for box in boxes_for_label:
-            frames.setdefault( box['start'], [] ).append( box )
+        frames, changed_order = _tracking_frames( boxes_for_label, archive is not None )
+        archived_looks = {}
+        if changed_order and archive is None:
+            archived_looks, draws = _archived_tracking_looks(
+                boxes_for_label, shot_cut_times, backend_name, profile_name, sample_fps, draws )
 
         # The style this label last resolved, and when it first showed.
         # A shot cut ENDS a track, so without this the dwell rule would
@@ -1410,23 +1458,12 @@ def smooth_boxes( boxes, shot_cut_times=None, backend_name=None, profile_name=No
         boxes_by_track = {}      # track id -> [box, ...] including interpolated
         next_track_id = 0
 
-        for start in sorted( frames.keys() ):
-            frame_boxes = frames[start]
-            # This frame's true timestamp. Every box from one detection
-            # pass shares it. Cut checks must use this, not the
-            # time_safety-padded 'start'/'end' - see cut_between's callers.
-            frame_t = frame_boxes[0].get( 't', start )
-
-            # Prune tracks that can never match again. 'start' only
-            # increases, and every liveness test below is
-            # `start - track['end'] > max_gap`, so this is exactly
-            # equivalent to leaving them in place - but it keeps the
-            # candidate scan proportional to LIVE tracks rather than to
-            # every track ever created. On a long video with frequent
-            # resets the unpruned list made this loop quadratic.
+        for prune_start, frame_boxes in frames:
+            first = frame_boxes[0]
+            frame_t = first.get( 't', first['start'] )
             if tracks:
                 tracks = [ track for track in tracks
-                           if start - track['end'] <= settings.max_gap ]
+                           if prune_start - track['end'] <= settings.max_gap ]
 
             # Every (box, track) pairing close enough in time and space
             # to plausibly be the same instance, then greedily assign
@@ -1435,6 +1472,7 @@ def smooth_boxes( boxes, shot_cut_times=None, backend_name=None, profile_name=No
             # toward two simultaneous detections.
             candidates = []
             for box_index, box in enumerate( frame_boxes ):
+                box_t = box.get( 't', box['start'] )
                 centre_x = box['x'] + box['w']/2
                 centre_y = box['y'] + box['h']/2
                 for track_index, track in enumerate( tracks ):
@@ -1450,7 +1488,7 @@ def smooth_boxes( boxes, shot_cut_times=None, backend_name=None, profile_name=No
                     # so every cut was invisible here: a 30s slice with 50
                     # detected cuts and 16 different women produced 3
                     # tracks and ONE style for the whole slice.
-                    if cut_between( track['t'], box.get( 't', box['start'] ) ):
+                    if cut_between( track['t'], box_t ):
                         continue
                     track_cx = track['x'] + track['w']/2
                     track_cy = track['y'] + track['h']/2
@@ -1473,16 +1511,14 @@ def smooth_boxes( boxes, shot_cut_times=None, backend_name=None, profile_name=No
             candidates.sort( key=lambda candidate: ( candidate[0], candidate[1] ) )
 
             matched_box_ids = set()
-            matched_track_indices = set()
-            box_track_index = {}
+            matched_boxes = {}
 
             for distance, _box_index, box, track_index in assign_candidates( candidates ):
                 box_id = id( box )
-                if box_id in matched_box_ids or track_index in matched_track_indices:
+                if box_id in matched_box_ids or track_index in matched_boxes:
                     continue
                 matched_box_ids.add( box_id )
-                matched_track_indices.add( track_index )
-                box_track_index[box_id] = track_index
+                matched_boxes[track_index] = box
                 track = tracks[track_index]
                 _notify( 'on_match', label, track_index, distance, box, tracks, settings )
 
@@ -1496,8 +1532,9 @@ def smooth_boxes( boxes, shot_cut_times=None, backend_name=None, profile_name=No
                 # smoothing this box, so the synthetic boxes run between
                 # the track's actual last rendered position and this
                 # box's actual new raw position.
-                gap = box.get( 't', box['start'] ) - track['t']
-                if ( settings.interpolation_enabled
+                box_t = box.get( 't', box['start'] )
+                gap = box_t - track['t']
+                if ( archive is None and settings.interpolation_enabled
                         and gap > 1.5*frame_step
                         and gap <= settings.interpolation_max_gap ):
                     steps = round( gap / frame_step )
@@ -1603,7 +1640,7 @@ def smooth_boxes( boxes, shot_cut_times=None, backend_name=None, profile_name=No
                 tracks[track_index] = {
                     'id': track['id'],
                     'x': box['x'], 'y': box['y'], 'w': box['w'], 'h': box['h'],
-                    'end': box['end'], 't': box.get( 't', box['start'] ), 'score': box['score'],
+                    'end': box['end'], 't': box_t, 'score': box['score'],
                     'censor_style': box['censor_style'],
                     'censor_shape': box['censor_shape'],
                     'censor_sticker_seed': box['censor_sticker_seed'],
@@ -1716,13 +1753,15 @@ def smooth_boxes( boxes, shot_cut_times=None, backend_name=None, profile_name=No
                 # it onward in the same pass.
                 already_synced = set()
                 nearest_by_track = {}
-                for track_index in sorted( matched_track_indices ):
+                matched_indices = sorted( matched_boxes )
+                for track_index in matched_indices:
                     track = tracks[track_index]
+                    reference_box = first if archive is not None else matched_boxes[track_index]
                     nearest_by_track[track_index] = nearest_unambiguous_live_track(
-                        track['x'], track['y'], track['w'], track['h'], start,
+                        track['x'], track['y'], track['w'], track['h'], reference_box['start'],
                         exclude_track_index=track_index, reference_t=frame_t )
 
-                for track_index in sorted( matched_track_indices ):
+                for track_index in matched_indices:
                     other_index = nearest_by_track.get( track_index )
                     if other_index is None:
                         continue
@@ -1744,10 +1783,7 @@ def smooth_boxes( boxes, shot_cut_times=None, backend_name=None, profile_name=No
                     # would over-blur it.
                     for key in ( 'censor_style', 'censor_shape', 'censor_sticker_seed' ):
                         tracks[higher][key] = tracks[lower][key]
-                    for box in frame_boxes:
-                        if box_track_index.get( id( box ) ) == higher:
-                            for key in ( 'censor_style', 'censor_shape', 'censor_sticker_seed' ):
-                                box[key] = tracks[lower][key]
+                        matched_boxes[higher][key] = tracks[lower][key]
 
             # Anything unmatched starts a new track - first sighting, or
             # nothing nearby survived max_gap. This is also the only
@@ -1762,9 +1798,10 @@ def smooth_boxes( boxes, shot_cut_times=None, backend_name=None, profile_name=No
                     stats['dropped_provisional'] += 1
                     continue
 
+                box_t = box.get( 't', box['start'] )
                 paired_index = ( nearest_unambiguous_live_track(
                     box['x'], box['y'], box['w'], box['h'], box['start'],
-                    reference_t=box.get( 't', box['start'] ) )
+                    reference_t=box_t )
                     if settings.paired_style else None )
                 if paired_index is not None:
                     source = tracks[paired_index]
@@ -1772,10 +1809,9 @@ def smooth_boxes( boxes, shot_cut_times=None, backend_name=None, profile_name=No
                     box['censor_shape'] = source['censor_shape']
                     box['censor_sticker_seed'] = source['censor_sticker_seed']
                 else:
-                    new_t = box.get( 't', box['start'] )
                     reuse = ( last_style['style'] is not None
                               and last_style['since'] is not None
-                              and new_t - last_style['since']
+                              and box_t - last_style['since']
                                   < settings.style_min_dwell_seconds )
                     if reuse:
                         # Still inside the dwell window, so this keeps
@@ -1786,22 +1822,25 @@ def smooth_boxes( boxes, shot_cut_times=None, backend_name=None, profile_name=No
                         box['censor_shape'] = last_style['shape']
                         box['censor_sticker_seed'] = last_style['seed']
                     else:
-                        box['censor_style'] = bu_censor.resolve_censor_style( box['censor_style'], draws )
-                        box['censor_shape'] = bu_censor.resolve_censor_shape(
-                            box['censor_style'], box.get( 'censor_shape', 'box' ) )
-                        # censor_sticker_seed keeps whatever
-                        # process_raw_box already rolled: a fresh
-                        # per-track pick is exactly what a genuinely new
-                        # track should get.
-                        box.setdefault( 'censor_sticker_seed', ( draws or random ).random() )
+                        archived_look = archived_looks.get( id( box ) )
+                        if archived_look is not None:
+                            box['censor_style'], box['censor_shape'], box['censor_sticker_seed'] = archived_look
+                        else:
+                            box['censor_style'] = bu_censor.resolve_censor_style( box['censor_style'], draws )
+                            box['censor_shape'] = bu_censor.resolve_censor_shape(
+                                box['censor_style'], box.get( 'censor_shape', 'box' ) )
+                            # Keep the prepared sticker seed and consume the existing draw.
+                            box.setdefault( 'censor_sticker_seed', ( draws or random ).random() )
+                        if archive is not None:
+                            archive[id(box)] = ( box['censor_style'], box['censor_shape'], box['censor_sticker_seed'] )
                         last_style.update( style=box['censor_style'],
                                            shape=box['censor_shape'],
                                            seed=box['censor_sticker_seed'],
-                                           since=new_t )
+                                           since=box_t )
                         if _observed( 'on_independent_style_resolve' ):
                             _notify( 'on_independent_style_resolve', label, box,
                                      [ tracks[index] for index in live_track_indices(
-                                         tracks, box['start'], new_t,
+                                         tracks, box['start'], box_t,
                                          min( settings.paired_style_max_age, settings.max_gap ),
                                          cut_between ) ],
                                      settings )
@@ -1826,15 +1865,18 @@ def smooth_boxes( boxes, shot_cut_times=None, backend_name=None, profile_name=No
                 tracks.append( {
                     'id': track_id,
                     'x': box['x'], 'y': box['y'], 'w': box['w'], 'h': box['h'],
-                    'end': box['end'], 't': box.get( 't', box['start'] ), 'score': box['score'],
+                    'end': box['end'], 't': box_t, 'score': box['score'],
                     'censor_style': box['censor_style'],
                     'censor_shape': box['censor_shape'],
                     'censor_sticker_seed': box['censor_sticker_seed'],
-                    'style_since': box.get( 't', box['start'] ),
+                    'style_since': box_t,
                     'style_scale_w': box['w'],
                     'style_scale_h': box['h'],
                 } )
                 _notify( 'on_new_track', label, tracks, len( tracks )-1, box, settings )
+
+        if archive is not None:
+            continue
 
         # Track confirmation: a track that never reached min_track_hits
         # real detections contributes nothing, including its synthetic
