@@ -407,7 +407,7 @@ fn setup(
 }
 
 /// Runs the app and returns its exit code.
-pub fn run() -> i32 {
+pub fn run(#[cfg(target_os = "linux")] renderer: &str) -> i32 {
     STARTED.get_or_init(Instant::now);
     let options = match cli::parse(std::env::args_os().skip(1)) {
         Ok(options) => options,
@@ -436,6 +436,8 @@ pub fn run() -> i32 {
         std::env::consts::ARCH,
         std::process::id()
     );
+    #[cfg(target_os = "linux")]
+    log::info!("WebKitGTK DMA-BUF renderer: {renderer}");
     match (&log_file.path, &log_file.error) {
         (Some(path), None) => log::info!("log file {}", path.display()),
         (Some(path), Some(error)) => {
