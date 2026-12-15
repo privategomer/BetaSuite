@@ -199,8 +199,8 @@ class Catalog:
     def add_files( self, paths ):
         return self.scanner.add_files( paths )
 
-    def rescan( self ):
-        self.scanner.rescan()
+    def rescan( self, on_finished=None ):
+        return self.scanner.rescan( on_finished )
 
     def forget( self, digest ):
         touched = self.index.forget( digest )

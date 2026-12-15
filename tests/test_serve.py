@@ -241,7 +241,8 @@ class TestHandshake( _EngineTest ):
                                                'storage.clean', 'storage.clear_history', 'storage.history', 'storage.usage' ] )
         self.assertEqual( hello['events'], [ 'protocol.rejected', 'job.state', 'job.file', 'job.progress',
                                              'job.decision', 'job.error', 'job.probed', 'catalog.changed',
-                                             'catalog.strip_ready', 'models.state', 'models.progress', 'resource.sample',
+                                             'catalog.rescan_finished', 'catalog.strip_ready', 'models.state',
+                                             'models.progress', 'resource.sample',
                                              'governor.change', 'perf.optimize_progress', 'config.applied',
                                              'config.pending_failed', 'job.queue_state' ] )
         self.assertEqual( hello['limits'], { 'max_line_bytes': bu_proto.MAX_LINE_BYTES } )

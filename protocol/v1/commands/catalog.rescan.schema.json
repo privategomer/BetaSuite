@@ -2,13 +2,27 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://betasuite.invalid/protocol/v1/commands/catalog.rescan.schema.json",
   "title": "catalog.rescan",
-  "description": "Start a pass over every watched folder now, instead of at the next scheduled one.",
+  "description": "Request a background pass. With scan_id, the result echoes the ID and says whether it was accepted. Accepted tagged requests receive catalog.rescan_finished. Without scan_id the result is empty.",
   "$defs": {
+    "scan_id": {
+      "type": "string",
+      "minLength": 32,
+      "maxLength": 32,
+      "pattern": "^[0-9a-f]{32}$"
+    },
     "data": {
-      "type": "object"
+      "type": "object",
+      "properties": {
+        "scan_id": { "$ref": "#/$defs/scan_id" }
+      }
     },
     "result": {
-      "type": "object"
+      "type": "object",
+      "properties": {
+        "scan_id": { "$ref": "#/$defs/scan_id" },
+        "accepted": { "type": "boolean" }
+      },
+      "dependentRequired": { "scan_id": ["accepted"], "accepted": ["scan_id"] }
     }
   }
 }
