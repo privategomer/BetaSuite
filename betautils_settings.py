@@ -761,6 +761,8 @@ _ENTRIES = [
        probe=[ { 'type': 'pixel', 'pattern': 'square', 'strength': 25 } ] ),
     S( 'reverse.censor.overrides.<label>.censor_shape', 'choice', 'censor_shape', 'what-each-kind-inherits',
        choices=CENSOR_SHAPES, moves=( CENSOR, ), when=( 'reverse_on', ), probe='box' ),
+    S( 'reverse.windows.<label>.activates_background', 'bool', 'reverse_window_activation',
+       'when-the-trigger-fires', moves=( CENSOR, ), when=( 'reverse_on', ), probe=True ),
     S( 'reverse.windows.<label>.censor_style', 'window_style', 'reverse_window_style',
        'what-each-kind-inherits', moves=( CENSOR, ), when=( 'reverse_on', ),
        probe={ 'type': 'show', 'feather': 0.2 } ),

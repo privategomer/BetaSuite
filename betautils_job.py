@@ -45,6 +45,7 @@ import betaconfig
 import betautils_cache_paths as bu_cache
 import betautils_hash as bu_hash
 import betautils_log as bu_log
+import betautils_reverse as bu_reverse
 import betautils_signals as bu_signals
 
 QUEUED = 'queued'
@@ -182,6 +183,22 @@ class NullReporter:
 NULL_REPORTER = NullReporter()
 
 
+def report_reverse_result( reporter, logger, fname, stats ):
+    """Publish only measurements from a successfully completed reverse render."""
+    count = stats.get( 'reverse_trigger_intervals' )
+    if count is None:
+        return
+    policy = bu_reverse.settings()['empty_frame']
+    if reporter is not NULL_REPORTER:
+        reporter.reverse = { 'trigger_intervals': count, 'empty_frame': policy }
+    if count == 0:
+        effect = ( "The background stayed obscured by the empty-frame setting."
+                   if policy == 'obscure' else "The background stayed clear." )
+        logger.info( "reverse: 0 qualifying trigger intervals for %s. %s", fname, effect )
+    else:
+        logger.info( "reverse: %d qualifying trigger interval(s) for %s", count, fname )
+
+
 class FileReporter( NullReporter ):
     """One file of a job: turns what the pipeline reports into events."""
 
@@ -193,6 +210,7 @@ class FileReporter( NullReporter ):
         self.types = types
         self.stage = 'prepare'
         self.paths = None
+        self.reverse = None
 
     def decision( self, code, **params ):
         if self._emit is not None:
@@ -485,6 +503,8 @@ class Runner:
                 # skip before that (not a video, unreadable) names none.
                 if outcome in ( 'processed', 'skipped' ) and reporter.paths:
                     data['output'] = reporter.paths['final']
+                if outcome == 'processed' and reporter.reverse is not None:
+                    data['reverse'] = reporter.reverse
                 self.send( 'job.file', data )
                 job.next_index = index + 1
                 job.current = None

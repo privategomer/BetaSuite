@@ -11,6 +11,8 @@
         "file",
         "state"
       ],
+      "if": { "required": ["reverse"] },
+      "then": { "properties": { "state": { "const": "processed" } } },
       "properties": {
         "job": {
           "type": "string",
@@ -27,6 +29,15 @@
             "skipped",
             "failed"
           ]
+        },
+        "reverse": {
+          "description": "Measured activation before the empty-frame policy. Present only on processed reverse renders. A photo has zero or one qualifying interval.",
+          "type": "object",
+          "required": ["trigger_intervals", "empty_frame"],
+          "properties": {
+            "trigger_intervals": { "type": "integer", "minimum": 0 },
+            "empty_frame": { "enum": ["passthrough", "obscure"] }
+          }
         },
         "output": {
           "type": "string",

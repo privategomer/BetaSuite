@@ -132,9 +132,9 @@ def main():
         logger.info( "BetaStare starting: backend=%s picture_sizes=%s"%(
             bu_detector.selected_backend_name(), bu_detector.get_picture_sizes() ) )
         if bu_reverse.enabled():
-            logger.info( "REVERSE MODE: windows (uncensored) %s, censored %s, trigger labels %s"%(
+            logger.info( "REVERSE MODE: windows (uncensored) %s, censored %s, trigger labels %s, activating windows %s"%(
                 bu_reverse.window_labels(), bu_reverse.censor_labels(),
-                sorted( bu_reverse.trigger_labels() ) ) )
+                sorted( bu_reverse.trigger_labels() ), sorted( bu_reverse.activating_window_labels() ) ) )
         # The library catalog keeps each photo's run in its history, as the
         # app's jobs do; a catalog that cannot be opened never stops the run.
         import betautils_catalog_history as bu_history
