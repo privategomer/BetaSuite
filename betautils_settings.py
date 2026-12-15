@@ -29,6 +29,7 @@ i18n/en-US/settings.json, and its text to CONFIG_REFERENCE.md. The
 registry tests then require its cache-key tags to be true.
 """
 
+from copy import deepcopy
 import difflib
 import fnmatch
 import functools
@@ -1067,6 +1068,15 @@ def screen_of( entry ):
 # Lookup
 # ---------------------------------------------------------------------------
 
+def processor_defaults( *path ):
+    """Return a copy of a processor block as shipped, before local overrides."""
+    import betaconfig
+    block = betaconfig._processor_defaults
+    for key in path:
+        block = block.get( key, {} )
+    return deepcopy( block )
+
+
 def _segment_matches( pattern, part ):
     return pattern == part or ( pattern in PLACEHOLDERS and isinstance( part, str ) )
 
@@ -1234,6 +1244,17 @@ _EXPECTED = {
     'labels': 'a list of labels',
     'color': 'an (r, g, b) tuple of 0 to 255', 'sizes': 'a list of whole numbers',
 }
+
+
+def missing_processor_tuning( path, expected=None ):
+    """A required processor value has no supplied or shipped source."""
+    if expected is None:
+        spec = find( path )
+        bounds = { key: getattr( spec, key ) for key in ( 'minimum', 'maximum', 'min_open', 'max_open' ) }
+        expected = f'{_EXPECTED[spec.kind]} {_range_text( bounds )}'.strip()
+        if spec.nullable:
+            expected += ' or None'
+    return RuntimeError( f'{path} is missing from the supplied settings and betaconfig.py. Expected {expected}.' )
 
 
 def check_value( where, value, spec, params_path=None ):
