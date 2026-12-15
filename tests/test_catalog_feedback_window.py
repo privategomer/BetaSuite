@@ -54,24 +54,38 @@ class TestPreviewFeedbackWindow( _Library ):
         after = self.feedback.add( whole, 10.102, 'missed' )
         self.assertEqual( [ row['at_seconds'] for row in ( before, first, last, after ) ],
                           [ 10, 10.001, 10.101, 10.102 ] )
+        self.assertEqual( [ first['time'], last['time'] ], [ 0, 0.1 ] )
         self.assertEqual( self.times( target ), [ 0, 0.1 ] )
 
         target = self.result( '-preview@11.0004s+0.1008s' )
         first = self.feedback.add( target, 0, 'missed' )
         last = self.feedback.add( target, 0.1008, 'too_much' )
         self.assertEqual( [ first['at_seconds'], last['at_seconds'] ], [ 11, 11.101 ] )
+        self.assertEqual( [ first['time'], last['time'] ], [ 0, 0.1008 ] )
         self.assertEqual( self.times( target ), [ 0, 0.1008 ] )
 
         target = self.result( '-preview@12.0s+0.1008s' )
         endpoint = self.feedback.add( target, 0.1008, 'missed' )
         self.assertEqual( endpoint['at_seconds'], 12.101 )
+        self.assertEqual( endpoint['time'], 0.1008 )
         self.assertEqual( self.times( target ), [ 0.1008 ] )
 
     def test_half_millisecond_start_stays_at_zero_on_playback( self ):
         target = self.result( '-preview@0.0625s+all' )
         first = self.feedback.add( target, 0, 'missed' )
         self.assertEqual( first['at_seconds'], 0.062 )
+        self.assertEqual( first['time'], 0 )
         self.assertEqual( self.times( target ), [ 0 ] )
+
+    def test_invalid_capture_time_is_refused_before_rounding_or_storage( self ):
+        for suffix, times in ( ( '-preview@12.0s+0.1008s', ( -0.0001, 0.1009, 0.2 ) ),
+                               ( '-preview+0.0s', ( 0.0001, ) ) ):
+            target = self.result( suffix )
+            for time in times:
+                with self.subTest( suffix=suffix, time=time ):
+                    with self.assertRaisesRegex( ValueError, '^time$' ):
+                        self.feedback.add( target, time, 'missed' )
+        self.assertEqual( self.feedback.of_item( self.digest ), [] )
 
     def test_history_without_a_parseable_window_keeps_legacy_results( self ):
         path = self._file( os.path.dirname( self.preview ), 'renamed.mp4' )
@@ -92,6 +106,7 @@ class TestPreviewFeedbackWindow( _Library ):
         renamed = self.result( '-preview+1.0s' )
         self.catalog.history.record( self._run( 'processed', output=renamed, keys=PREVIEW_KEYS ) )
         self.assertEqual( self.times( renamed ), [ 600, 601, 620, 621 ] )
+        self.assertEqual( self.feedback.add( renamed, 622, 'missed' )['time'], 622 )
 
     def test_marks_without_a_timestamp_do_not_offer_a_preview_jump( self ):
         with self.catalog.store.write() as db:
@@ -102,6 +117,16 @@ class TestPreviewFeedbackWindow( _Library ):
 
 
 class TestPreviewFeedbackList( _Results ):
+    def test_add_and_list_agree_at_the_exact_preview_endpoint( self ):
+        target = self.result( bu_cache.video_output_basename(
+            'clip', self.digest, [ 640 ], 30, 'aa1', 'bb2', 'ff3', preview_suffix='-preview@12.0s+0.1008s' ) )
+        params = { 'path': target, 'time': 0.1008, 'verdict': 'missed', 'label': None }
+        endpoint = self.ok( 'feedback.add', params )
+        self.assertEqual( ( endpoint['time'], endpoint['at_seconds'] ), ( 0.1008, 12.101 ) )
+        error = self.refused( 'feedback.add', dict( params, time=0.1009 ), 'command.bad_params' )
+        self.assertEqual( error, { 'field': 'time', 'reason': 'value' } )
+        self.assertEqual( self.ok( 'feedback.list', { 'path': target } )['records'], [ endpoint ] )
+
     def test_list_returns_only_playable_marks_in_wire_format( self ):
         other = self.result( bu_cache.video_output_basename(
             'clip', self.digest, [ 640 ], 30, 'aa1', 'bb2', 'ff3', preview_suffix='-preview@110.0s+20.0s' ) )

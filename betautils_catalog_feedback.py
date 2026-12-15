@@ -48,6 +48,10 @@ def _preview_range( name ):
     return bu_cache.parse_preview_suffix( fields['tail'], output_tail=True ) if fields else None
 
 
+def _result_preview( path, result ):
+    return _preview_range( os.path.basename( bu_index.norm( path ) ) ) if result['preview'] else None
+
+
 def _parse_name( name ):
     """A result's parsed file name (fields['kind'] video or photo), or None."""
     import betautils_catalog_scan as bu_scan
@@ -118,6 +122,11 @@ class Feedback:
         result = self.resolve( path )
         if ( time_seconds is None ) != ( result['kind'] == bu_index.PHOTO ):
             raise ValueError( 'time' )
+        preview = _result_preview( path, result )
+        length = preview['preview_seconds'] if preview is not None else None
+        # Check the requested time before source rounding can hide an overshoot.
+        if time_seconds is not None and length is not None and time_seconds > length:
+            raise ValueError( 'time' )
         keys = result['keys']
         at = None if time_seconds is None else round( float( time_seconds ) + result['offset'], 3 )
         with self.store.write() as db:
@@ -127,7 +136,7 @@ class Feedback:
                                    keys['encode'], int( result['preview'] ), self.clock(), bu_store._app_version() ) )
             record_id = cursor.lastrowid
         record = self.record( record_id )
-        record['time'] = _time( record, result )
+        record['time'] = _time( record, result, preview )
         return record
 
     def record( self, record_id ):
@@ -158,7 +167,7 @@ class Feedback:
         rows = self.store.read( 'SELECT * FROM feedback WHERE hash = ? AND detection_key = ? AND censor_key = ?'
                                 ' AND encode_key IS ? ORDER BY at_seconds, id',
                                 ( result['hash'], keys['detection'], keys['censor'], keys['encode'] ) )
-        preview = _preview_range( os.path.basename( bu_index.norm( path ) ) ) if result['preview'] else None
+        preview = _result_preview( path, result )
         if preview is not None:
             length = preview['preview_seconds']
             # Match capture's millisecond rounding so both endpoints remain selectable.
@@ -167,16 +176,11 @@ class Feedback:
         records = []
         for row in rows:
             record = record_out( row )
-            time = _time( record, result )
             if preview is not None:
                 at = record['at_seconds']
                 if at is None or at < start or ( end is not None and at > end ):
                     continue
-                # Projection back from stored milliseconds can overshoot an exact edge.
-                time = max( 0.0, time )
-                if length is not None:
-                    time = min( time, length )
-            record['time'] = time
+            record['time'] = _time( record, result, preview )
             records.append( record )
         return result, records
 
@@ -190,11 +194,17 @@ class Feedback:
         return row['hash']
 
 
-def _time( record, result ):
+def _time( record, result, preview ):
     """A record's time on the result's own timeline; None for a photo's."""
     if record['at_seconds'] is None:
         return None
-    return round( record['at_seconds'] - result['offset'], 3 )
+    time = round( record['at_seconds'] - result['offset'], 3 )
+    if preview is None:
+        return time
+    # Projection back from stored milliseconds can overshoot an exact edge.
+    time = max( 0.0, time )
+    length = preview['preview_seconds']
+    return min( time, length ) if length is not None else time
 
 
 def _result( row, kind, preview, offset ):
