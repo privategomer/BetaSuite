@@ -56,8 +56,10 @@ a filename can always be decoded back into the config that produced it.
 """
 
 import glob
+import math
 import os
 import re
+import stat
 import statistics
 
 import betaconst
@@ -373,8 +375,8 @@ def censor_identity( backend_name=None, catalog_profile=None ):
         # unnoticed: lowering shot_cut_threshold correctly rescanned and
         # found more cuts, then reused a rendered file produced from the
         # old ones.
-        'shot_cut_detection_enabled': bool( getattr( betaconfig, 'shot_cut_detection_enabled', True ) ),
-        'shot_cut_threshold':         getattr( betaconfig, 'shot_cut_threshold', 0.5 ),
+        'shot_cut_detection_enabled': betaconfig.shot_cut_detection_enabled,
+        'shot_cut_threshold':         betaconfig.shot_cut_threshold,
 
         # Structure profiles override the per-label timing values above
         # AFTER they are resolved, so the 'labels' entry does not reflect
@@ -657,7 +659,7 @@ def pic_hash_path_for( image_hash, size, min_prob, backend_name, det_key=None ):
 
 
 def shot_cut_path_for( file_hash, fps, threshold, preview_suffix='',
-                       preview_max_seconds=None ):
+                       preview_max_seconds=None, *, preview_offset_seconds=None ):
     """
     Shot-cut cache path.
 
@@ -665,54 +667,120 @@ def shot_cut_path_for( file_hash, fps, threshold, preview_suffix='',
     threshold only, never on picture_sizes / global_min_prob / backend,
     so this is its own cache rather than folded into the detection one.
 
-    preview_max_seconds is part of the key because a bounded preview
-    scan genuinely sees less of the file than an unbounded one and must
-    not be served back to a longer scan.
+    The numbers round-trip at full precision. The preview suffix is kept
+    for replay lookup. Pass the resolved offset separately to distinguish
+    previews whose display suffix rounds to the same value. A caller with
+    only a suffix can still use the offset recorded in that suffix.
     """
-    bound = '' if not preview_max_seconds else '-max%gs'%(preview_max_seconds)
-    return os.path.join( betaconst.shot_cut_dir, '%s-%g-%.3f%s%s.gz'%(
-        file_hash, fps, threshold, bound, preview_suffix ) )
+    fps = _shot_cut_number( fps, 'sample_fps', positive=True )
+    prefix = _shot_cut_prefix( file_hash, fps, threshold )
+    if preview_offset_seconds is None:
+        preview = parse_preview_suffix( preview_suffix )
+        preview_offset_seconds = preview['offset_seconds'] if preview is not None else 0.0
+    offset = _shot_cut_number( preview_offset_seconds, 'preview_offset_seconds' )
+    bound = ( '' if preview_max_seconds is None else
+              f"-max{_shot_cut_number( preview_max_seconds, 'preview_max_seconds' )!r}s" )
+    return f'{prefix}at{offset!r}{bound}{preview_suffix}.gz'
+
+
+def _shot_cut_number( value, name, *, positive=False, upper=math.inf ):
+    try:
+        number = float( value ) if type( value ) in ( int, float ) else math.nan
+    except OverflowError:
+        number = math.inf
+    if not math.isfinite( number ) or number < 0 or number > upper or ( positive and number == 0 ):
+        minimum = '(0' if positive else '[0'
+        maximum = 'infinity)' if math.isinf( upper ) else f'{upper}]'
+        raise ValueError( f'{name}={value!r} must be a finite number in {minimum}, {maximum}' )
+    return number or 0.0  # Signed zero makes the same cut decision.
+
+
+_SHOT_CUT_VERSION = 2
+_SHOT_CUT_MARKER = f'sc{_SHOT_CUT_VERSION}'
+
+
+def _shot_cut_prefix( file_hash, fps, threshold ):
+    prefix = os.path.join( betaconst.shot_cut_dir, f'{file_hash}-{_SHOT_CUT_MARKER}-' )
+    if fps is None:
+        return prefix
+    return ( f"{prefix}{_shot_cut_number( fps, 'sample_fps', positive=True )!r}"
+             f"-t{_shot_cut_number( threshold, 'shot_cut_threshold', upper=1 )!r}-" )
+
+
+_SHOT_CUT_NUMBER = r'[0-9]+(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?'
+_SHOT_CUT_TAIL = (
+    rf'(?:-max(?P<max>{_SHOT_CUT_NUMBER})s)?'
+    r'(?P<preview>-preview(?:@(?P<suffix_offset>[0-9]+(?:\.[0-9]+)?)s)?'
+    r'(?:\+(?:[0-9]+(?:\.[0-9]+)?s|all))?)?\.gz' )
+_SHOT_CUT_NAME = re.compile(
+    rf'(?P<hash>[0-9a-f]+)-{_SHOT_CUT_MARKER}-(?P<fps>{_SHOT_CUT_NUMBER})-t(?P<threshold>{_SHOT_CUT_NUMBER})'
+    rf'-at(?P<offset>{_SHOT_CUT_NUMBER})' + _SHOT_CUT_TAIL )
+_LEGACY_SHOT_CUT_NAME = re.compile(
+    rf'(?P<hash>[0-9a-f]+)-(?P<fps>{_SHOT_CUT_NUMBER})-(?P<threshold>[0-9]+\.[0-9]{{3}})'
+    + _SHOT_CUT_TAIL )
 
 
 def parse_shot_cut_path( path ):
     """
-    Pull a shot-cut cache filename apart: the inverse of shot_cut_path_for.
+    Inspect a current or archived shot-cut filename.
 
-    Offline tools (betabench, the tuning replay) read caches a run
-    already wrote and need the WINDOW that run scanned, which the
-    filename records and the cut list does not: '-max<N>s' is a
-    preview's bound and '-preview@<X>s' its offset (then '+<length>s'
-    or '+all', see preview_cache_suffix). Before this existed
-    they globbed on the hash and took whichever file was newest, then
-    guessed the window from the spread of their own detections.
-
-    Returns:
-        A dict with file_hash, fps, threshold, max_seconds (None for a
-        whole-file scan), preview_suffix and offset_seconds, or None
-        when the name is not a shot-cut cache this module wrote.
+    In version 1 the threshold and offset describe the rounded values
+    printed in the name. Only version 2 establishes exact provenance
+    for automatic lookup. Invalid or foreign filenames return None.
     """
     base = os.path.basename( path )
-    if not base.endswith( '.gz' ):
-        return None
-    match = _SHOT_CUT_NAME.match( base[ : -len( '.gz' ) ] )
+    match = _SHOT_CUT_NAME.fullmatch( base )
+    legacy = match is None
+    if legacy:
+        match = _LEGACY_SHOT_CUT_NAME.fullmatch( base )
     if not match:
         return None
-    offset = match.group( 'offset' )
-    max_seconds = match.group( 'max' )
+    fields = match.groupdict()
+    try:
+        fps = _shot_cut_number( float( fields['fps'] ), 'sample_fps', positive=True )
+        threshold = _shot_cut_number( float( fields['threshold'] ), 'shot_cut_threshold', upper=1 )
+        offset = _shot_cut_number( float( fields.get( 'offset' ) or fields['suffix_offset'] or 0 ),
+                                   'preview_offset_seconds' )
+        bound = ( None if fields['max'] is None else
+                  _shot_cut_number( float( fields['max'] ), 'preview_max_seconds' ) )
+    except ValueError:
+        return None
     return {
-        'file_hash': match.group( 'hash' ),
-        'fps': float( match.group( 'fps' ) ),
-        'threshold': float( match.group( 'threshold' ) ),
-        'max_seconds': float( max_seconds ) if max_seconds else None,
-        'preview_suffix': match.group( 'preview' ) or '',
-        'offset_seconds': float( offset ) if offset else 0.0,
+        'file_hash': fields['hash'],
+        'fps': fps,
+        'threshold': threshold,
+        'max_seconds': bound,
+        'preview_suffix': fields['preview'] or '',
+        'offset_seconds': offset,
+        'version': 1 if legacy else _SHOT_CUT_VERSION,
     }
 
 
-_SHOT_CUT_NAME = re.compile(
-    r'^(?P<hash>[0-9a-f]+)-(?P<fps>[0-9.e+]+)-(?P<threshold>[0-9]+\.[0-9]{3})'
-    r'(?:-max(?P<max>[0-9.e+]+)s)?'
-    r'(?P<preview>-preview(?:@(?P<offset>[0-9.]+)s)?(?:\+(?:[0-9.]+s|all))?)?$' )
+def discover_shot_cut_caches( threshold, *, file_hash=None, fps=None ):
+    """Current scans at an exact threshold, newest first, optionally limited by hash and cadence."""
+    threshold = _shot_cut_number( threshold, 'shot_cut_threshold', upper=1 )
+    if file_hash is None:
+        directory = glob.escape( betaconst.shot_cut_dir )
+        pattern = os.path.join( directory, f'*-{_SHOT_CUT_MARKER}-*.gz' )
+    else:
+        pattern = glob.escape( _shot_cut_prefix( file_hash, fps, threshold ) ) + '*.gz'
+    found = []
+    for path in glob.glob( pattern ):
+        parsed = parse_shot_cut_path( path )
+        if not parsed or parsed['version'] != _SHOT_CUT_VERSION or parsed['threshold'] != threshold:
+            continue
+        if file_hash is not None and parsed['file_hash'] != file_hash:
+            continue
+        if fps is not None and parsed['fps'] != fps:
+            continue
+        try:
+            info = os.stat( path )
+        except OSError:
+            continue  # The entry may have disappeared since discovery.
+        if stat.S_ISREG( info.st_mode ):
+            found.append( ( -info.st_mtime_ns, path, parsed ) )
+    found.sort( key=lambda item: item[ :2 ] )
+    return [ ( path, parsed ) for _, path, parsed in found ]
 
 
 def shot_cut_caches_for( file_hash, fps, threshold ):
@@ -730,30 +798,9 @@ def shot_cut_caches_for( file_hash, fps, threshold ):
     Returns:
         A list of (path, parsed) pairs, parsed as parse_shot_cut_path.
     """
-    if fps is None:
-        prefix = os.path.join( betaconst.shot_cut_dir, '%s-'%( file_hash, ) )
-    else:
-        prefix = os.path.join( betaconst.shot_cut_dir, '%s-%g-%.3f'%( file_hash, fps, threshold ) )
-    found = []
-    for path in glob.glob( glob.escape( prefix ) + '*.gz' ):
-        parsed = parse_shot_cut_path( path )
-        if not parsed or parsed['file_hash'] != file_hash:
-            continue
-        if fps is not None and abs( parsed['fps'] - float( fps ) ) > 1e-9:
-            continue
-        if abs( parsed['threshold'] - float( threshold ) ) > 5e-4:
-            continue
-        found.append( ( path, parsed ) )
-    # No bound means the scan ran to the end of the file. That includes
-    # a '-preview+all' scan of a file shorter than its slice, which betatv
-    # processes whole, so it is a whole-file measurement too.
-    newest_first = lambda item: os.path.getmtime( item[0] )
-    whole = [ item for item in found if item[1]['max_seconds'] is None ]
-    if fps is None:
-        whole.sort( key=newest_first, reverse=True )
-    sliced = sorted( ( item for item in found if item not in whole ),
-                     key=newest_first, reverse=True )
-    return whole + sliced
+    found = discover_shot_cut_caches( threshold, file_hash=file_hash, fps=fps )
+    found.sort( key=lambda item: item[1]['max_seconds'] is not None or item[1]['offset_seconds'] != 0 )
+    return found
 
 
 def transcode_path_for( file_hash ):

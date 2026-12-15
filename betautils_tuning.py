@@ -340,8 +340,11 @@ def replay_tracking_context( file_hash, video_path, cache_paths, backend_name,
         never scanned), profile_name, sample_fps and signals.
     """
     detection_name = ( bu_cache.parse_any_cache_name( cache_paths[0] ) or {} ) if cache_paths else {}
-    duration_seconds = bu_video.probe_duration_seconds( video_path )
-    if shot_cuts_by_hash is not None and file_hash in shot_cuts_by_hash:
+    enabled = betaconfig.shot_cut_detection_enabled
+    duration_seconds = bu_video.probe_duration_seconds( video_path ) if enabled else None
+    if not enabled:
+        tracking_cuts, signals = None, bu_detector.structure_signals( None, None )
+    elif shot_cuts_by_hash is not None and file_hash in shot_cuts_by_hash:
         tracking_cuts = shot_cuts_by_hash[file_hash]
         signals = bu_detector.structure_signals( tracking_cuts, duration_seconds )
     else:
@@ -350,11 +353,12 @@ def replay_tracking_context( file_hash, video_path, cache_paths, backend_name,
         # used. Betatv scans at the global rate, so after the global rate
         # changes, every earlier run's cuts sit under the old one.
         cached = None
+        suffix = detection_name.get( 'preview_suffix', '' )
         for scan_fps in ( betaconfig.video_censor_fps, None ):
             cached = bu_video.cached_shot_cuts(
                 file_hash, scan_fps,
-                getattr( betaconfig, 'shot_cut_threshold', 0.5 ), duration_seconds,
-                prefer_preview_suffix=detection_name.get( 'preview_suffix', '' ) )
+                betaconfig.shot_cut_threshold, duration_seconds,
+                prefer_preview_suffix=suffix, require_preview_suffix=bool( suffix ) )
             if cached is not None:
                 break
         if cached is None:
