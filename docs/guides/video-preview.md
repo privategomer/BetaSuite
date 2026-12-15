@@ -19,6 +19,10 @@
    completed copy under **Result locations** and check the rest of the video
    too. Use **Back to Library** to return to the drawer or Queue opener
 
+Select a feedback mark to jump to that moment. The preview lists marks for
+the same source and matching processing settings within its playable slice.
+Marks outside the slice stay saved.
+
 With the same settings and detections, a preview and full run use the same
 per-frame processing rules. The slice limits which frames and timeline
 context the preview can use. It can show a missed detection, a broken track,
