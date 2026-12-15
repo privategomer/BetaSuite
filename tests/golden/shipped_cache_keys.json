@@ -60,62 +60,62 @@
   "encode": "5bbe"
  },
  "nudenet_v3/640m/none/reverse_off/preview_off": {
-  "censor": "f3d2fb",
+  "censor": "b81fbe",
   "detection": "a58d9f",
   "encode": "1638"
  },
  "nudenet_v3/640m/none/reverse_off/preview_on": {
-  "censor": "f3d2fb",
+  "censor": "b81fbe",
   "detection": "a58d9f",
   "encode": "5bbe"
  },
  "nudenet_v3/640m/none/reverse_on/preview_off": {
-  "censor": "6a173a",
+  "censor": "81c923",
   "detection": "a58d9f",
   "encode": "1638"
  },
  "nudenet_v3/640m/none/reverse_on/preview_on": {
-  "censor": "6a173a",
+  "censor": "81c923",
   "detection": "a58d9f",
   "encode": "5bbe"
  },
  "nudenet_v3/640m/none/reverse_on_person_windows/preview_off": {
-  "censor": "c9bb60",
+  "censor": "b592e7",
   "detection": "a58d9f",
   "encode": "1638"
  },
  "nudenet_v3/640m/none/reverse_on_person_windows/preview_on": {
-  "censor": "c9bb60",
+  "censor": "b592e7",
   "detection": "a58d9f",
   "encode": "5bbe"
  },
  "nudenet_v3/640m/suite/reverse_off/preview_off": {
-  "censor": "2e8782",
+  "censor": "6fcbc4",
   "detection": "a58d9f",
   "encode": "1638"
  },
  "nudenet_v3/640m/suite/reverse_off/preview_on": {
-  "censor": "2e8782",
+  "censor": "6fcbc4",
   "detection": "a58d9f",
   "encode": "5bbe"
  },
  "nudenet_v3/640m/suite/reverse_on/preview_off": {
-  "censor": "3b847f",
+  "censor": "577654",
   "detection": "a58d9f",
   "encode": "1638"
  },
  "nudenet_v3/640m/suite/reverse_on/preview_on": {
-  "censor": "3b847f",
+  "censor": "577654",
   "detection": "a58d9f",
   "encode": "5bbe"
  },
  "nudenet_v3/640m/suite/reverse_on_person_windows/preview_off": {
-  "censor": "51a16f",
+  "censor": "695b1d",
   "detection": "a58d9f",
   "encode": "1638"
  },
  "nudenet_v3/640m/suite/reverse_on_person_windows/preview_on": {
-  "censor": "51a16f",
+  "censor": "695b1d",
   "detection": "a58d9f",
   "encode": "5bbe"
  },

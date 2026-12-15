@@ -83,7 +83,7 @@ BetaSuite releases follow [semantic versioning](https://semver.org/).
 ### Changed
 
 - NudeNet 320n, NudeNet 640m and RetinaNet keep raw scores strictly above `global_min_prob` (shipped at 0.12). Per-label settings still govern downstream admission. The local loader reports and ignores retired NudeNet `candidate_floor` overrides and preserves other settings in the block. Remove the retired entry and set the global floor separately if you intend a change for every model
-- NudeNet 640m uses downstream defaults of 0.14 for Male face and 0.30 for Female face. When both face scores exceed their effective cutoffs and each box uniquely matches the other at the same instant with at least 0.95 intersection over union, the rule keeps the original Male face detection. Selecting only Female face leaves that pair uncensored. The face suppression rule is specific to 640m
+- NudeNet 640m uses downstream defaults of 0.14 for Male face and 0.30 for Female face. The default minimum overlap is 0.975 intersection over union. When both scores exceed their cutoffs and each box uniquely matches the other at the same instant at or above that overlap, the rule keeps the original Male face detection. Selecting only Female face leaves that pair uncensored. Below the overlap cutoff, Female face remains eligible. Changing the overlap setting re-renders 640m results using cached detections
 
 - Debug overlays draw labeled, colored boxes for all qualifying classes using their effective confidence, padding, geometry and applicable tracking settings, including labels outside the ordinary censor selection
 

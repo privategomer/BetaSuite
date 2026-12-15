@@ -1048,7 +1048,7 @@ A margin rule requires both `min_iou` and `margin`. A zero margin allows a tie.
 NudeNet 640m has one additional rule under `face_femme`:
 
 ```python
-{ 'suppressed_by': 'face_masc', 'condition': '640m_face_thresholds', 'min_iou': 0.95 }
+{ 'suppressed_by': 'face_masc', 'condition': '640m_face_thresholds', 'min_iou': 0.975 }
 ```
 
 This condition takes the place of a margin. At the same instant, both
@@ -1058,6 +1058,11 @@ eligible counterpart with intersection over union at least `min_iou`.
 The pair keeps the original Male face score and box. Selecting only
 Female face leaves that pair uncensored. The surviving detection still
 has to qualify independently for a reverse trigger or a person window.
+Below the overlap cutoff, each detection stays eligible for its own
+label. This preserves Female face coverage when the boxes nearly match,
+including coverage between video samples. An explicit `min_iou` of
+0.95 still applies if configured.
+
 Set a different Male face cutoff in
 `detector_backend['nudenet_v3']['variants']['640m']['item_overrides']['face_masc']`.
 This changes rendering, including decisions that use an unselected face
