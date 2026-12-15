@@ -80,6 +80,7 @@ def context():
     detection_keys = { fps: { size: bu_hash.dictionary_hash( bu_cache.detection_identity( backend, size, fps ),
                                                            betaconst.detection_key_len ) for size in sizes }
                        for fps in rates }
+    video_keys = bu_cache.video_censor_keys( backend )
     return {
         'identity': bu_estimate.identity(),
         'probe_fingerprint': bu_probe.fingerprint(),
@@ -100,7 +101,8 @@ def context():
         'video_detection_keys': detection_keys,
         'backend': backend,
         'min_prob': bu_detector.global_min_prob(),
-        'censor_key': bu_cache.censor_key(),
+        'censor_key': video_keys[None],
+        'video_censor_keys': video_keys,
         'photo_censor_key': bu_cache.photo_censor_key(),
     }
 
@@ -226,18 +228,32 @@ def _video_cache_state( digest, suffix, ctx, sample_fps ):
     return bu_estimate.FRESH
 
 
+def _declared_profile( path, digest, ctx, types ):
+    """Use the same saved decision for detection cost and render history."""
+    import betautils_catalog_types as bu_types
+
+    rules = ctx.get( 'profile_rules' )
+    if rules is None:
+        return None
+    declared = ( types.declared( path, digest, rules=rules ) if types is not None
+                 else bu_types.declared_for( path, rules=rules ) )
+    return declared[0] if declared is not None else None
+
+
 def _sample_rate( path, digest, facts, duration, suffix, ctx, types ):
     """Cadence for an exact window, or the highest possible rate if it still needs a scan."""
-    import betautils_catalog_types as bu_types
+    declared = _declared_profile( path, digest, ctx, types )
+    return _rate_for_profile( declared, digest, facts, duration, suffix, ctx )
+
+
+def _rate_for_profile( declared, digest, facts, duration, suffix, ctx ):
     import betautils_detector as bu_detector
 
     rules = ctx.get( 'profile_rules' )
     if rules is None:
         return ctx['sample_fps'], True
-    declared = ( types.declared( path, digest, rules=rules ) if types is not None
-                 else bu_types.declared_for( path, rules=rules ) )
     if declared is not None:
-        return rules.sample_fps( declared[0] ), True
+        return rules.sample_fps( declared ), True
     if not ctx['scan_enabled']:
         return rules.sample_fps( rules.measured( None )[0] ), True
     rates = rules.automatic_rates()
@@ -313,6 +329,7 @@ def answer( files, ctx, timings, hash_of, censor_seen, probe=None, probed=None, 
         if photo_measured[rate] is None and measured[rate] is not None:
             photo_measured[rate] = measured[rate]   # the probe's, as a video's would be
     kinds = set()
+    look_keys = set()
     if measured['detect_runs'] or measured['render_runs']:
         basis = 'history'
     else:
@@ -334,14 +351,16 @@ def answer( files, ctx, timings, hash_of, censor_seen, probe=None, probed=None, 
                 total += seconds
             continue
         kinds.add( bu_index.VIDEO )
+        digest = hash_of( path )
+        declared = _declared_profile( path, digest, ctx, types )
+        look_keys.add( ctx['video_censor_keys'][declared] if 'video_censor_keys' in ctx else ctx['censor_key'] )
         facts = stream_facts( path, probe )
         if facts is None:
             rows.append( { 'seconds': None, 'detect_cache': None } )
             known = False
             continue
         duration, suffix = _video_window( facts, ctx )
-        digest = hash_of( path )
-        sample_fps, exact = _sample_rate( path, digest, facts, duration, suffix, ctx, types )
+        sample_fps, exact = _rate_for_profile( declared, digest, facts, duration, suffix, ctx )
         detect_cache = _video_cache_state( digest, suffix, ctx, sample_fps ) if exact else bu_estimate.FRESH
         if probe_plan is not None:
             probe_plan['videos'][path] = ( sample_fps, digest )
@@ -356,11 +375,8 @@ def answer( files, ctx, timings, hash_of, censor_seen, probe=None, probed=None, 
             known = False
         else:
             total += seconds
-    look_keys = set()
     if bu_index.PHOTO in kinds:
         look_keys.add( ctx.get( 'photo_censor_key', ctx['censor_key'] ) )
-    if bu_index.VIDEO in kinds:
-        look_keys.add( ctx['censor_key'] )
     return {
         'files': rows,
         'seconds': round( total, 1 ) if known else None,

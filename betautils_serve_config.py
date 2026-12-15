@@ -249,7 +249,12 @@ def _edit_at( current, data, updates, removals, *, isolated=False, saved_text=No
     # value actually changes.
     may_move = set()
     for path in list( updates ) + list( removals ):
-        if bu_store._get( evaluation.before_values, path ) != bu_store._get( evaluation.values, path ):
+        before = bu_store._get( evaluation.before_values, path )
+        after = bu_store._get( evaluation.values, path )
+        # Dict equality misses a new first match and its possible change of sample rate.
+        if path == ( 'profile_by_path_pattern', ) and isinstance( before, dict ) and isinstance( after, dict ):
+            before, after = list( before.items() ), list( after.items() )
+        if before != after:
             may_move |= bu_settings.find( path ).may_move
     result = { 'moves': moves, 'may_move': [ kind for kind in bu_settings.CACHE_KEYS
                                             if kind in may_move and kind not in moves ],

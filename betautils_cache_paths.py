@@ -39,7 +39,8 @@ more. All three appear in the final output filename.
       every tracking/smoothing/suppression tunable resolved for the
       active backend, the censor-overlap and censor-scale strategies,
       the geometry sanity filter, cross-size dedup, and the debug
-      overlay flag.
+      overlay flag. Videos also key the profile decision, tracking
+      semantics and the cadence of an enabled shot scan.
 
   encode key     "e<4 hex>"   how the finished frames are compressed
       codec, CRF, preset, container.
@@ -302,16 +303,43 @@ def _profiles_identity( backend_name ):
 
 
 def censor_identity( backend_name=None, catalog_profile=None ):
+    """Config-wide identity for drafts, including order lost to sorted dictionary hashes."""
+    identity = _censor_settings( backend_name )
+    patterns = identity['profile_by_path_pattern']
+    if isinstance( patterns, dict ) and len( patterns ) > 1:
+        identity['path_pattern_order'] = list( patterns )
+    _include_profile_ties( identity )
+    if catalog_profile:
+        identity['catalog_profile'] = catalog_profile
+    return identity
+
+
+def _include_profile_ties( identity ):
+    # The first automatic variant at a given threshold wins a tie.
+    # Ignore manual profiles and the order between different thresholds.
+    profiles = identity['profiles'] or {}
+    if ( not isinstance( profiles, dict ) or not identity['default_profile_enabled']
+         or not identity['shot_cut_detection_enabled'] ):
+        return
+    match_on = profiles.get( 'match_on', 'cuts_per_min' )
+    variants = profiles.get( 'variants' )
+    if not isinstance( match_on, str ) or not isinstance( variants, dict ):
+        return  # Invalid drafts still need their validation diagnostics.
+    threshold = bu_detector.PROFILE_THRESHOLD_KEYS.get( match_on )
+    groups = {}
+    for name, variant in variants.items():
+        if isinstance( variant, dict ) and not variant.get( 'manual_only' ):
+            value = variant.get( threshold, 0 )
+            if isinstance( value, ( int, float ) ):
+                groups.setdefault( value, [] ).append( name )
+    ties = sorted( names for names in groups.values() if len( names ) > 1 )
+    if ties:
+        identity['profile_ties'] = ties
+
+
+def _censor_settings( backend_name=None ):
     """
     Everything that changes rendered output for a FIXED set of detections.
-
-    catalog_profile is the structure profile the library catalog chose for
-    this one file (betautils_catalog_types), if it chose one: a type pin,
-    or the folder rule of a watched folder outside the 1.x roots. Neither
-    is in the config keyed below, so the choice is keyed itself, and only
-    while there is one: every other file keeps its key and its finished
-    output, and turning a pin or a folder rule on or off can never reuse
-    an output rendered under another profile.
 
     Resolved against a specific backend AND variant, because per-label
     tracking settings (track_max_gap, min_prob, interpolation,
@@ -463,8 +491,6 @@ def censor_identity( backend_name=None, catalog_profile=None ):
         # Earlier diagnostic renders and chunks used synthetic tuning
         # even though 'labels' already recorded the configured values.
         identity['debug_resolved_tuning'] = 1
-    if catalog_profile:
-        identity['catalog_profile'] = catalog_profile
     return identity
 
 
@@ -552,14 +578,58 @@ def censor_uses_feathered_shape( per_label ):
 
 
 def censor_key( backend_name=None, catalog_profile=None ):
-    """Short key for censor_identity(). See this module's docstring."""
-    identity = censor_identity( backend_name, catalog_profile )
+    """Video key for callers with a pin or global settings but no source path."""
+    if catalog_profile is None:
+        declared = bu_detector.declared_profile_selection( backend_name=backend_name )
+        catalog_profile = declared[0] if declared is not None else None
+    return video_censor_key( catalog_profile, backend_name )
+
+
+def video_censor_identity( backend_name=None ):
+    """Video settings shared by automatic selection and every declared choice."""
+    identity = _censor_settings( backend_name )
+    # Earlier renders and paused chunks can group distinct hits by padded
+    # start time. Their names cannot prove the original sample grouping.
+    identity['video_tracking_version'] = 2
+    if identity['shot_cut_detection_enabled']:
+        # Detection can use a profile rate even when the scan rate changes.
+        identity['shot_cut_fps'] = float( betaconfig.video_censor_fps )
+    _include_profile_ties( identity )
+    return identity
+
+
+def _video_selection( identity, declared_profile ):
+    # An automatic choice is determined by the keyed source, slice, scan
+    # and profile rules. Keep it predictable before a single-rate scan.
+    if declared_profile is None:
+        return identity
+    # A copy may have a different winning rule even with identical bytes
+    # and settings. Once resolved, losing rules cannot change this render.
+    selected = dict( identity, declared_profile=declared_profile )
+    del selected['force_structure_profile'], selected['profile_by_path_pattern'], selected['profile_by_source_dir']
+    selected.pop( 'profile_ties', None )
+    selected.pop( 'default_profile_enabled' )
+    selected['profiles'] = identity['profiles']['variants'][declared_profile]
+    return selected
+
+
+def video_censor_key( declared_profile=None, backend_name=None ):
+    """Render and resume key for one profile selection."""
+    identity = _video_selection( video_censor_identity( backend_name ), declared_profile )
     return _keyed( 'censor', identity, betaconst.censor_key_len )
+
+
+def video_censor_keys( backend_name=None ):
+    """Freeze all possible video look keys for an estimate without writing manifests."""
+    identity = video_censor_identity( backend_name )
+    variants = ( identity['profiles'] or {} ).get( 'variants' ) or {}
+    return { name: bu_hash.dictionary_hash( _video_selection( identity, name ), betaconst.censor_key_len )
+             for name in ( None, *variants ) }
 
 
 def photo_censor_key( backend_name=None ):
     """Exclude outputs made before photos used the video filters, keeping raw caches and video keys."""
-    identity = censor_identity( backend_name )
+    identity = _censor_settings( backend_name )
     identity['photo_frame_filters'] = 1
     return _keyed( 'censor', identity, betaconst.censor_key_len )
 

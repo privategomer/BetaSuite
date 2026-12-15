@@ -202,7 +202,9 @@ class TestDebugConfidence( unittest.TestCase ):
             self.assertEqual( rows, hashes.read_json( cache.box_hash_path_for( digest, size, fps, floor, backend ) ) )
             self.assertEqual( rows, hashes.read_json( cache.pic_hash_path_for( digest, size, floor, backend ) ) )
             with overrides_applied( { ('debug_mode',): 0 } ):
-                self.assertEqual( ('b7cc61', '7b57b6'), ( cache.censor_key(), cache.photo_censor_key() ) )
+                # Only the video key moves for tracking and shot scan compatibility.
+                self.assertNotEqual( 'b7cc61', cache.censor_key() )
+                self.assertEqual( ('07aa38', '7b57b6'), ( cache.censor_key(), cache.photo_censor_key() ) )
 
 
 if __name__ == '__main__':
