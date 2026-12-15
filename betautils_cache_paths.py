@@ -305,6 +305,9 @@ def _profiles_identity( backend_name ):
 def censor_identity( backend_name=None, catalog_profile=None ):
     """Config-wide identity for drafts, including order lost to sorted dictionary hashes."""
     identity = _censor_settings( backend_name )
+    # Older chunks can group hits by padded start instead of sample time.
+    # Upgrade reporting and video reuse must agree that these expire.
+    identity['video_tracking_version'] = 2
     patterns = identity['profile_by_path_pattern']
     if isinstance( patterns, dict ) and len( patterns ) > 1:
         identity['path_pattern_order'] = list( patterns )
@@ -587,14 +590,13 @@ def censor_key( backend_name=None, catalog_profile=None ):
 
 def video_censor_identity( backend_name=None ):
     """Video settings shared by automatic selection and every declared choice."""
-    identity = _censor_settings( backend_name )
-    # Earlier renders and paused chunks can group distinct hits by padded
-    # start time. Their names cannot prove the original sample grouping.
-    identity['video_tracking_version'] = 2
+    identity = censor_identity( backend_name )
+    # A draft has no source. At runtime the winning declaration alone
+    # captures the effect of reordering otherwise identical patterns.
+    identity.pop( 'path_pattern_order', None )
     if identity['shot_cut_detection_enabled']:
         # Detection can use a profile rate even when the scan rate changes.
         identity['shot_cut_fps'] = float( betaconfig.video_censor_fps )
-    _include_profile_ties( identity )
     return identity
 
 

@@ -16,6 +16,7 @@ import betautils_detector as detector
 import betautils_job as job
 import betautils_serve_config as serve_config
 import betautils_serve_estimate as estimate
+import betautils_upgrade_activation as upgrade
 import betautils_video as video
 from tests import config_harness as harness
 from tests.test_betatv_end_to_end import BetaTvHarness, _build_clip
@@ -113,6 +114,7 @@ class TestDeclaredRenders( BetaTvHarness ):
         betaconfig.force_structure_profile = 'quick_cut'
         before = self.render( self.clip, 'quick_cut' )
         self.assertEqual( 18, before['sample_fps'] )
+        self.assertEqual( before['censor_key'], estimate.context()['censor_key'] )
         frames = self.detector.frames_seen
         betaconfig.video_censor_fps = 15
         after = self.render( self.clip, 'quick_cut' )
@@ -159,6 +161,8 @@ class TestRenderSettings( unittest.TestCase ):
         for enabled, legacy, photo in ( (True, 'b43bf5', '2c804b'), (False, '644732', 'fd8163') ):
             betaconfig.shot_cut_detection_enabled = enabled
             self.assertEqual( photo, cache.photo_censor_key() )
+            current = store.current_keys()
+            self.assertEqual( 'rerender', upgrade.regeneration( dict( current, censor=legacy ), current ) )
             for preview in ( False, True ):
                 with self.subTest( scan=enabled, preview=preview ):
                     paths = betatv._build_paths( folder, 'clip', 'a' * 16, [320], preview, 0, 1, 2 )

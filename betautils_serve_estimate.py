@@ -81,6 +81,7 @@ def context():
                                                            betaconst.detection_key_len ) for size in sizes }
                        for fps in rates }
     video_keys = bu_cache.video_censor_keys( backend )
+    declared = rules.declared( None )
     return {
         'identity': bu_estimate.identity(),
         'probe_fingerprint': bu_probe.fingerprint(),
@@ -101,7 +102,7 @@ def context():
         'video_detection_keys': detection_keys,
         'backend': backend,
         'min_prob': bu_detector.global_min_prob(),
-        'censor_key': video_keys[None],
+        'censor_key': video_keys[declared[0] if declared is not None else None],
         'video_censor_keys': video_keys,
         'photo_censor_key': bu_cache.photo_censor_key(),
     }
