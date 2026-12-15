@@ -26,10 +26,12 @@ class Capture:
         self.on_grab = on_grab
         self.count = count
         self.position = 0
+        self.seeks = []
         self.grabs = self.retrieves = 0
         self.released = False
 
     def set( self, prop, target ):
+        self.seeks.append( ( prop, target ) )
         self.position = target if target < 6 else target - 2
         return True
 
@@ -41,6 +43,8 @@ class Capture:
         return self.position <= self.count
 
     def retrieve( self ):
+        if self.grabs == 0:
+            raise AssertionError( "No frame was grabbed before retrieval" )
         self.retrieves += 1
         return True, np.full( ( 1, 1, 3 ), self.position - 1, np.uint8 )
 
@@ -55,19 +59,26 @@ class TestDecoderResume( unittest.TestCase ):
         self.addCleanup( signals.clear )
 
     def test_every_split_matches_the_original_preview( self ):
-        for offset, limit, duration in ( ( 0.16, 12, None ), ( 0.16, None, None ),
-                                         ( 0.16, None, 0.75 ), ( 0.76, 12, None ) ):
+        # The last preview seeks to frame 8 but the decoder lands on frame 6.
+        for offset, limit, duration, seek_frame, first_pixel in (
+                ( 0.0, 12, None, 0, 0 ),
+                ( 0.16, 12, None, 2, 2 ),
+                ( 0.16, None, None, 2, 2 ),
+                ( 0.16, None, 0.75, 2, 2 ),
+                ( 0.76, 12, None, 8, 6 ) ):
             def sample( split ):
                 cap = Capture()
                 rows = [ ( index, t, int( frame.item( 0 ) ) ) for index, t, frame in
                          video.iter_sampled_frames( cap, 10, 40, offset, limit, duration, split ) ]
                 self.assertEqual( cap.retrieves, len( rows ) )
-                if not rows and ( limit or duration ):
+                if rows:
+                    self.assertEqual( cap.seeks, [ ( video.cv2.CAP_PROP_POS_FRAMES, seek_frame ) ] )
+                elif limit or duration:
                     self.assertEqual( cap.grabs, 0 )
                 return rows
 
             cold = sample( 0 )
-            self.assertEqual( cold[0][2], 2 if offset == 0.16 else 6 )
+            self.assertEqual( cold[0][2], first_pixel )
             self.assertEqual( cold[0][2], cold[1][2] )
             self.assertGreater( cold[-1][2], 6 )
             for split in range( len( cold ) + 1 ):
@@ -176,5 +187,6 @@ class TestDecoderResume( unittest.TestCase ):
                 self.assertEqual( run(), boxes )
                 self.assertFalse( hashes.has_checkpoint( path ) )
             self.assertEqual( inferred, [ 8, 9, 10, 11 ] )
+            self.assertEqual( resumed.seeks, [ ( video.cv2.CAP_PROP_POS_FRAMES, 0 ) ] )
             self.assertTrue( resumed.released )
             self.assertTrue( os.path.exists( path ) )
