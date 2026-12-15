@@ -31,7 +31,10 @@ THE PROBE
     is not tried again for the same settings.
 """
 
+import copy
+import math
 import os
+import threading
 
 import betautils_estimate as bu_estimate
 import betautils_protocol as bu_proto
@@ -65,21 +68,37 @@ def context():
     import betaconst
     import betautils_cache_paths as bu_cache
     import betautils_detector as bu_detector
+    import betautils_estimate_probe as bu_probe
+    import betautils_hash as bu_hash
+    from betautils_structure_profile import ProfileRules
+
     backend = bu_detector.selected_backend_name()
     sizes = list( bu_detector.get_picture_sizes( backend ) )
+    rules = copy.deepcopy( ProfileRules.current( backend ) )
+    rates = { rules.sample_fps( name ) for name in rules.variants }
+    rates.add( rules.base_fps )
+    # Compute the runtime keys without recording extra run-key entries for an estimate.
+    detection_keys = { fps: { size: bu_hash.dictionary_hash( bu_cache.detection_identity( backend, size, fps ),
+                                                           betaconst.detection_key_len ) for size in sizes }
+                       for fps in rates }
     return {
         'identity': bu_estimate.identity(),
+        'probe_fingerprint': bu_probe.fingerprint(),
         'preview': bool( getattr( betaconfig, 'preview_mode_enabled', False ) ),
         'preview_max': getattr( betaconfig, 'preview_max_seconds', 20 ),
         'preview_start': getattr( betaconfig, 'preview_start_seconds', None ),
         'preview_random': getattr( betaconfig, 'preview_random_slice', False ),
         'encode_preset': getattr( betaconfig, 'encode_preset', 'fast' ),
         'preview_encode_preset': getattr( betaconfig, 'preview_encode_preset', 'ultrafast' ),
-        'sample_fps': getattr( betaconfig, 'video_censor_fps', None ),
+        'sample_fps': rules.base_fps,
+        'profile_rules': rules,
+        'scan_enabled': getattr( betaconfig, 'shot_cut_detection_enabled', True ),
+        'scan_threshold': getattr( betaconfig, 'shot_cut_threshold', 0.5 ),
         'sizes': sizes,
         # The worker can have different model weights or NMS settings
         # by the time the catalog is read. Pin every size in this view.
-        'detection_keys': { size: bu_cache.detection_key( backend, size ) for size in sizes },
+        'detection_keys': detection_keys[rules.base_fps],
+        'video_detection_keys': detection_keys,
         'backend': backend,
         'min_prob': getattr( betaconfig, 'global_min_prob', betaconst.global_min_prob ),
         'censor_key': bu_cache.censor_key(),
@@ -161,17 +180,18 @@ def _video_window( facts, ctx ):
 
 
 def cache_state( digest, facts, ctx ):
-    """Whether the detections for this run or fixed preview are on disk."""
-    return _video_cache_state( digest, _video_window( facts, ctx )[1], ctx )
+    """Look up a known cadence for a full video or fixed preview."""
+    return _video_cache_state( digest, _video_window( facts, ctx )[1], ctx, ctx['sample_fps'] )
 
 
-def _video_cache_state( digest, suffix, ctx ):
-    if digest is None or suffix is None or not ctx['sample_fps']:
+def _video_cache_state( digest, suffix, ctx, sample_fps ):
+    if digest is None or suffix is None or not sample_fps:
         return bu_estimate.FRESH
     import betautils_cache_paths as bu_cache
     import betautils_hash as bu_hash
-    keys = ctx.get( 'detection_keys', {} )
-    paths = [ bu_cache.box_hash_path_for( digest, size, ctx['sample_fps'], ctx['min_prob'], ctx['backend'],
+    keys = ( ctx['video_detection_keys'][sample_fps] if 'video_detection_keys' in ctx
+             else ctx.get( 'detection_keys', {} ) )
+    paths = [ bu_cache.box_hash_path_for( digest, size, sample_fps, ctx['min_prob'], ctx['backend'],
                                           suffix, keys.get( size ) )
               for size in ctx['sizes'] ]
     if paths and all( os.path.exists( path ) for path in paths ):
@@ -179,6 +199,43 @@ def _video_cache_state( digest, suffix, ctx ):
     if any( os.path.exists( path ) or bu_hash.has_checkpoint( path ) for path in paths ):
         return bu_estimate.PARTIAL
     return bu_estimate.FRESH
+
+
+def _sample_rate( path, digest, facts, duration, suffix, ctx, types ):
+    """Cadence for an exact window, or the highest possible rate if it still needs a scan."""
+    import betautils_catalog_types as bu_types
+    import betautils_detector as bu_detector
+
+    rules = ctx.get( 'profile_rules' )
+    if rules is None:
+        return ctx['sample_fps'], True
+    declared = ( types.declared( path, digest, rules=rules ) if types is not None
+                 else bu_types.declared_for( path, rules=rules ) )
+    if declared is not None:
+        return rules.sample_fps( declared[0] ), True
+    if not ctx['scan_enabled']:
+        return rules.sample_fps( rules.measured( None )[0] ), True
+    rates = rules.automatic_rates()
+    if len( rates ) == 1:
+        return max( rates ), True
+
+    if digest is not None and suffix is not None:
+        import betautils_cache_paths as bu_cache
+        import betautils_hash as bu_hash
+
+        start = ctx.get( 'preview_start' )
+        bound = ctx['preview_max'] if ctx['preview'] and ( start is None or start < facts['duration'] ) else None
+        scan_path = bu_cache.shot_cut_path_for( digest, rules.base_fps, ctx['scan_threshold'], suffix, bound )
+        try:
+            cuts = bu_hash.read_json( scan_path )
+            if isinstance( cuts, list ) and all( type( cut ) in ( int, float ) and math.isfinite( cut ) and cut >= 0
+                                                 for cut in cuts ):
+                signals = bu_detector.structure_signals( cuts, duration )
+                profile, _ = rules.measured( signals.cuts_per_min, signals.short_shot_fraction )
+                return rules.sample_fps( profile ), True
+        except ( OSError, ValueError, OverflowError, EOFError ):
+            pass  # No usable scan of exactly this window, so price fresh work conservatively.
+    return max( rates ), False
 
 
 def photo_cache_state( pixel_hash, ctx ):
@@ -214,7 +271,8 @@ def _photo_row( path, ctx, measured, photo_of ):
     return bu_estimate.file_seconds( work, measured ), detect_cache
 
 
-def answer( files, ctx, timings, hash_of, censor_seen, probe=None, probed=None, photo_of=None ):
+def answer( files, ctx, timings, hash_of, censor_seen, probe=None, probed=None, photo_of=None, *, types=None,
+            probe_plan=None ):
     """
     job.estimate's result, from a settings context and the history's
     timings. probed: rates a probe measured for this context, used only
@@ -245,6 +303,8 @@ def answer( files, ctx, timings, hash_of, censor_seen, probe=None, probed=None, 
         if bu_index.is_photo_name( os.path.basename( path ) ):
             kinds.add( bu_index.PHOTO )
             seconds, detect_cache = _photo_row( path, ctx, photo_measured, photo_of )
+            if probe_plan is not None and detect_cache is not None:
+                _need_rates( probe_plan, photo_measured, detect_cache )
             rows.append( { 'seconds': round( seconds, 1 ) if seconds is not None else None,
                            'detect_cache': detect_cache } )
             if seconds is None:
@@ -259,10 +319,15 @@ def answer( files, ctx, timings, hash_of, censor_seen, probe=None, probed=None, 
             known = False
             continue
         duration, suffix = _video_window( facts, ctx )
-        detect_cache = _video_cache_state( hash_of( path ), suffix, ctx )
+        digest = hash_of( path )
+        sample_fps, exact = _sample_rate( path, digest, facts, duration, suffix, ctx, types )
+        detect_cache = _video_cache_state( digest, suffix, ctx, sample_fps ) if exact else bu_estimate.FRESH
+        if probe_plan is not None:
+            probe_plan['videos'][path] = ( sample_fps, digest )
+            _need_rates( probe_plan, measured, detect_cache )
         work = { 'seconds': duration,
                  'fps': facts['fps'], 'width': facts['width'], 'height': facts['height'],
-                 'sample_fps': ctx['sample_fps'] or 0, 'sizes': len( ctx['sizes'] ), 'detect_cache': detect_cache }
+                 'sample_fps': sample_fps or 0, 'sizes': len( ctx['sizes'] ), 'detect_cache': detect_cache }
         seconds = bu_estimate.file_seconds( work, measured )
         rows.append( { 'seconds': round( seconds, 1 ) if seconds is not None else None,
                        'detect_cache': detect_cache } )
@@ -288,32 +353,31 @@ def answer( files, ctx, timings, hash_of, censor_seen, probe=None, probed=None, 
     }
 
 
+def _need_rates( plan, measured, detect_cache ):
+    if measured['render'] is None:
+        plan['missing'].add( 'render' )
+    if measured['detect'] is None and detect_cache != bu_estimate.CACHED:
+        plan['missing'].add( 'detect' )
+
+
 # --- the probe -------------------------------------------------------------------
 
 PROBED = {}           # identity key -> { detect, render }, measured this session
-_TRIED = set()        # ( identity key, path ) a probe has been tried on
-_PROBE_LOCK = None
+_TRIED = set()        # ( identity key, path, content hash, rate ) a probe has been tried on
+_PROBE_LOCK = threading.Lock()
 
 
 def _key( ctx ):
     import json
-    return json.dumps( ctx['identity'], sort_keys=True )
-
-
-def _probe_lock():
-    global _PROBE_LOCK
-    if _PROBE_LOCK is None:
-        import threading
-        _PROBE_LOCK = threading.Lock()
-    return _PROBE_LOCK
+    return json.dumps( ( ctx['identity'], ctx.get( 'probe_fingerprint' ) ), sort_keys=True )
 
 
 def probed_for( ctx ):
-    with _probe_lock():
+    with _PROBE_LOCK:
         return PROBED.get( _key( ctx ) )
 
 
-def maybe_probe( server, jobs, files, ctx, hash_of, result, measure=None ):
+def maybe_probe( server, jobs, ctx, plan, result, settings, measure=None ):
     """
     Start a probe when the estimate lacks a rate no probe has given yet
     for these settings, the queue is idle and no command-line run holds
@@ -324,45 +388,59 @@ def maybe_probe( server, jobs, files, ctx, hash_of, result, measure=None ):
     if jobs.probing:
         result['probing'] = True
         return
-    if result['seconds'] is not None or not result['missing']:
+    if result['seconds'] is not None or not plan['missing']:
         return
     key = _key( ctx )
-    with _probe_lock():
-        if key in PROBED:
-            return
-        # The probe measures a video; a photo's rates fall back to a video's.
-        import betautils_catalog_index as bu_index
-        path = next( ( path for path in files if ( key, path ) not in _TRIED
-                       and not bu_index.is_photo_name( os.path.basename( path ) ) ), None )
-        if path is None:
+    with _PROBE_LOCK:
+        remaining = plan['missing'] - PROBED.get( key, {} ).keys()
+        for path, ( sample_fps, digest ) in plan['videos'].items():
+            needed = tuple( rate for rate in sorted( remaining ) if ( key, path, digest, rate ) not in _TRIED )
+            if needed:
+                break
+        else:
             return
     import betautils_runlock as bu_runlock
     if bu_runlock.library_held():
         return
-    measure = measure or _measure
+    import betautils_estimate_probe as bu_probe
+    measure = measure or bu_probe.measure_in_child
+    cancel = threading.Event()
+    measured = False
 
-    def work( session ):
-        with _probe_lock():
-            _TRIED.add( ( key, path ) )
-        rates = measure( path, hash_of( path ), session, ctx, server._logger )
-        if rates.get( 'detect' ) or rates.get( 'render' ):
-            with _probe_lock():
-                PROBED[key] = rates
+    def work( _session ):
+        nonlocal measured
+        with _PROBE_LOCK:
+            _TRIED.update( ( key, path, digest, rate ) for rate in needed )
+        rates = measure( path, digest, dict( ctx, sample_fps=sample_fps ), settings, needed, server._logger, cancel )
+        rates = { rate: rates[rate] for rate in needed if rates.get( rate ) }
+        if rates and not cancel.is_set():
+            with _PROBE_LOCK:
+                PROBED[key] = dict( PROBED.get( key, {} ), **rates )
+            measured = True
             server._logger.info( "estimate probe: detect %s sampled frames/s, render %s pixel-frames/s"%(
                 rates.get( 'detect' ), rates.get( 'render' ) ) )
 
     def done( ok ):
-        server.send_event( 'job.probed', { 'ok': bool( ok and probed_for( ctx ) ) } )
+        server.send_event( 'job.probed', { 'ok': ok and measured } )
 
-    result['probing'] = jobs.start_probe( work, done )
+    # The child owns its model. Loading the queue's live model here would
+    # measure the saved selection when the request supplied a draft one.
+    result['probing'] = jobs.start_probe( work, done, load_session=lambda: None, cancel=cancel )
 
 
-def _measure( path, digest, session, ctx, logger ):
-    import betautils_estimate_probe as bu_probe
-    if digest is None:
-        import betautils_hash as bu_hash
-        digest = bu_hash.md5_for_file( path, 16 )
-    return bu_probe.probe( path, digest, session, ctx, logger )
+def _catalog_digest( catalog, path ):
+    """The catalog hash is usable only while the file still matches that observation."""
+    import betautils_catalog_index as bu_index
+
+    rows = catalog.store.read( 'SELECT hash, size, mtime_ns, dev, ino FROM locations WHERE path = ?',
+                               ( bu_index.norm( path ), ) )
+    if rows:
+        try:
+            if bu_index._row_stat( rows[0] ) == bu_index.Stat.of( os.stat( path ) ):
+                return rows[0]['hash']
+        except OSError:
+            pass
+    return None
 
 
 def job_estimate( server, data ):
@@ -388,20 +466,28 @@ def job_estimate( server, data ):
                 ctx = context()
 
     catalog = bu_serve_catalog._open_quietly( server )
+    types = None
     if catalog is None:
         timings, hash_of, censor_seen = [], ( lambda path: None ), ( lambda key: False )
         photo_of = None
     else:
         timings = bu_estimate.comparable_rows( catalog.store )
-        hash_of = catalog.index.location_hash
-        photo_of = catalog.index.photo_facts_at
+        types = catalog.run_types()
+
+        def hash_of( path ):
+            return _catalog_digest( catalog, path )
+
+        def photo_of( path ):
+            return catalog.index.photo_facts_at( path ) if hash_of( path ) is not None else None
 
         def censor_seen( key ):
             return bool( key ) and bool( catalog.store.read( 'SELECT 1 FROM runs WHERE censor_key = ? LIMIT 1',
                                                              ( key, ) ) )
-    result = answer( files, ctx, timings, hash_of, censor_seen, probed=probed_for( ctx ), photo_of=photo_of )
+    plan = { 'videos': {}, 'missing': set() }
+    result = answer( files, ctx, timings, hash_of, censor_seen, probed=probed_for( ctx ), photo_of=photo_of,
+                     types=types, probe_plan=plan if busy_context is None else None )
     if busy_context is None:
-        maybe_probe( server, jobs, files, ctx, hash_of, result )
+        maybe_probe( server, jobs, ctx, plan, result, evaluation.values )
     else:
         result['probing'] = jobs.probing
     return result
