@@ -6,14 +6,14 @@ Sets the starting confidence cutoff for labels without a higher-priority cutoff.
 
 **Regeneration cost.** Re-render affected media using saved body-part detections.
 
-**Example.** At `0.4`, a score of 0.35 cannot start a track even if the detection survived the earlier detector floor.
+**Example.** At `0.4`, a score of 0.4 cannot start a track even if the detection survived the earlier detector floor.
 
 Keep the value above the global detection floor. Detector, model-variant and active reverse overrides can supply more specific label cutoffs. Video-type profiles can tune tracking.
 
 Configuration key: `default_min_prob`
 
 - Type: Number
-- Range: at least 0 and at most 1
+- Range: at least 0 and below 1
 - Shipped value: `0.35`
 - Scope: Global
 - Settings tier: Advanced

@@ -2,16 +2,16 @@
 
 # Minimum confidence
 
-Detections of this body part below this score are ignored.
+Sets the cutoff a detection must exceed to start a track for this label.
 
 **Regeneration cost.** Re-render affected media using saved body-part detections when reverse mode is on.
 
-**Example.** At `0.4`, a score of 0.35 cannot start a track even if the detection survived the earlier detector floor.
+**Example.** At `0.4`, a score of 0.4 cannot start a track even if the detection survived the earlier detector floor.
 
 Configuration key: `reverse.windows.<label>.min_prob`
 
 - Type: Number
-- Range: at least 0 and at most 1
+- Range: at least 0 and below 1
 - Scope: Per label, for a reverse-mode window
 - Settings tier: Advanced
 - Global fallback: [`default_min_prob`](default_min_prob.md)
