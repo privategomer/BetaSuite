@@ -477,14 +477,19 @@ test( 'preview slices use catalog detail paths independently of source, history 
     .mockReturnValueOnce( detail )
     .mockImplementationOnce( () => new Promise( resolve => { refresh = resolve; } ) )
     .mockReturnValueOnce( { ...detail, preview_files: undefined, output_files: [] } )
-    .mockReturnValueOnce( { ...detail, preview_files: [], output_files: [ { path: '/output/full.mp4', present: true } ] } );
+    .mockReturnValueOnce( { ...detail, preview_files: [], output_files: [ { path: '/output/full.mp4', present: true } ] } )
+    .mockReturnValueOnce( { ...detail, preview_files: [], output_files: [] } );
   ipc( {
     'engine_request/catalog.get': get,
     'engine_request/config.get': () => ( { settings: [] } ),
   } );
   const { ItemDrawer } = await import( '../../src/library/ItemDrawer' );
+  const { t } = await import( '../../src/i18n/format' );
+  const copyLabel = t( 'library.save_as' );
   const play = vi.fn();
   const host = await render( <ItemDrawer item="slice" active onClose={vi.fn()} onPlay={play} onViewPhoto={vi.fn()} /> );
+  const copyButtons = () => Array.from( host.querySelectorAll( 'button' ) )
+    .filter( control => control.textContent === copyLabel );
   await send( 'engine-event', { name: 'catalog.changed', data: { items: [ 'slice' ] } } );
   await act( () => { finish( { ...detail, preview_files: [] } ); } );
   const previews = host.querySelector( '[aria-labelledby="item-previews-title"]' )!;
@@ -495,20 +500,31 @@ test( 'preview slices use catalog detail paths independently of source, history 
   expect( play.mock.calls ).toEqual( [ [ previewFiles[ 1 ]!.path ], [ previewFiles[ 0 ]!.path ] ] );
   expect( host.textContent ).toContain( 'Deleted' );
   expect( host.querySelector( '.item-locations button' ) ).toBeNull();
+  expect( copyButtons() ).toHaveLength( 0 );
   await send( 'engine-event', { name: 'catalog.changed', data: { all: true } } );
   expect( button( previews, 'Play preview 1' ).disabled ).toBe( true );
   await act( () => { refresh( { ...detail, output_files: [] } ); } );
   expect( button( previews, 'Play preview 1' ).disabled ).toBe( false );
   expect( host.textContent ).toContain( 'No full result yet.' );
   expect( host.textContent ).not.toContain( 'Not censored yet.' );
+  expect( copyButtons() ).toHaveLength( 0 );
   await send( 'engine-event', { name: 'catalog.changed', data: { all: true } } );
   expect( host.textContent ).toContain( 'No preview slices available.' );
   expect( host.textContent ).toContain( 'Not censored yet.' );
   expect( host.querySelector( '[aria-labelledby="item-previews-title"] button' ) ).toBeNull();
+  expect( copyButtons() ).toHaveLength( 0 );
   await send( 'engine-event', { name: 'catalog.changed', data: { all: true } } );
-  expect( button( host, 'Save as...' ) ).toBeDefined();
-  await click( button( host, 'Play' ) );
+  const playFull = button( host, 'Play' );
+  const fullResult = playFull.closest( '.item-results > li' );
+  expect( fullResult ).not.toBeNull();
+  const copy = button( fullResult!, copyLabel );
+  expect( copyButtons() ).toEqual( [ copy ] );
+  expect( copy.matches( ':enabled' ) ).toBe( true );
+  await click( playFull );
   expect( play ).toHaveBeenLastCalledWith( '/output/full.mp4' );
+  await send( 'engine-event', { name: 'catalog.changed', data: { all: true } } );
+  expect( host.textContent ).toContain( 'Not censored yet.' );
+  expect( copyButtons() ).toHaveLength( 0 );
 } );
 
 test( 'opening the same preview again restarts the video element', async () => {
