@@ -119,7 +119,7 @@ detector_backend = {
         # Class suppression
         'class_suppression': {
             'face_femme': [
-                { 'suppressed_by': 'face_masc', 'condition': '640m_face_thresholds', 'min_iou': 0.95 },
+                { 'suppressed_by': 'face_masc', 'condition': '640m_face_thresholds', 'min_iou': 0.975 },
             ],
             'exposed_breast': [
                 { 'suppressed_by': 'exposed_buttocks', 'margin': 0.133, 'min_iou': 0.175 },

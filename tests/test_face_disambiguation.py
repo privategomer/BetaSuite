@@ -13,7 +13,9 @@ import betaconfig
 import betautils_cache_paths as cache
 import betautils_config as config
 import betautils_detector as detector
+import betautils_photo as photo
 import betautils_preview as preview
+import betautils_reverse as reverse
 import betautils_still as still
 import betautils_track as track
 import betautils_tuning as tuning
@@ -33,7 +35,7 @@ def face( label, score, width=100, x=0 ):
     return dict( class_id=label, score=score, x=x, y=10, w=width, h=100, t=0.0, size=640 )
 
 
-class TestFaceDecisions( unittest.TestCase ):
+class _FaceCase( unittest.TestCase ):
 
     def setUp( self ):
         self.enterContext( harness.shipped() )
@@ -43,6 +45,110 @@ class TestFaceDecisions( unittest.TestCase ):
         config.invalidate_config_caches()
         self.image = np.random.default_rng( 21 ).integers( 0, 256, ( 120, 480, 3 ), dtype=np.uint8 )
         self.female = face( FEMALE, 0.8 )
+
+    def use_prior_overlap( self ):
+        self.backend['class_suppression'][FEMALE][0]['min_iou'] = 0.95
+        config.invalidate_config_caches()
+        self.assertEqual( 0.95, config.face_threshold_rule( detector.get_class_suppression() )['min_iou'] )
+
+
+class TestShippedFaceOverlap( _FaceCase ):
+
+    def setUp( self ):
+        super().setUp()
+        self.pair = [ self.female, face( MALE, 0.24, 97.3 ) ]
+
+    def test_pair_boundary_and_ambiguous_matches( self ):
+        rules = detector.get_class_suppression()
+        self.assertEqual( 0.975, config.face_threshold_rule( rules )['min_iou'] )
+        self.assertEqual( { FEMALE: 0.30, MALE: 0.14 }, config.suppression_thresholds( rules ) )
+        for width, score in ( ( 97.5, 0.145 ), ( 97.7, 0.18 ), ( 99.4, 0.148 ) ):
+            male = face( MALE, score, width )
+            for raw in ( [ self.female, male ], [ male, self.female ] ):
+                with self.subTest( width=width, first=raw[0]['class_id'] ):
+                    self.assertEqual( [ face( MALE, score, width ) ], track.apply_class_suppression( raw )[0] )
+                    for extra in raw:
+                        tied = raw + [ dict( extra ) ]
+                        self.assertEqual( ( tied, {} ), track.apply_class_suppression( tied ) )
+        male = face( MALE, 0.24, 97.5 )
+        for other in ( dict( male, w=97.499 ), dict( male, t=0.000001 ), dict( male, score=0.14 ) ):
+            raw = [ self.female, other ]
+            self.assertEqual( ( raw, {} ), track.apply_class_suppression( raw ) )
+        raw = [ dict( self.female, score=0.30 ), male ]
+        self.assertEqual( ( raw, {} ), track.apply_class_suppression( raw ) )
+
+    def test_near_match_keeps_each_selected_face_across_media( self ):
+        strong = [ face( FEMALE, 0.79, x=110 ), face( MALE, 0.18, 97.7, 110 ),
+                   face( FEMALE, 0.84, x=220 ), face( MALE, 0.148, 99.4, 220 ) ]
+        for selection in ( [ FEMALE ], [ MALE ], [ FEMALE, MALE ], [] ):
+            betaconfig.items_to_censor = selection
+            config.invalidate_config_caches()
+            counts = { PAIR: { 'total': 2, 'renderable': 2 if FEMALE in selection else 0 } }
+            for raw, indices, suppressed in ( ( self.pair, [ 0, 1 ], {} ),
+                                               ( self.pair + strong, [ 0, 1, 3, 5 ], counts ) ):
+                with self.subTest( selection=selection, detections=len( raw ) ):
+                    expected = [ ( raw[i]['class_id'], raw[i]['score'], raw[i]['x'] )
+                                 for i in indices if raw[i]['class_id'] in selection ]
+                    video, stats = track.prepare_tracking_inputs( raw, 480, 120, rng=random.Random( 9 ) )
+                    self.assertEqual( suppressed, stats['suppression_counts'] )
+                    for boxes in ( video, still.still_boxes( [ raw ], 480, 120, rng=random.Random( 9 ) ),
+                                   preview.resolve( self.image, raw, selection, 9 ) ):
+                        self.assertEqual( expected, [ ( b['label'], b['score'], b['x'] ) for b in boxes ] )
+
+    def test_female_only_interpolation_survives_near_matches_on_both_sides( self ):
+        # Suppressing both endpoints also erased coverage between samples.
+        rows = [ dict( box, t=t ) for t in ( 1.0, 1.4 ) for box in self.pair ]
+
+        def render():
+            return track.prepare_boxes_for_render( rows, 480, 120, sample_fps=10, style_seed=11 )[0]
+
+        active = [ b for b in render() if b['start'] <= 1.2 < b['end'] ]
+        self.assertEqual( [ FEMALE ] * 3, [ b['label'] for b in active ] )
+        for box in active:
+            self.assertTrue( box['interpolated'] )
+            self.assertEqual( ( 0, 10, 100, 100 ), ( box['x'], box['y'], box['w'], box['h'] ) )
+        self.use_prior_overlap()
+        self.assertEqual( [], render() )
+
+    def test_reverse_trigger_and_render_caches_follow_overlap_override( self ):
+        betaconfig.reverse.update( enabled=True, censor={ 'labels': [] }, trigger={ 'labels': [ FEMALE ] } )
+        folder = self.enterContext( tempfile.TemporaryDirectory() )
+
+        def draw():
+            return preview.preview( self.image, self.pair, [], mode='reverse', cache_dir=folder )
+
+        def check_activation( times, alpha ):
+            triggers = track.trigger_detection_times( self.pair, 480, 120 )
+            self.assertEqual( times, triggers )
+            plan = reverse.render_plan_for_detections( triggers, 10, [] )
+            self.assertEqual( alpha, plan.frame_alpha( 0.0 ) )
+            self.assertEqual( alpha, still.frame_alpha( self.pair, [], 480, 120 ) )
+            result = photo.render( self.image.copy(), [ self.pair ], [], 480, 120 )
+            np.testing.assert_array_equal( result, preview.render( self.image, [], self.pair, mode='reverse' ) )
+            self.assertEqual( bool( alpha ), bool( np.any( self.image != result ) ) )
+            first = draw()
+            self.assertFalse( first['cached'] )
+            self.assertTrue( draw()['cached'] )
+            return first['key']
+
+        before = harness.keys()
+        photo_key = cache.photo_censor_key()
+        video_key = cache.video_censor_key()
+        preview_key = check_activation( [ 0.0 ], 1.0 )
+        self.use_prior_overlap()
+        after = harness.keys()
+        self.assertEqual( [ 'censor' ], [ name for name in before if before[name] != after[name] ] )
+        self.assertNotEqual( photo_key, cache.photo_censor_key() )
+        self.assertNotEqual( video_key, cache.video_censor_key() )
+        self.assertNotEqual( preview_key, check_activation( [], 0.0 ) )
+
+
+class TestFaceDecisions( _FaceCase ):
+
+    def setUp( self ):
+        super().setUp()
+        # Keep the original boundary and four-face cases as explicit override controls.
+        self.use_prior_overlap()
         self.male = face( MALE, 0.145, 95 )
         self.raw = [ self.female, self.male ]
 
