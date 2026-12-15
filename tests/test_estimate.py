@@ -269,5 +269,171 @@ class TestPreviewOverridesWhileBusy( unittest.TestCase ):
         self.assertEqual( out, self.BASE )
 
 
+class TestVideoProfileEstimate( unittest.TestCase ):
+
+    def setUp( self ):
+        import betaconfig
+        from betautils_cache_paths import box_hash_path_for
+
+        self.scratch = self.enterContext( tempfile.TemporaryDirectory() )
+        self.enterContext( mock.patch( 'betautils_cache_paths.VID_HASH_DIR', self.scratch ) )
+        self.enterContext( mock.patch( 'betaconst.shot_cut_dir', self.scratch ) )
+        self.enterContext( mock.patch.dict( betaconfig.detector_backend, {
+            'selected': 'nudenet_v3',
+            'nudenet_v3': { 'picture_sizes': [ 320, 640 ], 'model_variant': '320n', 'profiles': {
+                'default': 'scene', 'match_on': 'cuts_per_min', 'variants': {
+                    'scene': { 'video_censor_fps': 6 },
+                    'quick_cut': { 'video_censor_fps': 18, 'min_cuts_per_min': 40 },
+                },
+            } },
+        } ) )
+        for name, value in { 'video_censor_fps': 10, 'force_structure_profile': None,
+                             'default_profile_enabled': True, 'shot_cut_detection_enabled': True,
+                             'shot_cut_threshold': 0.5, 'profile_by_path_pattern': {},
+                             'profile_by_source_dir': {}, 'preview_mode_enabled': False }.items():
+            self.enterContext( mock.patch.object( betaconfig, name, value ) )
+        for name in ( 'BETASUITE_DETECTOR_BACKEND_OVERRIDE', 'BETASUITE_DETECTOR_VARIANT_OVERRIDE' ):
+            self.enterContext( mock.patch.dict( os.environ, { name: '' } ) )
+        self.raw_path = box_hash_path_for
+
+    def write_raw( self, digest, size, fps, suffix='' ):
+        from betautils_hash import write_json
+        write_json( [], self.raw_path( digest, size, fps, 0.15, 'nudenet_v3', suffix ) )
+
+    def write_scan( self, digest, cuts, suffix='', bound=None, threshold=0.5 ):
+        from betautils_cache_paths import shot_cut_path_for
+        from betautils_hash import write_json
+        write_json( cuts, shot_cut_path_for( digest, 10, threshold, suffix, bound ) )
+
+    def estimate( self, ctx, files=( '/a.mp4', ), **kwargs ):
+        rows = [ timing( **ctx['identity'] ) ]
+        with mock.patch( 'betautils_video.shot_cuts_for_source', side_effect=AssertionError( 'new scan' ) ), \
+                mock.patch( 'betautils_estimate.file_seconds', wraps=bu_estimate.file_seconds ) as cost:
+            out = bu_serve_estimate.answer( files, ctx, rows, lambda path: os.path.basename( path ),
+                                            lambda key: False, probe( duration='60' ), **kwargs )
+        return [ call.args[0]['sample_fps'] for call in cost.call_args_list ], out
+
+    def test_forced_profile_keeps_its_rate_and_exact_cache_key_after_restoring_settings( self ):
+        import betautils_detector as detector
+
+        with mock.patch( 'betaconfig.force_structure_profile', 'quick_cut' ), \
+                mock.patch( 'betaconfig.global_min_prob', 0.15 ):
+            profile, _ = detector.declared_profile_selection( '/a.mp4' )
+            runtime_rate = detector.get_profile_sample_fps( profile )
+            ctx = bu_serve_estimate.context()
+            self.write_raw( 'a.mp4', 320, runtime_rate )
+            self.write_raw( 'a.mp4', 640, 10 )
+        with mock.patch( 'betaconfig.video_censor_fps', 12 ), mock.patch( 'betaconfig.global_min_prob', 0.4 ):
+            rates, out = self.estimate( ctx )
+        self.assertEqual( rates, [ 18 ] )
+        self.assertEqual( out['files'][0]['detect_cache'], 'partial' )
+        self.write_raw( 'a.mp4', 640, runtime_rate )
+        self.assertEqual( self.estimate( ctx )[1]['files'][0]['detect_cache'], 'cached' )
+
+    def test_unknown_measured_rate_cannot_hit_even_when_global_rate_is_cached( self ):
+        with mock.patch( 'betaconfig.global_min_prob', 0.15 ):
+            ctx = bu_serve_estimate.context()
+        for size in ctx['sizes']:
+            self.write_raw( 'a.mp4', size, 10 )
+        rates, out = self.estimate( ctx )
+        self.assertEqual( rates, [ 18 ], 'the time estimate allows for the densest possible sampling' )
+        self.assertEqual( out['files'][0]['detect_cache'], 'fresh' )
+
+    def test_pin_path_and_watched_folder_use_the_saved_rules_in_a_mixed_estimate( self ):
+        import betaconfig
+        from betautils_catalog_types import RunTypes
+
+        folders = { 'fast': 'quick_cut', 'fast/slow': 'scene' }
+        files = ( '/watch/fast/pin.mp4', '/watch/fast/path.mp4', '/watch/fast/clip.mp4',
+                  '/watch/fast/slow/nested.mp4', '/elsewhere/measured.mp4' )
+        types = RunTypes( lambda digest: 'scene' if digest == 'pin.mp4' else None, lambda path: [ '/watch' ] )
+        with mock.patch.multiple( betaconfig, profile_by_path_pattern={ 'path.mp4': 'scene' },
+                                  profile_by_source_dir=folders, global_min_prob=0.15 ):
+            base = bu_serve_estimate.context()
+            with mock.patch( 'betaconfig.force_structure_profile', 'quick_cut' ):
+                forced = bu_serve_estimate.context()
+            folders['fast'] = 'scene'
+        self.write_scan( 'measured.mp4', list( range( 1, 45 ) ) )
+        self.write_raw( 'pin.mp4', 320, 6 )
+        self.write_raw( 'clip.mp4', 640, 18 )
+        for size in ( 320, 640 ):
+            self.write_raw( 'measured.mp4', size, 18 )
+        busy = bu_serve_estimate._with_preview_overrides( base, { ( 'force_structure_profile', ): 'scene' } )
+        rates, out = self.estimate( busy, files, types=types )
+        self.assertEqual( rates, [ 6, 6, 18, 6, 18 ] )
+        self.assertEqual( [ row['detect_cache'] for row in out['files'] ],
+                          [ 'partial', 'fresh', 'partial', 'fresh', 'cached' ] )
+        self.assertEqual( self.estimate( forced, files, types=types )[0], [ 6, 18, 18, 18, 18 ] )
+
+    def test_fixed_preview_uses_only_an_exact_current_scan_and_random_never_hits_it( self ):
+        with mock.patch.multiple( __import__( 'betaconfig' ), global_min_prob=0.15, preview_mode_enabled=True,
+                                  preview_max_seconds=8, preview_start_seconds=5 ):
+            ctx = bu_serve_estimate.context()
+        suffix = '-preview@5.0s+8.0s'
+        self.write_scan( 'a.mp4', [] )
+        self.write_scan( 'a.mp4', [], suffix, 12 )
+        self.write_scan( 'a.mp4', [], suffix, 8, threshold=0.4 )
+        for size in ( 320, 640 ):
+            self.write_raw( 'a.mp4', size, 6, suffix )
+        self.assertEqual( self.estimate( ctx )[0], [ 18 ] )
+        self.write_scan( 'a.mp4', [ True ], suffix, 8 )
+        self.assertEqual( self.estimate( ctx )[0], [ 18 ], 'a corrupt scan cannot resolve a rate' )
+        self.write_scan( 'a.mp4', [], suffix, 8 )
+        rates, out = self.estimate( ctx )
+        self.assertEqual( rates, [ 6 ], 'an empty cached scan is a measured zero' )
+        self.assertEqual( out['files'][0]['detect_cache'], 'cached' )
+        random = dict( ctx, preview_start=None, preview_random=True )
+        rates, out = self.estimate( random )
+        self.assertEqual( rates, [ 18 ] )
+        self.assertEqual( out['files'][0]['detect_cache'], 'fresh' )
+
+    def test_disabled_scan_uses_the_runtime_fallback_even_with_an_exact_prior_scan( self ):
+        with mock.patch.multiple( __import__( 'betaconfig' ), global_min_prob=0.15, shot_cut_detection_enabled=False ):
+            ctx = bu_serve_estimate.context()
+        self.write_scan( 'a.mp4', list( range( 1, 45 ) ) )
+        for size in ( 320, 640 ):
+            self.write_raw( 'a.mp4', size, 6 )
+        rates, out = self.estimate( ctx )
+        self.assertEqual( rates, [ 6 ] )
+        self.assertEqual( out['files'][0]['detect_cache'], 'cached' )
+
+    def test_render_only_probe_plan_when_detection_is_cached_or_has_comparable_history( self ):
+        with mock.patch.multiple( __import__( 'betaconfig' ), global_min_prob=0.15, force_structure_profile='scene' ):
+            ctx = bu_serve_estimate.context()
+        for size in ( 320, 640 ):
+            self.write_raw( 'a.mp4', size, 6 )
+        plan = { 'videos': {}, 'missing': set() }
+        bu_serve_estimate.answer( [ '/a.mp4' ], ctx, [], lambda path: 'a.mp4', lambda key: False,
+                                  probe(), probe_plan=plan )
+        self.assertEqual( plan, { 'videos': { '/a.mp4': ( 6, 'a.mp4' ) }, 'missing': { 'render' } } )
+        plan = { 'videos': {}, 'missing': set() }
+        comparable = timing( render=0, **ctx['identity'] )
+        bu_serve_estimate.answer( [ '/b.mp4' ], ctx, [ comparable ], lambda path: None, lambda key: False,
+                                  probe(), probe_plan=plan )
+        self.assertEqual( plan['missing'], { 'render' } )
+
+
+class TestCatalogEstimateIdentity( unittest.TestCase ):
+
+    def test_a_replaced_file_does_not_get_the_older_content_hash( self ):
+        from pathlib import Path
+        from types import SimpleNamespace
+        from betautils_catalog_index import Index, Stat
+        from betautils_catalog_store import Store
+
+        folder = Path( self.enterContext( tempfile.TemporaryDirectory() ) )
+        path = folder / 'clip.mp4'
+        path.write_bytes( b'old content' )
+        store = Store( str( folder / 'catalog.sqlite3' ) )
+        self.addCleanup( store.close )
+        index = Index( store )
+        index.record_hash( str( path ), Stat.of( path.stat() ), 'old', None )
+        catalog = SimpleNamespace( store=store )
+        self.assertEqual( bu_serve_estimate._catalog_digest( catalog, str( path ) ), 'old' )
+        path.write_bytes( b'different content' )
+        self.assertIsNone( bu_serve_estimate._catalog_digest( catalog, str( path ) ) )
+        self.assertEqual( index.location_hash( str( path ) ), 'old', 'estimating never updates the catalog' )
+
+
 if __name__ == '__main__':
     unittest.main()

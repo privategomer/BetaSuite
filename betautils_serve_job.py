@@ -206,6 +206,7 @@ class JobQueue:
         self.snapshot = None                      # config.get's answer while busy
         self.estimate_context = None              # job.estimate's settings while busy
         self._probing = False                     # an estimate probe has the model and the GPU
+        self._probe_worker = None                 # ( thread, cancellation event ) for an isolated probe
         self._held = collections.deque()          # ids restored from a previous engine, not yet resumed
         self._store_path = store_path
         self._store_warned = False
@@ -403,34 +404,39 @@ class JobQueue:
         with self._cond:
             return self._probing
 
-    def start_probe( self, work, done ):
+    def start_probe( self, work, done, *, load_session=None, cancel=None ):
         """
         Run work( session ) on a thread of its own, with the detector's
         session, when the queue is idle and no probe runs. A job
         submitted meanwhile waits for it. done( ok ) is called once it
         has ended and the queue may run again, whether or not work
-        succeeded. Returns whether it started.
+        succeeded. A cancellable probe is also drained at shutdown. Returns whether it started.
         """
-        with self._cond:
-            if self._stopping or self._probing or self._busy_locked():
-                return False
-            self._probing = True
-
         def run():
             ok = False
             try:
-                work( self._load_session() )
+                work( ( load_session or self._load_session )() )
                 ok = True
-            except BaseException:   # noqa: BLE001  a probe never takes the engine down
-                self.logger.warning( "the estimate probe failed", exc_info=True )
+            except BaseException as error:   # noqa: BLE001  a probe never takes the engine down
+                self.logger.warning( "the estimate probe failed (%s)", type( error ).__name__ )
             finally:
                 with self._cond:
                     self._probing = False
+                    self._probe_worker = None
+                    stopping = self._stopping
                     self._cond.notify_all()
-                done( ok )
+                if not stopping:
+                    done( ok )
 
-        threading.Thread( target=run, name='estimate-probe', daemon=True ).start()
-        return True
+        with self._cond:
+            if self._stopping or self._probing or self._busy_locked():
+                return False
+            worker = threading.Thread( target=run, name='estimate-probe', daemon=True )
+            self._probing = True
+            if cancel is not None:
+                self._probe_worker = worker, cancel
+            worker.start()
+            return True
 
     def estimate_context_if_busy( self ):
         """
@@ -946,6 +952,9 @@ class JobQueue:
             self._shutdown_order = tuple( job.id for job in self._kept_locked() )
             self._stopping = True
             restart = self._settings_thread
+            probe = self._probe_worker
+            if probe is not None:
+                probe[1].set()
             # Queued too: the worker may have taken the job and be checking
             # it, about to run it.
             if self._in_flight and not self._cancelling:
@@ -953,6 +962,8 @@ class JobQueue:
             self._cond.notify_all()
         if restart is not None:
             restart.join()
+        if probe is not None:
+            probe[0].join()
         self._thread.join()
         with self._cond:
             if self.active is not None and self.active.state not in bu_job.FINAL:
