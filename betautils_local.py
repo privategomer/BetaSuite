@@ -148,7 +148,7 @@ class LocalConfig( object ):
         self.legacy_machine_path = None
         self.ignored_repo_path = None
 
-    def describe( self ):
+    def describe( self, invalid_roots=() ):
         """The one run-start line: where the file is and what it overrides."""
         if self.path is None:
             return "local config: off (%s=none)"%( ENV_VAR, )
@@ -157,7 +157,8 @@ class LocalConfig( object ):
         if not self.applied:
             return "local config: %s overrides nothing"%( self.path, )
         return "local overrides active: %s (from %s)"%( ', '.join(
-            "%s=%s"%( format_setting_path( path ), short_value( value ) )
+            "%s=%s"%( format_setting_path( path ),
+                      received_value( value ) if path[0] in invalid_roots else short_value( value ) )
             for path, value in self.applied.items() ), self.path )
 
     def set_names( self ):
@@ -215,6 +216,27 @@ def short_value( value ):
     if isinstance( value, ( list, tuple, dict ) ):
         return "<%s of %d>"%( type( value ).__name__, len( value ) )
     return "<%s>"%( type( value ).__name__, )
+
+
+def received_value( value ):
+    """Keep literal types distinct without copying arbitrary text or nested settings into errors."""
+    if isinstance( value, str ) and len( value ) <= SHORT_VALUE_CHARS:
+        if value.lower() in ( '', 'true', 'false', 'none', 'null' ):
+            return short_value( value )
+        try:
+            float( value )
+        except ValueError:
+            pass
+        else:
+            return short_value( value )
+    if isinstance( value, ( str, list, tuple, dict ) ):
+        return "<%s of %d>"%( type( value ).__name__, len( value ) )
+    # Even repr can fail for an integer with thousands of digits.
+    if isinstance( value, int ) and value.bit_length() > 4 * SHORT_VALUE_CHARS:
+        return '<int>'
+    if value is None or isinstance( value, ( int, float ) ):
+        return short_value( value )
+    return '<object>'
 
 
 def known_names( namespace ):

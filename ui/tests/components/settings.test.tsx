@@ -122,6 +122,62 @@ test( 'an unmet parent is explained and an unset label input stays empty and sho
   expect( local.size ).toBe( 0 );
 } );
 
+test( 'a saved overflow is visible and repairable from the affected instance', async () => {
+  vi.useFakeTimers();
+  const pattern = 'detector_backend.nudenet_v3.variants.<model_variant>.item_overrides.<label>.min_prob';
+  const path = 'detector_backend.nudenet_v3.variants.640m.item_overrides.face_masc.min_prob';
+  const { handlers, local, set } = settingsFixture( { [ path ]: 0.14, encode_crf: 17 } );
+  local.set( path, 'inf' );
+  local.set( 'encode_crf', 24 );
+  const get = () => {
+    const result = handlers[ 'engine_request/config.get' ]();
+    const problem = { code: 'config.out_of_range', params: {
+      path, received: 'inf', minimum: 0, maximum: 1, min_open: false, max_open: true, odd: false,
+    } };
+    return { ...result, settings: result.settings.map( item => item.value === 'inf' ? { ...item, problems: [ problem ] } : item ) };
+  };
+  const host = await allSettings( { ...handlers, 'engine_request/config.get': get }, path );
+  const setting = row( host, pattern );
+  expect( setting.querySelector( '[role="alert"]' )?.textContent )
+    .toBe( path + ' received inf. Use a finite number at least 0 and below 1.' );
+  await click( button( setting, 'Reset to default' ) );
+  await checkEdits();
+  expect( set ).toHaveBeenCalledExactlyOnceWith( expect.objectContaining( { data: { paths: [ path ], dry_run: true, include_draft: true } } ) );
+  await click( button( setting, 'Reset' ) );
+  expect( local.has( path ) ).toBe( false );
+  expect( local.get( 'encode_crf' ) ).toBe( 24 );
+  expect( host.querySelector( '[role="alert"]' ) ).toBeNull();
+} );
+
+test( 'a rejected edit reports every received value and the exact limits in settings and shared error text', async () => {
+  vi.useFakeTimers();
+  const { handlers } = settingsFixture( { encode_crf: 17 } );
+  const params = { path: 'encode_crf', received: '52', minimum: 0, maximum: 51, min_open: false, max_open: false, odd: false };
+  const problems = [
+    { code: 'config.out_of_range', params },
+    { code: 'config.out_of_range', params: { ...params, path: 'continue', received: '0', maximum: 1, min_open: true, max_open: true } },
+    { code: 'config.out_of_range', params: { ...params, path: 'kernel', received: '4', minimum: 3, maximum: null, odd: true } },
+    { code: 'config.out_of_range', params: { ...params, path: 'offset', received: '2', minimum: null, maximum: 0 } },
+    { code: 'config.bad_type', params: { path: 'global_min_prob', expected: 'number', received: 'False' } },
+  ];
+  const error = { code: 'config.invalid', params: { problems } };
+  const expected = [
+    'encode_crf received 52. Use a finite number at least 0 and at most 51.',
+    'continue received 0. Use a finite number above 0 and below 1.',
+    'kernel received 4. Use an odd number at least 3.',
+    'offset received 2. Use a finite number at most 0.',
+    'global_min_prob received False. Use a number.',
+  ];
+  const host = await allSettings( { ...handlers, 'engine_request/config.set': () => Promise.reject( error ) }, 'encode_crf' );
+  const setting = row( host, 'encode_crf' );
+  await change( setting.querySelector( 'input' )!, '52' );
+  await checkEdits();
+  expect( Array.from( setting.querySelectorAll( '[role="alert"] li' ), item => item.textContent ) ).toEqual( expected );
+  expect( button( setting, 'Apply' ).disabled ).toBe( true );
+  const { errorText } = await import( '../../src/i18n/errors' );
+  expect( errorText( error ) ).toBe( expected.join( '\n' ) );
+} );
+
 test( 'every icon shows a live tray preview before save and sends the saved icon and tray requests', async () => {
   vi.useFakeTimers();
   vi.stubGlobal( 'devicePixelRatio', 1 );

@@ -89,6 +89,7 @@ export interface ValueRow {
   readonly source: Source;
   readonly changed: boolean;
   readonly layers: readonly Layer[];
+  readonly problems?: readonly import( '../engine/client' ).EngineError[];
 }
 
 // The tabs, in the order the app shows them. 'other' holds the tuning no
@@ -283,6 +284,7 @@ export function filterRows(
   textOf: ( row: Row ) => string,
   values: ReadonlyMap<string, ValueRow>,
 ): Row[] {
+  const reported = values.get( filters.query.trim() );
   const words = fold( filters.query ).split( /\s+/ ).filter( ( word ) => word.length > 0 );
   return rows.filter( ( row ) => {
     if ( filters.screen !== null && row.entry.screen !== filters.screen ) {
@@ -293,6 +295,10 @@ export function filterRows(
     }
     if ( filters.changedOnly && !rowChanged( row, values ) ) {
       return false;
+    }
+    // A copied error path names the concrete setting, including its label or variant.
+    if ( reported?.problems?.length && matches( row.entry.path, reported.path ) ) {
+      return true;
     }
     if ( words.length === 0 ) {
       return true;

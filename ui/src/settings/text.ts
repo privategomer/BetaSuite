@@ -1,11 +1,11 @@
 // Words for the settings pages: a setting's label, tip and "None" meaning
 // from its catalog keys, rule ids, screens, sources and costs. The engine
 // sends keys and codes only; every sentence is the catalog's.
-import type { EngineError } from '../engine/client';
-import { errorText } from '../i18n/errors';
-import { hasMessage, msgKey, t } from '../i18n/format';
+import { msgKey, t } from '../i18n/format';
 import type { Change } from './api';
 import { COST_ORDER, worstCost, type Cost, type FieldSchema, type Requirement, type Screen, type SettingSchema, type Source } from './model';
+
+export { failureLines, problemText } from '../i18n/errors';
 
 const SETTING_PREFIX = 'setting.';
 
@@ -109,32 +109,4 @@ export function requirementText( requirement: Requirement, parentLabel: string )
     case 'off': return t( 'settings.requires.off', { parent: parentLabel } );
     case 'above_zero': return t( 'settings.requires.above_zero', { parent: parentLabel } );
   }
-}
-
-// One problem from config.invalid: a rule by its own wording, anything
-// else through the error catalog.
-export function problemText( problem: EngineError ): string {
-  if ( problem.code === 'config.rule' ) {
-    const rule = problem.params[ 'rule' ];
-    if ( typeof rule === 'string' && hasMessage( msgKey( 'rule.', rule ) ) ) {
-      return t( msgKey( 'rule.', rule ) );
-    }
-  }
-  return errorText( problem );
-}
-
-// The problems a failed config.set or config.reset carries, one per line.
-export function failureLines( error: EngineError ): string[] {
-  if ( error.code === 'config.invalid' ) {
-    const problems = error.params[ 'problems' ];
-    if ( Array.isArray( problems ) && problems.length > 0 ) {
-      return problems.filter( isError ).map( problemText );
-    }
-  }
-  return [ errorText( error ) ];
-}
-
-function isError( value: unknown ): value is EngineError {
-  return typeof value === 'object' && value !== null && 'code' in value && typeof value.code === 'string'
-    && 'params' in value && typeof value.params === 'object' && value.params !== null;
 }

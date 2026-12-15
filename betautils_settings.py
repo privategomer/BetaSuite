@@ -1230,8 +1230,7 @@ def _range_text( spec ):
 
 def _range_params( spec ):
     """
-    The bounds an out_of_range error carries: always the same six, as
-    the protocol requires (None where there is no bound).
+    The bounds an out_of_range error carries (None where there is no bound).
     """
     return { 'minimum': spec.get( 'minimum' ), 'maximum': spec.get( 'maximum' ),
              'min_open': bool( spec.get( 'min_open' ) ), 'max_open': bool( spec.get( 'max_open' ) ),
@@ -1280,6 +1279,7 @@ def check_value( where, value, spec, params_path=None ):
         A list of Problem, empty when the value is fine. Structured kinds
         return [] here; their own checkers handle them.
     """
+    import betautils_local as bu_local
     if isinstance( spec, Setting ):
         spec = { name: getattr( spec, name ) for name in Setting.__slots__ }
     path = params_path or where
@@ -1294,10 +1294,16 @@ def check_value( where, value, spec, params_path=None ):
     expected = _EXPECTED.get( kind )
 
     def bad_type( what=None ):
-        what = what or expected
-        return [ Problem( "%s must be %s, got %r"%( where, what + ( ' or None' if spec.get( 'nullable' ) else '' ),
-                                                    value ),
-                          'config.bad_type', path=path, expected=kind ) ]
+        description = ( what or expected ) + ( ' or None' if spec.get( 'nullable' ) else '' )
+        received = bu_local.received_value( value )
+        return [ Problem( f"{where} must be {description}, got {received}",
+                          'config.bad_type', path=path, expected=kind, received=received ) ]
+
+    def out_of_range( prefix='' ):
+        limits = ( prefix + _range_text( spec ) ).strip()
+        received = bu_local.received_value( value )
+        return [ Problem( f"{where} must be {limits}, got {received}{suffix}",
+                          'config.out_of_range', path=path, received=received, **_range_params( spec ) ) ]
 
     if kind == 'bool':
         return [] if isinstance( value, bool ) else bad_type()
@@ -1312,9 +1318,7 @@ def check_value( where, value, spec, params_path=None ):
             except OverflowError:
                 finite = False
             if not finite:
-                return [ Problem( "%s must be a finite number %s, got %r"%(
-                                      where, _range_text( spec ), value ),
-                                  'config.out_of_range', path=path, **_range_params( spec ) ) ]
+                return out_of_range( 'a finite number ' )
         if spec.get( 'family' ) == 'style_strength' and (
                 ( isinstance( value, float ) and not math.isfinite( value ) ) or not _in_range( value, spec ) ):
             # Send the rejected number as text so inf and nan can be reported in JSON.
@@ -1322,13 +1326,9 @@ def check_value( where, value, spec, params_path=None ):
                                   where, _range_text( spec ), value ),
                               'config.invalid_strength', path=params_path or located( where ),
                               received=repr( value ) ) ]
-        if not _in_range( value, spec ):
-            return [ Problem( "%s must be %s, got %r%s"%( where, _range_text( spec ), value, suffix ),
-                              'config.out_of_range', path=path,
-                              **_range_params( spec ) ) ]
-        if spec.get( 'odd' ) and value % 2 == 0:
-            return [ Problem( "%s must be an odd number, got %r"%( where, value ),
-                              'config.out_of_range', path=path, **_range_params( spec ) ) ]
+        odd = spec.get( 'odd' )
+        if not _in_range( value, spec ) or ( odd and value % 2 == 0 ):
+            return out_of_range( 'an odd number ' if odd else '' )
         return []
     if kind == 'choice':
         choices = spec['choices']() if callable( spec['choices'] ) else spec['choices']
@@ -1426,19 +1426,13 @@ def heading_anchors( markdown ):
 # ---------------------------------------------------------------------------
 
 def _jsonable( value ):
-    if isinstance( value, tuple ):
-        return [ _jsonable( item ) for item in value ]
-    if isinstance( value, list ):
+    # Keep saved settings repairable even when a nested literal overflowed.
+    if isinstance( value, float ) and not math.isfinite( value ):
+        return repr( value )
+    if isinstance( value, ( tuple, list ) ):
         return [ _jsonable( item ) for item in value ]
     if isinstance( value, dict ):
-        result = { str( key ): _jsonable( item ) for key, item in value.items() }
-        strength = result.get( 'strength' )
-        style_type = result.get( 'type' )
-        if ( isinstance( strength, float ) and not math.isfinite( strength )
-                and isinstance( style_type, str ) and 'strength' in STYLE_TYPE_FIELDS.get( style_type, {} ) ):
-            # Config reads must stay usable to repair a saved invalid look.
-            result['strength'] = repr( strength )
-        return result
+        return { str( key ): _jsonable( item ) for key, item in value.items() }
     return value
 
 

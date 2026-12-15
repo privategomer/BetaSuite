@@ -49,12 +49,13 @@ class TestPersonConfigRecovery( unittest.TestCase ):
             path = f'person_backend.{backend}.{key}'
             original = self.save( backend )
             self.assertTrue( self.store.evaluate( original ).ok )
-            for value in ( 'bad', None, '0.5', 0, 1, 1.5 ):
+            for value, received in ( ( 'bad', '<str of 3>' ), ( None, 'None' ), ( '0.5', "'0.5'" ),
+                                     ( 0, '0' ), ( 1, '1' ), ( 1.5, '1.5' ) ):
                 if value is None or isinstance( value, str ):
-                    problem = bu_proto.error( 'config.bad_type', path=path, expected='number' )
+                    problem = bu_proto.error( 'config.bad_type', path=path, expected='number', received=received )
                 else:
                     problem = bu_proto.error( 'config.out_of_range', path=path, minimum=0, maximum=1,
-                                              min_open=True, max_open=True, odd=False )
+                                              min_open=True, max_open=True, odd=False, received=received )
                 for method, data in (
                     ( api.config_set, { 'values': { path: value }, 'dry_run': True, 'include_draft': True } ),
                     ( api.config_get, { 'overrides': { path: value }, 'labels': True } ),
@@ -68,7 +69,7 @@ class TestPersonConfigRecovery( unittest.TestCase ):
     def test_saved_threshold_can_be_overridden_repaired_and_reset( self ):
         for backend, key in PERSON_THRESHOLDS:
             path = f'person_backend.{backend}.{key}'
-            for value in ( 'bad', None ):
+            for value, received in ( ( 'bad', '<str of 3>' ), ( None, 'None' ) ):
                 with self.subTest( path=path, value=value ):
                     original = self.save( backend, thresholds={ backend: { key: value } } )
                     row = self.row( path )
@@ -80,7 +81,7 @@ class TestPersonConfigRecovery( unittest.TestCase ):
                                       [ layer['value'] for layer in override['layers'] ] )
                     self.assertEqual( 25, self.row( 'encode_crf', overrides=overrides )['value'] )
                     self.assert_invalid( api.config_set, { 'values': { 'encode_crf': 25 } },
-                                         bu_proto.error( 'config.bad_type', path=path, expected='number' ) )
+                                         bu_proto.error( 'config.bad_type', path=path, expected='number', received=received ) )
 
                     draft = api.config_set( None, { 'values': { path: 0.6 }, 'dry_run': True,
                                                     'include_draft': True } )
@@ -106,7 +107,7 @@ class TestPersonConfigRecovery( unittest.TestCase ):
             with self.subTest( backend=backend, reverse=reverse, windows=windows ):
                 self.save( backend, reverse=reverse, person_windows=windows )
                 self.assert_invalid( api.config_set, { 'values': { path: None }, 'dry_run': True },
-                                     bu_proto.error( 'config.bad_type', path=path, expected='number' ) )
+                                     bu_proto.error( 'config.bad_type', path=path, expected='number', received='None' ) )
 
     def test_other_confidence_settings_keep_typed_errors( self ):
         self.save()
@@ -115,7 +116,7 @@ class TestPersonConfigRecovery( unittest.TestCase ):
             with self.subTest( path=path ):
                 with patch.object( bu_store, 'current_keys' ) as keys:
                     self.assert_invalid( api.config_get, { 'overrides': { path: 'bad' }, 'labels': True },
-                                         bu_proto.error( 'config.bad_type', path=path, expected='number' ) )
+                                         bu_proto.error( 'config.bad_type', path=path, expected='number', received='<str of 3>' ) )
                 keys.assert_not_called()
 
     def test_valid_zero_and_segmenter_cutoffs_still_form_keys( self ):

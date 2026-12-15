@@ -138,13 +138,13 @@ def config_get( _server, data ):
     """
     data: { paths?: [dotted path prefix], overrides?: { dotted path: value },
             labels?: bool }
-    result: { settings: [ { path, value, default?, source, changed, layers } ],
+    result: { settings: [ { path, value, default?, source, changed, layers, problems? } ],
               labels?: [ see betautils_config.label_views ] }
 
     overrides are per-run values, shown with source 'run' and never
     written. An override that would fail validation is config.invalid.
-    A saved nonfinite blur or pixel strength is returned as text so the
-    rest of the settings can be read and the invalid look can be repaired.
+    Saved nonfinite numbers are returned as text. Rows with invalid
+    values include their validation problems so an editor can repair them.
     layers lists, lowest first, each layer that sets the value: default
     (betaconfig.py), local (the local config), run (an override). labels
     adds every label as a run resolves it, with where each value comes from.
@@ -153,11 +153,19 @@ def config_get( _server, data ):
     prefixes, want_labels = get_options( data )
     overrides = _overrides( data )
     current = store()
-    evaluation = current.evaluate( current.text(), overrides,
-                                   extra=( lambda _config: bu_config.label_views() ) if want_labels else None )
+    evaluation = current.evaluate( current.text(), overrides, include_labels=want_labels )
     if overrides and not evaluation.ok:
         raise _invalid( evaluation.errors )
-    return _settings_view( current, evaluation, overrides, prefixes, evaluation.extra )
+    labels = evaluation.labels
+    if want_labels and not evaluation.ok:
+        # Preserve resolvable label chains for repair. A malformed label
+        # list can prevent resolution but must not hide the settings rows.
+        with current.evaluation_applied( evaluation ):
+            try:
+                labels = bu_config.label_views()
+            except ( TypeError, ValueError, AttributeError, KeyError ):
+                labels = None
+    return _settings_view( current, evaluation, overrides, prefixes, labels )
 
 
 def saved_snapshot( capture_context ):
@@ -177,6 +185,16 @@ def _settings_view( current, evaluation, overrides, prefixes=None, labels=None )
     local_sources = { tuple( path ): 'local' for path in evaluation.loaded.applied }
     sources = dict( local_sources )
     sources.update( { path: 'run' for path in overrides } )
+    problems = {}
+    for error in evaluation.errors:
+        if error.code in ( 'config.bad_type', 'config.out_of_range', 'config.invalid_strength' ):
+            path = error.params['path']
+            # A look or rule is edited as a whole even when a field inside it failed.
+            dotted = bu_settings.located( path ) if '[' in path else path
+            entry = bu_settings.find( dotted )
+            if entry is not None:
+                owner = '.'.join( dotted.split( '.' )[:len( entry.path )] )
+                problems.setdefault( owner, [] ).append( _problem( error ) )
     settings = []
     for path, value, entry in bu_settings.concrete_leaves( evaluation.values ):
         if entry is None or len( entry.path ) != len( path ):
@@ -198,6 +216,8 @@ def _settings_view( current, evaluation, overrides, prefixes=None, labels=None )
             layers.append( { 'layer': 'run', 'value': row['value'] } )
         row['changed'] = default is bu_store.MISSING or default != value
         row['layers'] = layers
+        if dotted in problems:
+            row['problems'] = problems[dotted]
         settings.append( row )
     result = { 'settings': settings }
     if labels is not None:
@@ -243,6 +263,15 @@ def _edit_at( current, data, updates, removals, *, isolated=False, saved_text=No
         raise bu_proto.ProtocolError( 'config.local_unwritable',
                                       { 'reason': errno.errorcode.get( err.errno, 'unknown' ) } )
     if not evaluation.ok:
+        if evaluation.loaded.problems and updates:
+            # An overflowed JSON number becomes an unreadable literal (inf).
+            # Report the submitted value even when parsing skipped its line.
+            import betautils_config as bu_config
+            with current.evaluation_applied( evaluation ), bu_store.overrides_applied( updates ):
+                evaluation.errors.extend( error for error in bu_config._collect_validation_errors()
+                                          if error.code in ( 'config.bad_type', 'config.out_of_range' )
+                                          and error.params['received'] in ( 'inf', '-inf', 'nan' )
+                                          and error not in evaluation.errors )
         raise _invalid( evaluation.errors )
     # Keys the change can move for some files only (a file's profile or
     # preview slice), on top of the config's own, for each setting whose

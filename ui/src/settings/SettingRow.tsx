@@ -10,7 +10,7 @@ import { EDITORS } from './editors';
 import { instanceLabel, startingValue, validValues } from './guidance';
 import { labelFacts, labelStatusText } from './labelStatus';
 import { instances, unmet, worstCost, type Row, type ValueRow } from './model';
-import { requirementText, rowCostTag, settingLabel, settingTip, sourceName } from './text';
+import { problemText, requirementText, rowCostTag, settingLabel, settingTip, sourceName } from './text';
 
 interface SettingRowProps {
   readonly row: Row;
@@ -26,7 +26,9 @@ export function SettingRow( { row, data, onHelp, fixedPath }: SettingRowProps ) 
   const guidanceId = `${inputId}-guidance`;
   const choices = useMemo( () => ( row.pattern ? instances( data.schema, [ ...data.values.keys(), ...draft.reviewedKeys() ], entry.path ) : [ entry.path ] ),
     [ row.pattern, data, entry.path, draft ] );
-  const chosen = fixedPath ?? draft.instances.get( entry.path ) ?? choices[ 0 ] ?? entry.path;
+  const chosen = fixedPath ?? draft.instances.get( entry.path )
+    ?? choices.find( choice => draft.saved?.values.get( choice )?.problems?.length )
+    ?? choices[ 0 ] ?? entry.path;
   const path = choices.includes( chosen ) ? chosen : ( choices[ 0 ] ?? entry.path );
   const held: ValueRow | undefined = data.values.get( path );
   const pending = draft.reviewed[ path ];
@@ -94,6 +96,9 @@ export function SettingRow( { row, data, onHelp, fixedPath }: SettingRowProps ) 
       {facts !== null && data.labels.get( facts.label )?.unavailable !== undefined && (
         <p className="setting-note label-status unavailable">{unavailableText( data.labels.get( facts.label )?.unavailable ?? { code: 'other', params: {} } )}</p>
       )}
+      {pending === undefined && held?.problems?.map( ( problem, index ) => (
+        <p key={index} className="cost-notice refused" role="alert">{problemText( problem )}</p>
+      ) )}
       <div className="setting-value">
         {Editor !== null && !unavailable && (
           <Editor
