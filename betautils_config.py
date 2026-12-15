@@ -2017,7 +2017,7 @@ def _check_label_thresholds( resolved, sources, floor, errors ):
     stay_path = sources.get( 'min_prob_continue', 'default_min_prob_continue' )
     if _is_cutoff( start ) and stay > start:
         errors.append( bu_settings.threshold_rule( 'label.hysteresis_inverted',
-            '{path} ({received!r}) exceeds {comparison_path} ({comparison_value!r}). '
+            '{path} ({received!r}) exceeds {comparison_path} ({comparison_value!r}), which inverts hysteresis. '
             'Set {path} above global_min_prob and at or below {comparison_path}, or use None to disable it.',
             stay_path, stay, start_path, start ) )
     if stay <= floor:
