@@ -127,8 +127,10 @@ def identity( config ):
         'model_path':    resolved['model_path'],
         'model_sha256':  bu_models.file_identity( resolved['model_path'] ),
         'picture_size':  int( resolved['picture_size'] ),
-        'min_prob':      round( float( resolved['min_prob'] ), 6 ),
-        'nms_iou':       round( float( resolved['nms_iou'] ), 6 ),
+        'min_prob':      float( resolved['min_prob'] ),
+        'nms_iou':       float( resolved['nms_iou'] ),
+        # Old masks at even the shipped thresholds could come from rounded overrides.
+        'threshold_precision': 'exact',
     }
 
 
