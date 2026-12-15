@@ -12,7 +12,7 @@ import sys
 
 from driver import CATALOG, LOG, wait
 from editing import checked, focused, text_of, tile
-from library import Atspi, Input, app_session, close_session, messages, nodes, submit
+from library import Atspi, GLib, Input, app_session, close_session, messages, nodes, submit
 from media_fixture import (
     MODEL, MODEL_ID, PHOTO_BAR_RGB, PHOTO_SOURCE_RGB, PREVIEW_OFFSET, STICKER_RGB, legacy_sticker, solid_png,
 )
@@ -263,15 +263,41 @@ def video_flow(ui):
     return output, [first, later]
 
 
+def find_sticker_tag(ui, name):
+    def matches(node):
+        return node.get_role() == Atspi.Role.CHECK_BOX and node.get_name() == name
+
+    try:
+        visible = ui.find(matches)
+        if visible is not None:
+            return visible if visible.get_state_set().contains(Atspi.StateType.SENSITIVE) else None
+
+        # A short window can clip the tag list. Scroll to the exact control,
+        # then let the next probe resolve it again through the SHOWING filter.
+        app = ui.find(lambda node: node.get_name() == CATALOG['nav.stickers']
+                      and node.get_role() == Atspi.Role.PUSH_BUTTON)
+        if app is None:
+            return None
+        while app.get_role() != Atspi.Role.APPLICATION:
+            app = app.get_parent()
+        control = next((node for node in nodes(app) if matches(node)), None)
+        if control is not None and control.get_state_set().contains(Atspi.StateType.SENSITIVE):
+            control.scroll_to(Atspi.ScrollType.ANYWHERE)
+    except GLib.Error:
+        pass  # The sticker list refresh can replace accessible nodes.
+    return None
+
+
 def tag(ui, label, enabled):
     index = len(messages())
     name = CATALOG[f'label.{label}.name']
-    control = ui.named(name, Atspi.Role.CHECK_BOX)
+    control = wait(ui.app, f'visible and enabled checkbox {name!r}', lambda: find_sticker_tag(ui, name))
     require(checked(control) != enabled, f'unexpected initial state for {name}')
     ui.click(name, Atspi.Role.CHECK_BOX)
     ui.wire('stickers.tag' if enabled else 'stickers.untag', since=index)
     ui.wire('stickers.list', lambda data: (label in data['stickers'][0]['labels']) == enabled, since=index)
-    wait(ui.app, f'{name} checkbox updated', lambda: checked(ui.named(name, Atspi.Role.CHECK_BOX)) == enabled)
+    wait(ui.app, f'{name} checkbox updated', lambda: (
+        (control := find_sticker_tag(ui, name)) is not None and checked(control) == enabled))
 
 
 def sticker_preview(ui):

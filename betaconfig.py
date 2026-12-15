@@ -1,6 +1,8 @@
 # BetaSuite shipped defaults
 # See CONFIG_REFERENCE.md. Set overrides in betaconfig_local.py.
 
+from copy import deepcopy as _deepcopy
+
 # --- Detector backend ---------------------------------------------------
 
 detector_backend = {
@@ -558,4 +560,6 @@ check_updates_on_launch = False
 
 # --- Local overrides ----------------------------------------------------
 
+# Processor defaults are captured before local overrides.
+_processor_defaults: dict = _deepcopy( { 'reverse': reverse, 'person_backend': person_backend } )
 __import__( 'betautils_local' ).apply( globals() )
