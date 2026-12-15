@@ -147,7 +147,9 @@ def identity( config ):
         'model_variant': resolved['model_variant'],
         'model_path':    resolved['model_path'],
         'model_sha256':  bu_models.file_identity( resolved['model_path'] ),
-        'min_prob':      round( float( resolved['min_prob'] ), 6 ),
+        'min_prob':      float( resolved['min_prob'] ),
+        # Old masks at even the shipped threshold could come from rounded overrides.
+        'threshold_precision': 'exact',
     }
 
 
