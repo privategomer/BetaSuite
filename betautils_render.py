@@ -893,12 +893,31 @@ def _run_ffmpeg( command ):
     Run an ffmpeg command that needs no stdin to completion.
 
     Returns:
-        ( returncode, FfmpegStderr ) with the stderr fully drained.
+        ( returncode, FfmpegStderr, first video packet count or None ).
     """
-    process = subprocess.Popen( command, stdin=subprocess.DEVNULL, stderr=subprocess.PIPE )
-    captured_stderr = FfmpegStderr( process.stderr )
-    process.wait()
-    return process.returncode, captured_stderr.finish()
+    with subprocess.Popen( command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                           stderr=subprocess.PIPE ) as process:
+        captured_stderr = FfmpegStderr( process.stderr )
+        frames = final_count = None
+        try:
+            # Mux progress arrives periodically. Only the final record
+            # is authoritative, even if the process exits successfully.
+            for line in process.stdout:
+                bu_signals.check()
+                key, _, value = line.strip().partition( b'=' )
+                if key == b'frame' and value.isdigit():
+                    frames = int( value )
+                elif key == b'progress':
+                    if value == b'end':
+                        final_count = frames
+                    frames = None
+            process.wait()
+        finally:
+            if process.poll() is None:
+                process.kill()
+                process.wait()
+            captured_stderr.finish()
+        return process.returncode, captured_stderr, final_count
 
 
 # x264 preset names mapped onto NVENC's p1 (fastest) to p7 (best), so a
@@ -1446,7 +1465,7 @@ def concat_chunks( plans, intermediate_path, max_retries, retry_backoff, logger 
         if attempt > 0:
             logger.warning( "chunk concat: retry %d/%d after %s"%(attempt, max_retries, last_error) )
             time.sleep( retry_backoff )
-        returncode, captured_stderr = _run_ffmpeg( command )
+        returncode, captured_stderr, _ = _run_ffmpeg( command )
         _log_ffmpeg_stderr( logger, "chunk concat attempt %d"%( attempt + 1, ),
                             returncode, captured_stderr )
         if returncode != 0:
@@ -1479,13 +1498,66 @@ def _remove_quietly( path ):
 # Audio mux
 # ---------------------------------------------------------------------------
 
+def _mux_command( intermediate, original, tmp_path, audio_args, offset, duration ):
+    command = _ffmpeg_base_command() + [ '-progress', 'pipe:1', '-i', intermediate ]
+    if audio_args:
+        if offset > 0:
+            command += [ '-ss', '%.6f'%offset ]
+        if duration is not None:
+            command += [ '-t', duration ]
+        command += [ '-i', original ]
+
+    # Matroska usually has no frame count. FFmpeg reports progress for
+    # its first video output, so count every rendered packet by copying
+    # to a null sink in the same pass, independent of the MP4 cut-off.
+    video = [ '-map', '0:v:0', '-c:v', 'copy' ]
+    command += video + [ '-f', 'null', '-' ] + video
+    if audio_args:
+        command += [ '-map', '1:a:0' ] + audio_args
+        if duration is None:
+            command += [ '-shortest' ]
+        elif offset > 0 and 'copy' in audio_args:
+            # Seeking may return only pre-roll. Drop packets ending
+            # before the slice, but keep one straddling its start.
+            command += [ '-bsf:a', "noise=drop='lte(pts+duration,0)'" ]
+    return command + [ tmp_path ]
+
+
+def _mux_attempt( intermediate, original, tmp_path, audio_args, offset, logger, label ):
+    """Return an error unless the MP4 indexes the entire stream copy."""
+    duration = None
+    while True:
+        bu_signals.check()
+        command = _mux_command( intermediate, original, tmp_path, audio_args, offset, duration )
+        logger.trace( "final mux command: %s"%(' '.join( command )) )
+        returncode, stderr, rendered = _run_ffmpeg( command )
+        _log_ffmpeg_stderr( logger, label, returncode, stderr )
+        bu_signals.check()
+        if returncode != 0:
+            return describe_ffmpeg_failure( returncode, stderr )
+        if not rendered:
+            return "could not verify the rendered video packet count"
+        actual = bu_video.probe_stream_info( tmp_path ).get( 'nb_frames' )
+        if actual == str( rendered ):
+            return None
+        error = "final video has %s frames, expected %d"%(actual or 'unknown', rendered)
+        if not audio_args or duration is not None:
+            return error
+
+        # Preserve the existing packet boundary when -shortest works.
+        # A short soundtrack can end that mux early. Limit only the
+        # audio input on recovery, keeping the same codec and seek.
+        duration = bu_video.probe_stream_info( intermediate, container_duration=True ).get( 'duration' )
+        if not duration or duration == 'N/A':
+            return error + ", rendered duration unavailable"
+        logger.warning( "%s, limiting audio to the rendered %s seconds"%(error, duration) )
+
+
 def mux_audio( intermediate_path, original_path, final_path, max_retries,
                retry_backoff, logger, preview_offset_seconds=0.0 ):
     """
-    Add the source file's audio to the rendered video, without re-encoding.
-
-    The video is already H.264 at the configured CRF and preset, so this
-    is a pure container operation.
+    Add the source file's audio without re-encoding the rendered video.
+    Keep the intermediate until the MP4 contains every video packet.
 
     Tries `-c:a copy` first. If the source's audio codec cannot live in
     an MP4 (Vorbis or Opus in a Matroska source, say), ffmpeg fails and
@@ -1527,39 +1599,21 @@ def mux_audio( intermediate_path, original_path, final_path, max_retries,
 
     last_error = None
     for strategy_name, audio_args in audio_strategies:
-        if has_audio:
-            # -ss BEFORE -i on the audio source: an input seek, so
-            # ffmpeg starts decoding at that point and the first audio
-            # sample it emits lines up with the first rendered frame.
-            # An output seek (-ss after -i) would instead decode from
-            # zero and discard, which is both slower and leaves the
-            # timestamps offset.
-            audio_seek = ( [ '-ss', '%.6f'%(preview_offset_seconds,) ]
-                           if preview_offset_seconds > 0 else [] )
-            command = _ffmpeg_base_command() + [
-                '-i', intermediate_path ] + audio_seek + [ '-i', original_path,
-                '-map', '0:v:0', '-map', '1:a:0',
-                '-c:v', 'copy' ] + audio_args + [ '-shortest', tmp_path ]
-        else:
-            command = _ffmpeg_base_command() + [
-                '-i', intermediate_path, '-c:v', 'copy', tmp_path ]
-
         for attempt in range( 1 + max( 0, max_retries ) ):
             if attempt > 0:
                 logger.warning( "final mux (%s): retry %d/%d after %s"%(
                     strategy_name, attempt, max_retries, last_error ) )
-                time.sleep( retry_backoff )
-            logger.trace( "final mux command: %s"%(' '.join( command )) )
-            returncode, captured_stderr = _run_ffmpeg( command )
-            _log_ffmpeg_stderr( logger, "final mux (%s) attempt %d"%( strategy_name, attempt + 1 ),
-                                returncode, captured_stderr )
-            if returncode != 0:
-                last_error = describe_ffmpeg_failure( returncode, captured_stderr )
-                continue
-            if not bu_video.probe_video_ok( tmp_path ):
-                last_error = "final output failed the container sanity check"
-                continue
-            os.replace( tmp_path, final_path )
+                bu_signals.wait( retry_backoff )
+            try:
+                label = "final mux (%s) attempt %d"%( strategy_name, attempt + 1 )
+                last_error = _mux_attempt( intermediate_path, original_path, tmp_path, audio_args,
+                                           preview_offset_seconds, logger, label )
+                bu_signals.check()
+                if last_error:
+                    continue
+                os.replace( tmp_path, final_path )
+            finally:
+                _remove_quietly( tmp_path )
             _remove_quietly( intermediate_path )
             if strategy_name == 'aac':
                 logger.warning( "source audio could not be copied into MP4 and was re-encoded to AAC "
