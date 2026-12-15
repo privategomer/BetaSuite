@@ -674,12 +674,11 @@ def boxes_for_chunk( boxes, chunk_start_time ):
 
     A censored region with a long time_safety or interpolation tail can
     span a chunk boundary, so a chunk cannot assume it starts with
-    nothing live. This reconstructs the state the single continuous pass
-    used to build incrementally.
+    nothing live. Both ends of a box's interval are inclusive here.
 
     Args:
         boxes: Every box for the video, sorted by 'start' ascending.
-        chunk_start_time: The chunk's first frame, in seconds.
+        chunk_start_time: The frame time to partition at, in seconds.
 
     Returns:
         A (live, pending) pair. Neither list is mutated by the renderer;
@@ -691,7 +690,7 @@ def boxes_for_chunk( boxes, chunk_start_time ):
     for box in boxes:
         if box['start'] > chunk_start_time:
             pending.append( box )
-        elif box['end'] > chunk_start_time:
+        elif box['end'] >= chunk_start_time:
             live.append( box )
     return live, pending
 
@@ -1157,8 +1156,11 @@ def render_one_chunk( plan, source, boxes, preset, encoder_threads, max_retries,
             in a position where short means a decode failure.
     """
     tmp_path = bu_cache.temp_sibling( plan.path )
-    chunk_start_time = plan.start_frame / source.vid_fps
-    base_live, base_pending = boxes_for_chunk( boxes, chunk_start_time )
+    # Seed from the previous source frame so the loop expires old boxes
+    # before admitting newly reached starts, even for windows that fit
+    # entirely between frames. Use frame zero when there is no predecessor.
+    seed_time = max( 0, plan.start_frame - 1 ) / source.vid_fps
+    base_live, base_pending = boxes_for_chunk( boxes, seed_time )
     ( motion_enabled, motion_max_span, motion_collapse_growth,
       motion_size_window ) = _motion_settings( source )
     # Outside the retry loop and outside the frame loop. Measured 35ms over
