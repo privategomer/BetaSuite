@@ -49,6 +49,7 @@ import betautils_serve_estimate as bu_serve_estimate
 import betautils_serve_job as bu_serve_job
 import betautils_signals as bu_signals
 from betautils_still import still_boxes
+from detectors import retinanet_v2
 
 from tests import config_harness as harness
 from tests import protocol_schemas as schemas
@@ -239,7 +240,7 @@ class TestUnsupportedSelection( _ChangesTest ):
             self.assertEqual( [], boxes )
             self.assertEqual( alpha, bu_reverse.frame_alpha_for_still( raw, boxes ) )
 
-    def test_promotion_requires_a_video_and_detectable_raw_evidence( self ):
+    def test_promotion_requires_a_detectable_source_and_raw_evidence( self ):
         import betautils_track as bu_track
 
         promotion = 'detector_backend.retinanet_v2.class_promotion'
@@ -252,30 +253,35 @@ class TestUnsupportedSelection( _ChangesTest ):
         for mode, evidence, possible in ( ( 'any', [ unavailable ], False ),
                                           ( 'all', [ supported, unavailable ], False ),
                                           ( 'any', [ supported, unavailable ], True ),
-                                          ( 'all', [ supported ], True ),
-                                          ( 'any', [], True ) ):
+                                          ( 'any', [], True ),
+                                          ( 'all', [ supported ], True ) ):
             with self.subTest( mode=mode, evidence=evidence ):
                 rules = { 'covered_anus': {
                     'from': 'exposed_breast', 'require_rendered_target': True,
                     'requires': evidence, 'requires_mode': mode,
                 } }
                 self.ok( 'config.set', { 'values': { promotion: rules } } )
-                self.refused( 'job.submit', { 'files': [ str( photo ) ] }, 'job.nothing_to_render' )
-                if possible:
-                    job = self.ok( 'job.submit', { 'files': [ str( photo ), video ] } )['job']
-                    self.ok( 'job.cancel', { 'job': job } )
-                else:
+                if not possible:
+                    self.refused( 'job.submit', { 'files': [ str( photo ) ] }, 'job.nothing_to_render' )
                     self.refused( 'job.submit', { 'files': [ video ] }, 'job.nothing_to_render' )
-        # The actual video path can promote this raw detection. A photo's
-        # still_boxes path sees the original, unselected source label.
-        from betautils_still import still_boxes
+                    continue
+                # Give the photo-only job a source the active detector cannot emit.
+                photo_rules = { 'covered_anus': { **rules['covered_anus'], 'from': unavailable['label'] } }
+                self.refused( 'job.submit', { 'files': [ str( photo ) ], 'overrides': { promotion: photo_rules } },
+                              'job.nothing_to_render' )
+                job = self.ok( 'job.submit', { 'files': [ str( photo ), video ] } )['job']
+                self.ok( 'job.cancel', { 'job': job } )
+        # The source box needs corroboration from the same frame.
         raw = { 'class_id': 'exposed_breast', 'score': 0.99, 'x': 20, 'y': 20,
                 'w': 40, 'h': 40, 't': 0, 'size': 640 }
+        evidence_box = { **raw, 'class_id': supported['label'], 'x': 65, 'w': 30 }
         current = bu_serve_config.store()
 
         def check_boxes( _config ):
             self.assertEqual( [], still_boxes( [ [ raw ] ], 100, 100 ) )
             boxes, _ = bu_track.prepare_tracking_inputs( [ raw ], 100, 100 )
+            self.assertEqual( [], boxes )
+            boxes, _ = bu_track.prepare_tracking_inputs( [ raw, evidence_box ], 100, 100 )
             self.assertEqual( [ 'covered_anus' ], [ box['label'] for box in boxes ] )
 
         self.assertTrue( current.evaluate( current.text(), extra=check_boxes ).ok )
@@ -854,6 +860,21 @@ class _PhotoChangesTest( _ChangesTest ):
         self.server.jobs._load_session_override = self.hold_session
         self.ok( 'config.set', { 'values': { 'items_to_censor': [ 'exposed_breast' ] } } )
 
+    def without_retinanet_promotion_source( self ):
+        labels = retinanet_v2.SUPPORTED_LABELS
+        self.assertIn( 'exposed_breast', labels )
+        return mock.patch.object( retinanet_v2, 'SUPPORTED_LABELS', labels - { 'exposed_breast' } )
+
+    def photo_without_promotion_source( self ):
+        process = bu_photo.process_one_photo
+
+        def process_with_missing_source( *args, **kwargs ):
+            # Model capability changes at the photo input, so the real per-file check owns the outcome.
+            with self.without_retinanet_promotion_source():
+                return process( *args, **kwargs )
+
+        return mock.patch.object( bu_photo, 'process_one_photo', side_effect=process_with_missing_source )
+
     def finish_worker( self ):
         self.release.set()
         self.server.stop_jobs()
@@ -961,15 +982,17 @@ class TestReverseEligibility( _PhotoChangesTest ):
         self.assertFalse( self.output.exists() )
         self.detect.assert_not_called()
 
-    def test_mixed_job_fails_the_still_and_runs_both_videos_with_promotion( self ):
+    def test_mixed_job_fails_the_still_without_a_promotion_source_and_runs_both_videos( self ):
         self.release.set()
         self.ok( 'config.set', { 'values': { self.PROMOTION: {
             'covered_anus': { 'from': 'exposed_breast', 'require_rendered_target': True },
         } } } )
         before = self.local_text()
-        self.refused( 'job.submit', { 'files': [ str( self.photo ) ] }, 'job.nothing_to_render' )
-        job = self.submit( 'a.mp4', self.photo.name, 'b.mp4' )
-        final = self.wait_state( job, 'completed' )
+        with self.without_retinanet_promotion_source():
+            self.refused( 'job.submit', { 'files': [ str( self.photo ) ] }, 'job.nothing_to_render' )
+        with self.photo_without_promotion_source():
+            job = self.submit( 'a.mp4', self.photo.name, 'b.mp4' )
+            final = self.wait_state( job, 'completed' )
         self.assertEqual( { 'total': 3, 'processed': 2, 'failed': 1, 'skipped': 0 }, final['counts'] )
         error, = [ event for event in self.events_named( 'job.error' ) if event['job'] == job ]
         self.assertEqual( { 'job': job, 'file': 1, 'code': 'job.nothing_to_render', 'params': {} }, error )
@@ -988,21 +1011,27 @@ class TestReverseEligibility( _PhotoChangesTest ):
         target = 'covered_anus'
         raw = { 'class_id': 'exposed_breast', 'score': 0.99, 'x': 20, 'y': 20,
                 'w': 40, 'h': 40, 't': 0.25, 'size': 640 }
+        supported = { 'label': 'face_femme', 'overlap': 'anywhere' }
+        unavailable = { 'label': 'covered_armpits', 'overlap': 'anywhere' }
+        evidence_box = { **raw, 'class_id': supported['label'], 'x': 65, 'w': 30 }
         self.ok( 'config.set', { 'values': { self.CENSOR: [], self.TRIGGER: [ target ] } } )
-        cases = ( ( True, None, None, False ),
-                  ( True, {}, None, True ),
-                  ( False, None, None, True ),
-                  ( False, None, 'covered_armpits', False ) )
+        cases = ( ( True, None, supported, False ),
+                  ( True, {}, supported, True ),
+                  ( False, None, supported, True ),
+                  ( False, None, unavailable, False ) )
+        promotion = tuple( self.PROMOTION.split( '.' ) )
         for gate, window, evidence, possible in cases:
             with self.subTest( gate=gate, window=window, evidence=evidence ):
-                rule = { 'from': 'exposed_breast', 'require_rendered_target': gate }
-                if evidence:
-                    rule['requires'] = [ { 'label': evidence, 'overlap': 'anywhere' } ]
-                overrides = { tuple( self.PROMOTION.split( '.' ) ): { target: rule } }
+                rule = { 'from': 'exposed_breast', 'require_rendered_target': gate,
+                         'requires': [ evidence ] }
+                overrides = { promotion: { target: rule } }
                 if window is not None:
                     overrides[('reverse', 'windows', target)] = window
+                photo_overrides = overrides
+                if possible:
+                    photo_overrides = { **overrides, promotion: { target: { **rule, 'requires': [ unavailable ] } } }
                 with self.assertRaises( bu_proto.ProtocolError ) as error:
-                    bu_serve_job.start_checks( overrides, [ photo ] )
+                    bu_serve_job.start_checks( photo_overrides, [ photo ] )
                 self.assertEqual( 'job.nothing_to_render', error.exception.code )
                 if not possible:
                     with self.assertRaises( bu_proto.ProtocolError ) as error:
@@ -1011,7 +1040,8 @@ class TestReverseEligibility( _PhotoChangesTest ):
                     continue
                 evaluation = bu_serve_job.start_checks( overrides, [ video, photo ] )
                 with bu_serve_config.store().evaluation_applied( evaluation ):
-                    self.assertEqual( [ 0.25 ], bu_track.trigger_detection_times( [ raw ], 100, 100 ) )
+                    self.assertEqual( [], bu_track.trigger_detection_times( [ raw ], 100, 100 ) )
+                    self.assertEqual( [ 0.25 ], bu_track.trigger_detection_times( [ raw, evidence_box ], 100, 100 ) )
                     self.assertEqual( 0.0, bu_reverse.frame_alpha_for_still( [ raw ] ) )
 
     def test_detectable_censor_debug_and_triggered_show_still_change_pixels( self ):
@@ -1362,7 +1392,7 @@ class TestResumePhotoChecks( _PhotoChangesTest ):
             },
         } } )
 
-    def test_active_mixed_job_cannot_resume_photo_with_video_only_promotion( self ):
+    def test_active_mixed_job_cannot_resume_photo_without_a_promotion_source( self ):
         self.release.set()
         self.set_promotion_selection( [ 'exposed_breast' ] )
         entered, release = threading.Event(), threading.Event()
@@ -1384,8 +1414,12 @@ class TestResumePhotoChecks( _PhotoChangesTest ):
                 'items_to_censor': [ 'covered_anus' ],
             } } )
             self.wait_applied()
-            self.ok( 'job.resume_all' )
-            final = self.final_state( job )
+            # The source becomes unavailable after the video has finished.
+            with self.without_retinanet_promotion_source(), mock.patch.object(
+                    bu_serve_job, 'start_checks', wraps=bu_serve_job.start_checks ) as check:
+                self.ok( 'job.resume_all' )
+                final = self.final_state( job )
+            check.assert_called_once_with( {}, [ str( self.photo ) ] )
         self.assertEqual( 'job.nothing_to_render', final['code'] )
         self.assertEqual( 1, final['counts']['processed'] )
         process.assert_called_once()
@@ -1399,8 +1433,9 @@ class TestResumePhotoChecks( _PhotoChangesTest ):
         self.server.jobs.runner.recorder = bu_run_record.RunRecorder( [ sink ] )
         self.release.set()
         self.set_promotion_selection( [ 'covered_anus' ] )
-        job = self.submit( 'a.mp4', self.photo.name, 'b.mp4' )
-        result = self.final_state( job )
+        with self.photo_without_promotion_source():
+            job = self.submit( 'a.mp4', self.photo.name, 'b.mp4' )
+            result = self.final_state( job )
         self.assertEqual( 'completed', result['state'] )
         self.assertEqual( { 'total': 3, 'processed': 2, 'failed': 1, 'skipped': 0 }, result['counts'] )
         self.assertEqual( [ 'a.mp4', 'b.mp4' ], self.pipeline.started )

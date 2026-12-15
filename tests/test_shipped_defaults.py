@@ -367,25 +367,32 @@ class TestNothingToRender( unittest.TestCase ):
                         with open( local, encoding='utf-8' ) as handle:
                             self.assertEqual( settings, handle.read() )
 
-    def test_cli_reverse_promotion_does_not_make_a_still_eligible( self ):
+    def test_cli_reverse_promotion_requires_a_detectable_source( self ):
         import subprocess, sys, tempfile
         with tempfile.TemporaryDirectory( prefix='reverse-cli-' ) as directory:
             local = os.path.join( directory, 'local.py' )
-            with open( local, 'w', encoding='utf-8' ) as handle:
-                handle.write( "items_to_censor = ['covered_anus']\n"
-                              "detector_backend = {'retinanet_v2': {'class_promotion': "
-                              "{'covered_anus': {'from': 'exposed_breast'}}}}\n" )
             env = dict( os.environ, BETASUITE_LOCAL_CONFIG=local,
                         BETASUITE_DETECTOR_BACKEND_OVERRIDE='retinanet_v2' )
-            for call, result in (
-                ( 'betatv._startup()', 'Video startup passed' ),
-                ( 'betastare._parse_cli_args_and_validate_config()', "reverse mode uses empty_frame='passthrough'" ),
+            # Keep the video startup control eligible and give the still an unsupported promotion source.
+            for call, source, result in (
+                ( 'betatv._startup()', 'exposed_breast', 'Startup passed' ),
+                ( 'betastare._parse_cli_args_and_validate_config()', 'covered_armpits',
+                  "reverse mode uses empty_frame='passthrough'" ),
             ):
-                script = f"import betatv, betastare; {call}; print('Video startup passed')"
-                done = subprocess.run( [ sys.executable, '-c', script, '--reverse', 'on' ], cwd=REPO,
-                                       env=env, capture_output=True, text=True, timeout=120 )
-                self.assertEqual( 0, done.returncode, done.stdout + done.stderr )
-                self.assertIn( result, done.stdout + done.stderr )
+                with self.subTest( call=call, source=source ):
+                    with open( local, 'w', encoding='utf-8' ) as handle:
+                        handle.write( "items_to_censor = ['covered_anus']\n"
+                                      "detector_backend = {'retinanet_v2': {'class_promotion': "
+                                      "{'covered_anus': {'from': %r}}}}\n" % source )
+                    script = f"import betatv, betastare; {call}; print('Startup passed')"
+                    done = subprocess.run( [ sys.executable, '-c', script, '--reverse', 'on' ], cwd=REPO,
+                                           env=env, capture_output=True, text=True, timeout=120 )
+                    output = done.stdout + done.stderr
+                    self.assertEqual( 0, done.returncode, output )
+                    self.assertIn( result, output )
+                    if source == 'covered_armpits':
+                        self.assertIn( 'Nothing was processed', output )
+                        self.assertNotIn( 'Startup passed', output )
 
     def test_reverse_mode_runs_when_anything_can_change_a_frame( self ):
         with harness.shipped():

@@ -251,23 +251,31 @@ class TestRestored( _Kept ):
 
 class TestQueueControlRecovery( _Kept ):
 
-    def test_restored_reverse_job_uses_promotion_only_for_remaining_video( self ):
+    PROMOTION = 'detector_backend.retinanet_v2.class_promotion'
+    VIABLE_PROMOTION = { 'covered_anus': { 'from': 'exposed_breast' } }
+    PROMOTION_WITH_UNAVAILABLE_EVIDENCE = { 'covered_anus': {
+        'from': 'exposed_breast', 'requires': [ { 'label': 'covered_armpits', 'overlap': 'anywhere' } ],
+    } }
+
+    def test_restored_reverse_job_checks_promotion_evidence_for_remaining_files( self ):
         self.enterContext( harness.shipped() )
         store = bu_store.ConfigStore( path=os.path.join( self.tmp, 'betaconfig_local.py' ) )
         self.enterContext( mock.patch.object( bu_serve_config, '_STORE', store ) )
         self.ok( 'config.set', { 'values': {
             'detector_backend.selected': 'retinanet_v2', 'reverse.enabled': True,
             'reverse.censor.labels': [ 'covered_anus' ],
-            'detector_backend.retinanet_v2.class_promotion': { 'covered_anus': { 'from': 'exposed_breast' } },
+            self.PROMOTION: self.VIABLE_PROMOTION,
         } } )
         photo = os.path.join( self.tmp, 'input.jpg' )
         with open( photo, 'wb' ) as handle:
             handle.write( b'synthetic' )
         self.restart( [
             { 'job': 'photo_left', 'files': [ self.files['a.mp4'], photo ],
-              'next_index': 1, 'counts': { 'processed': 1 } },
+              'next_index': 1, 'counts': { 'processed': 1 },
+              'overrides': { self.PROMOTION: self.PROMOTION_WITH_UNAVAILABLE_EVIDENCE } },
             { 'job': 'video_left', 'files': [ self.files['b.mp4'] ] },
         ] )
+        check = self.enterContext( mock.patch.object( bu_serve_job, 'start_checks', wraps=bu_serve_job.start_checks ) )
         self.refused( 'job.resume', { 'job': 'photo_left' }, 'job.nothing_to_render' )
         self.assertEqual( [], self.lock_calls )
         self.ok( 'job.resume_all' )
@@ -276,6 +284,8 @@ class TestQueueControlRecovery( _Kept ):
         self.assertEqual( 1, stopped['counts']['processed'] )
         self.wait_state( 'video_left', 'completed' )
         self.assertEqual( [ 'b.mp4' ], self.pipeline.started )
+        self.assertEqual( [ [ photo ], [ photo ], [ self.files['b.mp4'] ] ],
+                          [ call.args[1] for call in check.call_args_list ] )
 
     def test_released_queue_captures_saved_labels_and_checks_remaining_photos( self ):
         self.enterContext( harness.shipped() )
@@ -283,7 +293,7 @@ class TestQueueControlRecovery( _Kept ):
         self.enterContext( mock.patch.object( bu_serve_config, '_STORE', store ) )
         self.ok( 'config.set', { 'values': {
             'detector_backend.selected': 'retinanet_v2', 'items_to_censor': [ 'covered_anus' ],
-            'detector_backend.retinanet_v2.class_promotion': { 'covered_anus': { 'from': 'exposed_breast' } },
+            self.PROMOTION: self.PROMOTION_WITH_UNAVAILABLE_EVIDENCE,
         } } )
         photo = os.path.join( self.tmp, 'input.jpg' )
         with open( photo, 'wb' ) as handle:
@@ -291,8 +301,11 @@ class TestQueueControlRecovery( _Kept ):
         self.restart( [
             { 'job': 'photo_left', 'files': [ self.files['a.mp4'], photo ],
               'next_index': 1, 'counts': { 'processed': 1 } },
-            { 'job': 'video_left', 'files': [ self.files['b.mp4'] ] },
+            # Busy label views must reflect the saved settings while this override runs.
+            { 'job': 'video_left', 'files': [ self.files['b.mp4'] ],
+              'overrides': { self.PROMOTION: self.VIABLE_PROMOTION } },
         ] )
+        check = self.enterContext( mock.patch.object( bu_serve_job, 'start_checks', wraps=bu_serve_job.start_checks ) )
         self.refused( 'job.resume', { 'job': 'photo_left' }, 'job.nothing_to_render' )
         self.assertEqual( [], self.lock_calls )
         self.pipeline.auto = False
@@ -309,6 +322,8 @@ class TestQueueControlRecovery( _Kept ):
         self.pipeline.release.release()
         self.wait_state( 'video_left', 'completed' )
         self.assertEqual( [ 'b.mp4' ], self.pipeline.started )
+        self.assertEqual( [ [ photo ], [ photo ], [ self.files['b.mp4'] ] ],
+                          [ call.args[1] for call in check.call_args_list ] )
 
     def test_individually_released_jobs_are_checked_when_the_busy_queue_dispatches_them( self ):
         self.enterContext( harness.shipped() )
