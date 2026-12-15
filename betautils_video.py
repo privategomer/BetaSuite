@@ -35,6 +35,7 @@ detection loop did it anyway. Both now go through
 iter_sampled_frames().
 """
 
+import io
 import math
 import os
 import shutil
@@ -516,6 +517,94 @@ def video_file_has_audio( filepath, timeout=120 ):
     if result.returncode != 0:
         return False
     return 'audio' in result.stdout.decode( 'UTF-8', errors='replace' )
+
+
+def _regular_packets( rows, fps, count ):
+    """Require a complete presentation grid, including reordered B frames."""
+    # Keep one rolling word of future ordinals. Reordering beyond it
+    # falls back to sequential decoding without allocating per frame.
+    pending = 0
+    next_index = 0
+    rows = iter( rows )
+    for row in rows:
+        kind, *fields = row.strip().split( b',' )
+        if kind == b'stream':
+            codec, start, frames = fields
+            return ( codec in ( b'h264', b'hevc' ) and float( start ) == 0
+                     and int( frames ) == count == next_index and next( rows, None ) is None )
+        if kind != b'packet':
+            return False
+        timestamp, flags = fields
+        if not flags or flags.strip( b'K_' ):
+            return False
+        seconds = float( timestamp )
+        index = round( seconds * fps )
+        offset = index - next_index
+        # ffprobe prints pts_time to microseconds. Each presentation
+        # instant must identify exactly one ordinal on OpenCV's clock.
+        if ( index >= count or not 0 <= offset < 64 or pending & ( 1 << offset )
+             or abs( seconds - index / fps ) > 0.000001 ):
+            return False
+        pending |= 1 << offset
+        while pending & 1:
+            next_index += 1
+            pending >>= 1
+    return False
+
+
+def has_regular_frame_times( source, timeout=120 ):
+    """Bound the optional seek optimization. Unknown timing needs forward decode.
+
+    Average and nominal rates can agree across a cadence change. Check
+    every packet once on the actual decode path. Limit both the number
+    of rows and the time spent reading the file, even for bad metadata.
+    """
+    count = int( source.num_frames )
+    if count <= 0:
+        return False
+    command = [ 'ffprobe', '-v', 'error', '-select_streams', 'v:0',
+                '-read_intervals', '%+#' + str( count + 1 ),
+                '-show_entries', 'packet=pts_time,flags:stream=codec_name,start_time,nb_frames',
+                '-of', 'csv=p=1', source.decode_path ]
+    regular = False
+
+    def inspect( stream ):
+        nonlocal regular
+        try:
+            rows = iter( lambda: stream.readline( io.DEFAULT_BUFFER_SIZE ), b'' )
+            regular = _regular_packets( rows, source.vid_fps, count )
+        except ( OSError, ValueError, OverflowError ):
+            pass
+
+    bu_signals.check()
+    deadline = time.monotonic() + timeout
+    try:
+        # Keep even a blocked pipe read cancellable. Probe diagnostics
+        # mixed into the rows invalidate the grid.
+        with subprocess.Popen( command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                               stderr=subprocess.STDOUT ) as process:
+            reader = None
+            try:
+                reader = threading.Thread( target=inspect, args=( process.stdout, ), name='packet-times' )
+                reader.start()
+                while process.poll() is None:
+                    bu_signals.check()
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0 or ( not reader.is_alive() and not regular ):
+                        return False
+                    try:
+                        process.wait( timeout=min( remaining, 0.1 ) )
+                    except subprocess.TimeoutExpired:
+                        pass
+            finally:
+                if process.poll() is None:
+                    process.kill()
+                if reader is not None and reader.ident is not None:
+                    reader.join()
+            bu_signals.check()
+            return process.returncode == 0 and regular
+    except ( OSError, RuntimeError, subprocess.SubprocessError ):
+        return False
 
 
 def probe_stream_info( filepath, timeout=120, *, container_duration=False ):
