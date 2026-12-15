@@ -13,6 +13,7 @@ import type { FieldSchema } from '../settings/model';
 import type { PreviewRequest } from './api';
 import { ART_STYLE_PATH, DEFAULT_ART_STYLE, figureItem, tileItem } from './model';
 import { Comparison, type Sample } from './Comparison';
+import { StickerSources } from './StickerSources';
 import { usePreviews } from './usePreviews';
 
 type Style = Readonly<Record<string, unknown>>;
@@ -61,7 +62,9 @@ function Field( { name, inherited, frame, styleType, field, value, disabled, onC
   const numeric = field.kind === 'int' || field.kind === 'number';
   const limits = !numeric ? '' : name === 'strength' ? validValues( field ) : numericLimits( field );
   const start = frameChoice ? t( 'hide.editor.frame_choices' ) : fieldStartingPoint( field, styleType );
-  const tip = [ 'thickness', 'scale', 'weight', 'color' ].includes( name ) || !start ? settingTip( field ) : '';
+  let tip = [ 'thickness', 'scale', 'weight', 'color' ].includes( name ) || !start ? settingTip( field ) : '';
+  if ( styleType === 'sticker' && name === 'shape' ) { tip = t( 'hide.sticker.shape' ); }
+  if ( styleType === 'sticker' && name === 'feather' ) { tip = t( 'hide.sticker.feather' ); }
   let input;
   switch ( field.kind ) {
     case 'choice':
@@ -231,7 +234,11 @@ export function StyleEditor( props: EditorProps & { readonly sample?: Sample } )
   const style = styles[ index ] ?? variant.fresh;
   const type = typeof style[ 'type' ] === 'string' ? style[ 'type' ] : variant.types[ 0 ] ?? 'blur';
   const own = variant.typeFields( type );
-  const names = [ ...Object.keys( own ), ...variant.common, ...( many ? [ 'weight' ] : [] ) ];
+  const folderField = own[ 'dir' ];
+  const imagesField = own[ 'images' ];
+  const stickerSources = type === 'sticker' && folderField?.kind === 'path' && imagesField?.kind === 'paths';
+  const fields = Object.keys( own ).filter( name => !stickerSources || ( name !== 'dir' && name !== 'images' ) );
+  const names = [ ...fields, ...variant.common, ...( many ? [ 'weight' ] : [] ) ];
   const advanced = names.filter( name => ADVANCED.has( name ) );
   const control = ( name: string ) => {
     const field = own[ name ] ?? common[ name ];
@@ -279,6 +286,12 @@ export function StyleEditor( props: EditorProps & { readonly sample?: Sample } )
                 {variant.types.map( choice => <option key={choice} value={choice}>{friendlyName( choice )}</option> )}
               </select>
             </div>
+          )}
+          {stickerSources && (
+            <StickerSources key={`${props.path ?? entry.path}:${index}`} folderField={folderField} imagesField={imagesField}
+              directory={style[ 'dir' ]} images={style[ 'images' ]} disabled={disabled} baseline={props.context.baseline}
+              revision={JSON.stringify( [ value, props.context.overrides, props.context.resets ] )}
+              onFolder={next => { setField( index, 'dir', next ); }} onImages={next => { setField( index, 'images', next ); }} />
           )}
           {names.filter( name => !ADVANCED.has( name ) ).map( control )}
           {advanced.length > 0 && (
