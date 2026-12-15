@@ -390,17 +390,20 @@ export function LibraryView( { active = true, onPlay, onViewPhoto, onHelp, refre
           <button type="button" aria-expanded={folders} onClick={() => { setFolders( !folders ); }}>{t( 'library.folders' )}</button>
         </div>
       </div>
-      <p className="library-hint">{t( 'library.drop_hint' )}</p>
-      <div role="status">
-        {scan?.state === 'pending' && <p>{t( 'library.rescan.pending' )}</p>}
-        {scan?.state === 'complete' && <p>{t( 'library.rescan.complete' )}</p>}
-      </div>
-      {( scan?.state === 'failed' || scan?.state === 'busy' || scan?.state === 'unconfirmed' ) && <p className="run-problem" role="alert">
-        {scan.error === undefined ? null : <>{errorText( scan.error )}{' '}</>}
-        {scan.state === 'failed' && t( 'library.rescan.failed' )}
-        {scan.state === 'busy' && t( 'library.rescan.busy' )}
-        {scan.state === 'unconfirmed' && t( 'library.rescan.unconfirmed' )}
-      </p>}
+      {/* A separate status row shrinks the Queue scrollport even when empty. */}
+      <p className="library-hint">
+        {scan === null && t( 'library.drop_hint' )}
+        <span role="status">
+          {scan?.state === 'pending' && t( 'library.rescan.pending' )}
+          {scan?.state === 'complete' && t( 'library.rescan.complete' )}
+        </span>
+        {( scan?.state === 'failed' || scan?.state === 'busy' || scan?.state === 'unconfirmed' ) && <span className="run-problem" role="alert">
+          {scan.error === undefined ? null : <>{errorText( scan.error )}{' '}</>}
+          {scan.state === 'failed' && t( 'library.rescan.failed' )}
+          {scan.state === 'busy' && t( 'library.rescan.busy' )}
+          {scan.state === 'unconfirmed' && t( 'library.rescan.unconfirmed' )}
+        </span>}
+      </p>
       {notice !== null && <p role="status">{notice}</p>}
       {problem !== null && <p className="run-problem" role="alert">{errorText( problem )}</p>}
       {active && folders && <FoldersPanel onFailure={folderChangeFailed} scanGeneration={scanGeneration} />}

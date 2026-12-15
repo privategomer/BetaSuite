@@ -83,6 +83,39 @@ test( 'the Library can scan with Watched folders closed and reports a rejected r
   expect( status() ).toBe( 'Checking watched folders…' );
 } );
 
+test( 'rescan feedback shares the existing hint row without adding a Library row', async () => {
+  const rescan = vi.fn( acceptedScan );
+  const { host, scan } = await renderRescan( rescan );
+  const library = host.querySelector( '.library' )!;
+  const hint = library.querySelector( 'p.library-hint' )!;
+  const live = hint.querySelector( 'span[role="status"]' );
+  expect( hint.textContent ).toBe( 'Drop videos, photos or folders on the window to add them. Files stay where they are.' );
+  expect( live ).not.toBeNull();
+  expect( live?.textContent ).toBe( '' );
+
+  const checkRow = () => {
+    expect( hint.previousElementSibling?.className ).toBe( 'library-head' );
+    expect( hint.nextElementSibling?.className ).toBe( 'library-quick-filters' );
+    expect( hint.querySelector( 'span[role="status"]' ) ).toBe( live );
+    expect( hint.querySelector( 'p, div, br' ) ).toBeNull();
+  };
+  checkRow();
+  scan.focus();
+  await click( scan );
+  expect( hint.textContent ).toBe( 'Checking watched folders…' );
+  checkRow();
+  await scanFinished( scanData( rescan.mock.calls[ 0 ]![ 0 ] ), true );
+  expect( hint.textContent ).toBe( 'Finished checking watched folders.' );
+  expect( document.activeElement ).toBe( scan );
+  checkRow();
+
+  await click( scan );
+  await scanFinished( scanData( rescan.mock.calls[ 1 ]![ 0 ] ), false );
+  expect( hint.querySelector( 'span[role="alert"]' )?.textContent ).toContain( 'The folder check failed.' );
+  expect( document.activeElement ).toBe( scan );
+  checkRow();
+} );
+
 test( 'only the matching scan finishes pending, with focus and filters preserved', async () => {
   const rescan = vi.fn( acceptedScan );
   const { host, scan, status, list } = await renderRescan( rescan );
