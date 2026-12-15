@@ -1,7 +1,8 @@
 // The catalog.* and job.* commands the library and the player use, typed,
 // and the shell commands that go with them. Shapes are the engine's
 // (protocol/v1/commands/*.schema.json); errors arrive as EngineError codes.
-import { invoke } from '@tauri-apps/api/core';
+import { Channel, invoke } from '@tauri-apps/api/core';
+import { emit } from '@tauri-apps/api/event';
 import { engineRequest, onEngineEvent } from '../engine/client';
 import { followEngineStatus } from '../engine/status';
 import type { PlayableVideo } from '../shell';
@@ -319,8 +320,23 @@ export function pickFolder( title: string ): Promise<string | null> {
   return invoke( 'pick_folder', { title } );
 }
 
-export function saveAs( source: string, title: string, defaultName: string ): Promise<string | null> {
-  return invoke( 'save_as', { source, title, defaultName } );
+export function showResult( item: string, source: string ): Promise<void> {
+  return invoke( 'show_result', { item, source } );
+}
+
+export interface CopyWarning {
+  readonly path: string;
+  readonly watch: 'watched' | 'uncertain';
+  readonly reply: string;
+}
+
+export function answerCopy( warning: CopyWarning, accepted: boolean ): Promise<void> {
+  return emit( warning.reply, accepted );
+}
+
+export function saveAs( item: string, source: string, title: string, defaultName: string,
+  confirm: ( warning: CopyWarning ) => void ): Promise<string | null> {
+  return invoke( 'save_as', { item, source, title, defaultName, warning: new Channel<CopyWarning>( confirm ) } );
 }
 
 export function openVideo( path: string ): Promise<PlayableVideo> {
