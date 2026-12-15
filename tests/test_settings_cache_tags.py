@@ -90,6 +90,14 @@ def set_up( condition, bindings, on, path ):
         label = bindings['label']
         others = [ anchor for anchor in ANCHOR_LABELS if anchor != label ]
         betaconfig.items_to_censor = others + ( [ label ] if on else [] )
+    elif condition == 'geometry_relevant':
+        # Keep the rendered-label positive. For the negative, isolate a
+        # truly unused label even if it normally suppresses an anchor.
+        set_up( 'label_rendered', bindings, on, path )
+        if not on:
+            backend = betaconfig.detector_backend[_backend( bindings )]
+            backend['class_suppression'] = {}
+            backend['class_promotion'] = {}
     elif condition == 'model_variant_selected':
         variant = bindings['model_variant']
         others = [ v for v in _variants( _backend( bindings ) ) if v != variant ]
@@ -176,6 +184,28 @@ def probe_for( entry, path, current, bindings ):
 class TestCacheTagsAreExact( unittest.TestCase ):
 
     maxDiff = None
+
+    def test_unrendered_geometry_can_supply_suppression_evidence( self ):
+        fields = { 'min_area_fraction', 'max_area_fraction', 'min_aspect_ratio',
+                   'max_aspect_ratio', 'geometry_action' }
+        covered = set()
+        for entry in bu_settings.REGISTRY:
+            if 'geometry_relevant' not in entry.when:
+                continue
+            covered.add( entry.path[-1] )
+            for path, bindings in instantiations( entry ):
+                with self.subTest( path=path ), harness.shipped():
+                    for condition in entry.when:
+                        set_up( condition, bindings, condition != 'geometry_relevant', path )
+                    label = bindings['label']
+                    self.assertNotIn( label, betaconfig.items_to_censor )
+                    backend = betaconfig.detector_backend[_backend( bindings )]
+                    backend['class_suppression'] = { betaconfig.items_to_censor[0]: {
+                        'suppressed_by': label, 'min_iou': 0.5, 'margin': 0.1 } }
+                    before = bu_store.current_keys()
+                    harness.set_path( path, probe_for( entry, path, _MISSING, bindings ) )
+                    self.assertEqual( [ 'censor' ], bu_store.moved( before, bu_store.current_keys() ) )
+        self.assertEqual( fields, covered )
 
     def test_each_entry_moves_exactly_its_tags( self ):
         wrong = []

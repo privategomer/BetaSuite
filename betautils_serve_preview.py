@@ -99,7 +99,9 @@ def _entry( entry, index ):
 
 
 def _render_all( entries ):
+    import betautils_detector as bu_detector
     import betautils_preview as bu_preview
+    supported = bu_detector.supported_labels()
     out = []
     for art, image_path, boxes, labels, seed, mode, frame in entries:
         if art is not None:
@@ -114,7 +116,9 @@ def _render_all( entries ):
         except bu_preview.BadImage:
             raise bu_proto.ProtocolError( 'preview.bad_image', {} )
         height, width = image.shape[:2]
-        raw = bu_preview.raw_detections( boxes, width, height )
+        # Authored boxes stand in for detector output. Keep the complete
+        # hit map for the UI, but never invent unavailable evidence.
+        raw = bu_preview.raw_detections( [ box for box in boxes if box['label'] in supported ], width, height )
         chosen = bu_preview.default_labels() if labels is None else labels
         result = bu_preview.preview( image, raw, chosen, seed, mode=mode, frame=frame )
         # The boxes as given, before any padding: where each label is on

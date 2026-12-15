@@ -59,6 +59,7 @@ PLACEHOLDERS = ( '<backend>', '<label>', '<model_variant>', '<profile>', '<style
 # one up, check the tags hold with it, and check nothing moves without it.
 CONDITIONS = {
     'backend_selected':       "the backend in the path is the selected one",
+    'geometry_relevant':      "the label is drawn, triggers the background, supplies person evidence or suppresses one of those labels",
     'label_rendered':         "the label in the path is censored (or a reverse-mode window)",
     'model_variant_selected': "the model variant in the path is the selected one",
     'person_backend_selected': "the person backend in the path is the selected one",
@@ -463,6 +464,9 @@ LABEL_FIELDS = {
     'geometry_action':    ( 'geometry_action', 'geometry_action', {}, 'default_geometry_action' ),
 }
 
+GEOMETRY_FIELDS = ( 'min_area_fraction', 'max_area_fraction', 'min_aspect_ratio',
+                    'max_aspect_ratio', 'geometry_action' )
+
 # The tiers a per-label field may be set at, most specific last, with
 # what must hold for a change there to reach the render.
 LABEL_TIERS = (
@@ -495,6 +499,8 @@ def _label_field_entries():
     entries = []
     for name, ( kind, family, limits, default_name ) in LABEL_FIELDS.items():
         for tier, when in LABEL_TIERS:
+            if name in GEOMETRY_FIELDS:
+                when = tuple( 'geometry_relevant' if key == 'label_rendered' else key for key in when )
             entries.append( Setting( '%s.%s'%( tier, name ), kind, family,
                                      _LABEL_FIELD_HELP[family], moves=( CENSOR, ), when=when,
                                      probe=_LABEL_PROBES[name], **limits ) )
@@ -1261,6 +1267,17 @@ def check_value( where, value, spec, params_path=None ):
     if kind in ( 'int', 'number' ):
         if not ( _is_whole( value ) if kind == 'int' else _is_number( value ) ):
             return bad_type()
+        if spec.get( 'family' ) in ( 'preview_max_seconds', 'preview_start_seconds' ):
+            # Slice arithmetic uses floating-point seconds, even for
+            # whole numbers supplied by the CLI or a protocol client.
+            try:
+                finite = math.isfinite( value )
+            except OverflowError:
+                finite = False
+            if not finite:
+                return [ Problem( "%s must be a finite number %s, got %r"%(
+                                      where, _range_text( spec ), value ),
+                                  'config.out_of_range', path=path, **_range_params( spec ) ) ]
         if spec.get( 'family' ) == 'style_strength' and (
                 ( isinstance( value, float ) and not math.isfinite( value ) ) or not _in_range( value, spec ) ):
             # Send the rejected number as text so inf and nan can be reported in JSON.

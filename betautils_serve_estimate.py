@@ -66,26 +66,39 @@ def context():
     import betautils_cache_paths as bu_cache
     import betautils_detector as bu_detector
     backend = bu_detector.selected_backend_name()
+    sizes = list( bu_detector.get_picture_sizes( backend ) )
     return {
         'identity': bu_estimate.identity(),
         'preview': bool( getattr( betaconfig, 'preview_mode_enabled', False ) ),
         'preview_max': getattr( betaconfig, 'preview_max_seconds', 20 ),
+        'preview_start': getattr( betaconfig, 'preview_start_seconds', None ),
+        'preview_random': getattr( betaconfig, 'preview_random_slice', False ),
         'encode_preset': getattr( betaconfig, 'encode_preset', 'fast' ),
         'preview_encode_preset': getattr( betaconfig, 'preview_encode_preset', 'ultrafast' ),
         'sample_fps': getattr( betaconfig, 'video_censor_fps', None ),
-        'sizes': list( bu_detector.get_picture_sizes( backend ) ),
+        'sizes': sizes,
+        # The worker can have different model weights or NMS settings
+        # by the time the catalog is read. Pin every size in this view.
+        'detection_keys': { size: bu_cache.detection_key( backend, size ) for size in sizes },
         'backend': backend,
         'min_prob': getattr( betaconfig, 'global_min_prob', betaconst.global_min_prob ),
         'censor_key': bu_cache.censor_key(),
+        'photo_censor_key': bu_cache.photo_censor_key(),
     }
 
 
 def _with_preview_overrides( base, overrides ):
+    import betautils_settings as bu_settings
     out = dict( base )
-    if ( 'preview_mode_enabled', ) in overrides:
-        out['preview'] = bool( overrides[( 'preview_mode_enabled', )] )
-    if ( 'preview_max_seconds', ) in overrides:
-        out['preview_max'] = overrides[( 'preview_max_seconds', )]
+    # A busy queue accepts only the run bar's mode and length. Keep
+    # start and randomness from the saved snapshot, never the worker.
+    for setting, key in ( ( 'preview_mode_enabled', 'preview' ), ( 'preview_max_seconds', 'preview_max' ) ):
+        if ( setting, ) in overrides:
+            value = overrides[( setting, )]
+            errors = bu_settings.check_value( setting, value, bu_settings.find( setting ) )
+            if errors:
+                raise bu_serve_config._invalid( errors )
+            out[key] = value
     identity = dict( base['identity'] )
     if out['preview'] != base['preview']:
         # The encode preset follows the preview switch, as betatv resolves it.
@@ -129,14 +142,37 @@ def stream_facts( path, probe=None ):
     return { 'duration': duration, 'fps': fps, 'width': width, 'height': height }
 
 
+def _video_window( facts, ctx ):
+    """Return the duration and cache suffix without drawing a random preview."""
+    import betautils_video as bu_video
+    duration = facts['duration']
+    if not ctx['preview']:
+        return duration, ''
+    limit = ctx['preview_max']
+    start = ctx.get( 'preview_start' )
+    if start is None and ctx.get( 'preview_random', True ) and duration > limit:
+        # Shorter clips have only one possible slice, even in random mode.
+        return bu_estimate.window_seconds( duration, True, limit ), None
+    fps = facts['fps']
+    frames = duration * fps
+    offset, unlimited = bu_video.resolve_preview_slice( fps, frames, True, limit, start )
+    suffix = bu_video.preview_suffix_for_slice( fps, frames, True, limit, offset, unlimited )
+    return bu_estimate.window_seconds( duration, not unlimited, limit ), suffix
+
+
 def cache_state( digest, facts, ctx ):
-    """Whether a full run's detections are on disk already. A preview slice is taken as fresh."""
-    if digest is None or ctx['preview'] or not ctx['sample_fps']:
+    """Whether the detections for this run or fixed preview are on disk."""
+    return _video_cache_state( digest, _video_window( facts, ctx )[1], ctx )
+
+
+def _video_cache_state( digest, suffix, ctx ):
+    if digest is None or suffix is None or not ctx['sample_fps']:
         return bu_estimate.FRESH
     import betautils_cache_paths as bu_cache
     import betautils_hash as bu_hash
-    suffix = bu_cache.preview_cache_suffix( False, 0.0, None, facts['duration'] )
-    paths = [ bu_cache.box_hash_path_for( digest, size, ctx['sample_fps'], ctx['min_prob'], ctx['backend'], suffix )
+    keys = ctx.get( 'detection_keys', {} )
+    paths = [ bu_cache.box_hash_path_for( digest, size, ctx['sample_fps'], ctx['min_prob'], ctx['backend'],
+                                          suffix, keys.get( size ) )
               for size in ctx['sizes'] ]
     if paths and all( os.path.exists( path ) for path in paths ):
         return bu_estimate.CACHED
@@ -150,7 +186,8 @@ def photo_cache_state( pixel_hash, ctx ):
     if pixel_hash is None:
         return bu_estimate.FRESH
     import betautils_cache_paths as bu_cache
-    paths = [ bu_cache.pic_hash_path_for( pixel_hash, size, ctx['min_prob'], ctx['backend'] )
+    keys = ctx.get( 'detection_keys', {} )
+    paths = [ bu_cache.pic_hash_path_for( pixel_hash, size, ctx['min_prob'], ctx['backend'], keys.get( size ) )
               for size in ctx['sizes'] ]
     if paths and all( os.path.exists( path ) for path in paths ):
         return bu_estimate.CACHED
@@ -221,8 +258,9 @@ def answer( files, ctx, timings, hash_of, censor_seen, probe=None, probed=None, 
             rows.append( { 'seconds': None, 'detect_cache': None } )
             known = False
             continue
-        detect_cache = cache_state( hash_of( path ), facts, ctx )
-        work = { 'seconds': bu_estimate.window_seconds( facts['duration'], ctx['preview'], ctx['preview_max'] ),
+        duration, suffix = _video_window( facts, ctx )
+        detect_cache = _video_cache_state( hash_of( path ), suffix, ctx )
+        work = { 'seconds': duration,
                  'fps': facts['fps'], 'width': facts['width'], 'height': facts['height'],
                  'sample_fps': ctx['sample_fps'] or 0, 'sizes': len( ctx['sizes'] ), 'detect_cache': detect_cache }
         seconds = bu_estimate.file_seconds( work, measured )
@@ -232,12 +270,17 @@ def answer( files, ctx, timings, hash_of, censor_seen, probe=None, probed=None, 
             known = False
         else:
             total += seconds
+    look_keys = set()
+    if bu_index.PHOTO in kinds:
+        look_keys.add( ctx.get( 'photo_censor_key', ctx['censor_key'] ) )
+    if bu_index.VIDEO in kinds:
+        look_keys.add( ctx['censor_key'] )
     return {
         'files': rows,
         'seconds': round( total, 1 ) if known else None,
         'basis': basis,
         'runs': { 'detect': measured['detect_runs'], 'render': measured['render_runs'] },
-        'look_seen': bool( censor_seen( ctx['censor_key'] ) ),
+        'look_seen': all( censor_seen( key ) for key in look_keys ),
         'probing': False,
         'missing': [ rate for rate in ( 'detect', 'render' )
                      if ( bu_index.VIDEO in kinds and measured[rate] is None )
@@ -338,10 +381,11 @@ def job_estimate( server, data ):
             ctx = _with_preview_overrides( busy_context, overrides )
         else:
             store = bu_serve_config.store()
-            evaluation = store.evaluate( store.text(), overrides, extra=lambda module: context() )
+            evaluation = store.evaluate( store.text(), overrides )
             if not evaluation.ok:
                 raise bu_serve_config._invalid( evaluation.errors )
-            ctx = evaluation.extra
+            with store.evaluation_applied( evaluation ):
+                ctx = context()
 
     catalog = bu_serve_catalog._open_quietly( server )
     if catalog is None:

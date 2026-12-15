@@ -28,6 +28,8 @@ While the censored photo is displayed, choose **Missed something** or
 whole photo. To change the output, [edit the look and run the photo
 again](change-result.md).
 
-Photos use the same [look](../glossary.md#look) as a video's first tracked frame
-with those detections. Each photo has one instant, so video type, video encoding,
-and timeline controls are specific to video.
+Photos and videos filter detections and choose [looks](../glossary.md#look)
+the same way before tracking starts. In reverse mode a photo can use
+whole-person outlines. The drawings in **What to hide** use preset boxes
+and omit those outlines. Tracking, interpolation, hold and fade need a
+timeline and apply only to video.

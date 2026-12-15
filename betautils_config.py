@@ -331,16 +331,24 @@ def label_view( label, backend_name=None ):
     return fields
 
 
+def selectable_labels( backend_name=None ):
+    """Labels this model can supply if selected, including viable promotion targets."""
+    name = backend_name or bu_detector.selected_backend_name()
+    supported = bu_detector.supported_labels( name )
+    return { label for label in bu_settings.label_names()
+             if _labels_have_model_inputs( [ label ], supported, name, [ label ] ) }
+
+
 def label_views( backend_name=None ):
     """
     Every label: whether this run renders it, whether it is a reverse
-    window, whether the selected backend can detect it at all, and
-    label_view. A label the backend cannot detect says why, as a code
+    window, whether the selected backend can supply it, and
+    label_view. A label the backend cannot supply says why, as a code
     with parameters ('unavailable').
     """
     name = backend_name or bu_detector.selected_backend_name()
     rendered = set( rendered_labels() )
-    supported = bu_detector.supported_labels( name )
+    supported = selectable_labels( name )
     views = []
     for label in bu_settings.label_names():
         view = { 'label': label, 'rendered': label in rendered,
@@ -373,11 +381,12 @@ def rendered_labels():
 CENSOR_SOMETHING_HINT = bu_local.set_command( [ ( ( 'items_to_censor', ), list( FIRST_RUN_ITEMS ) ) ] )
 
 
-def nothing_to_render_reason( *, video_remaining=True ):
+def nothing_to_render_reason():
     """
     Why this run cannot censor anything, or None when it potentially can.
 
-    Allow video label promotion unless the remaining inputs are all stills.
+    Photos and videos can both use a promoted label when the detector
+    supplies its source and the required evidence.
 
     betaconfig.py ships items_to_censor = [] and reverse mode with no
     windows, so a fresh install censors nothing until the user says what.
@@ -386,13 +395,15 @@ def nothing_to_render_reason( *, video_remaining=True ):
     than a missing setting.
     """
     if bu_reverse.enabled():
-        return _reverse_nothing_to_render_reason( video_remaining )
+        return _reverse_nothing_to_render_reason()
+    if normal_selection_cannot_render():
+        return "the selected detector cannot supply any selected part for the remaining media"
     if betaconfig.items_to_censor:
         return None
     return "items_to_censor is empty, so nothing would be censored"
 
 
-def _reverse_nothing_to_render_reason( video_remaining ):
+def _reverse_nothing_to_render_reason():
     if bu_reverse.settings()['empty_frame'] == 'obscure':
         return None
     backend = bu_detector.selected_backend_name()
@@ -402,20 +413,19 @@ def _reverse_nothing_to_render_reason( video_remaining ):
     if supported and isinstance( betaconfig.debug_mode, int ) and betaconfig.debug_mode & 1:
         return None
 
-    # A still reads raw triggers. Video reads triggers after promotion.
     # The window resolver strips inherited looks and defaults to Show.
     # Config validation allows only Show looks on windows, so a window
     # contributes here only if it is also a trigger.
     censored = set( bu_reverse.censor_labels() )
     candidates = bu_reverse.trigger_labels() | censored
     rendered = censored.union( bu_reverse.window_labels() )
-    if _labels_have_model_inputs( candidates, supported, backend, video_remaining, rendered ):
+    if _labels_have_model_inputs( candidates, supported, backend, rendered ):
         return None
     return ( "reverse mode uses empty_frame='passthrough', and the %s detector cannot supply "
              "a trigger or a censored box for the remaining media"%( backend, ) )
 
 
-def normal_selection_cannot_render( *, video_remaining ):
+def normal_selection_cannot_render():
     """Whether the detector leaves a nonempty normal selection with no possible boxes."""
     selected = betaconfig.items_to_censor
     # ConfigStore also calls this for candidates that may fail validation.
@@ -428,16 +438,13 @@ def normal_selection_cannot_render( *, video_remaining ):
     supported = bu_detector.supported_labels( backend )
     if isinstance( betaconfig.debug_mode, int ) and betaconfig.debug_mode & 1:
         return False
-    return not _labels_have_model_inputs( selected, supported, backend, video_remaining, selected )
+    return not _labels_have_model_inputs( selected, supported, backend, selected )
 
 
-def _labels_have_model_inputs( labels, supported, backend, video_remaining, rendered ):
+def _labels_have_model_inputs( labels, supported, backend, rendered ):
     if supported.intersection( labels ):
         return True
-    if not video_remaining:
-        return False
-
-    # Video promotion can turn a supported raw detection into a selected
+    # Promotion can turn a supported raw detection into a selected
     # label absent from the model. It runs once on raw boxes. Type profiles
     # can tune those boxes but cannot add labels or change the backend.
     promotions = bu_detector.get_class_promotion( backend )
@@ -466,9 +473,9 @@ def _promotion_has_model_inputs( rule, supported ):
     return not requires or combine( possible )
 
 
-def exit_if_nothing_to_render( logger, *, video_remaining=True ):
+def exit_if_nothing_to_render( logger ):
     """Stop before any detection when the run would change no frame (exit 0: nothing failed)."""
-    reason = nothing_to_render_reason( video_remaining=video_remaining )
+    reason = nothing_to_render_reason()
     if reason is None:
         return
     if bu_reverse.enabled():
@@ -829,7 +836,7 @@ def _check_reverse_person_windows( person_windows, valid_classes, errors ):
         if key not in person_windows:
             label_sets[key] = set( labels )
             continue
-        if not isinstance( labels, ( list, tuple ) ):
+        if not isinstance( labels, ( list, tuple ) ) or not all( isinstance( item, str ) for item in labels ):
             continue   # the registry reports it
         if not labels:
             errors.append( bu_settings.rule( 'person_windows.empty_list', "%s['%s'] must be a non-empty list of class names, got %r"%( where, key, labels ) ) )

@@ -6,13 +6,14 @@ that owns each stage:
 
     1. apply_cross_size_dedup   collapse the same object detected at two
                                 picture sizes into one detection
-    2. apply_geometry_filter    drop detections whose box shape is
-                                implausible for their label
-    3. apply_class_suppression  drop detections that are more likely a
+    2. apply_class_promotion    relabel using the full evidence set
+    3. apply_geometry_filter    apply the resulting label's limits
+    4. relevant_labels_for_suppression keeps targets and suppressors
+    5. apply_class_suppression  drop detections that are more likely a
                                 misclassification of a nearby, more
                                 confident detection of a different label
-    4. (betautils_censor.process_raw_box, per detection)
-    5. smooth_boxes             match detections into per-instance
+    6. (betautils_censor.process_raw_box, per detection)
+    7. smooth_boxes (video)     match detections into per-instance
                                 tracks, resolve one style per track,
                                 smooth position, interpolate gaps,
                                 confirm tracks, and drop what fails
@@ -570,7 +571,7 @@ def _evidence_satisfied( source, others, rule ):
     return any( results )
 
 
-def apply_class_promotion( raw_boxes, promotion_rules=None ):
+def apply_class_promotion( raw_boxes, promotion_rules=None, rendered_labels=None ):
     """
     Relabel detections that corroborating evidence says are something
     more specific. Suppression's inverse, and additive by construction.
@@ -593,12 +594,14 @@ def apply_class_promotion( raw_boxes, promotion_rules=None ):
 
     Evidence is judged against ORIGINAL labels only. A box promoted in
     this pass cannot serve as evidence for another promotion in the same
-    pass, so rule order cannot change the outcome.
+    pass. When several targets match one source, the first match wins.
 
     Args:
         raw_boxes: Raw detections across every label and timestamp.
         promotion_rules: Resolved rules. Read from the active backend
             when omitted.
+        rendered_labels: A preview's explicit selection, including an
+            empty selection. Otherwise use the run's selection.
 
     Returns:
         A (boxes, promotion_counts) pair. raw_boxes is not mutated;
@@ -613,7 +616,7 @@ def apply_class_promotion( raw_boxes, promotion_rules=None ):
     if not promotion_rules:
         return raw_boxes, {}
 
-    rendered = set( bu_config.rendered_labels() )
+    rendered = set( bu_config.rendered_labels() if rendered_labels is None else rendered_labels )
     rules_by_source = {}
     for target, rules in promotion_rules.items():
         for rule in ( [ rules ] if isinstance( rules, dict ) else rules ):
@@ -1814,15 +1817,13 @@ def smooth_boxes( boxes, shot_cut_times=None, backend_name=None, profile_name=No
 
 
 def filter_raw_detections( raw_boxes, vid_w, vid_h, labels, backend_name=None, logger=None,
-                           parts_to_blur=None ):
+                           parts_to_blur=None, rendered_labels=None ):
     """
     Cross-size dedup, class promotion, the geometry filter, the relevance
     filter and class suppression, in production order.
 
-    One sequence for every consumer: tracking (via
-    prepare_tracking_inputs) and reverse mode's trigger
-    (trigger_detection_times) both read detections that went through
-    exactly these stages, so a stage added here reaches both.
+    Photos, previews, tracking, triggers and person evidence all use
+    this sequence. Only the labels needed after filtering differ.
 
     Args:
         raw_boxes: Raw detections. Not mutated: every stage returns new
@@ -1834,6 +1835,8 @@ def filter_raw_detections( raw_boxes, vid_w, vid_h, labels, backend_name=None, l
         logger: Optional logger, for the promotion summary lines.
         parts_to_blur: Optional resolved settings, only for suppression's
             renderable counts.
+        rendered_labels: Explicit preview selection for promotion. The
+            trigger and evidence labels alone never select a target.
 
     Returns:
         A (surviving_raw_boxes, stats) pair.
@@ -1854,7 +1857,7 @@ def filter_raw_detections( raw_boxes, vid_w, vid_h, labels, backend_name=None, l
     # min_prob. It also has to run before the relevance filter, which
     # would otherwise discard the evidence labels it reads.
     raw_boxes, promotion_counts = apply_class_promotion(
-        raw_boxes, bu_detector.get_class_promotion( backend_name ) )
+        raw_boxes, bu_detector.get_class_promotion( backend_name ), rendered_labels )
     stats['promotion_counts'] = promotion_counts
     stats['promoted'] = sum( entry['promoted'] for entry in promotion_counts.values() )
     for rule_key, entry in sorted( promotion_counts.items() ):
@@ -1881,7 +1884,8 @@ def filter_raw_detections( raw_boxes, vid_w, vid_h, labels, backend_name=None, l
     return raw_boxes, stats
 
 
-def prepare_tracking_inputs( raw_boxes, vid_w, vid_h, backend_name=None, logger=None ):
+def prepare_tracking_inputs( raw_boxes, vid_w, vid_h, backend_name=None, logger=None, *,
+                             parts_to_blur=None, rng=None ):
     """
     Everything prepare_boxes_for_render does before tracking.
 
@@ -1891,15 +1895,20 @@ def prepare_tracking_inputs( raw_boxes, vid_w, vid_h, backend_name=None, logger=
     real run feeds it; they used to rebuild this sequence by hand and had
     silently lost promotion and the geometry filter.
 
+    Stills stop here before resolving looks. An explicit table lets a
+    preview demonstrate a different selection without editing settings.
+
     Returns:
         A (boxes, stats) pair: censorable boxes ready for smooth_boxes,
         and the per-stage counts prepare_boxes_for_render reports.
     """
     logger = logger or bu_log.get_logger()
     backend_name = backend_name or bu_detector.selected_backend_name()
-    parts_to_blur = bu_config.get_parts_to_blur( backend_name )
+    selection = None if parts_to_blur is None else parts_to_blur.keys()
+    if parts_to_blur is None:
+        parts_to_blur = bu_config.get_parts_to_blur( backend_name )
     raw_boxes, stats = filter_raw_detections( raw_boxes, vid_w, vid_h, parts_to_blur.keys(),
-                                              backend_name, logger, parts_to_blur )
+                                              backend_name, logger, parts_to_blur, selection )
 
     label_counts = {}
     for raw in raw_boxes:
@@ -1908,18 +1917,17 @@ def prepare_tracking_inputs( raw_boxes, vid_w, vid_h, backend_name=None, logger=
 
     boxes = []
     for raw in raw_boxes:
-        censorable = bu_censor.process_raw_box( raw, vid_w, vid_h, parts_to_blur )
+        censorable = bu_censor.process_raw_box( raw, vid_w, vid_h, parts_to_blur, rng )
         if censorable:
             boxes.append( censorable )
     stats['censorable_boxes'] = len( boxes )
     return boxes, stats
 
 
-def trigger_detection_times( raw_boxes, vid_w, vid_h, backend_name=None ):
+def trigger_candidates( raw_boxes, vid_w, vid_h, backend_name=None, rendered_labels=None ):
     """
-    When reverse mode's trigger fires: the time of every detection of a
-    trigger label scoring above the trigger's min_prob, after the same
-    dedup, promotion, geometry and suppression stages tracking sees.
+    Trigger inputs after the same dedup, promotion, geometry and
+    suppression stages tracking sees.
 
     Deliberately NOT after each label's own min_prob or tracking: the
     trigger wants recall (a miss leaves the whole frame clear) while a
@@ -1927,19 +1935,21 @@ def trigger_detection_times( raw_boxes, vid_w, vid_h, backend_name=None ):
     window rejects. Tracking observers are switched off for this pass, so
     an analysis tool watching suppression does not count every rule
     twice.
-
-    Returns:
-        A sorted list of times in seconds.
     """
     labels = bu_reverse.trigger_labels()
     if not labels:
         return []
-    min_prob = bu_reverse.settings()['trigger']['min_prob']
     with tracking_observer( None ):
         survivors, _stats = filter_raw_detections( raw_boxes, vid_w, vid_h, labels, backend_name,
-                                                   bu_log.silent_logger( 'betasuite.reverse_trigger' ) )
-    return sorted( raw['t'] for raw in survivors
-                   if raw['class_id'] in labels and raw['score'] > min_prob )
+                                                   bu_log.silent_logger( 'betasuite.reverse_trigger' ),
+                                                   rendered_labels=rendered_labels )
+    return survivors
+
+
+def trigger_detection_times( raw_boxes, vid_w, vid_h, backend_name=None ):
+    """Sorted trigger times in seconds, before video lead, hold and fade."""
+    candidates = trigger_candidates( raw_boxes, vid_w, vid_h, backend_name )
+    return sorted( raw['t'] for raw in bu_reverse.qualifying_triggers( candidates ) )
 
 
 def prepare_boxes_for_render( raw_boxes, vid_w, vid_h, shot_cut_times=None,

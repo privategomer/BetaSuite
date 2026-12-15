@@ -974,25 +974,20 @@ def start_checks( overrides, files=(), *, text=None ):
     """
     Return the evaluated settings for the remaining files, or raise
     config.invalid or job.nothing_to_render to prevent dispatch.
-    With no file list supplied, allow for video.
+    Eligibility depends on the effective settings for either media kind.
     Changes the live config for a moment, so it runs only while no job
     reads it.
     """
     import betaconfig as _betaconfig   # noqa: F401  (the store's module)
     import betautils_config as bu_config
     import betautils_log as bu_log
-    from betautils_photo import is_photo_name
-
-    video_remaining = not files or any( not is_photo_name( path ) for path in files )
 
     store = bu_serve_config.store()
     evaluation = store.evaluate( store.text() if text is None else text, overrides )
     if not evaluation.ok:
         raise bu_serve_config._invalid( evaluation.errors )
     with store.evaluation_applied( evaluation ):
-        reason = bu_config.nothing_to_render_reason( video_remaining=video_remaining )
-        if reason is None and bu_config.normal_selection_cannot_render( video_remaining=video_remaining ):
-            reason = "the selected detector cannot supply any selected part for the remaining media"
+        reason = bu_config.nothing_to_render_reason()
     if reason is not None:
         bu_log.get_logger().info( "job cannot start: %s", reason )
         raise bu_proto.ProtocolError( 'job.nothing_to_render', {} )

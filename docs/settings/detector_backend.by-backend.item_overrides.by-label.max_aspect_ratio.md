@@ -4,7 +4,7 @@
 
 Sets the highest width-to-height ratio a box can have before the geometry action applies.
 
-**Regeneration cost.** Re-render affected media using saved body-part detections when the backend in the path is the selected one and the label in the path is censored (or a reverse-mode window).
+**Regeneration cost.** Re-render affected media using saved body-part detections when the backend in the path is the selected one and the label is drawn, triggers the background, supplies person evidence or suppresses one of those labels.
 
 **Example.** Set `4.0` to treat boxes more than four times as wide as they are tall as violations.
 
