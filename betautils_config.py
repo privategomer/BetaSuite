@@ -519,9 +519,8 @@ def get_parts_to_blur( backend_name=None ):
     reverse mode's windows), resolved against that label's
     item_overrides with betaconfig's defaults filling in the rest.
 
-    When betaconfig.debug_mode's bit 0 is set, every known class also
-    gets a synthetic 'debug' entry, so detection quality can be eyeballed
-    as labelled boxes without touching items_to_censor.
+    When betaconfig.debug_mode's bit 0 is set, resolve every known class
+    and replace its look with a labelled box in the class colour.
 
     Memoised per backend. Call invalidate_config_caches() after mutating
     betaconfig.
@@ -540,37 +539,15 @@ def get_parts_to_blur( backend_name=None ):
     if cached is not None:
         return cached
 
-    parts_to_blur = {}
-    for item in rendered_labels():
-        parts_to_blur[item] = get_label_settings( item, backend_name )
-
     if betaconfig.debug_mode & 1:
-        # Debug mode draws every class as a labelled box in its own colour,
-        # replacing any real look, so detections can be eyeballed. Each
-        # class gets its own dict: the entries must never alias.
-        for item, colour in betaconst.classes.items():
-            parts_to_blur[item] = {
-                'min_prob': 0.5,
-                'min_prob_continue': None,
-                'width_area_safety': 0,
-                'height_area_safety': 0,
-                'time_safety': 0.4,
-                'censor_style': { 'type': 'debug', 'color': colour },
-                'censor_shape': 'box',
-                'position_smoothing': betaconfig.default_position_smoothing,
-                'interpolation_enabled': False,
-                'interpolation_max_gap': betaconfig.default_interpolation_max_gap,
-                'track_max_gap': None,
-                'match_distance_multiplier': 1.0,
-                'min_track_hits': 1,
-                'paired_style': False,
-                'paired_style_max_distance': betaconfig.default_paired_style_max_distance,
-                'paired_style_tiebreak_margin': betaconfig.default_paired_style_tiebreak_margin,
-                'min_area_fraction': None,
-                'max_area_fraction': None,
-                'min_aspect_ratio': None,
-                'max_aspect_ratio': None,
-            }
+        parts_to_blur = {}
+        for label, colour in betaconst.classes.items():
+            settings = get_label_settings( label, backend_name )
+            settings['censor_style'] = { 'type': 'debug', 'color': colour }
+            settings['censor_shape'] = 'box'
+            parts_to_blur[label] = settings
+    else:
+        parts_to_blur = { label: get_label_settings( label, backend_name ) for label in rendered_labels() }
 
     if not any( bu_stickers.has_resolved_library( settings['censor_style'] )
                 for settings in parts_to_blur.values() ):

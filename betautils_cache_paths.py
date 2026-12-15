@@ -318,6 +318,8 @@ def censor_identity( backend_name=None, catalog_profile=None ):
 
     per_label = {}
     parts = bu_config.get_parts_to_blur( backend_name )
+    # Include every diagnostic label's resolved tuning, even when that
+    # label is absent from the normal selection.
     for label in sorted( parts ):
         settings = bu_config.get_label_settings( label, backend_name )
         settings['censor_style'] = bu_stickers.style_identity( settings['censor_style'] )
@@ -442,6 +444,10 @@ def censor_identity( backend_name=None, catalog_profile=None ):
     # every other config keeps its key and its finished output.
     if identity['watermark'] or identity['debug_overlay']:
         identity['overlay_layout'] = 2
+    if identity['debug_overlay']:
+        # Earlier diagnostic renders and chunks used synthetic tuning
+        # even though 'labels' already recorded the configured values.
+        identity['debug_resolved_tuning'] = 1
     if catalog_profile:
         identity['catalog_profile'] = catalog_profile
     return identity
