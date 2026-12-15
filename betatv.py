@@ -67,6 +67,7 @@ import betautils_reverse as bu_reverse
 import betautils_run_record as bu_run_record
 import betautils_runlock as bu_runlock
 import betautils_signals as bu_signals
+import betautils_stickers as bu_stickers
 import betautils_track as bu_track
 import betautils_video as bu_video
 import betautils_version as bu_version
@@ -511,6 +512,7 @@ def _report_declared_against_measured( fname, profile_name, profile_reason, samp
 # Per-file orchestration
 # ---------------------------------------------------------------------------
 
+@bu_stickers.snapshot_path_stickers
 def process_one_video( root, fname, censored_folder, file_index, total_files, session,
                        preview_mode_enabled, preview_max_seconds, active_encode_preset,
                        logger, output_label='', reporter=None ):

@@ -170,6 +170,7 @@ def _draw( image, boxes, frame_alpha ):
     return bu_censor.censor_img_reverse( image.copy(), boxes, frame_alpha, bu_reverse.settings()['frame_style'], None )
 
 
+@bu_stickers.snapshot_path_stickers
 def preview( image, raw, labels, seed=0, backend_name=None, cache_dir=None, mode=NORMAL, frame=FRAME_AUTO ):
     """
     Render (or find in the cache) one preview.
