@@ -494,6 +494,8 @@ class UpgradeTest(unittest.TestCase):
         info = self.helper.stat()
         package_file = SimpleNamespace(st_uid=0, st_mode=info.st_mode, st_size=info.st_size)
         with patch.object(Path, 'lstat', return_value=package_file), patch.object(upgrade.os, 'getuid', return_value=1000):
+            with self.assertRaisesRegex(upgrade.Refused, 'verify the owner'):
+                upgrade.checked(self.helper)
             with self.assertRaisesRegex(upgrade.Refused, 'requires ownership'):
                 upgrade.inventory(self.helper)
             self.assertEqual(upgrade.inventory(self.helper, package_helper=True)['sha256'],
@@ -562,19 +564,78 @@ class UpgradeTest(unittest.TestCase):
         with self.assertRaisesRegex(upgrade.Refused, 'awaiting installation'):
             self.restore()
 
+    @unittest.skipIf(os.name == 'nt' or os.getuid() == 0, 'Linux desktop user')
+    def test_reinstall_retries_only_after_the_user_fixes_the_named_folder(self):
+        folder = self.directory.parent
+        for mode in (0o775, 0o755, 0o755, 0o757):
+            with self.subTest(mode=oct(mode)):
+                folder.chmod(mode)
+                if mode == 0o755:
+                    self.assertEqual(upgrade.profile_directory(), self.directory)
+                    self.assertIsNone(self.prepare(self.old))
+                else:
+                    with self.assertRaises(upgrade.Refused) as refusal:
+                        upgrade.profile_directory()
+                    message = str(refusal.exception)
+                    self.assertIn(str(folder), message)
+                    self.assertIn(f'{mode:04o}', message)
+                    self.assertIn('remove write access for Group and Others', message)
+                    self.assertIn('only this item', message)
+                self.assertEqual(folder.stat().st_mode & 0o777, mode)
+                self.assertEqual(self.directory.stat().st_mode & 0o777, 0o700)
+
+    @unittest.skipIf(os.name == 'nt', 'POSIX permissions')
+    def test_upgrade_refuses_writable_profile_entries_without_repairing_them(self):
+        model = upgrade.model_path('fixture.onnx')
+        model.parent.mkdir(parents=True, exist_ok=True)
+        model.write_bytes(b'model')
+        wheel = self.files['venv'] / 'installed'
+        for path, check in (
+            (self.files['settings'].parent, self.prepare),
+            (self.files['settings'], self.prepare),
+            (self.files['catalog'].parent, self.prepare),
+            (self.files['catalog'], self.prepare),
+            (self.files['setup-state'].parent, self.prepare),
+            (self.files['setup-state'], self.prepare),
+            (self.directory / 'upgrade.lock', self.prepare),
+            (model, lambda: upgrade.model_path(model.name)),
+            (wheel, lambda: upgrade.inventory(self.files['venv'], self.files['venv'].parent)),
+        ):
+            with self.subTest(path=path):
+                mode = path.stat().st_mode & 0o777
+                path.chmod(mode | 0o020)
+                try:
+                    with self.assertRaises(upgrade.Refused) as refusal:
+                        check()
+                    self.assertIn(str(path), str(refusal.exception))
+                    self.assertIn('only this item', str(refusal.exception))
+                    self.assertEqual(path.stat().st_mode & 0o777, mode | 0o020)
+                finally:
+                    path.chmod(mode)
+        self.assertIsNone(state.read(self.directory))
+        self.assertEqual(self.files['settings'].read_bytes(), b'setting = 7\n')
+        transaction = self.prepare()
+        self.assertEqual(transaction['phase'], 'prepared')
+        self.assertEqual(self.prepare(), transaction)
+
     @unittest.skipIf(os.name == 'nt', 'POSIX permissions')
     def test_recovery_permissions_and_symlink_escape(self):
         with patch.object(upgrade.os, 'getuid', return_value=self.directory.stat().st_uid):
             if self.directory.stat().st_uid != 0:
                 self.assertEqual(upgrade.profile_directory(), self.directory)
                 self.directory.chmod(0o755)
-                with self.assertRaisesRegex(upgrade.Refused, 'private write access'):
+                with self.assertRaisesRegex(upgrade.Refused, 'private write access') as refusal:
                     upgrade.profile_directory()
+                self.assertIn('all access', str(refusal.exception))
+                self.assertEqual(self.directory.stat().st_mode & 0o777, 0o755)
                 self.directory.chmod(0o700)
         self.files['settings'].unlink()
         self.files['settings'].symlink_to(self.helper)
-        with self.assertRaisesRegex(upgrade.Refused, 'Links and junctions'):
+        with self.assertRaisesRegex(upgrade.Refused, 'Links and junctions') as refusal:
             self.prepare()
+        self.assertIn('Do not change', str(refusal.exception))
+        self.assertTrue(self.files['settings'].is_symlink())
+        self.assertEqual(self.helper.read_bytes(), b'fake recovery helper')
 
     @unittest.skipIf(os.name == 'nt', 'uv Linux venv links')
     def test_relative_and_absolute_runtime_links_survive_rollback(self):

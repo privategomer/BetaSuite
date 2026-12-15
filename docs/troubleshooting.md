@@ -33,6 +33,19 @@ or close BetaSuite and check the recovery log named on the screen. Once the
 app shows **What this update will regenerate**, review the cost and select
 **Continue to BetaSuite**.
 
+## Linux refuses an update or reinstall because of permissions
+
+Close BetaSuite and stop any jobs. Find the exact file or folder in the
+installer details or app log. If it is a link, belongs to another user,
+is shared on purpose or might have been changed by someone else, leave it
+alone and ask your administrator for help.
+
+For an item you own and trust, open **Properties** in your file manager
+and select **Permissions**. Remove write access for **Group** and **Others**.
+If the message requires a private recovery folder, remove all access for
+those two groups. Keep your own permissions. Apply the change only to the
+named item, never to its contents, then retry the installer.
+
 ## Files from my folder are missing
 
 In **Library**, clear filters that might hide the item. Open **Watched folders**
