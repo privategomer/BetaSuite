@@ -104,15 +104,15 @@ class TestNestedBackendConfigResolution( unittest.TestCase ):
     def test_get_backend_config_returns_the_selected_backends_own_block( self ):
         betaconfig.detector_backend = {
             'selected': 'nudenet_v3',
-            'nudenet_v3': { 'candidate_floor': 0.3 },
+            'nudenet_v3': { 'nms_iou': 0.3 },
             'retinanet_v2': {},
         }
-        self.assertEqual( bu_detector.get_backend_config(), { 'candidate_floor': 0.3 } )
+        self.assertEqual( bu_detector.get_backend_config(), { 'nms_iou': 0.3 } )
 
     def test_get_backend_config_accepts_an_explicit_name_other_than_selected( self ):
         betaconfig.detector_backend = {
             'selected': 'nudenet_v3',
-            'nudenet_v3': { 'candidate_floor': 0.3 },
+            'nudenet_v3': { 'nms_iou': 0.3 },
             'retinanet_v2': {},
         }
         # explicitly asking for a backend's block that ISN'T the
@@ -342,13 +342,13 @@ class TestBackendOverrideEnvVar( unittest.TestCase ):
     def test_env_override_also_flows_through_get_detector_and_get_backend_config( self ):
         betaconfig.detector_backend = {
             'selected': 'retinanet_v2',
-            'nudenet_v3': { 'candidate_floor': 0.3 },
+            'nudenet_v3': { 'nms_iou': 0.3 },
             'retinanet_v2': {},
         }
         os.environ[ self.ENV_VAR ] = 'nudenet_v3'
         detector = bu_detector.get_detector()
         self.assertEqual( detector.__name__, 'detectors.nudenet_v3' )
-        self.assertEqual( bu_detector.get_backend_config(), { 'candidate_floor': 0.3 } )
+        self.assertEqual( bu_detector.get_backend_config(), { 'nms_iou': 0.3 } )
 
 
 class TestRetinanetV2ClassMapping( unittest.TestCase ):

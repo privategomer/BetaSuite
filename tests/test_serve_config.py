@@ -92,7 +92,7 @@ class TestWhatIsSetIsWhatTheCliReads( _ConfigEngineTest ):
         self.assertEqual( [ 'detection' ], result['data']['moves'] )
         backend = read_setting( self.local, "betaconfig.detector_backend['nudenet_v3']" )
         self.assertEqual( 0.5, backend['nms_iou'] )
-        self.assertEqual( 0.15, backend['candidate_floor'] )   # the rest of the block is kept
+        self.assertEqual( 'per_class', backend['nms_mode'] )
 
     def test_the_engine_itself_reads_the_new_value_next( self ):
         engine = self.engine()
@@ -578,10 +578,12 @@ class TestPrecedence( unittest.TestCase ):
         self.assertEqual( 17, evaluation.local_values['encode_crf'] )
 
     def test_a_nested_override_keeps_the_rest_of_the_block( self ):
-        evaluation = self.evaluate( "detector_backend = { 'nudenet_v3': { 'nms_iou': 0.5 } }\n",
-                                    overrides={ ( 'detector_backend', 'nudenet_v3', 'candidate_floor' ): 0.2 } )
+        evaluation = self.evaluate( "detector_backend = { 'nudenet_v3': { 'nn_batch_size': 8 } }\n",
+                                    overrides={ ( 'detector_backend', 'nudenet_v3', 'nms_iou' ): 0.2 } )
         block = evaluation.values['detector_backend']['nudenet_v3']
-        self.assertEqual( ( 0.5, 0.2, 'per_class' ), ( block['nms_iou'], block['candidate_floor'], block['nms_mode'] ) )
+        local = evaluation.local_values['detector_backend']['nudenet_v3']
+        self.assertEqual( ( 8, 0.2, 'per_class' ), ( block['nn_batch_size'], block['nms_iou'], block['nms_mode'] ) )
+        self.assertEqual( ( 8, 0.45, 'per_class' ), ( local['nn_batch_size'], local['nms_iou'], local['nms_mode'] ) )
 
     def test_a_write_reloads_the_live_config_the_engine_runs_with( self ):
         # Jobs in the engine read the live betaconfig module, not the file.

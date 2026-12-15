@@ -274,7 +274,8 @@ class TestEffectiveSettings( _PhotoChangesTest ):
 
     def test_estimate_uses_evaluated_detector_keys_after_live_settings_restore( self ):
         digest = photo.pixel_hash( self.image )
-        with store.overrides_applied( { ('detector_backend', 'nudenet_v3', 'candidate_floor'): 0.22 } ):
+        # Keep the global floor fixed so only the captured backend key locates these files.
+        with store.overrides_applied( { ('detector_backend', 'nudenet_v3', 'nms_iou'): 0.22 } ):
             ctx = estimate.context()
             size, = ctx['sizes']
             for path in ( cache.pic_hash_path_for( digest, size, ctx['min_prob'], ctx['backend'] ),
