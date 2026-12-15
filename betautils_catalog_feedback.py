@@ -17,9 +17,8 @@ name for an item the catalog knows. Anything else is not a result
 A photo has no timeline: its marks have no time (at_seconds NULL) and
 its results no encode key.
 
-Times are on the source's timeline: a preview slice starts at an offset
-its name records (to a tenth of a second), and that offset is added, so
-a mark made on a preview and one made on the full output line up.
+Times are on the source's timeline: the offset in the preview's file
+name is added so marks made on a preview and the full output line up.
 
 Feedback exists nowhere else, so it is not tied to the items table: no
 rebuild, missing share or new machine can cascade it away. It is keyed
@@ -37,13 +36,16 @@ import betautils_catalog_store as bu_store
 
 VERDICTS = ( 'missed', 'too_much' )
 
+
 def preview_offset( name ):
     """The slice offset in seconds a preview output's file name carries, or 0.0."""
-    fields = _parse_name( name )
-    if fields is None:
-        return 0.0
-    preview = bu_cache.parse_preview_suffix( fields['tail'], output_tail=True )
+    preview = _preview_range( name )
     return preview['offset_seconds'] if preview else 0.0
+
+
+def _preview_range( name ):
+    fields = _parse_name( name )
+    return bu_cache.parse_preview_suffix( fields['tail'], output_tail=True ) if fields else None
 
 
 def _parse_name( name ):
@@ -142,8 +144,9 @@ class Feedback:
     def of_result( self, path ):
         """
         ( result, records ): the result at path and the marks made on it
-        (same item and keys), times on the result's own timeline. result is
-        None, and records empty, for a file that is not a result.
+        (same item and keys, within the playable window for previews),
+        times on the result's own timeline. result is None, and records
+        empty, for a file that is not a result.
         """
         try:
             result = self.resolve( path )
@@ -155,10 +158,25 @@ class Feedback:
         rows = self.store.read( 'SELECT * FROM feedback WHERE hash = ? AND detection_key = ? AND censor_key = ?'
                                 ' AND encode_key IS ? ORDER BY at_seconds, id',
                                 ( result['hash'], keys['detection'], keys['censor'], keys['encode'] ) )
+        preview = _preview_range( os.path.basename( bu_index.norm( path ) ) ) if result['preview'] else None
+        if preview is not None:
+            length = preview['preview_seconds']
+            # Match capture's millisecond rounding so both endpoints remain selectable.
+            start = round( result['offset'], 3 )
+            end = None if length is None else round( result['offset'] + length, 3 )
         records = []
         for row in rows:
             record = record_out( row )
-            record['time'] = _time( record, result )
+            time = _time( record, result )
+            if preview is not None:
+                at = record['at_seconds']
+                if at is None or at < start or ( end is not None and at > end ):
+                    continue
+                # Projection back from stored milliseconds can overshoot an exact edge.
+                time = max( 0.0, time )
+                if length is not None:
+                    time = min( time, length )
+            record['time'] = time
             records.append( record )
         return result, records
 
