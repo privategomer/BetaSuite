@@ -27,7 +27,7 @@ import betautils_detector as bu_detector
 import betautils_version as bu_version
 
 
-def ensure_censor_selection( args, *, video_remaining=True ):
+def ensure_censor_selection( args ):
     """Ask once and save through the same config store the desktop uses."""
     import betaconfig
     import betautils_config as bu_config
@@ -56,9 +56,9 @@ def ensure_censor_selection( args, *, video_remaining=True ):
         with bu_store.overrides_applied( overrides ):
             if ( bu_reverse.settings()['censor']['labels'] is not None
                  or bu_config._collect_validation_errors()
-                 or bu_config.nothing_to_render_reason( video_remaining=video_remaining ) is None ):
+                 or bu_config.nothing_to_render_reason() is None ):
                 return
-            supported = bu_detector.supported_labels() - set( bu_reverse.window_labels() )
+            supported = bu_config.selectable_labels() - set( bu_reverse.window_labels() )
         if not supported:
             return
         defaults = [ label for label in defaults if label in supported ]
@@ -74,8 +74,10 @@ def ensure_censor_selection( args, *, video_remaining=True ):
         raise SystemExit( 0 )
 
     if not reverse_enabled:
-        backend = args.backend or bu_detector.selected_backend_name()
-        supported = bu_detector.supported_labels( backend )
+        # The process override also wins over --backend during the run.
+        overrides = { ('detector_backend', 'selected'): args.backend } if args.backend else {}
+        with bu_store.overrides_applied( overrides ):
+            supported = bu_config.selectable_labels()
     choices = ', '.join( sorted( supported ) )
     print( "Available labels: " + choices )
     while True:

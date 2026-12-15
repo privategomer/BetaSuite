@@ -1332,6 +1332,12 @@ included. Nothing touches `betaconfig.py`.
 
 ## Class promotion
 
+Photos and videos combine all detection sizes for a frame, remove
+cross-size duplicates, then apply promotion, geometry limits, relevance
+and suppression in that order. An unselected part can supply evidence
+without being drawn. A photo must clear the label's starting threshold
+because it has no track to continue.
+
 Suppression's inverse. Suppression *drops* a detection when a competing
 label says it is something else; promotion *relabels* a detection when
 corroborating evidence says it is something more specific.
@@ -3367,9 +3373,11 @@ finishes by the start of the obscured interval and the fade-out starts
 after it ends. Fades only ever add obscuring outside an interval, never
 remove it inside one.
 
-betastare has no time axis: a still is obscured when any raw detection
-of a trigger label scores above the trigger's `min_prob`, or when any
-censored label has a box.
+BetaStare uses the same filtered trigger detections and censored boxes
+for a single instant. Hold and fade apply only to video. Person windows
+on a real photo use their own evidence threshold. Figure previews use
+authored boxes without person segmentation. Reverse tiles force the
+frame effect on to demonstrate the look.
 
 ### Error economics
 

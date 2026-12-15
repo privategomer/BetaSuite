@@ -351,10 +351,17 @@ def render_plan_for_detections( detection_times, sample_fps, boxes=() ):
                           settings()['frame_style'] )
 
 
-def frame_alpha_for_still( raw_boxes, boxes=() ):
+def qualifying_triggers( candidates ):
+    """The trigger has its own strict floor, independent of visible boxes and person votes."""
+    labels = trigger_labels()
+    min_prob = settings()['trigger']['min_prob']
+    return ( raw for raw in candidates if raw['class_id'] in labels and raw['score'] > min_prob )
+
+
+def frame_alpha_for_still( candidates, boxes=() ):
     """
     The frame style's opacity for a still image (betastare): on when any
-    raw detection of a trigger label scores above the trigger's
+    filtered detection of a trigger label scores above the trigger's
     min_prob, or when any censored label has a box to render. No time
     axis, so no hold, no lead and no fade.
     """
@@ -362,10 +369,7 @@ def frame_alpha_for_still( raw_boxes, boxes=() ):
         return 1.0
     if censored_box_spans( boxes ):
         return 1.0
-    labels = trigger_labels()
-    min_prob = settings()['trigger']['min_prob']
-    triggered = any( raw['class_id'] in labels and raw['score'] > min_prob for raw in raw_boxes )
-    return 1.0 if triggered else 0.0
+    return 1.0 if any( qualifying_triggers( candidates ) ) else 0.0
 
 
 def identity():

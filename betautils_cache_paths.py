@@ -65,6 +65,7 @@ import betaconfig
 import betautils_hash as bu_hash
 import betautils_detector as bu_detector
 import betautils_reverse as bu_reverse
+import betautils_settings as bu_settings
 
 
 # Legacy aliases, kept because tools import them by name.
@@ -403,6 +404,16 @@ def censor_identity( backend_name=None, catalog_profile=None ):
         if bu_reverse.person_windows_enabled():
             import betautils_person as bu_person   # deferred: keeps cv2 out of this import graph
             identity['person_model'] = bu_person.identity()
+    # An unselected label can still suppress a selected box, trigger
+    # reverse mode or cast a person vote. Its geometry changes those
+    # decisions even though its look never appears in the output.
+    evidence = _evidence_geometry( backend_name, per_label, identity['class_suppression'], reverse )
+    if evidence:
+        identity['evidence_geometry'] = evidence
+    # Dict hashes sort keys, but the first matching promotion wins.
+    promotions = identity['class_promotion']
+    if isinstance( promotions, dict ) and len( promotions ) > 1:
+        identity['promotion_order'] = list( promotions )
     # A feathered circle or ellipse is drawn differently since the mask
     # fix (see betautils_censor._alpha_for), with no config change to show
     # for it, so a render made before it would be reused as current. Keyed
@@ -420,6 +431,35 @@ def censor_identity( backend_name=None, catalog_profile=None ):
     if catalog_profile:
         identity['catalog_profile'] = catalog_profile
     return identity
+
+
+def _evidence_geometry( backend, rendered, suppression, reverse ):
+    labels = set( rendered )
+    if reverse:
+        labels.update( reverse['trigger']['resolved_labels'] )
+        people = reverse['person_windows']
+        if people['enabled']:
+            # ConfigStore also computes keys for invalid drafts. Leave
+            # malformed values to the registry's setting diagnostics.
+            for key in ( 'male_labels', 'female_labels' ):
+                if isinstance( people[key], ( list, tuple ) ):
+                    labels.update( item for item in people[key] if isinstance( item, str ) )
+    # Suppression compares the original candidates in one pass. A
+    # suppressor of a suppressor cannot restore a suppressed detection.
+    if isinstance( suppression, dict ):
+        for label in tuple( labels ):
+            rules = suppression.get( label, [] )
+            for rule in rules if isinstance( rules, list ) else [ rules ]:
+                if isinstance( rule, dict ) and isinstance( rule.get( 'suppressed_by' ), str ):
+                    labels.add( rule['suppressed_by'] )
+    evidence = {}
+    for label in labels.difference( rendered ):
+        overrides = bu_detector.get_item_overrides( label, backend )
+        # The global defaults are already keyed separately.
+        geometry = { key: overrides[key] for key in bu_settings.GEOMETRY_FIELDS if key in overrides }
+        if geometry:
+            evidence[label] = geometry
+    return evidence
 
 
 def _defaults_keyed_once_changed():
@@ -479,6 +519,13 @@ def censor_uses_feathered_shape( per_label ):
 def censor_key( backend_name=None, catalog_profile=None ):
     """Short key for censor_identity(). See this module's docstring."""
     identity = censor_identity( backend_name, catalog_profile )
+    return _keyed( 'censor', identity, betaconst.censor_key_len )
+
+
+def photo_censor_key( backend_name=None ):
+    """Exclude outputs made before photos used the video filters, keeping raw caches and video keys."""
+    identity = censor_identity( backend_name )
+    identity['photo_frame_filters'] = 1
     return _keyed( 'censor', identity, betaconst.censor_key_len )
 
 

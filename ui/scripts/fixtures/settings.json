@@ -466,6 +466,7 @@
   "conditions": [
    "backend_selected",
    "cut_bursts_on",
+   "geometry_relevant",
    "inherited_by_backend",
    "label_rendered",
    "model_variant_selected",
@@ -6405,7 +6406,7 @@
     "tip": "setting.area_fraction.tip",
     "when": [
      "backend_selected",
-     "label_rendered"
+     "geometry_relevant"
     ]
    },
    {
@@ -6431,7 +6432,7 @@
     "when": [
      "backend_selected",
      "model_variant_selected",
-     "label_rendered"
+     "geometry_relevant"
     ]
    },
    {
@@ -6538,7 +6539,7 @@
     "tip": "setting.area_fraction.tip",
     "when": [
      "backend_selected",
-     "label_rendered"
+     "geometry_relevant"
     ]
    },
    {
@@ -6564,7 +6565,7 @@
     "when": [
      "backend_selected",
      "model_variant_selected",
-     "label_rendered"
+     "geometry_relevant"
     ]
    },
    {
@@ -6671,7 +6672,7 @@
     "tip": "setting.aspect_ratio.tip",
     "when": [
      "backend_selected",
-     "label_rendered"
+     "geometry_relevant"
     ]
    },
    {
@@ -6697,7 +6698,7 @@
     "when": [
      "backend_selected",
      "model_variant_selected",
-     "label_rendered"
+     "geometry_relevant"
     ]
    },
    {
@@ -6804,7 +6805,7 @@
     "tip": "setting.aspect_ratio.tip",
     "when": [
      "backend_selected",
-     "label_rendered"
+     "geometry_relevant"
     ]
    },
    {
@@ -6830,7 +6831,7 @@
     "when": [
      "backend_selected",
      "model_variant_selected",
-     "label_rendered"
+     "geometry_relevant"
     ]
    },
    {
@@ -6933,7 +6934,7 @@
     "tip": "setting.geometry_action.tip",
     "when": [
      "backend_selected",
-     "label_rendered"
+     "geometry_relevant"
     ]
    },
    {
@@ -6955,7 +6956,7 @@
     "when": [
      "backend_selected",
      "model_variant_selected",
-     "label_rendered"
+     "geometry_relevant"
     ]
    },
    {
