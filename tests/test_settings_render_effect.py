@@ -352,7 +352,7 @@ class _RetinaNetCandidates:
         return [ boxes, scores, classes ]
 
 
-def detection_fingerprint():
+def detection_rows():
     """Each backend's raw detections for fixed frames under the current config."""
     bu_config.invalidate_config_caches()
     frames = [ np.full( ( 48, 64, 3 ), value, dtype=np.uint8 ) for value in ( 10, 70, 140, 210 ) ]
@@ -365,7 +365,11 @@ def detection_fingerprint():
         out[name] = sorted( ( round( box['x'], 3 ), round( box['y'], 3 ), round( box['w'], 3 ),
                               round( box['h'], 3 ), box['class_id'], round( float( box['score'] ), 4 ) )
                             for box in boxes )
-    return hashlib.sha256( repr( out ).encode() ).hexdigest()
+    return out
+
+
+def detection_fingerprint():
+    return hashlib.sha256( repr( detection_rows() ).encode() ).hexdigest()
 
 
 def effect_of( entry, path, bindings, fingerprint ):
@@ -400,13 +404,30 @@ class TestFingerprintsSeeChanges( unittest.TestCase ):
         self.assertTrue( self.changed( censor_fingerprint,
                                        lambda: setattr( betaconfig, 'render_motion_interpolation', False ) ) )
 
-    def test_the_detection_fingerprint_sees_a_detection_change( self ):
-        def backend():
-            return betaconfig.detector_backend['nudenet_v3']
-        for name, change in ( ( 'global_min_prob', lambda: setattr( betaconfig, 'global_min_prob', 0.5 ) ),
-                              ( 'candidate_floor', lambda: backend().__setitem__( 'candidate_floor', 0.6 ) ),
-                              ( 'nms_iou', lambda: backend().__setitem__( 'nms_iou', 0.05 ) ) ):
-            self.assertTrue( self.changed( detection_fingerprint, change ), name )
+    def test_the_detection_fingerprint_sees_the_global_floor_in_each_backend( self ):
+        with harness.shipped():
+            # Both cutoffs are above the backend candidate gates. Each
+            # of the four frames has the same scores and overlaps.
+            for floor, expected in (
+                    ( 0.4, { 'nudenet_v3': [ 0.455, 0.605, 0.68, 0.905 ],
+                             'retinanet_v2': [ 0.44, 0.53, 0.62, 0.71, 0.8, 0.89 ] } ),
+                    ( 0.5, { 'nudenet_v3': [ 0.605, 0.68, 0.905 ],
+                             'retinanet_v2': [ 0.53, 0.62, 0.71, 0.8, 0.89 ] } ) ):
+                betaconfig.global_min_prob = floor
+                rows = detection_rows()
+                for backend, scores in expected.items():
+                    with self.subTest( floor=floor, backend=backend ):
+                        self.assertEqual( sorted( scores * 4 ), sorted( row[-1] for row in rows[backend] ) )
+
+    def test_the_detection_fingerprint_sees_nudenet_nms_iou( self ):
+        def lower_iou():
+            betaconfig.detector_backend['nudenet_v3']['nms_iou'] = 0.05
+        self.assertTrue( self.changed( detection_fingerprint, lower_iou ) )
+
+    def test_the_detection_fingerprint_sees_nudenet_candidate_floor( self ):
+        def raise_candidate_floor():
+            betaconfig.detector_backend['nudenet_v3']['candidate_floor'] = 0.6
+        self.assertTrue( self.changed( detection_fingerprint, raise_candidate_floor ) )
 
     def test_the_fingerprints_are_repeatable( self ):
         with harness.shipped():

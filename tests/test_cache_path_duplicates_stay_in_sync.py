@@ -29,6 +29,7 @@ WHAT THIS FILE ASSERTS
 import os
 import re
 import unittest
+from unittest import mock
 
 import betaconfig
 import betautils_cache_paths as bu_cache
@@ -200,9 +201,8 @@ class TestDetectionKeySensitivity( unittest.TestCase ):
     """
     The detection key must change exactly when raw detections would.
 
-    Previously the cache path carried only size/fps/min_prob, so
-    changing nudenet_v3's nms_iou or candidate_floor silently served
-    back detections computed under the old value.
+    The shared confidence floor and backend-specific NMS settings both
+    affect detections. Batching must leave the cached detections valid.
     """
 
     def setUp( self ):
@@ -211,7 +211,6 @@ class TestDetectionKeySensitivity( unittest.TestCase ):
             'selected': 'nudenet_v3',
             'nudenet_v3': {
                 'model_variant': '320n',
-                'candidate_floor': 0.2,
                 'nms_iou': 0.45,
                 'nms_mode': 'per_class',
                 'nn_batch_size': 4,
@@ -232,10 +231,25 @@ class TestDetectionKeySensitivity( unittest.TestCase ):
         betaconfig.detector_backend['nudenet_v3']['nms_iou'] = 0.60
         self.assertNotEqual( before, self._key() )
 
-    def test_candidate_floor_change_invalidates_the_detection_cache( self ):
-        before = self._key()
-        betaconfig.detector_backend['nudenet_v3']['candidate_floor'] = 0.35
-        self.assertNotEqual( before, self._key() )
+    def test_global_floor_changes_only_the_detection_stage_keys_for_both_backends( self ):
+        for backend, size in ( ( 'nudenet_v3', 320 ), ( 'retinanet_v2', 1280 ) ):
+            with self.subTest( backend=backend ):
+                with mock.patch.object( betaconfig, 'global_min_prob', 0.2 ):
+                    self.assertEqual( 0.2, bu_cache.detection_identity( backend, size, 9 )['global_min_prob'] )
+                    video = bu_cache.detection_key( backend, size, 9 )
+                    photo = bu_cache.detection_key( backend, size )
+                    censor = bu_cache.censor_key( backend )
+                    photo_censor = bu_cache.photo_censor_key( backend )
+                    encode = bu_cache.encode_key( False )
+                with mock.patch.object( betaconfig, 'global_min_prob', 0.35 ):
+                    self.assertEqual( 0.35, bu_cache.detection_identity( backend, size, 9 )['global_min_prob'] )
+                    self.assertNotEqual( video, bu_cache.detection_key( backend, size, 9 ) )
+                    self.assertNotEqual( photo, bu_cache.detection_key( backend, size ) )
+                    self.assertEqual( video, bu_cache.detection_key( backend, size, 9, 0.2 ) )
+                    self.assertEqual( photo, bu_cache.detection_key( backend, size, min_prob=0.2 ) )
+                    self.assertEqual( censor, bu_cache.censor_key( backend ) )
+                    self.assertEqual( photo_censor, bu_cache.photo_censor_key( backend ) )
+                    self.assertEqual( encode, bu_cache.encode_key( False ) )
 
     def test_nms_mode_change_invalidates_the_detection_cache( self ):
         before = self._key()
@@ -265,7 +279,7 @@ class TestDetectionKeySensitivity( unittest.TestCase ):
         block = betaconfig.detector_backend.setdefault( 'retinanet_v2', {} )
         saved = dict( block )
         try:
-            block.update( nms_iou=0.1, candidate_floor=0.9, model_variant='640m' )
+            block.update( nms_iou=0.1, nms_mode='agnostic', model_variant='640m' )
             bu_config.invalidate_config_caches()
             self.assertEqual( bu_detector.get_detection_identity( 'retinanet_v2' ), identity )
         finally:

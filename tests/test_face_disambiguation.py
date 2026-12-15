@@ -171,19 +171,22 @@ class TestFaceDecisions( unittest.TestCase ):
         self.assertEqual( before['detection'], after['detection'] )
         self.assertEqual( self.raw, track.apply_class_suppression( self.raw )[0] )
 
-    def test_variant_and_identity( self ):
+    def test_effective_thresholds_and_suppression_by_variant( self ):
         self.assertEqual( 0.14, config.label_view( MALE )['min_prob']['value'] )
         self.assertEqual( 0.30, config.label_view( FEMALE )['min_prob']['value'] )
+        with harness.environment( BETASUITE_DETECTOR_VARIANT_OVERRIDE='320n' ):
+            self.assertNotIn( FEMALE, detector.get_class_suppression() )
+            self.assertEqual( 0.35, config.label_view( MALE )['min_prob']['value'] )
+            self.assertEqual( self.raw, track.apply_class_suppression( self.raw )[0] )
+        self.assertNotIn( FEMALE, detector.get_class_suppression( 'retinanet_v2' ) )
+
+    def test_candidate_floor_exception_is_keyed_only_for_640m( self ):
         identity = cache.detection_identity()['backend_tunables']
         self.assertEqual( 0.15, identity['candidate_floor'] )
         self.assertIn( 'face_masc_candidate_floor', identity )
         self.assertEqual( 0.14, identity['face_masc_candidate_floor'] )
         with harness.environment( BETASUITE_DETECTOR_VARIANT_OVERRIDE='320n' ):
-            self.assertNotIn( FEMALE, detector.get_class_suppression() )
-            self.assertEqual( 0.35, config.label_view( MALE )['min_prob']['value'] )
             self.assertNotIn( 'face_masc_candidate_floor', cache.detection_identity()['backend_tunables'] )
-            self.assertEqual( self.raw, track.apply_class_suppression( self.raw )[0] )
-        self.assertNotIn( FEMALE, detector.get_class_suppression( 'retinanet_v2' ) )
 
     def test_margin_gate_still_allows_one_suppressor_to_remove_two_tied_boxes( self ):
         rule = { FEMALE: { 'suppressed_by': MALE, 'margin': 0, 'min_iou': 0.95 } }

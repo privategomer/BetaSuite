@@ -33,7 +33,7 @@ def _namespace():
     """A betaconfig-shaped namespace with the kinds of value the merge treats differently."""
     return {
         'detector_backend': { 'selected': 'nudenet_v3', 'defaults': { 'nn_batch_size': 2 },
-                              'nudenet_v3': { 'nn_batch_size': 4, 'candidate_floor': 0.2 } },
+                              'nudenet_v3': { 'nn_batch_size': 4, 'nms_iou': 0.2 } },
         'person_backend': { 'selected': 'yolo11_seg', 'yolo11_seg': { 'batch_size': 4 } },
         'default_censor_style': { 'type': 'blur', 'method': 'triple_box', 'strength': 65 },
         'items_to_censor': [ 'exposed_vulva', 'exposed_breast' ],
@@ -147,13 +147,10 @@ class TestWhereItLives( unittest.TestCase ):
         out = subprocess.run( [ sys.executable, '-c',
                                 "import betaconfig as c; print(c.encode_video_codec, c.encode_crf, c.default_min_prob, "
                                 "c.detector_backend['nudenet_v3']['nn_batch_size'], "
-                                "c.detector_backend['nudenet_v3']['candidate_floor'])" ],
+                                "c.detector_backend['nudenet_v3']['nms_mode'])" ],
                               cwd=REPO, env=env, capture_output=True, text=True, timeout=120 )
         self.assertEqual( out.returncode, 0, out.stderr )
-        # candidate_floor is not in the local file, so it keeps whatever
-        # betaconfig.py says: read from the source, not pinned.
-        floor = _shipped_values()['detector_backend']['nudenet_v3']['candidate_floor']
-        self.assertEqual( out.stdout.split(), [ 'h264_nvenc', '21', '0.3', '8', str( floor ) ] )
+        self.assertEqual( out.stdout.split(), [ 'h264_nvenc', '21', '0.3', '8', 'per_class' ] )
 
     def test_a_broken_file_never_stops_the_import( self ):
         # betaconfig is imported by every tool, including the one that
@@ -184,7 +181,7 @@ class TestWhatItMaySet( TempDir ):
         self.assertEqual( namespace['console_palette'], 'deuteranopia' )
         self.assertEqual( namespace['detector_backend'], {
             'selected': 'nudenet_v3', 'defaults': { 'nn_batch_size': 1 },
-            'nudenet_v3': { 'nn_batch_size': 8, 'candidate_floor': 0.2 } } )
+            'nudenet_v3': { 'nn_batch_size': 8, 'nms_iou': 0.2 } } )
         self.assertEqual( loaded.replaced[ ( 'render_workers', ) ], 0 )
         self.assertEqual( loaded.replaced[ ( 'detector_backend', 'nudenet_v3', 'nn_batch_size' ) ], 4 )
         self.assertEqual( loaded.set_names(), [ 'console_palette', 'default_min_prob', 'detector_backend',
@@ -753,7 +750,7 @@ class TestTool( ToolCase ):
         self.run_tool( 'set', 'render_workers=3' )
         before = self.text()
         for bad in ( 'render_workers=-1', 'encode_preset=slow1', 'render_worker=3',
-                     'console_palette=plaid', 'detector_backend.nudenet_v3.candidate_floor=7' ):
+                     'console_palette=plaid', 'detector_backend.nudenet_v3.nms_iou=7' ):
             status, out, _asked = self.run_tool( 'set', bad )
             self.assertEqual( status, 1, bad )
             self.assertIn( 'not written', out )
