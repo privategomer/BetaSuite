@@ -75,8 +75,8 @@ ERRORS = {
     'command.bad_params':           ( 'field', 'reason' ),
     'engine.internal':              ( 'exception_type', ),
     # config.*: a value's problem (alone, or inside config.invalid)
-    'config.bad_type':              ( 'path', 'expected' ),
-    'config.out_of_range':          ( 'path', 'minimum', 'maximum', 'min_open', 'max_open', 'odd' ),
+    'config.bad_type':              ( 'path', 'expected', 'received' ),
+    'config.out_of_range':          ( 'path', 'received', 'minimum', 'maximum', 'min_open', 'max_open', 'odd' ),
     'config.bad_choice':            ( 'path', 'choices' ),
     'config.invalid_strength':      ( 'path', 'received' ),
     'config.rule':                  ( 'rule', 'path' ),

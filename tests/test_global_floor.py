@@ -55,6 +55,9 @@ class TestGlobalFloor( unittest.TestCase ):
 
     def test_missing_and_invalid_floor_are_diagnosed( self ):
         del betaconfig.global_min_prob
+        error, = config._collect_validation_errors()
+        self.assertEqual( { 'path': 'global_min_prob', 'expected': 'number', 'received': '<unset>' },
+                          error.params )
         self.assertTrue( any( 'global_min_prob' in message for message in config._collect_validation_errors() ) )
         with self.assertRaises( SystemExit ):
             config.validate_config()

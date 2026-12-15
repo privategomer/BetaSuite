@@ -453,6 +453,32 @@ class TestCheckValue( unittest.TestCase ):
         self.assertEqual( [ 'config.bad_choice' ], self.codes( 'render_chunk_container', 'avi' ) )
         self.assertEqual( [ 'config.bad_choice' ], self.codes( 'items_to_censor', [ 'nose' ] ) )
 
+    def test_bad_type_uses_the_same_bounded_value_in_cli_and_protocol( self ):
+        entry = bu_settings.find( 'encode_crf' )
+        for value, received in ( ( False, 'False' ), ( None, 'None' ), ( '0', "'0'" ),
+                                 ( 'False', "'False'" ), ( '', "''" ), ( 0.25, '0.25' ),
+                                 ( 'private/token', '<str of 13>' ), ( 'x' * 1000, '<str of 1000>' ),
+                                 ( [ 'private' ], '<list of 1>' ), ( { 'key': 'private' }, '<dict of 1>' ) ):
+            with self.subTest( value=value ):
+                error, = bu_settings.check_value( 'encode_crf', value, entry )
+                self.assertEqual( 'encode_crf must be a whole number, got ' + received, error )
+                self.assertEqual( { 'path': 'encode_crf', 'expected': 'int', 'received': received }, error.params )
+        error, = bu_settings.check_value( 'encode_crf', 10 ** 5000, entry )
+        self.assertEqual( '<int>', error.params['received'] )
+
+    def test_odd_and_lower_bound_are_both_reported( self ):
+        key = 'blur_approximation_min_kernel'
+        for value in ( 1, 22 ):
+            error, = bu_settings.check_value( key, value, bu_settings.find( key ) )
+            self.assertEqual( f'{key} must be an odd number at least 3, got {value}', error )
+            self.assertEqual( { 'path': key, 'minimum': 3, 'maximum': None, 'min_open': False,
+                                'max_open': False, 'odd': True, 'received': str( value ) }, error.params )
+
+    def test_recursive_wire_values_keep_shape_and_finite_siblings( self ):
+        value = { 'chain': [ ( float( 'nan' ), float( 'inf' ), -float( 'inf' ), 0, False, None ) ] }
+        self.assertEqual( { 'chain': [ [ 'nan', 'inf', '-inf', 0, False, None ] ] },
+                          bu_settings._jsonable( value ) )
+
     def test_open_and_closed_bounds( self ):
         self.assertEqual( [ 'config.out_of_range' ], self.codes( 'global_min_prob', 1 ) )
         self.assertEqual( [], self.codes( 'global_min_prob', 0 ) )
@@ -498,7 +524,7 @@ class TestCheckValue( unittest.TestCase ):
         self.assertIsInstance( problem, str )
         self.assertIn( 'encode_crf', problem )
         self.assertEqual( { 'code': 'config.out_of_range',
-                            'params': { 'path': 'encode_crf', 'minimum': 0, 'maximum': 51,
+                            'params': { 'path': 'encode_crf', 'received': '99', 'minimum': 0, 'maximum': 51,
                                         'min_open': False, 'max_open': False, 'odd': False } },
                           problem.as_error() )
 

@@ -1496,7 +1496,10 @@ def _collect_validation_warnings():
             raise
     _warn_unsafe_suppression_rules( warnings )
     _warn_reverse( warnings )
-    _warn_empty_sticker_library( warnings )
+    # A malformed selection has its own type error. Resolving its labels
+    # here would abort the CLI before it can print that error.
+    if isinstance( getattr( betaconfig, 'items_to_censor', None ), ( list, tuple ) ):
+        _warn_empty_sticker_library( warnings )
     _warn_local_config( warnings )
     return warnings
 
@@ -2094,7 +2097,8 @@ def _validate_registry( errors ):
     """
     if not hasattr( betaconfig, 'global_min_prob' ):
         errors.append( bu_settings.Problem( str( bu_settings.missing_processor_tuning( 'global_min_prob' ) ),
-                                           'config.bad_type', path='global_min_prob', expected='number' ) )
+                                           'config.bad_type', path='global_min_prob', expected='number',
+                                           received='<unset>' ) )
     for path, value, entry in bu_settings.concrete_leaves( vars( betaconfig ) ):
         if entry is None or len( entry.path ) != len( path ):
             continue
@@ -2192,8 +2196,11 @@ def validate_config():
     # The run-start line that says which of this person's own settings
     # are in effect, so a result that differs from someone else's has
     # its reason in the log.
+    errors = _collect_validation_errors()
+    invalid_roots = { bu_settings.located( error.params['path'] ).split( '.' )[0]
+                      for error in errors if error.code == 'config.bad_type' }
     if bu_local.LOADED is not None:
-        logger.info( bu_local.LOADED.describe() )
+        logger.info( bu_local.LOADED.describe( invalid_roots ) )
 
     warnings = _collect_validation_warnings()
     if warnings:
@@ -2201,7 +2208,6 @@ def validate_config():
         for warn in warnings:
             logger.warning( "  - %s"%(warn) )
 
-    errors = _collect_validation_errors()
     if errors:
         logger.error( "betaconfig.py failed validation, fix the following and re-run:" )
         for err in errors:

@@ -251,7 +251,7 @@ class TestLabelStartBound( unittest.TestCase ):
                                   ( row['minimum'], row['maximum'], row.get( 'min_open', False ),
                                     row.get( 'max_open', False ) ) )
                 problem = { 'code': 'config.out_of_range', 'params': {
-                    'path': path, 'minimum': 0, 'maximum': 1,
+                    'path': path, 'received': '1.0', 'minimum': 0, 'maximum': 1,
                     'min_open': False, 'max_open': True, 'odd': False
                 } }
                 # Reject stored edits and run overrides even when this scope is inactive.
@@ -279,7 +279,7 @@ class TestLabelStartBound( unittest.TestCase ):
                         config_harness.set_path( tuple( path.split( '.' ) ), value )
                         errors = config._collect_validation_errors()
                         self.assertEqual( [ { 'code': 'config.out_of_range', 'params': {
-                            'path': path, 'minimum': 0, 'maximum': 1,
+                            'path': path, 'received': repr( value ), 'minimum': 0, 'maximum': 1,
                             'min_open': min_open, 'max_open': True, 'odd': False
                         } } ], [ error.as_error() for error in errors ] )
                         lower = 'above 0' if min_open else 'at least 0'

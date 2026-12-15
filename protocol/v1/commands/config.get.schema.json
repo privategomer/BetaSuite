@@ -50,6 +50,10 @@
               "default": {},
               "source": { "enum": [ "default", "local", "run" ] },
               "changed": { "type": "boolean" },
+              "problems": {
+                "description": "Saved validation problems for this setting or its fields, when present.",
+                "$ref": "https://betasuite.invalid/protocol/v1/errors.schema.json#/$defs/config.invalid/properties/params/properties/problems"
+              },
               "layers": {
                 "type": "array",
                 "items": {

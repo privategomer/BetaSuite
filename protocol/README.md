@@ -57,7 +57,11 @@ Supplying a removed detector floor returns `config.retired_setting` with its `pa
 
 A change that would fail validation answers `config.invalid`, listing every problem as `config.bad_type`, `config.out_of_range`, `config.bad_choice`, `config.invalid_strength`, or `config.rule` with a stable rule id. Nothing is written then. The rule ids are listed in `v1/errors.schema.json`; a test keeps that list equal to the ids the checks return.
 
-`config.get` returns a saved nonfinite blur or pixel strength as text such as `"inf"`. This lets the client read other settings and reset or replace the invalid look.
+Both `config.bad_type` and `config.out_of_range` require `path` and `received`, including inside `config.invalid.params.problems`. The former also requires the registry kind in `expected`. The latter also requires `minimum`, `maximum`, `min_open`, `max_open` and `odd`. A null bound is absent. Zero is a bound. An open endpoint excludes equality. Apply the odd requirement together with any bounds.
+
+`received` is diagnostic text of 1 to 40 characters. Numbers use the same representation as `config.invalid_strength`, including `nan`, `inf` and `-inf`. The values `<unset>`, `None`, `False`, `0` and `'0'` distinguish a missing setting, null, false, zero and a string. Only short strings resembling scalar literals are quoted. Other strings and containers report their type and length. Oversized numbers report their type.
+
+`config.get` preserves the saved file and represents nonfinite numbers as text throughout values, layers and label chains. An invalid setting row can include `problems` with the same type, range or strength errors, including fields of a value edited as a whole. If invalid settings prevent label resolution, the response can omit `labels`. Use the row's `path` with `config.reset` or `config.set` to repair it.
 
 Settings must not change while a job runs. While any job is queued, running or paused, `config.set` and `config.reset` answer `config.busy` and write nothing. `config.get` returns saved settings and requested label views captured together when the queue became busy or settings changed at a job restart. A nonempty `overrides` object returns `config.busy`. `paths` filters only settings rows. The snapshot can omit label views when saved settings cannot be resolved, such as when a job needs an override to repair an invalid value. `config.schema` is always answered.
 

@@ -51,15 +51,15 @@ EXAMPLE_PARAMS = {
     'command.unknown':              { 'name': 'no.such' },
     'command.bad_params':           { 'field': 'protocol', 'reason': 'type' },
     'engine.internal':              { 'exception_type': 'KeyError' },
-    'config.bad_type':              { 'path': 'encode_crf', 'expected': 'int' },
-    'config.out_of_range':          { 'path': 'encode_crf', 'minimum': 0, 'maximum': 51,
+    'config.bad_type':              { 'path': 'encode_crf', 'expected': 'int', 'received': 'False' },
+    'config.out_of_range':          { 'path': 'encode_crf', 'received': '52', 'minimum': 0, 'maximum': 51,
                                       'min_open': False, 'max_open': False, 'odd': False },
     'config.invalid_strength':      { 'path': 'default_censor_style.strength', 'received': 'inf' },
     'config.bad_choice':            { 'path': 'render_chunk_container', 'choices': [ 'mkv', 'mp4' ] },
     'config.rule':                  { 'rule': 'label.hysteresis_inverted',
                                       'path': 'detector_backend.nudenet_v3.item_overrides.exposed_breast' },
     'config.invalid':               { 'problems': [ { 'code': 'config.bad_type',
-                                                      'params': { 'path': 'encode_crf', 'expected': 'int' } } ] },
+                                                      'params': { 'path': 'encode_crf', 'expected': 'int', 'received': 'False' } } ] },
     'config.retired_setting':       { 'path': 'detector_backend.nudenet_v3.candidate_floor',
                                       'received': '0.17', 'replacement': 'global_min_prob' },
     'config.unknown_key':           { 'path': 'render_worker', 'suggestion': 'render_workers' },
@@ -502,6 +502,25 @@ class TestSchemas( unittest.TestCase ):
                 self.assertEqual( set( params['required'] ), set( bu_proto.ERRORS[code] ) )
                 self.assertEqual( set( params['properties'] ), set( bu_proto.ERRORS[code] ) )
                 self.assertIs( params['additionalProperties'], False )
+
+    def test_rejected_values_are_required_in_direct_and_nested_errors( self ):
+        for code in ( 'config.bad_type', 'config.out_of_range' ):
+            params = EXAMPLE_PARAMS[code]
+            missing = dict( params )
+            del missing['received']
+            for bad in ( missing, dict( params, extra=True ) ):
+                with self.subTest( code=code, bad=bad ), self.assertRaises( ValueError ):
+                    bu_proto.error( code, **bad )
+            for bad in ( missing, dict( params, extra=True ), dict( params, received=False ),
+                         dict( params, received='' ), dict( params, received='x' * 41 ) ):
+                problem = { 'code': code, 'params': bad }
+                for failure in ( problem, { 'code': 'config.invalid', 'params': { 'problems': [ problem ] } } ):
+                    with self.subTest( failure=failure ), self.assertRaises( schemas.jsonschema.ValidationError ):
+                        schemas.validate_message( bu_proto.error_result( 'a1', 'config.set', failure ) )
+                row = { 'path': 'encode_crf', 'value': False, 'source': 'local', 'changed': True,
+                        'layers': [], 'problems': [ problem ] }
+                with self.subTest( row=row ), self.assertRaises( schemas.jsonschema.ValidationError ):
+                    schemas.validate_command_result( 'config.get', { 'settings': [ row ] } )
 
     def test_every_error_validates_as_a_result_and_as_a_rejection( self ):
         for code, params in EXAMPLE_PARAMS.items():

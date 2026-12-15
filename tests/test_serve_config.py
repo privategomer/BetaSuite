@@ -238,6 +238,99 @@ class TestNothingIsWrittenUnlessItPasses( _ConfigEngineTest ):
         self.assertEqual( [ 'config.bad_choice', 'config.out_of_range' ], codes )
         self.assertEqual( "encode_crf = 20\n", self.text() )
 
+    def test_type_errors_survive_drafts_writes_and_overrides( self ):
+        engine = self.engine()
+        for path, value, expected, received in (
+                ( 'default_min_prob', False, 'number', 'False' ),
+                ( 'video_censor_fps', None, 'number', 'None' ),
+                ( 'items_to_censor', 0, 'labels', '0' ),
+                ( 'detector_backend.nudenet_v3.variants.640m.item_overrides.face_masc.min_prob',
+                  '0', 'number', "'0'" ) ):
+            values = { path: value }
+            for command, data in ( ( 'config.set', { 'values': values } ),
+                                   ( 'config.set', { 'values': values, 'dry_run': True, 'include_draft': True } ),
+                                   ( 'config.get', { 'overrides': values, 'labels': True } ) ):
+                with self.subTest( command=command, data=data ):
+                    result = engine.request( command, data )
+                    self.assertError( result, 'config.invalid' )
+                    self.assertIn( { 'code': 'config.bad_type', 'params': {
+                        'path': path, 'expected': expected, 'received': received,
+                    } }, result['error']['params']['problems'] )
+                    self.assertIsNone( self.text() )
+
+    def test_overflow_is_reported_before_the_literal_writer_loses_the_number( self ):
+        engine = self.engine()
+        for dry_run in ( 'true', 'false' ):
+            line = ( '{"v":1,"kind":"cmd","id":"overflow","name":"config.set","data":'
+                     '{"values":{"default_min_prob":1e309},"dry_run":%s}}\n' )%( dry_run, )
+            engine.write( line.encode( 'utf-8' ) )
+            result = engine.recv()
+            self.assertError( result, 'config.invalid' )
+            self.assertIn( { 'code': 'config.out_of_range', 'params': {
+                'path': 'default_min_prob', 'received': 'inf', 'minimum': 0, 'maximum': 1,
+                'min_open': False, 'max_open': True, 'odd': False,
+            } }, result['error']['params']['problems'] )
+            self.assertIsNone( self.text() )
+
+    def test_invalid_label_list_does_not_block_settings_repair( self ):
+        saved = "items_to_censor = 0\nencode_crf = 24\n"
+        Path( self.local ).write_text( saved, encoding='utf-8' )
+        engine = self.engine()
+        result = engine.request( 'config.get', { 'labels': True } )
+        self.assertTrue( result['ok'], result )
+        self.assertNotIn( 'labels', result['data'] )
+        row = next( row for row in result['data']['settings'] if row['path'] == 'items_to_censor' )
+        self.assertEqual( [ { 'code': 'config.bad_type', 'params': {
+            'path': 'items_to_censor', 'expected': 'labels', 'received': '0',
+        } } ], row['problems'] )
+        self.assertEqual( saved, self.text() )
+        result = engine.request( 'config.set', { 'values': { 'items_to_censor': [ 'face_masc' ] } } )
+        self.assertTrue( result['data']['written'] )
+        repaired = engine.request( 'config.get', { 'labels': True, 'paths': [ 'encode_crf' ] } )['data']
+        self.assertEqual( 24, repaired['settings'][0]['value'] )
+        self.assertEqual( [ 'face_masc' ], [ view['label'] for view in repaired['labels'] if view['rendered'] ] )
+
+    def test_saved_field_problem_belongs_to_the_whole_editable_look( self ):
+        saved = "default_censor_style = [{'type': 'pixel', 'strength': False}]\n"
+        Path( self.local ).write_text( saved, encoding='utf-8' )
+        engine = self.engine()
+        result = engine.request( 'config.get', { 'paths': [ 'default_censor_style' ], 'labels': True } )
+        row, = result['data']['settings']
+        self.assertEqual( [ { 'code': 'config.bad_type', 'params': {
+            'path': "default_censor_style[0]['strength']", 'expected': 'number', 'received': 'False',
+        } } ], row['problems'] )
+        self.assertEqual( saved, self.text() )
+        self.assertTrue( engine.request( 'config.reset', { 'paths': [ row['path'] ] } )['data']['written'] )
+
+    def test_saved_overflow_is_readable_and_can_be_reset_twice( self ):
+        path = 'detector_backend.nudenet_v3.variants.640m.item_overrides.face_masc.min_prob'
+        saved = ( "encode_crf = 24\n"
+                  "detector_backend = {'nudenet_v3': {'variants': {'640m': {'item_overrides': "
+                  "{'face_masc': {'min_prob': 1e309}}}}}}\n" )
+        Path( self.local ).write_text( saved, encoding='utf-8' )
+        engine = self.engine()
+        for data in ( { 'paths': [ path ] }, { 'labels': True } ):
+            result = engine.request( 'config.get', data )
+            self.assertTrue( result['ok'], result )
+            row, = [ item for item in result['data']['settings'] if item['path'] == path ]
+            self.assertEqual( 'inf', row['value'] )
+            self.assertEqual( { 'layer': 'local', 'value': 'inf' }, row['layers'][-1] )
+            self.assertEqual( [ { 'code': 'config.out_of_range', 'params': {
+                'path': path, 'received': 'inf', 'minimum': 0, 'maximum': 1,
+                'min_open': False, 'max_open': True, 'odd': False,
+            } } ], row['problems'] )
+            if 'labels' in data:
+                face = next( view for view in result['data']['labels'] if view['label'] == 'face_masc' )
+                layer = next( item for item in face['fields']['min_prob']['chain'] if item['source'] == path )
+                self.assertEqual( 'inf', layer['value'] )
+            self.assertEqual( saved, self.text() )
+        for written in ( True, False ):
+            reset = engine.request( 'config.reset', { 'paths': [ path ] } )
+            self.assertIs( written, reset['data']['written'] )
+            rows = engine.request( 'config.get', { 'paths': [ path, 'encode_crf' ] } )['data']['settings']
+            self.assertEqual( { path: 0.14, 'encode_crf': 24 }, { row['path']: row['value'] for row in rows } )
+            self.assertTrue( all( 'problems' not in row for row in rows ) )
+
     def test_a_cross_field_problem_is_a_rule_with_an_id( self ):
         engine = self.engine()
         result = engine.request( 'config.set', { 'values': {

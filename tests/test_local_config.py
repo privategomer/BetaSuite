@@ -527,6 +527,18 @@ class TestValidation( LiveConfig ):
         self.assertIn( 'render_workers must be at least 0, got -2', text )
         self.assertIn( "%s sets console_palette, render_workers; an error naming one of those"%( self.path, ), text )
 
+    def test_rejected_values_in_cli_errors_and_startup_summary( self ):
+        self.apply_live( "encode_crf = 'private/token'\nitems_to_censor = 0\n"
+                         "default_min_prob_continue = 1e309\nblur_approximation_min_kernel = 4\n" )
+        with self.assertLogs( 'betasuite', level='INFO' ) as logs, self.assertRaises( SystemExit ):
+            bu_config.validate_config()
+        text = '\n'.join( logs.output )
+        self.assertNotIn( 'private/token', text )
+        self.assertIn( 'encode_crf must be a whole number, got <str of 13>', text )
+        self.assertIn( 'items_to_censor must be a list of labels, got 0', text )
+        self.assertIn( 'default_min_prob_continue must be a finite number above 0 and below 1, got inf', text )
+        self.assertIn( 'blur_approximation_min_kernel must be an odd number at least 3, got 4', text )
+
     def test_warnings_reach_the_log( self ):
         self.write( "encode_crf = 21\n", self.legacy )
         self.apply_live( "encode_video_codec = 'h264_nvenc'\nencode_preset = 'p5'\n"

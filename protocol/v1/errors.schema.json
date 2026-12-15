@@ -236,8 +236,12 @@
         "code": { "const": "config.bad_type" },
         "params": {
           "type": "object",
-          "required": [ "path", "expected" ],
-          "properties": { "path": { "type": "string" }, "expected": { "type": "string" } },
+          "required": [ "path", "expected", "received" ],
+          "properties": {
+            "path": { "type": "string" },
+            "expected": { "type": "string" },
+            "received": { "type": "string", "minLength": 1, "maxLength": 40 }
+          },
           "additionalProperties": false
         }
       }
@@ -248,9 +252,10 @@
         "code": { "const": "config.out_of_range" },
         "params": {
           "type": "object",
-          "required": [ "path", "minimum", "maximum", "min_open", "max_open", "odd" ],
+          "required": [ "path", "received", "minimum", "maximum", "min_open", "max_open", "odd" ],
           "properties": {
             "path": { "type": "string" },
+            "received": { "type": "string", "minLength": 1, "maxLength": 40 },
             "minimum": { "type": [ "number", "null" ] },
             "maximum": { "type": [ "number", "null" ] },
             "min_open": { "type": "boolean" },
