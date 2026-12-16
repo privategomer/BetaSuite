@@ -19,16 +19,27 @@ For example, [a look for one part](../settings/item_overrides.by-label.censor_st
 wins over the [default look](../settings/default_censor_style.md). A video type
 can set supported tracking fields such as the gap between sightings.
 
+In [reverse mode](../guides/looks.md#show-selected-parts-through-an-obscured-frame),
+**Keep clear during the effect** uses the original image in its window. Reverse-only overrides can
+change the look of a part set to **Censor this part**.
+
+## Detector cutoffs and suppression
+
 [Detection floor](../settings/global_min_prob.md) applies to every part on
 every detector. Downstream label thresholds, `min_prob` and
 `min_prob_continue`, use the general defaults, then the detector, its model
 variant where available, and the active reverse window or censor override.
-Each field inherits separately. Remove those two thresholds from any old
-video-type override. That scope applies after the engine uses them.
+Each field inherits separately. Video types apply later to supported
+tracking settings. Remove these two thresholds from any old video-type override.
 
-In [reverse mode](../guides/looks.md#show-selected-parts-through-an-obscured-frame),
-**Keep clear during the effect** uses the original image in its window. Reverse-only overrides can
-change the look of a part set to **Censor this part**.
+[Label suppression](../settings/detector_backend.by-backend.class_suppression.md)
+uses each label's effective `min_prob` for **Both above their cutoffs**.
+A score equal to its cutoff fails this condition. On the active detector and
+variant, the rule's **Source** shows the winning setting for each label.
+Use the edit link beside a part's cutoff to change that setting in the same draft.
+Changing the cutoff affects other uses of that setting, including label
+admission. The raw floor, continuation cutoff and reverse trigger
+confidence have separate roles.
 
 ## Where to see the effective setting
 

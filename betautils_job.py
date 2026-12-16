@@ -192,8 +192,9 @@ def report_reverse_result( reporter, logger, fname, stats ):
     if reporter is not NULL_REPORTER:
         reporter.reverse = { 'trigger_intervals': count, 'empty_frame': policy }
     if count == 0:
-        effect = ( "The background stayed obscured by the empty-frame setting."
-                   if policy == 'obscure' else "The background stayed clear." )
+        effect = ( "The reverse.empty_frame setting (obscure) kept the whole-picture effect on."
+                   if policy == 'obscure'
+                   else "The whole-picture effect stayed off. Individual censors still apply." )
         logger.info( "reverse: 0 qualifying trigger intervals for %s. %s", fname, effect )
     else:
         logger.info( "reverse: %d qualifying trigger interval(s) for %s", count, fname )

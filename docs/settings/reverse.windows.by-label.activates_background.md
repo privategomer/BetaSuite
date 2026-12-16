@@ -1,6 +1,6 @@
 [Desktop docs](../README.md) › [Settings reference](README.md) › [Reverse mode](README.md#reverse-mode)
 
-# Activate background when visible
+# Trigger effect when visible
 
 A visible clear window can activate the background even below the separate trigger confidence. Omitted or off keeps the window visible without activating it. A per-part trigger override takes precedence over this flag and the trigger list.
 

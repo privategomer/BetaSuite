@@ -8,6 +8,8 @@ In Settings → Other → Advanced, add or remove rules for the detector. Choose
 
 **Example.** Under `exposed_breast`, use `{'suppressed_by': 'covered_breast', 'margin': 0.09, 'min_iou': 0.4}` to drop a weaker exposed detection when a stronger covered detection sufficiently overlaps it.
 
+Read the current mapping before writing the whole setting through `config.set`. Keep the other target entries and any other rules for the same target. An empty list removes all rules for its target, including inherited ones. See [detector cutoffs and suppression](../explanations/precedence.md#detector-cutoffs-and-suppression).
+
 Configuration key: `detector_backend.<backend>.class_suppression`
 
 - Type: Dictionary of suppression rules by label

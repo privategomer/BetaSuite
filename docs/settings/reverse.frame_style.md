@@ -1,14 +1,16 @@
 [Desktop docs](../README.md) › [Settings reference](README.md) › [Reverse mode](README.md#reverse-mode)
 
-# Frame look
+# Whole-picture effect
 
-Sets the style used to obscure the frame behind reverse-mode windows and censored parts.
+Sets the whole-picture look behind clear windows and individual censors in Reverse mode.
 
 **Regeneration cost.** Re-render affected media using saved body-part detections when reverse mode is on.
 
 **Example.** Use `{'type': 'blur', 'method': 'box', 'strength': 9, 'dim': 0.3}` for a blurred frame layer at 70 percent brightness.
 
-The desktop shows dimming as a percentage. Enter 30 for a stored value of 0.3. Blur and pixel strength must be a finite number greater than 0.
+Blur and pixel Strength must be finite and greater than 0. With [Style scaling](censor_scale_strategy.md) set to `feature` (the default), 7 means 7% of the frame's shorter side. With `image`, 7 means 7 thousandths of the longer side. With `none`, 7 is unscaled.
+
+**Dim by (%)** displays a percentage and stores a fraction. Enter 30 to save 0.3 and remove 30% of the frame layer's brightness. Clear areas keep their original brightness.
 
 See [the blur strength and frame dimming comparisons](../guides/mask-coverage.md#change-how-much-detail-shows-through).
 

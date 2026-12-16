@@ -63,7 +63,8 @@ function Field( { name, inherited, frame, styleType, field, value, disabled, onC
   // and a practical starting point instead of repeating the same limits.
   const numeric = field.kind === 'int' || field.kind === 'number';
   const limits = !numeric ? '' : name === 'strength' ? validValues( field ) : numericLimits( field );
-  const start = frameChoice ? t( 'hide.editor.frame_choices' ) : fieldStartingPoint( field, styleType );
+  const start = frameChoice ? t( 'hide.editor.frame_choices' )
+    : frame && name === 'strength' ? t( 'hide.editor.frame_strength' ) : fieldStartingPoint( field, styleType );
   let tip = [ 'thickness', 'scale', 'weight', 'color' ].includes( name ) || !start ? settingTip( field ) : '';
   if ( styleType === 'sticker' && name === 'shape' ) { tip = t( 'hide.sticker.shape' ); }
   if ( styleType === 'sticker' && name === 'feather' ) { tip = t( 'hide.sticker.feather' ); }

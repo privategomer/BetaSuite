@@ -11,7 +11,7 @@
    the current tile
 2. Choose a **Look**, such as **Blur**, **Pixelate**, **Bars**, or **Mixed**.
    **Custom** appears when the current look differs from the presets.
-   Tab again to **Customize**. Adjust [strength or shape](mask-coverage.md)
+   Use **Customize appearance** on the tile to adjust [strength or shape](mask-coverage.md)
    or choose **Add a look** to [mix effects by weight](matching-pairs.md)
 3. Choose **Expand and compare** on a figure to see the saved and proposed
    selections on the same artwork. For example, switch on **Covered breasts**
@@ -70,8 +70,10 @@ detector. The figures use drawn boxes to show the effect. For a photo, choose
 ## Show selected parts through an obscured frame
 
 In **What to hide**, select **Reverse mode**. Choose a **Whole-picture
-effect** and set **Dim by (%)**. Read the explanation beside the figures
-as you change each part.
+effect**. For Blur or Pixelate, check the [strength units](../settings/reverse.frame_style.md)
+for your **Style scaling** choice. **Dim by (%)** takes a percentage, so
+40 dims the effect by 40% and stores 0.4. Read the explanation beside the
+figures as you change each part.
 
 | Trigger effect | Censor this part | Result |
 | --- | --- | --- |
@@ -82,7 +84,7 @@ as you change each part.
 
 Click a figure or check **Censor this part** to censor a part. New censors
 trigger by default unless you already chose a trigger setting. Choose
-**Look** or open **Customize**. For example, choose **Pixelate** for
+**Look** or open **Customize appearance**. For example, choose **Pixelate** for
 **Female face** and turn off **Trigger effect**. Faces stay pixelated
 even if nothing activates the whole-picture effect. Turn censoring off
 and choose **Apply** to remember the look for later. Turning censoring
@@ -101,13 +103,14 @@ default** on **Trigger effect** restores the inherited rules for that part.
 - **Trigger parts** selects detections above **Trigger confidence** (0.30
   by default). **Every censored part** follows your reverse censor selection
 - Tracked censors can keep the effect on throughout their appearance.
-  A clear window can also trigger below the detection cutoff when its
-  visibility switch in **Customize** is on. An explicit **Trigger effect**
-  choice takes precedence over both the list and the tracking rules
+  A clear window can trigger below **Trigger confidence**. For example,
+  enable **Trigger effect when Male face is visible** in **Customize**
+  for a Male face window. An explicit **Trigger effect** choice takes
+  precedence over the trigger list and visibility rules
 - **Trigger hold** extends activation after a qualifying detection or
   activating window ends. **Fade** controls the transition. **Frames with
-  nothing found** keeps the picture clear with `passthrough` or applies
-  the effect continuously with `obscure`
+  nothing found** keeps the whole-picture effect off with `passthrough` or
+  on with `obscure` when no trigger qualifies, even if the detector finds parts
 
 The figures illustrate activation with drawn boxes. Tiles and effect
 comparisons force the effect on. Preview an original video or process
@@ -125,9 +128,9 @@ and videos. A whole-person window requires its own evidence at or above
 does not replace that evidence. The artwork omits person outlines.
 
 In **Queue**, **0 qualifying trigger intervals** means the run measured no
-activation intervals. The message says whether the background stayed clear
-or the empty-frame setting kept it obscured. A run without a reported count
-has no measurement to show. See [Reverse mode](../settings/reverse.enabled.md).
+activation intervals. The message says whether the whole-picture effect stayed
+off or the **Frames with nothing found** setting kept it on. A run without
+a reported count has no measurement to show. See [Reverse mode](../settings/reverse.enabled.md).
 
 ## Change models
 
@@ -149,7 +152,8 @@ up to three samples and the full usable count. **Manage stickers** opens the
 library from a selected part, including before its first tag. Use **Back to**
 followed by the part name to return with your pending
 look and reverse controls intact. Missing or changed copies stay visible in
-Stickers so you can repair them by importing the original again or remove them.
+Stickers. Import the original again to repair a copy, or remove the old entry.
+If the chooser could not load the list, choose **Retry**.
 If the usable set is empty, the look draws a black bar.
 
 Existing file and folder looks keep their sources when you edit the

@@ -1035,10 +1035,12 @@ In the desktop app, open **Settings → Other → Advanced → Label suppression
 You can also search for Label suppression in All settings. Choose the
 detector, then add a rule for the label to suppress. Set **Suppressed by**,
 the score condition and minimum overlap. For **Confidence advantage**,
-enter a margin. For **Both above their cutoffs**, the rule shows each
-effective cutoff for the selected detector and variant. Use **Edit cutoff**
-beside a label to jump to the setting supplying its value. The source
-details show where the cutoff came from, including active reverse overrides.
+enter a margin. **Both above their cutoffs** shows the effective value for
+each label when the detector and variant are active and the draft is valid.
+Choose the link for a part, such as **Edit Covered breasts cutoff**, to jump
+to the setting supplying that value.
+Expand **Source** to see which overrides are in effect. See
+[cutoff precedence](docs/explanations/precedence.md#detector-cutoffs-and-suppression).
 
 Select **Require a unique match** to require exactly one eligible detection
 on each side of the pair. Leave all variants unchecked to apply the rule to
@@ -1075,9 +1077,14 @@ Equality at the overlap limit counts. Set one rule per directed pair.
 - `variants` limits a rule to a nonempty list of distinct model variants
   for this backend. Omit the list for all variants or for RetinaNet
 
-For example, set `detector_backend.nudenet_v3.class_suppression` through
-`config.set` with this value for the exposed breast entry. Keep any other
-rules you need for the same target in its list.
+Through `config.set`, write the entire
+`detector_backend.nudenet_v3.class_suppression` setting. Read it first with
+`config.get` and keep the other saved target entries and sibling rules.
+The example below shows just the entry to add or edit in that mapping.
+For a target that already has rules, retain its other rules in the list
+and replace any existing rule for the same pair. Use an empty list for a
+target to remove all its rules, including inherited ones. Omitting a target
+can drop its saved override and restore its shipped rule.
 
 ```json
 {
@@ -3331,8 +3338,8 @@ unchanged byte for byte.
 | Setting | Default | What it does |
 |---|---|---|
 | `reverse['enabled']` | `False` | the switch. `--reverse on/off` overrides it for one run |
-| `reverse['frame_style']` | blur `triple_box`, strength 7, `dim` 0.4 | one style dict: `blur` (`triple_box` or `box`), `pixel` (`mosaic`, `square`) or `bar`. Strength is a percent of the frame's shorter side, so 7 is about a 76 px kernel at 1080p. Optional `dim`, 0 (off) to 1 (black): the share of brightness taken off whatever the style drew |
-| `reverse['empty_frame']` | `'passthrough'` | `'passthrough'`: untriggered frames are left clear. `'obscure'`: every frame gets the frame style |
+| `reverse['frame_style']` | blur `triple_box`, strength 7, `dim` 0.4 | **Whole-picture effect** uses one style dictionary with `blur` (`triple_box` or `box`), `pixel` (`mosaic` or `square`) or `bar`. See the strength units below. **Dim by (%)** shows 0 to 100 and stores the corresponding fraction in `dim` |
+| `reverse['empty_frame']` | `'passthrough'` | **Frames with nothing found** controls the whole-picture effect where no trigger qualifies, even if parts were detected. `'passthrough'` leaves the effect off and `'obscure'` keeps it on. Individual censors still apply |
 | `reverse['fade_seconds']` | `0.25` | fade between clear and obscured. 0 is a hard switch |
 | `reverse['trigger']['labels']` | `None` | labels whose detections can activate the background above the trigger confidence. `None` follows censored labels and an explicit list must contain at least one label |
 | `reverse['trigger']['overrides'][label]` | omitted | `True` enables qualifying detections and retained censor or Show boxes. `False` disables both sources for this label. Remove the key to inherit the list and box rules |
@@ -3351,12 +3358,20 @@ unchanged byte for byte.
 | `reverse['person_windows']['track_max_gap_seconds']` | `1.0` | how long a person can go undetected and still be the same track |
 | `reverse['person_windows']['shrink']` | `0.02` | fraction of the person's shorter side trimmed off the mask edge |
 
-Choosing **Show** for a new window in the desktop app saves background
-activation on by default. Saved windows with the field absent retain
-their existing behavior. Turning off activation for a window still lets
-it show through the effect when another source activates the background.
-Explicit trigger lists retain their saved entries. See the [desktop
-reverse guide](docs/guides/looks.md#show-selected-parts-through-an-obscured-frame).
+Blur and pixel **Strength** use [Style scaling](#censor_scale_strategy).
+With the shipped `feature` strategy, the full frame is the box, so 7 scales
+to 7% of the frame's shorter side. With `image`, 7 scales to 7 thousandths
+of its longer side. With `none`, the renderer uses 7 unscaled. For a frame
+at 1920 × 1080, those inputs to the effect are 75.6, 13.44 and 7 respectively,
+before the blur method or pixel pattern applies its own sizing rules.
+**Dim by (%)** at 40 stores `dim: 0.4` and removes 40% of the brightness from
+the frame layer at full effect. Clear windows retain the original brightness.
+
+**Keep clear during the effect** creates a window. A new window normally
+triggers while visible. Turn off **Trigger effect** to keep that window clear
+while something else activates the effect. Saved windows and explicit trigger
+lists keep their existing behavior until edited. See the [desktop reverse
+guide](docs/guides/looks.md#show-selected-parts-through-an-obscured-frame).
 
 As shipped, reverse mode has no windows and censors `items_to_censor`,
 which is empty, so turning it on with nothing else set would change no

@@ -421,7 +421,7 @@ test( 'errorText supplies missing codes and keeps catalog messages for valid err
     .toContain( 'In What to hide, choose at least one part the selected model can find' );
   expect( recovery ).toMatch( /\bIn Reverse mode\b[^.]*\b(?:hide|censor)\b/i );
   expect( recovery ).toMatch( /\bdetectable part\b[^,.]*\btrigger\b/i );
-  expect( recovery ).toMatch( /\bobscur(?:e|ed)\b[^.]*\bwithout (?:a )?(?:trigger|activation)\b/i );
+  expect( recovery ).toContain( 'keep the whole-picture effect on without a qualifying trigger, set “Frames with nothing found” to obscure' );
 } );
 
 test( 'nothing to render recovery names the current setup actions', () => {
@@ -430,7 +430,7 @@ test( 'nothing to render recovery names the current setup actions', () => {
     'In What to hide, choose at least one part the selected model can find.',
     'In Reverse mode, select Censor this part or Trigger effect on a detectable part. Check clear window activation under Customize,',
     'or add a detectable part to Trigger parts.',
-    'To keep the background obscured without activation, set Frames with nothing found to obscure.',
+    'To keep the whole-picture effect on without a qualifying trigger, set “Frames with nothing found” to obscure.',
     'Apply your changes and try again.',
   ].join( ' ' ) );
 } );

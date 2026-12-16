@@ -343,6 +343,18 @@ const summarySettings = {
   'reverse.empty_frame': 'passthrough', 'reverse.trigger.hold_seconds': 0.5, 'reverse.fade_seconds': 0.25,
 };
 
+test.each( [ 'blur', 'pixel' ] )( 'whole-picture %s strength explains each scale without converting the saved value', async type => {
+  const { host } = await reversePage( { ...summarySettings, 'reverse.frame_style': { type, strength: 7, dim: 0.4 } } );
+  const frame = host.querySelector( '.hide-frame' )!;
+  const label = Array.from( frame.querySelectorAll( 'label' ) ).find( item => item.textContent === 'Strength' )!;
+  const strength = label.control as HTMLInputElement;
+  const hint = document.getElementById( strength.getAttribute( 'aria-describedby' )! )!.textContent;
+  expect( strength.value ).toBe( '7' );
+  expect( hint ).toContain( 'With Style scaling set to Feature (default), 7 means 7% of the shorter side.' );
+  expect( hint ).toContain( 'With Image, 7 means 7 thousandths of the longer side.' );
+  expect( hint ).toContain( 'With None, 7 is unscaled.' );
+} );
+
 test( 'the live explanation distinguishes unknown, zero triggers and a continuous effect', async () => {
   const { host, handlers, local } = await reversePage( summarySettings );
   const summary = () => host.querySelector( '.reverse-summary[role="status"]' )!.textContent;
@@ -715,11 +727,11 @@ test( 'Show keeps its explicit opt-out through role changes, review and readback
   } );
   await advance();
   expect( activate().checked ).toBe( true );
-  expect( activate().labels?.[ 0 ]?.textContent ).toBe( 'Activate background when Male face is visible' );
+  expect( activate().labels?.[ 0 ]?.textContent ).toBe( 'Trigger effect when Male face is visible' );
   expect( activate().tabIndex ).toBe( 0 );
   expect( document.getElementById( activate().getAttribute( 'aria-describedby' )! )?.textContent )
     .toContain( 'Male face is also a trigger part' );
-  expect( host.textContent ).toContain( 'Without a trigger, the background stays obscured' );
+  expect( host.textContent ).toContain( 'Without a qualifying trigger, your “Frames with nothing found” setting keeps the whole-picture effect on.' );
   await click( activate() );
   await advance();
   expect( activate() ).toBeNull();
@@ -749,7 +761,7 @@ test( 'legacy Show activation is opt-in and a busy review can be cancelled witho
   } );
   await act( () => { role().focus(); } );
   expect( activate().checked ).toBe( false );
-  expect( host.textContent ).toContain( 'Without a trigger, the background stays clear' );
+  expect( host.textContent ).toContain( 'Without a qualifying trigger, the whole-picture effect stays off.' );
   expect( host.textContent ).not.toContain( 'also a trigger part' );
   set.mockImplementationOnce( () => { throw { code: 'config.busy', params: { job: 'active' } }; } );
   await click( activate() );

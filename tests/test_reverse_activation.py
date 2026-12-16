@@ -313,12 +313,17 @@ class TestActivationEvents( PhotoHarness ):
 
     def test_zero_is_measured_before_empty_frame_policy( self ):
         self.detector.score = 0.16
-        for policy in ( 'passthrough', 'obscure' ):
+        for policy, notice in (
+            ( 'passthrough', 'The whole-picture effect stayed off. Individual censors still apply.' ),
+            ( 'obscure', 'The reverse.empty_frame setting (obscure) kept the whole-picture effect on.' ),
+        ):
             betaconfig.reverse['empty_frame'] = policy
             with mock.patch.object( self.logger, 'info', wraps=self.logger.info ) as info:
                 data, = self.run_files( 'still.png' )
             self.assertEqual( { 'trigger_intervals': 0, 'empty_frame': policy }, data['reverse'] )
             self.assertTrue( any( '0 qualifying trigger intervals' in str( call ) for call in info.call_args_list ) )
+            self.assertEqual( [ notice ], [ call.args[2] for call in info.call_args_list
+                                           if call.args[0].startswith( 'reverse: 0 qualifying trigger intervals' ) ] )
             before = cv2.imread( os.path.join( self.uncensored, 'still.png' ) )
             self.assertEqual( policy == 'passthrough', np.array_equal( before, cv2.imread( data['output'] ) ) )
 

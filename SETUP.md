@@ -59,6 +59,14 @@ SmartScreen warning or block, an antivirus detection, or an unexpected
 security warning. Never disable Defender or proceed after a hash mismatch
 or detection.
 
+### Finish first-run setup and prepare updates
+
+Follow the [desktop quick start](docs/quick-start.md#install-and-set-up) for
+the first launch, including how to choose what to hide. If setup is
+interrupted, see [setup recovery](docs/troubleshooting.md#setup-could-not-finish).
+Before updating a native installation, see
+[how to stage the installed version for offline recovery](docs/troubleshooting.md#an-installed-app-update-could-not-finish).
+
 ## What you end up with
 
 The remaining sections cover source-checkout and source-archive setup.
