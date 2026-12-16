@@ -1040,7 +1040,8 @@ the score condition and minimum overlap. For **Confidence advantage**,
 enter a margin. **Both above their cutoffs** shows the effective value for
 each label when the detector and variant are active and the draft is valid.
 Choose the link for a part, such as **Edit Covered breasts cutoff**, to jump
-to the setting supplying that value.
+to the setting supplying that value. A cutoff can affect which detections are
+suppressed even when no censor is applied directly to that part.
 Expand **Source** to see which overrides are in effect. See
 [cutoff precedence](docs/explanations/precedence.md#detector-cutoffs-and-suppression).
 
