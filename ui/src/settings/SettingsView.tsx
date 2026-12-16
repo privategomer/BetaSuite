@@ -8,6 +8,7 @@ import { t } from '../i18n/format';
 import { SCREENS, type Screen } from './model';
 import { revealSettingsFocus } from './revealFocus';
 import { SettingsFold } from './SettingsFold';
+import { SettingLink, useSettingLink } from './settingLink';
 import { screenName } from './text';
 import { useSettings } from './useSettings';
 
@@ -18,6 +19,7 @@ interface SettingsViewProps {
 export function SettingsView( { onHelp }: SettingsViewProps ) {
   const { data, draft } = useSettings();
   const [ current, setCurrent ] = useState<Screen>( SCREENS[ 0 ] ?? 'run' );
+  const link = useSettingLink( data, row => { setCurrent( row.entry.screen ); } );
   const tabs = useRef( new Map<Screen, HTMLButtonElement>() );
   const baseId = useId();
 
@@ -32,6 +34,7 @@ export function SettingsView( { onHelp }: SettingsViewProps ) {
     event.preventDefault();
     const next = SCREENS[ ( target + SCREENS.length ) % SCREENS.length ];
     if ( next !== undefined ) {
+      link.clear();
       setCurrent( next );
       tabs.current.get( next )?.focus();
     }
@@ -60,14 +63,16 @@ export function SettingsView( { onHelp }: SettingsViewProps ) {
             aria-controls={`${baseId}-${screen}-panel`}
             tabIndex={screen === current ? 0 : -1}
             onKeyDown={onKey}
-            onClick={() => { setCurrent( screen ); }}
+            onClick={() => { link.clear(); setCurrent( screen ); }}
           >
             {screenName( screen )}
           </button>
         ) )}
       </div>
       <div role="tabpanel" id={`${baseId}-${current}-panel`} aria-labelledby={`${baseId}-${current}-tab`} className="settings-panel" onFocusCapture={revealSettingsFocus}>
-        <SettingsFold key={current} screen={current} data={data} onHelp={onHelp} />
+        <SettingLink.Provider value={link}>
+          <SettingsFold key={current} screen={current} data={data} onHelp={onHelp} />
+        </SettingLink.Provider>
       </div>
       <DraftBar draft={draft} />
     </div>

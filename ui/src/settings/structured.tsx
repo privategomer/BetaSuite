@@ -2,13 +2,14 @@
 // refused pairs, the path-pattern profile map, a geometry action, and the
 // slot where a censor style's visual editor goes. Rule fields come from
 // config.schema (rules), each with its own label and tip.
-import { createElement, useId, type ComponentType } from 'react';
+import { createElement, useContext, useId, type ComponentType } from 'react';
 import { t } from '../i18n/format';
 import { labelName } from '../i18n/labels';
 import { lookName, typeName } from '../library/names';
 import { registeredProfiles, type EditorProps } from './editors';
 import { friendlyName, validValues } from './guidance';
-import type { FieldSchema } from './model';
+import { matches, type FieldSchema } from './model';
+import { SettingLink } from './settingLink';
 import { settingLabel, settingTip } from './text';
 
 type Rule = Readonly<Record<string, unknown>>;
@@ -33,17 +34,23 @@ interface FieldProps {
   readonly value: unknown;
   readonly onChange: ( value: unknown ) => void;
   readonly disabled: boolean;
+  readonly checkbox?: boolean;
+  readonly optionName?: ( value: string ) => string;
 }
 
 // An optional field left empty is left out of the rule: the engine's
 // checks say when a rule needs it.
-function FieldInput( { name, field, value, onChange, disabled }: FieldProps ) {
+function FieldInput( { name, field, value, onChange, disabled, checkbox = false, optionName }: FieldProps ) {
   const id = useId();
   const label = settingLabel( field );
   const hintId = `${id}-hint`;
   const hint = validValues( field );
   const control = ( () => {
     if ( field.kind === 'bool' ) {
+      if ( checkbox ) {
+        return <input id={id} aria-describedby={hintId} type="checkbox" checked={value === true} disabled={disabled}
+          onChange={event => { onChange( event.target.checked ); }} />;
+      }
       return (
         <select id={id} aria-describedby={hintId} value={typeof value === 'boolean' ? String( value ) : ''} disabled={disabled}
           onChange={( event ) => { onChange( event.target.value === '' ? undefined : event.target.value === 'true' ); }}>
@@ -59,7 +66,8 @@ function FieldInput( { name, field, value, onChange, disabled }: FieldProps ) {
         <select id={id} aria-describedby={hintId} value={index} disabled={disabled}
           onChange={( event ) => { const at = Number( event.target.value ); onChange( at < 0 ? undefined : field.choices?.[ at ] ); }}>
           <option value={-1}>{t( 'settings.rules.unset' )}</option>
-          {field.choices.map( ( choice, at ) => <option key={display( choice )} value={at}>{field.label.endsWith( 'rule_overlap.label' ) || field.label.endsWith( 'rule_requires_mode.label' ) ? friendlyName( display( choice ) ) : labelName( display( choice ) )}</option> )}
+          {field.choices.map( ( choice, at ) => <option key={display( choice )} value={at}>{optionName?.( display( choice ) )
+            ?? ( field.label.endsWith( 'rule_overlap.label' ) || field.label.endsWith( 'rule_requires_mode.label' ) ? friendlyName( display( choice ) ) : labelName( display( choice ) ) )}</option> )}
         </select>
       );
     }
@@ -118,17 +126,6 @@ function RuleList( { rules, fields, onChange, disabled, nested, skip = [], addLa
           <div className="rule" key={`rule-${String( index )}`}>
             {names.map( ( name ) => {
               const field = fields[ name ];
-              if ( name === 'condition' || name === 'variants' || name === 'require_unique_match' ) {
-                return field && rule[ name ] !== undefined
-                  ? <span key={name} className="rule-field">
-                      <strong>{settingLabel( field )}</strong>
-                      <span>{rule[ name ] === '640m_face_thresholds'
-                        ? t( 'settings.rules.legacy_face' ) : friendlyName( display( rule[ name ] ) )}</span>
-                      <span className="editor-hint">{settingTip( field )}</span>
-                    </span>
-                  : null;
-              }
-              if ( name === 'margin' && rule[ 'condition' ] !== undefined && rule[ 'condition' ] !== 'margin' && rule[ name ] === undefined ) return null;
               return field === undefined ? null : (
                 <FieldInput key={name} name={name} field={field} value={rule[ name ]} disabled={disabled}
                   onChange={( value ) => { change( withField( rule, name, value ) ); }} />
@@ -183,12 +180,186 @@ function RulesByLabel( { value, onChange, schema, disabled, renderRules }: ByLab
   );
 }
 
-export function SuppressionEditor( props: EditorProps ) {
-  const fields = props.schema.rules[ 'suppression' ] ?? {};
+const LEGACY_FACE = '640m_face_thresholds';
+const THRESHOLD = 'both_above_threshold';
+
+function suppressionRules( entry: unknown ): Rule[] {
+  return isRecord( entry ) ? [ entry ] : rulesOf( entry );
+}
+
+function saveRules( groups: Rule, target: string, rules: readonly Rule[] ): Rule {
+  // This setting merges by target. An empty list masks the shipped rules
+  // for the target, and a single-rule mapping can still be edited in place.
+  return { ...groups, [ target ]: isRecord( groups[ target ] ) && rules.length === 1 ? rules[ 0 ] : rules };
+}
+
+function Cutoff( { label, editor }: { readonly label: string; readonly editor: EditorProps } ) {
+  const link = useContext( SettingLink );
+  const field = editor.context.labels?.get( label )?.fields[ 'min_prob' ];
+  if ( field === undefined || typeof field.value !== 'number' ) { return null; }
+  const name = labelName( label );
+  const canLink = link !== null && editor.schema.settings.some( setting => matches( setting.path, field.source ) );
   return (
-    <RulesByLabel {...props} renderRules={( rules, change ) => (
-      <RuleList rules={rules} fields={fields} onChange={change} disabled={props.disabled} addLabel={t( 'settings.rules.add' )} />
-    )} />
+    <div>
+      <span>{t( 'settings.rules.cutoff_value', { label: name, value: String( field.value ) } )}</span>{' '}
+      {canLink && (
+        <button type="button" className="link" disabled={editor.disabled} onClick={() => { link.open( field.source ); }}>
+          {t( 'settings.rules.edit_cutoff', { label: name } )}
+        </button>
+      )}
+      <details>
+        <summary>{t( 'settings.rules.cutoff_source', { source: field.source } )}</summary>
+        <ul>
+          {field.chain.map( layer => (
+            <li key={layer.source}>{t( 'settings.rules.cutoff_layer', {
+              source: layer.source, value: layer.value === undefined ? '' : display( layer.value ), effective: layer.wins === true ? 'yes' : 'no',
+            } )}</li>
+          ))}
+        </ul>
+      </details>
+    </div>
+  );
+}
+
+function SuppressionRule( { editor, rule, target, labels, variant, activeBackend, change, move, remove }: {
+  readonly editor: EditorProps;
+  readonly rule: Rule;
+  readonly target: string;
+  readonly labels: readonly string[];
+  readonly variant: string | null;
+  readonly activeBackend: boolean;
+  readonly change: ( next: Rule ) => void;
+  readonly move: ( label: string, next: Rule ) => void;
+  readonly remove: () => void;
+} ) {
+  const targetId = useId();
+  const { schema, disabled } = editor;
+  const fields = schema.rules[ 'suppression' ] ?? {};
+  const legacy = rule[ 'condition' ] === LEGACY_FACE;
+  const shown = legacy ? { ...rule, condition: THRESHOLD, require_unique_match: true, variants: [ '640m' ] } : rule;
+  const condition = shown[ 'condition' ] ?? fields[ 'condition' ]?.default;
+  const variants = shown[ 'variants' ];
+  const selected = Array.isArray( variants ) ? variants.map( display ) : [];
+  const suppressor = shown[ 'suppressed_by' ];
+  const targetOptions = labels.includes( target ) ? labels : [ target, ...labels ];
+  const hasVariantAxis = schema.settings.some( setting => setting.path === editor.path?.replace( /class_suppression$/u, 'model_variant' ) );
+  const inactiveVariant = variant !== null && Array.isArray( variants ) && !selected.includes( variant );
+  return (
+    <div className="rule">
+      <span className="rule-field">
+        <label htmlFor={targetId}>{t( 'settings.rules.target' )}</label>
+        <select id={targetId} disabled={disabled} value={target} onChange={event => { move( event.target.value, shown ); }}>
+          {targetOptions.map( label => <option key={label} value={label}>{labelName( label )}</option> )}
+        </select>
+      </span>
+      {Object.entries( fields ).map( ( [ name, field ] ) => {
+        if ( name === 'margin' && condition !== 'margin' ) { return null; }
+        if ( name === 'variants' ) {
+          if ( !hasVariantAxis ) { return null; }
+          return (
+            <fieldset key={name} className="rule-requirements rule-field" data-field={name}>
+              <legend>{settingLabel( field )}</legend>
+              {field.choices?.map( choice => {
+                const variantName = display( choice );
+                return (
+                  <label key={variantName}>
+                    <input type="checkbox" checked={selected.includes( variantName )} disabled={disabled}
+                      onChange={event => {
+                        const next = event.target.checked ? [ ...selected, variantName ] : selected.filter( item => item !== variantName );
+                        change( withField( shown, name, next.length === 0 ? undefined : next ) );
+                      }} />
+                    {variantName}
+                  </label>
+                );
+              } )}
+              <span className="editor-hint">{settingTip( field )}</span>
+            </fieldset>
+          );
+        }
+        const choices = name === 'condition' ? field.choices?.filter( choice => choice !== LEGACY_FACE )
+          : name === 'suppressed_by' ? field.choices?.filter( choice => choice !== target
+            && ( choice === suppressor || labels.includes( display( choice ) ) ) ) : field.choices;
+        return (
+          <FieldInput key={name} name={name} field={{ ...field, choices }} disabled={disabled} checkbox
+            optionName={name === 'condition' ? friendlyName : undefined}
+            value={name === 'condition' ? condition : shown[ name ] ?? field.default}
+            onChange={value => {
+              if ( name === 'condition' ) {
+                const edited = withField( shown, name, value ?? field.default );
+                change( edited[ name ] === THRESHOLD ? without( edited, 'margin' ) : edited );
+              } else {
+                change( withField( name === 'min_iou' ? rule : shown, name, value ) );
+              }
+            }} />
+        );
+      } )}
+      <button type="button" disabled={disabled} onClick={remove}>{t( 'settings.rules.remove' )}</button>
+      {legacy && <span className="editor-hint">{t( 'settings.rules.legacy_face' )}</span>}
+      {condition === THRESHOLD && activeBackend && (
+        <div className="rule-cutoffs">
+          {inactiveVariant ? t( 'settings.rules.inactive_variant', { variant } )
+            : editor.context.labelsResolved === true ? (
+              <>
+                <Cutoff label={target} editor={editor} />
+                {typeof suppressor === 'string' && <Cutoff label={suppressor} editor={editor} />}
+              </>
+            ) : t( 'settings.rules.resolve_cutoffs' )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+export function SuppressionEditor( props: EditorProps ) {
+  const { value, onChange, schema, context, path, disabled } = props;
+  const groups = isRecord( value ) ? value : {};
+  const backend = path?.split( '.' )[ 1 ] ?? '';
+  const selectedBackend = context.valueOf( 'detector_backend.selected' );
+  const activeBackend = selectedBackend === backend;
+  const variant = context.valueOf( `detector_backend.${backend}.model_variant` );
+  const adapterLabels = schema.backends?.[ backend ]?.labels ?? schema.placeholders[ '<label>' ] ?? [];
+  const labels = activeBackend && context.labels?.size
+    ? [ ...new Set( [ ...adapterLabels, ...[ ...context.labels.values() ].filter( label => label.available ).map( label => label.label ) ] ) ]
+    : adapterLabels;
+  const addId = useId();
+  const add = ( target: string ) => { onChange( saveRules( groups, target, [ ...suppressionRules( groups[ target ] ), {} ] ) ); };
+  const unused = labels.filter( label => suppressionRules( groups[ label ] ).length === 0 );
+  return (
+    <div className="rules-by-label">
+      {Object.entries( groups ).map( ( [ target, entry ] ) => {
+        const rules = suppressionRules( entry );
+        if ( !rules.length ) { return null; }
+        return (
+          <fieldset key={target} className="rule-group">
+            <legend>{t( 'settings.rules.for_label', { label: labelName( target ) } )}</legend>
+            <div className="rule-list">
+              {rules.map( ( rule, index ) => {
+                const remaining = () => rules.filter( ( _, at ) => at !== index );
+                return (
+                  <SuppressionRule key={index} editor={props} rule={rule} target={target} labels={labels}
+                    variant={typeof variant === 'string' ? variant : null} activeBackend={activeBackend}
+                    change={next => { onChange( saveRules( groups, target, rules.map( ( item, at ) => at === index ? next : item ) ) ); }}
+                    move={( label, next ) => {
+                      onChange( saveRules( saveRules( groups, target, remaining() ), label, [ ...suppressionRules( groups[ label ] ), next ] ) );
+                    }}
+                    remove={() => { onChange( saveRules( groups, target, remaining() ) ); }} />
+                );
+              } )}
+              <button type="button" disabled={disabled} onClick={() => { add( target ); }}>{t( 'settings.rules.add' )}</button>
+            </div>
+          </fieldset>
+        );
+      } )}
+      {unused.length > 0 && (
+        <span className="rule-add-label">
+          <label htmlFor={addId}>{t( 'settings.rules.add_label' )}</label>
+          <select id={addId} value="" disabled={disabled} onChange={event => { if ( event.target.value !== '' ) { add( event.target.value ); } }}>
+            <option value="">{t( 'settings.rules.pick' )}</option>
+            {unused.map( label => <option key={label} value={label}>{labelName( label )}</option> )}
+          </select>
+        </span>
+      )}
+    </div>
   );
 }
 

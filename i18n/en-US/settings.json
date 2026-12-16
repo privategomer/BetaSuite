@@ -266,7 +266,7 @@
  "setting.rule_unique_match.label": "Require a unique match",
  "setting.rule_unique_match.tip": "Each detection must match exactly one detection of the other label.",
  "setting.rule_variants.label": "Model variants",
- "setting.rule_variants.tip": "Limit this rule to selected variants. Omit the list to include every variant.",
+ "setting.rule_variants.tip": "Leave all variants unchecked to apply the rule to every variant.",
  "setting.rule_margin.label": "Margin",
  "setting.rule_margin.tip": "How much more confident the other label must be.",
  "setting.rule_min_iou.label": "Minimum overlap",

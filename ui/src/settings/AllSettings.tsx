@@ -7,6 +7,7 @@ import { t } from '../i18n/format';
 import { byScreen, COST_ORDER, filterRows, NO_FILTERS, SCREENS, searchText, type Cost, type Filters, type Row, type Screen } from './model';
 import { revealSettingsFocus } from './revealFocus';
 import { SettingRows } from './SettingsFold';
+import { SettingLink, useSettingLink } from './settingLink';
 import { costTag, screenName, settingLabel, settingTip } from './text';
 import { useSettings } from './useSettings';
 
@@ -20,6 +21,8 @@ export function AllSettings( { initialQuery = '', onHelp }: AllSettingsProps ) {
   const [ filters, setFilters ] = useState<Filters>( { ...NO_FILTERS, query: initialQuery } );
   const query = useDeferredValue( filters.query );
   const searchId = useId();
+  const link = useSettingLink( data );
+  const linkedPath = link.destination?.row.entry.path;
 
   const texts = useMemo( () => {
     const map = new Map<Row, string>();
@@ -36,8 +39,10 @@ export function AllSettings( { initialQuery = '', onHelp }: AllSettingsProps ) {
       return new Map<Screen, Row[]>();
     }
     const found = filterRows( data.rows, { ...filters, query }, ( row ) => texts.get( row ) ?? '', draft.saved?.values ?? data.values );
+    const linked = data.rows.find( row => row.entry.path === linkedPath );
+    if ( linked !== undefined && !found.includes( linked ) ) { found.push( linked ); }
     return byScreen( found );
-  }, [ data, filters, query, texts, draft ] );
+  }, [ data, filters, query, texts, draft, linkedPath ] );
 
   if ( data === null ) {
     return (
@@ -49,7 +54,10 @@ export function AllSettings( { initialQuery = '', onHelp }: AllSettingsProps ) {
   }
 
   const count = [ ...groups.values() ].reduce( ( sum, rows ) => sum + rows.length, 0 );
-  const set = ( change: Partial<Filters> ) => { setFilters( ( previous ) => ( { ...previous, ...change } ) ); };
+  const set = ( change: Partial<Filters> ) => {
+    link.clear();
+    setFilters( ( previous ) => ( { ...previous, ...change } ) );
+  };
 
   return (
     <>
@@ -93,13 +101,15 @@ export function AllSettings( { initialQuery = '', onHelp }: AllSettingsProps ) {
           </div>
         </div>
         <div className="all-settings">
-          {count === 0 && <p className="settings-empty">{t( 'settings.none_found' )}</p>}
-          {[ ...groups.entries() ].filter( ( [ , rows ] ) => rows.length > 0 ).map( ( [ screen, rows ] ) => (
-            <section key={screen} className="settings-group" aria-label={screenName( screen )}>
-              <h2>{screenName( screen )}</h2>
-              <SettingRows rows={rows} data={data} onHelp={onHelp} />
-            </section>
-          ) )}
+          <SettingLink.Provider value={link}>
+            {count === 0 && <p className="settings-empty">{t( 'settings.none_found' )}</p>}
+            {[ ...groups.entries() ].filter( ( [ , rows ] ) => rows.length > 0 ).map( ( [ screen, rows ] ) => (
+              <section key={screen} className="settings-group" aria-label={screenName( screen )}>
+                <h2>{screenName( screen )}</h2>
+                <SettingRows rows={rows} data={data} onHelp={onHelp} />
+              </section>
+            ) )}
+          </SettingLink.Provider>
         </div>
       </div>
       <DraftBar draft={draft} />
