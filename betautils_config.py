@@ -44,6 +44,7 @@ import math
 import os
 import threading
 from collections import deque
+from fractions import Fraction
 
 import betaconfig
 import betaconst
@@ -1057,6 +1058,32 @@ def _validate_suppression_condition( errors, where, rule, backend, label, varian
                 "or omit variants to cover the backend."%( where, selected, variants ) ) )
 
 
+def _suppression_margin_ceiling( score, margin ):
+    """Highest target score allowed by tracking's rounded subtraction."""
+    if margin == 0:
+        return score
+    if score < margin:
+        return 0.0
+
+    ceiling = score - margin
+    if score - ceiling < margin:
+        return math.nextafter( ceiling, 0.0 )
+    higher = math.nextafter( ceiling, math.inf )
+    if score - higher < margin:
+        return ceiling
+    if score - math.nextafter( higher, math.inf ) < margin:
+        return higher
+
+    # Near cancellation the rounded match can span many target floats.
+    # Solve at the exact midpoint between margin and its predecessor,
+    # then use the forward subtraction to settle a rounding tie.
+    midpoint = ( Fraction( margin ) + Fraction( math.nextafter( margin, 0.0 ) ) ) / 2
+    ceiling = float( Fraction( score ) - midpoint )
+    if score - ceiling < margin:
+        ceiling = math.nextafter( ceiling, 0.0 )
+    return ceiling
+
+
 def _suppression_cycle( edges, thresholds, floor ):
     """Find a loop that could remove every box at one instant.
 
@@ -1086,10 +1113,7 @@ def _suppression_cycle( edges, thresholds, floor ):
                         continue
                     ceiling = 1.0
                 else:
-                    ceiling = score - margin
-                    # Subtraction may round up, even back to score for a tiny margin.
-                    if score - ceiling < margin:
-                        ceiling = math.nextafter( ceiling, 0.0 )
+                    ceiling = _suppression_margin_ceiling( score, margin )
                 if ceiling > floor:
                     pending.append( ( target, ceiling, { **trail, label: ( score, path ) } ) )
     return ()
