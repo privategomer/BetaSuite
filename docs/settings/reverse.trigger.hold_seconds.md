@@ -2,7 +2,7 @@
 
 # Trigger hold
 
-Sets how long the reverse-mode frame style stays active after the last trigger.
+Sets how long the video background stays obscured after a trigger detection or the end of a visible activating window.
 
 **Regeneration cost.** Re-render affected media using saved body-part detections when reverse mode is on.
 

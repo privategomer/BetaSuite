@@ -7,6 +7,9 @@ betautils_serve_job.py - the engine's job commands and job events.
     job.resume    run the paused job again from its checkpoints
     job.cancel    drop a queued job, or stop a running or paused one and
                   remove its partial outputs
+    job.pause_all hold dispatch and pause the active job at a safe point
+    job.resume_all release the hold and resume active and restored work
+    job.cancel_all drop unfinished work, including jobs held after restart
     job.list      the jobs the queue remembers, in the order they run
     job.move      move a waiting job to another place in the queue
 
@@ -27,8 +30,9 @@ SETTINGS WHILE BUSY
     So while any job is queued, running or paused: config.set and
     config.reset answer config.busy and write nothing; config.get answers
     from the values taken when the queue became busy, and config.busy
-    when it is given overrides. A job submitted while another one runs
-    is checked when it starts.
+    when it is given overrides. Each time a job starts or resumes the worker
+    validates the saved settings and runs with that evaluation, including
+    the job's overrides.
 
 EVENTS
     job.progress is coalesced: the latest count per stage, at most one
@@ -52,7 +56,7 @@ import betautils_serve_config as bu_serve_config
 # jobs to stop) before it gives up and writes nothing.
 WAIT_FOR_PAUSE_SECONDS = 600
 
-EVENTS = ( 'job.state', 'job.file', 'job.progress', 'job.decision', 'job.error' )
+EVENTS = ( 'job.state', 'job.file', 'job.progress', 'job.decision', 'job.error', 'job.queue_state' )
 
 PROGRESS_INTERVAL = 0.25
 
@@ -178,7 +182,7 @@ class JobQueue:
 
     RESTORED JOBS. Jobs a previous engine left are read back held: paused,
     marked restored, after the waiting ones. A held job runs nothing and
-    holds nothing (no run lock, settings stay writable) until job.resume
+    holds nothing (no run lock, settings stay writable) until a resume command
     puts it back in the queue; job.cancel drops it.
     """
 
@@ -190,11 +194,11 @@ class JobQueue:
         self.events = Events( send, logger=logger )
         self._acquire_lock = acquire_lock or self._library_lock
         self._load_session_override = load_session
+        self._cond = threading.Condition()
         self.runner = bu_job.Runner( logger, emit=self._emit, pipeline=pipeline,
                                      load_session=self._load_session, recorder=recorder, types=types,
-                                     governor=governor )
+                                     governor=governor, state_lock=self._cond )
         self._when_idle = collections.OrderedDict()   # key -> callback, run once the queue is idle
-        self._cond = threading.Condition()
         self.jobs = collections.OrderedDict()     # id -> Job, every job not yet forgotten
         self._waiting = collections.deque()       # ids queued, in order
         self.active = None                        # the job running, or paused and holding the queue
@@ -202,10 +206,16 @@ class JobQueue:
         self.snapshot = None                      # config.get's answer while busy
         self.estimate_context = None              # job.estimate's settings while busy
         self._probing = False                     # an estimate probe has the model and the GPU
+        self._probe_worker = None                 # ( thread, cancellation event ) for an isolated probe
         self._held = collections.deque()          # ids restored from a previous engine, not yet resumed
         self._store_path = store_path
         self._store_warned = False
         self._stopping = False
+        self._shutdown_order = ()
+        self._in_flight = False                   # the worker owns active, including before RUNNING
+        self._paused = False                      # queue-wide gate, independent of the active job
+        self._cancelling = False                  # an active job excluded from recovery by cancel_all
+        self._settings_thread = None              # one settings restart may hold dispatch
         if store_path is not None:
             self._restore()
         self._thread = threading.Thread( target=self._work, name='job-worker', daemon=True )
@@ -216,7 +226,8 @@ class JobQueue:
     def _restore( self ):
         import betautils_queue_store as bu_queue_store
         bu_job = self._bu_job
-        for row in bu_queue_store.load( self._store_path, self.logger ):
+        rows, self._paused = bu_queue_store.load_state( self._store_path, self.logger )
+        for row in rows:
             try:
                 overrides = bu_serve_config._overrides( { 'overrides': row.get( 'overrides', {} ) } )
             except bu_proto.ProtocolError as refused:
@@ -240,20 +251,22 @@ class JobQueue:
     def _kept_locked( self ):
         """The jobs to keep, in queue order: not ended, or stopped only by a shutdown."""
         bu_job = self._bu_job
-        order = ( ( [ self.active.id ] if self.active is not None else [] ) + list( self._waiting )
-                  + list( self._held ) )
-        seen = set( order )
-        order += [ job_id for job_id, job in self.jobs.items()
-                   if job_id not in seen and job.state == bu_job.STOPPED and job.code == 'engine.stopping' ]
+        order = self._shutdown_order if self._stopping else self._positions_locked()
         return [ self.jobs[job_id] for job_id in order
-                 if self.jobs[job_id].state not in bu_job.FINAL or self.jobs[job_id].code == 'engine.stopping' ]
+                 if ( self.jobs[job_id].state not in bu_job.FINAL or self.jobs[job_id].code == 'engine.stopping' )
+                 and not ( self._cancelling and self.jobs[job_id] is self.active ) ]
+
+    def _write_queue_locked( self, jobs, paused ):
+        if self._store_path is not None:
+            import betautils_queue_store as bu_queue_store
+            bu_queue_store.save( [ bu_queue_store.row_for( job ) for job in jobs ],
+                                 self._store_path, paused=paused )
 
     def _save_locked( self ):
         if self._store_path is None:
             return
-        import betautils_queue_store as bu_queue_store
         try:
-            bu_queue_store.save( [ bu_queue_store.row_for( job ) for job in self._kept_locked() ], self._store_path )
+            self._write_queue_locked( self._kept_locked(), self._paused )
         except Exception as err:   # noqa: BLE001  keeping the queue never stops a job
             if not self._store_warned:
                 self._store_warned = True
@@ -325,15 +338,29 @@ class JobQueue:
         a client that reads it finds the run lock free and settings writable
         when nothing else is queued (the job's overrides are restored by then).
         """
-        if name == 'job.state' and data['state'] in self._bu_job.FINAL:
+        if name == 'job.state':
             with self._cond:
-                if self.active is not None and self.active.id == data['job']:
-                    self.active = None
-                self._idle_locked()
-        if name == 'job.state' or ( name == 'job.file' and data.get( 'state' ) != 'started' ):
+                job = self.jobs[data['job']]
+                before = self._queue_state_locked()
+                if job is self.active and job.state == self._bu_job.PAUSED:
+                    self._in_flight = False
+                    job.pause_requested = False
+                if job.state in self._bu_job.FINAL:
+                    if job is self.active:
+                        self.active = None
+                        self._in_flight = False
+                        self._cancelling = False
+                    self._idle_locked()
+                self._save_locked()
+                if job.announced:
+                    self.events( name, data )
+                self._publish_queue_state_locked( before )
+                self._cond.notify_all()
+            return
+        if name == 'job.file' and data.get( 'state' ) != 'started':
             with self._cond:
-                job = self.jobs.get( data.get( 'job' ) )
-                if name == 'job.file' and job is not None and isinstance( data.get( 'file' ), int ):
+                job = self.jobs.get( data['job'] )
+                if job is not None and isinstance( data.get( 'file' ), int ):
                     # The runner moves next_index on just after this event.
                     job.next_index = max( job.next_index, data['file'] + 1 )
                 self._save_locked()
@@ -349,6 +376,8 @@ class JobQueue:
             self.logger.info( "job queue idle, run lock released" )
         self.snapshot = None
         self.estimate_context = None
+        if self._stopping:
+            return  # Pending settings are applied at the next engine start.
         waiting, self._when_idle = self._when_idle, collections.OrderedDict()
         for key, callback in waiting.items():
             try:
@@ -366,8 +395,8 @@ class JobQueue:
                 self._when_idle.pop( key, None )
                 self._when_idle[key] = callback
                 return False
-        callback()
-        return True
+            callback()
+            return True
 
 
     @property
@@ -375,40 +404,44 @@ class JobQueue:
         with self._cond:
             return self._probing
 
-    def start_probe( self, work, done ):
+    def start_probe( self, work, done, *, load_session=None, cancel=None ):
         """
         Run work( session ) on a thread of its own, with the detector's
         session, when the queue is idle and no probe runs. A job
         submitted meanwhile waits for it. done( ok ) is called once it
         has ended and the queue may run again, whether or not work
-        succeeded. Returns whether it started.
+        succeeded. A cancellable probe is also drained at shutdown. Returns whether it started.
         """
-        with self._cond:
-            if self._stopping or self._probing or self._busy_locked():
-                return False
-            self._probing = True
-
         def run():
             ok = False
             try:
-                work( self._load_session() )
+                work( ( load_session or self._load_session )() )
                 ok = True
-            except BaseException:   # noqa: BLE001  a probe never takes the engine down
-                self.logger.warning( "the estimate probe failed", exc_info=True )
+            except BaseException as error:   # noqa: BLE001  a probe never takes the engine down
+                self.logger.warning( "the estimate probe failed (%s)", type( error ).__name__ )
             finally:
                 with self._cond:
                     self._probing = False
+                    self._probe_worker = None
+                    stopping = self._stopping
                     self._cond.notify_all()
-                done( ok )
+                if not stopping:
+                    done( ok )
 
-        threading.Thread( target=run, name='estimate-probe', daemon=True ).start()
-        return True
+        with self._cond:
+            if self._stopping or self._probing or self._busy_locked():
+                return False
+            worker = threading.Thread( target=run, name='estimate-probe', daemon=True )
+            self._probing = True
+            if cancel is not None:
+                self._probe_worker = worker, cancel
+            worker.start()
+            return True
 
     def estimate_context_if_busy( self ):
         """
-        job.estimate's settings while the queue is busy (taken when it
-        became busy), or None when idle and the live settings can be
-        evaluated.
+        job.estimate's saved settings while the queue is busy, or None
+        when idle and the settings can be evaluated with overrides.
         """
         with self._cond:
             if not self._busy_locked():
@@ -417,7 +450,7 @@ class JobQueue:
                 raise bu_proto.ProtocolError( 'config.busy', { 'job': self.busy_job_locked() } )
             return self.estimate_context
 
-    def _become_busy_locked( self, server, overrides ):
+    def _become_busy_locked( self, overrides, files ):
         """
         When the queue is idle, a job about to join it is checked against
         the live config (nothing reads it now), the run lock is taken and
@@ -425,28 +458,27 @@ class JobQueue:
         """
         if self._busy_locked():
             return
-        start_checks( overrides )
+        start_checks( overrides, files )
+        self._capture_settings_locked()
+
+    def _capture_settings_locked( self ):
+        """Take the run lock and capture the settings of a newly busy queue."""
         import betautils_runlock as bu_runlock
         try:
             self._lock = self._acquire_lock()
         except bu_runlock.RunLocked as locked:
             raise bu_proto.ProtocolError( locked.error()['code'], locked.error()['params'] )
         try:
-            self.snapshot = bu_serve_config.config_get( server, {} )['settings']
-            import betautils_serve_estimate as bu_serve_estimate
-            self.estimate_context = bu_serve_estimate.context()
+            self._refresh_settings_locked()
         except BaseException:
-            self._lock.release()
-            self._lock = None
+            self._idle_locked()
             raise
 
     # --- commands ---
 
-    def submit( self, server, data, announce_now=False ):
+    def submit( self, server, data ):
         """
         data: { files: [ absolute path ], overrides?: { dotted path: value } }
-        announce_now: send the job's first event at once (a job queued by
-        the engine itself, with no command reply to send first).
         """
         bu_job = self._bu_job
         files = data.get( 'files' )
@@ -466,29 +498,31 @@ class JobQueue:
         with self._cond:
             if self._stopping:
                 raise bu_proto.ProtocolError( 'engine.stopping', {} )
-            self._become_busy_locked( server, overrides )
+            self._become_busy_locked( overrides, files )
             job = bu_job.Job( uuid.uuid4().hex, [ bu_job.JobFile( path, bu_job.output_folder_for( path ) )
                                                   for path in files ], overrides )
+            job.announced = False
             self.jobs[job.id] = job
             position = len( self._waiting ) + ( 1 if self.active is not None else 0 )
             self._waiting.append( job.id )
             self._forget_finished_locked()
-            # Saved by its queued job.state, announced right after this reply.
+            self._save_locked()
         self.logger.info( "job %s submitted: %d file(s), %d override(s), position %d"%(
             job.id, len( job.files ), len( overrides ), position ) )
 
         # The result goes out before the job's first event; the worker
         # starts it only then.
         def announce():
-            self.events( 'job.state', { 'job': job.id, 'state': job.state, 'counts': job.counts_data() } )
             with self._cond:
+                if self._stopping:
+                    return
+                row = { 'job': job.id, 'state': job.state, 'counts': job.counts_data() }
+                if job.code is not None:
+                    row.update( code=job.code, params=job.params )
+                self.events( 'job.state', row )
                 job.announced = True
                 self._cond.notify_all()
-        job.announced = False
-        if announce_now:
-            announce()
-        else:
-            server.after_reply( announce )
+        server.after_reply( announce )
         return { 'job': job.id, 'position': position }
 
     def pause( self, _server, data ):
@@ -497,6 +531,8 @@ class JobQueue:
             job = self._job( data )
             if job is not self.active or job.state != bu_job.RUNNING:
                 raise self._bad_state( job )
+            job.pause_requested = True
+            job.resume_requested = False
             import betautils_signals as bu_signals
             bu_signals.request_stop( bu_signals.PAUSE )
         self.logger.info( "job %s: pause requested"%( job.id, ) )
@@ -510,7 +546,7 @@ class JobQueue:
                 # A restored job joins the queue, checked and locked as a new one is.
                 if self._stopping:
                     raise bu_proto.ProtocolError( 'engine.stopping', {} )
-                self._become_busy_locked( server, job.overrides )
+                self._become_busy_locked( job.overrides, job.remaining_paths() )
                 self._held.remove( job.id )
                 job.restored = False
                 self._waiting.append( job.id )
@@ -539,7 +575,7 @@ class JobQueue:
                 self._waiting.remove( job.id )
                 self.runner.cancel_idle( job )
                 self._idle_locked()
-            elif job is self.active and job.state == bu_job.PAUSED:
+            elif job is self.active and not self._in_flight:
                 self.runner.cancel_idle( job )
                 self.active = None
                 self._idle_locked()
@@ -552,99 +588,218 @@ class JobQueue:
         self.logger.info( "job %s: cancel requested"%( job.id, ) )
         return { 'job': job.id, 'state': job.state }
 
-    # --- settings changed while jobs run (betautils_serve_changes) ---
+    def _queue_state_locked( self ):
+        return { 'paused': self._paused, 'cancelling': self._cancelling }
 
-    def _refresh_snapshot_locked( self, server ):
-        """After a change written mid-queue: config.get and job.estimate answer from the new settings."""
-        if self._busy_locked():
-            self.snapshot = bu_serve_config.config_get( server, {} )['settings']
-            import betautils_serve_estimate as bu_serve_estimate
-            self.estimate_context = bu_serve_estimate.context()
+    def _publish_queue_state_locked( self, before ):
+        state = self._queue_state_locked()
+        if state != before:
+            self.events( 'job.queue_state', state )
+        return state
 
-    def restart_paused( self, server, write, wait=None ):
-        """
-        Pause the running job at its next safe point, call write() while
-        nothing runs, and resume it. With no job running (only queued
-        ones), write() at once. Returns the ids of the jobs it touched.
-        In the background: answers before the job has paused.
-        """
-        bu_job = self._bu_job
+    def _check_queue_command_locked( self, data ):
+        if data:
+            raise _bad_params( next( iter( data ) ), bu_proto.REASON_VALUE )
+        if self._stopping:
+            raise bu_proto.ProtocolError( 'engine.stopping', {} )
+
+    def pause_all( self, _server, data ):
         import betautils_signals as bu_signals
         with self._cond:
+            self._check_queue_command_locked( data )
+            before = self._queue_state_locked()
+            if not self._paused:
+                self._write_queue_locked( self._kept_locked(), paused=True )
+                self._paused = True
+                if self.active is not None:
+                    self.active.resume_requested = False
+                    if self._in_flight and not self._cancelling:
+                        self.active.pause_requested = True
+                        bu_signals.request_stop( bu_signals.PAUSE )
+                self.logger.info( "job queue paused, dispatch held until resume all" )
+            return self._publish_queue_state_locked( before )
+
+    def resume_all( self, server, data ):
+        with self._cond:
+            self._check_queue_command_locked( data )
+            before = self._queue_state_locked()
             active = self.active
-            touched = [ active.id ] if active is not None else []
+            if self._held:
+                optimizer = getattr( server, 'optimizer', None )
+                if optimizer is not None and optimizer.running:
+                    raise bu_proto.ProtocolError( 'perf.optimize_running', {} )
+            take_lock = bool( self._held ) and not self._busy_locked()
+            if take_lock:
+                self._capture_settings_locked()
+            try:
+                if self._paused or self._held:
+                    self._write_queue_locked( self._kept_locked(), paused=False )
+            except BaseException:
+                if take_lock:
+                    self._idle_locked()
+                raise
+            while self._held:
+                job = self.jobs[self._held.popleft()]
+                job.restored = False
+                self._waiting.append( job.id )
+            # Resume can arrive before the worker reports PAUSED. Leave
+            # the stop in place and let the same job resume at that boundary.
+            if ( active is not None and not self._cancelling
+                 and ( active.pause_requested or ( active.state == self._bu_job.PAUSED and not self._in_flight ) ) ):
+                active.resume_requested = True
+            self._paused = False
+            self._cond.notify_all()
+            self.logger.info( "job queue resume requested, restored jobs released in saved order" )
+            return self._publish_queue_state_locked( before )
+
+    def cancel_all( self, _server, data ):
+        import betautils_signals as bu_signals
+        with self._cond:
+            self._check_queue_command_locked( data )
+            before = self._queue_state_locked()
+            jobs = self._positions_locked()
+            if self._kept_locked():
+                # Replace the saved queue once before signalling or emitting
+                # any individual cancellation. A restart cannot replay it.
+                self._write_queue_locked( [], self._paused )
+            active = self.active
+            self._waiting.clear()
+            self._held.clear()
+            if active is not None and self._in_flight:
+                self._cancelling = True
+                active.resume_requested = False
+                bu_signals.request_stop( bu_signals.CANCEL )
+            for job_id in jobs:
+                job = self.jobs[job_id]
+                if job is not active or not self._cancelling:
+                    self.runner.cancel_idle( job )
+            self._cond.notify_all()
+            self.logger.info( "job queue cancel requested, %d unfinished job(s)"%( len( jobs ), ) )
+            return self._publish_queue_state_locked( before )
+
+    # --- settings changed while jobs run (betautils_serve_changes) ---
+
+    def _refresh_settings_locked( self ):
+        """Capture config.get and job.estimate data while the worker is quiescent."""
+        import betautils_serve_estimate as bu_serve_estimate
+        self.snapshot, self.estimate_context = bu_serve_config.saved_snapshot( bu_serve_estimate.context )
+
+    def check_restart_locked( self ):
+        if self._stopping:
+            raise bu_proto.ProtocolError( 'engine.stopping', {} )
+        if self._settings_thread is not None:
+            raise bu_proto.ProtocolError( 'job.restart_pending', {} )
+
+    def restart_with_changes( self, send, write, mode, wait=WAIT_FOR_PAUSE_SECONDS ):
+        """Hold dispatch and apply the change at a safe point. Caller holds the queue condition."""
+        if mode == 'requeue':
+            touched = [ job_id for job_id in self._positions_locked()
+                        if job_id not in self._held and not ( self._cancelling and self.jobs[job_id] is self.active ) ]
+        else:
+            touched = [ self.active.id ] if self.active is not None else []
 
         def run():
-            deadline = time.monotonic() + ( wait or WAIT_FOR_PAUSE_SECONDS )
-            paused_here = set()
             with self._cond:
-                while True:
-                    job = self.active
-                    if job is None or job.state in ( bu_job.PAUSED, bu_job.QUEUED ):
-                        # Nothing runs, and the worker waits on this lock.
-                        written = write()
-                        if written:
-                            self._refresh_snapshot_locked( server )
-                        if job is not None and job.state == bu_job.PAUSED and job.id in paused_here:
-                            job.resume_requested = True
-                            self._cond.notify_all()
-                        return
-                    if job.state == bu_job.RUNNING and job.id not in paused_here:
-                        bu_signals.request_stop( bu_signals.PAUSE )
-                        paused_here.add( job.id )
-                    if time.monotonic() > deadline:
-                        self.logger.error( "settings change: the job did not pause in time; nothing written" )
-                        return
-                    self._cond.wait( 0.5 )
+                try:
+                    self._wait_to_restart_locked( wait )
+                    replacements = {}
 
-        threading.Thread( target=run, name='betarestart', daemon=True ).start()
+                    def prepare( text ):
+                        replacements.update( self._prepare_replacements_locked( touched, text ) )
+
+                    answer = write( check_candidate=prepare if mode == 'requeue' else None )
+                    if self._busy_locked():
+                        self._refresh_settings_locked()
+                    self._replace_jobs_locked( replacements )
+                except bu_proto.ProtocolError as refused:
+                    self.logger.warning( "settings restart (%s) refused: %s"%( mode, refused.error ) )
+                    send( 'config.pending_failed', { 'error': refused.error } )
+                except Exception as error:  # The acknowledged request still needs a result.
+                    self.logger.error( "settings restart (%s) failed"%( mode, ), exc_info=True )
+                    send( 'config.pending_failed', { 'error': bu_proto.error(
+                        'engine.internal', exception_type=type( error ).__name__ ) } )
+                else:
+                    send( 'config.applied', { 'moves': answer['moves'],
+                                              'may_move': answer['may_move'] } )
+                finally:
+                    self._settings_thread = None
+                    self._cond.notify_all()
+
+        thread = threading.Thread( target=run, name='betarequeue' if mode == 'requeue' else 'betarestart',
+                                   daemon=True )
+        self._settings_thread = thread
+        try:
+            thread.start()
+        except BaseException:
+            self._settings_thread = None
+            self._cond.notify_all()
+            raise
         return touched
 
-    def requeue_with( self, server, write, wait=None ):
-        """
-        Cancel every job, call write() once nothing runs, and queue each
-        job's remaining files again with its own overrides. Returns the
-        ids of the jobs cancelled. In the background.
-        """
-        bu_job = self._bu_job
-        plans = []
-        with self._cond:
-            for job in list( self.jobs.values() ):
-                # A job restored from the last session and not resumed is
-                # left held: it reads the new settings whenever it is resumed.
-                if job.state in bu_job.FINAL or job.id in self._held:
-                    continue
-                start = job.next_index
-                files = [ entry.path for entry in job.files[start:] ]
-                overrides = { '.'.join( path ): value for path, value in job.overrides.items() }
-                plans.append( ( job.id, files, overrides ) )
-            for job_id, _files, _overrides in plans:
-                try:
-                    self.cancel( server, { 'job': job_id } )
-                except bu_proto.ProtocolError:
-                    pass    # it ended on its own meanwhile
+    def _wait_to_restart_locked( self, wait ):
+        import betautils_signals as bu_signals
+        deadline = time.monotonic() + wait
+        if self._in_flight and not self._stopping and not self._cancelling:
+            job = self.active
+            if not job.pause_requested and not self._paused:
+                # A pause for settings is temporary, even if it arrives after
+                # a timeout. Explicit pause and cancel commands still win.
+                job.resume_requested = True
+            bu_signals.request_stop( bu_signals.PAUSE )
+        while not self._stopping and ( self._in_flight or self._probing ):
+            left = deadline - time.monotonic()
+            if left <= 0:
+                raise bu_proto.ProtocolError( 'job.restart_timeout', {} )
+            self._cond.wait( left )
+        if self._stopping:
+            raise bu_proto.ProtocolError( 'engine.stopping', {} )
 
-        def run():
-            deadline = time.monotonic() + ( wait or WAIT_FOR_PAUSE_SECONDS )
-            with self._cond:
-                while self._busy_locked():
-                    if time.monotonic() > deadline:
-                        self.logger.error( "settings change: the jobs did not stop in time; nothing written" )
-                        return
-                    self._cond.wait( 0.5 )
-                written = write()
-            if not written:
-                return
-            for _job_id, files, overrides in plans:
-                if not files:
-                    continue
-                try:
-                    self.submit( server, { 'files': files, 'overrides': overrides }, announce_now=True )
-                except bu_proto.ProtocolError as refused:
-                    self.logger.warning( "settings change: a job could not be queued again: %s"%( refused.error, ) )
+    def _prepare_replacements_locked( self, touched, text ):
+        import betautils_signals as bu_signals
+        plans = {}
+        selected = set( touched )
+        for job_id in self._positions_locked():
+            if job_id not in selected or job_id in self._held:
+                continue
+            job = self.jobs[job_id]
+            if job is self.active and ( self._cancelling or bu_signals.stop_reason() == bu_signals.CANCEL ):
+                continue
+            remaining = job.files[job.next_index:]
+            if not remaining:
+                continue
+            paths = [ entry.path for entry in remaining ]
+            for index, path in enumerate( paths ):
+                if not os.path.isfile( path ):
+                    raise bu_proto.ProtocolError( 'job.no_such_file', { 'index': index } )
+            start_checks( job.overrides, paths, text=text )
+            plans[job_id] = self._bu_job.Job( uuid.uuid4().hex, remaining, job.overrides )
+        return plans
 
-        threading.Thread( target=run, name='betarequeue', daemon=True ).start()
-        return [ job_id for job_id, _files, _overrides in plans ]
+    def _replace_jobs_locked( self, replacements ):
+        if not replacements:
+            return
+        # Publish the entire new order before cancelling any original.
+        # Queue saves during state events must include every replacement.
+        self.jobs.update( ( job.id, job ) for job in replacements.values() )
+        order = [ replacements[job_id].id if job_id in replacements else job_id for job_id in self._waiting ]
+        if self.active is not None and self.active.id in replacements:
+            replacement = replacements[self.active.id]
+            if self.active.resume_requested:
+                order.insert( 0, replacement.id )
+            else:
+                # A user pause still holds the active position after the swap.
+                replacement.state = self._bu_job.PAUSED
+                self.active = replacement
+        self._waiting = collections.deque( order )
+        for job_id in replacements:
+            # End the old row but keep the partial render and detection
+            # checkpoints for its replacement, whose cache keys govern reuse.
+            self.runner.set_state( self.jobs[job_id], self._bu_job.CANCELLED )
+            self.jobs[job_id].current = None
+        for job in replacements.values():
+            job.announced = True
+            self.events( 'job.state', { 'job': job.id, 'state': job.state, 'counts': job.counts_data() } )
+        self._forget_finished_locked()
 
     def _positions_locked( self ):
         """{ job id: position } for the active job (0), every waiting one, then the held ones, in order."""
@@ -662,7 +817,7 @@ class JobQueue:
             ended = [ job for job in self.jobs.values() if job.id not in positions ]
             ordered = [ self.jobs[job_id] for job_id in sorted( positions, key=positions.get ) ]
             rows = [ self._row( job, positions.get( job.id ) ) for job in ordered + ended[::-1] ]
-        return { 'jobs': rows }
+            return { 'jobs': rows, 'queue': self._queue_state_locked() }
 
     @staticmethod
     def _row( job, position ):
@@ -705,12 +860,13 @@ class JobQueue:
 
     def _next_locked( self ):
         """The job to run now, or None to wait."""
-        if self._stopping or self._probing:
+        if self._stopping or self._probing or self._paused or self._cancelling or self._settings_thread is not None:
             return None
         if self.active is not None:
             job = self.active
-            if job.state == self._bu_job.PAUSED and getattr( job, 'resume_requested', False ):
+            if job.state == self._bu_job.PAUSED and job.resume_requested:
                 job.resume_requested = False
+                self._in_flight = True
                 return job
             return None
         while self._waiting:
@@ -719,6 +875,7 @@ class JobQueue:
                 return None
             self._waiting.popleft()
             self.active = job
+            self._in_flight = True
             return job
         return None
 
@@ -739,25 +896,36 @@ class JobQueue:
                 # must not reach the next job. A cancel that came while the
                 # job was pausing still cancels it.
                 leftover = bu_signals.take()
-                if leftover == bu_signals.CANCEL and job.state == bu_job.PAUSED:
+                if ( self._cancelling or leftover == bu_signals.CANCEL ) and job.state == bu_job.PAUSED:
                     self.runner.cancel_idle( job )
-                if job.state != bu_job.PAUSED:
-                    self.active = None
                 if job.state == bu_job.STOPPED and job.code == 'disk.full':
                     self._stop_waiting_locked( 'disk.full', job.params )
                 self._idle_locked()
 
     def _run( self, job ):
         bu_job = self._bu_job
+        import betautils_signals as bu_signals
         try:
-            if job.state == bu_job.QUEUED:
-                try:
-                    start_checks( job.overrides )
-                except bu_proto.ProtocolError as refused:
-                    self.runner.set_state( job, bu_job.RUNNING )
-                    self.runner.stop( job, refused.code, refused.error['params'] )
+            try:
+                evaluation = start_checks( job.overrides, job.remaining_paths() )
+            except bu_proto.ProtocolError as refused:
+                with self._cond:
+                    # A cancel or shutdown during validation still takes effect
+                    # when the runner would otherwise stop on the refusal.
+                    if self._cancelling or bu_signals.stop_reason() == bu_signals.CANCEL:
+                        self.runner.cancel_idle( job )
+                    elif self._stopping:
+                        self.runner.set_state( job, bu_job.STOPPED, 'engine.stopping' )
+                    else:
+                        self.logger.info( "job %s cannot start: %s"%( job.id, refused.code ) )
+                        self.runner.set_state( job, bu_job.RUNNING )
+                        self.runner.stop( job, refused.code, refused.error['params'] )
+                return
+            with self._cond:
+                if self._cancelling:
+                    self.runner.cancel_idle( job )
                     return
-            self.runner.run( job )
+            self.runner.run( job, settings=bu_serve_config.store().evaluation_applied( evaluation ) )
         except BaseException as err:   # noqa: BLE001  the worker must outlive any job
             self.logger.error( "job %s failed inside the engine"%( job.id, ), exc_info=True )
             if job.state not in bu_job.FINAL:
@@ -781,12 +949,21 @@ class JobQueue:
         with self._cond:
             if self._stopping:
                 return
+            self._shutdown_order = tuple( job.id for job in self._kept_locked() )
             self._stopping = True
+            restart = self._settings_thread
+            probe = self._probe_worker
+            if probe is not None:
+                probe[1].set()
             # Queued too: the worker may have taken the job and be checking
             # it, about to run it.
-            if self.active is not None and self.active.state in ( bu_job.QUEUED, bu_job.RUNNING ):
+            if self._in_flight and not self._cancelling:
                 bu_signals.request_stop( bu_signals.SHUTDOWN )
             self._cond.notify_all()
+        if restart is not None:
+            restart.join()
+        if probe is not None:
+            probe[0].join()
         self._thread.join()
         with self._cond:
             if self.active is not None and self.active.state not in bu_job.FINAL:
@@ -804,26 +981,28 @@ class JobQueue:
 
 # --- Checks a job must pass to start --------------------------------------------
 
-def start_checks( overrides ):
+def start_checks( overrides, files=(), *, text=None ):
     """
-    Raise the ProtocolError that keeps a job with these overrides from
-    starting, checked as betatv.py checks a run: config.invalid,
-    job.nothing_to_render.
+    Return the evaluated settings for the remaining files, or raise
+    config.invalid or job.nothing_to_render to prevent dispatch.
+    Eligibility depends on the effective settings for either media kind.
     Changes the live config for a moment, so it runs only while no job
     reads it.
     """
     import betaconfig as _betaconfig   # noqa: F401  (the store's module)
     import betautils_config as bu_config
-
-    def extra( module ):
-        return { 'nothing': bu_config.nothing_to_render_reason() is not None }
+    import betautils_log as bu_log
 
     store = bu_serve_config.store()
-    evaluation = store.evaluate( store.text(), overrides, extra=extra )
+    evaluation = store.evaluate( store.text() if text is None else text, overrides )
     if not evaluation.ok:
         raise bu_serve_config._invalid( evaluation.errors )
-    if evaluation.extra['nothing']:
+    with store.evaluation_applied( evaluation ):
+        reason = bu_config.nothing_to_render_reason()
+    if reason is not None:
+        bu_log.get_logger().info( "job cannot start: %s", reason )
         raise bu_proto.ProtocolError( 'job.nothing_to_render', {} )
+    return evaluation
 
 
 # --- Commands -------------------------------------------------------------------
@@ -873,6 +1052,18 @@ def job_cancel( server, data ):
     return queue_for( server ).cancel( server, data )
 
 
+def job_pause_all( server, data ):
+    return queue_for( server ).pause_all( server, data )
+
+
+def job_resume_all( server, data ):
+    return queue_for( server ).resume_all( server, data )
+
+
+def job_cancel_all( server, data ):
+    return queue_for( server ).cancel_all( server, data )
+
+
 def job_list( server, data ):
     """data: {}; result: { jobs }: the active job, the waiting ones in order, then the ended ones."""
     return queue_for( server ).list( server, data )
@@ -890,25 +1081,28 @@ def _busy( server ):
 
 def config_get( server, data ):
     """config.get, answered from the snapshot while a job is queued, running or paused."""
-    busy = _busy( server )
-    if busy is None:
-        return bu_serve_config.config_get( server, data )
-    if data.get( 'overrides' ):
-        raise bu_proto.ProtocolError( 'config.busy', { 'job': busy } )
-    prefixes = data.get( 'paths' )
-    if prefixes is not None and ( not isinstance( prefixes, list )
-                                  or not all( isinstance( prefix, str ) for prefix in prefixes ) ):
-        raise _bad_params( 'paths', bu_proto.REASON_TYPE )
-    snapshot = server.jobs.snapshot or []
-    rows = [ dict( row ) for row in snapshot
-             if not prefixes or any( row['path'] == prefix or row['path'].startswith( prefix + '.' )
-                                     for prefix in prefixes ) ]
-    return { 'settings': rows }
+    with bu_serve_config.config_access( server ):
+        busy = _busy( server )
+        if busy is None:
+            return bu_serve_config.config_get( server, data )
+        prefixes, want_labels = bu_serve_config.get_options( data )
+        overrides = data.get( 'overrides', {} )
+        if not isinstance( overrides, dict ):
+            raise _bad_params( 'overrides', bu_proto.REASON_TYPE )
+        if overrides:
+            raise bu_proto.ProtocolError( 'config.busy', { 'job': busy } )
+        snapshot = server.jobs.snapshot or {}
+    result = { 'settings': [ row for row in snapshot.get( 'settings', [] )
+                             if bu_serve_config.matches_prefix( row['path'], prefixes ) ] }
+    if want_labels and 'labels' in snapshot:
+        result['labels'] = snapshot['labels']
+    return result
 
 
 def _set_after_jobs( server, data, handler ):
     """config.set / config.reset with when: after_jobs (betautils_serve_changes)."""
     import betautils_serve_changes as bu_changes
+    bu_serve_config._dry_run_options( data )
     if handler is bu_serve_config.config_set:
         updates, removals = bu_changes.parse_change( { 'values': data.get( 'values' ) or {},
                                                        'resets': data.get( 'resets', [] ) } )
@@ -917,7 +1111,7 @@ def _set_after_jobs( server, data, handler ):
         if not isinstance( paths, list ) or not paths:
             raise _bad_params( 'paths', bu_proto.REASON_MISSING if paths is None else bu_proto.REASON_TYPE )
         updates, removals = bu_changes.parse_change( { 'resets': paths } )
-    return bu_changes.queue_after_jobs( server, data, updates, removals )
+    return bu_changes.queue_after_jobs( server, updates, removals )
 
 
 def _refused_while_busy( handler ):
@@ -930,12 +1124,14 @@ def _refused_while_busy( handler ):
         when = data.get( 'when', 'now' )
         if when not in ( 'now', 'after_jobs' ):
             raise _bad_params( 'when', bu_proto.REASON_VALUE )
-        if when == 'after_jobs' and not data.get( 'dry_run', False ):
-            return _set_after_jobs( server, data, handler )
-        busy = _busy( server )
-        if busy is not None:
-            raise bu_proto.ProtocolError( 'config.busy', { 'job': busy } )
-        return handler( server, data )
+        jobs = getattr( server, 'jobs', None )
+        with bu_serve_config.config_access( server ):
+            if when == 'after_jobs' and not data.get( 'dry_run', False ):
+                return _set_after_jobs( server, data, handler )
+            busy = jobs.busy_job_locked() if jobs is not None else None
+            if busy is not None:
+                raise bu_proto.ProtocolError( 'config.busy', { 'job': busy } )
+            return handler( server, data )
     refuse.__name__ = handler.__name__
     refuse.__doc__ = handler.__doc__
     return refuse
@@ -946,6 +1142,9 @@ HANDLERS = {
     'job.pause': job_pause,
     'job.resume': job_resume,
     'job.cancel': job_cancel,
+    'job.pause_all': job_pause_all,
+    'job.resume_all': job_resume_all,
+    'job.cancel_all': job_cancel_all,
     'job.list': job_list,
     'job.move': job_move,
     'config.get': config_get,

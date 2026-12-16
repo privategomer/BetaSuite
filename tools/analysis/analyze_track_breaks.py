@@ -525,7 +525,7 @@ def main():
     args = parser.parse_args()
 
     labels = args.labels or list( betaconfig.items_to_censor )
-    global_min_prob = getattr( betaconfig, 'global_min_prob', betaconst.global_min_prob )
+    global_min_prob = bu_detector.global_min_prob()
 
     ns = _load_instrumented_pipeline()
 

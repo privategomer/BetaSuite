@@ -35,15 +35,19 @@ detection loop did it anyway. Both now go through
 iter_sampled_frames().
 """
 
+import io
 import math
 import os
 import shutil
 import subprocess
+import tempfile
 import threading
 import time
+import zlib
 
 import cv2
 
+import betaconfig
 import betaconst
 import betautils_cache_paths as bu_cache
 import betautils_detector as bu_detector
@@ -74,14 +78,15 @@ def sample_time( sample_index, offset_seconds, sample_fps ):
 
 def sample_frame_index( sample_index, offset_seconds, vid_fps, sample_fps ):
     """
-    Video frame index for one sample.
+    Nominal video frame index for one sample.
 
     Sample 0 rounds the offset to the nearest frame; every later sample
     floors its own timestamp. That asymmetry is inherited from the
     earlier loop and is preserved deliberately: changing it would shift
     every sampled frame by up to one frame, which would invalidate every
     cached detection and every tuning number derived from one. For an
-    offset of 0 the two agree anyway.
+    offset of 0 the two agree anyway. The iterator keeps the first
+    decoded frame buffered if a later nominal index is earlier.
 
     Args:
         sample_index: 0-based sample number.
@@ -97,15 +102,58 @@ def sample_frame_index( sample_index, offset_seconds, vid_fps, sample_fps ):
     return int( math.floor( sample_time( sample_index, offset_seconds, sample_fps ) * vid_fps ) )
 
 
+def sample_progress_total( vid_fps, sample_fps, offset_seconds=0.0,
+                           num_frames=None, max_seconds=None, start_sample_index=0 ):
+    """Scheduled sample total, including any samples already checkpointed.
+
+    The iterator can finish earlier on decoder EOF or failure. Without a
+    known frame or time bound there is no scheduled total.
+    """
+    if ( not vid_fps or not math.isfinite( vid_fps ) or vid_fps <= 0
+         or not sample_fps or not math.isfinite( sample_fps ) or sample_fps <= 0 ):
+        return None
+    end_seconds = None if max_seconds is None else offset_seconds + max_seconds
+    frame_bounded = num_frames is not None and num_frames < math.inf
+    time_bounded = end_seconds is not None and end_seconds < math.inf
+    if not frame_bounded and not time_bounded:
+        return None
+
+    def stops_at( index ):
+        return ( frame_bounded and sample_frame_index( index, offset_seconds, vid_fps, sample_fps ) >= num_frames
+                 or time_bounded and sample_time( index, offset_seconds, sample_fps ) >= end_seconds )
+
+    # Sample zero rounds, so it can hit the frame limit even when sample
+    # one (which floors) would be in range. The iterator stops immediately.
+    if stops_at( start_sample_index ):
+        return start_sample_index
+
+    # From sample one onward both stop checks are monotone. Search using
+    # the actual float operations, since inverting either limit can shift
+    # the boundary at an exact timestamp or frame. No decoding is needed.
+    lower = start_sample_index
+    upper = lower + 1
+    while not stops_at( upper ):
+        lower, upper = upper, start_sample_index + 2 * ( upper - start_sample_index )
+    while upper - lower > 1:
+        middle = ( lower + upper ) // 2
+        if stops_at( middle ):
+            upper = middle
+        else:
+            lower = middle
+    return upper
+
+
+_prefetch_context = threading.local()
+
+
 def iter_sampled_frames( cap, vid_fps, sample_fps, offset_seconds=0.0,
-                         num_frames=None, max_seconds=None, start_sample_index=0 ):
+                         num_frames=None, max_seconds=None, start_sample_index=0,
+                         *, check_stop=None ):
     """
     Yield (sample_index, timestamp, frame) for each sampled frame.
 
-    Decodes sequentially: cap.grab() advances past frames we do not want
-    without decoding their contents, cap.retrieve() decodes only the ones
-    we do. Performs at most ONE seek, to position the capture at the
-    first sample (needed for a preview offset or a checkpoint resume).
+    Seek once to the original preview boundary. On resume, grab past
+    already processed frames without retrieving or yielding them.
 
     Stopping conditions, in the same order the earlier loop applied them:
       - the next sample's frame index reaches num_frames
@@ -121,6 +169,8 @@ def iter_sampled_frames( cap, vid_fps, sample_fps, offset_seconds=0.0,
         max_seconds: Stop this many seconds after offset_seconds, or None.
         start_sample_index: First sample to yield; > 0 resumes a
             checkpointed pass without re-detecting what it already has.
+        check_stop: Raise on a stop during resume. Defaults to the
+            shared signal check.
 
     Yields:
         (sample_index, timestamp_seconds, frame) with frame a BGR uint8
@@ -131,43 +181,71 @@ def iter_sampled_frames( cap, vid_fps, sample_fps, offset_seconds=0.0,
     if not sample_fps or sample_fps <= 0:
         raise ValueError( "sample_fps must be positive, got %r"%(sample_fps,) )
 
-    first_frame = sample_frame_index( start_sample_index, offset_seconds, vid_fps, sample_fps )
-    cap.set( cv2.CAP_PROP_POS_FRAMES, first_frame )
-
-    # next_position is the frame index the next grab() will fetch.
-    next_position = first_frame
     sample_index = start_sample_index
+    target_frame = sample_frame_index( sample_index, offset_seconds, vid_fps, sample_fps )
+    next_position = target_frame
+    last_checkpoint_frame = None
+    producer_stop = getattr( _prefetch_context, 'stop', None )
+    if start_sample_index > 0:
+        if check_stop is None:
+            check_stop = bu_signals.check
+        check_stop()
+        first_frame = sample_frame_index( 0, offset_seconds, vid_fps, sample_fps )
+        # A later OpenCV seek can report success but land on different
+        # pixels for variable frame rates. Only the cold seek and grab
+        # sequence is reproducible from a sample index alone.
+        if num_frames is None or first_frame < num_frames:
+            next_position = first_frame
+            # A cold pass still has the rounded-up first frame buffered.
+            target_frame = max( first_frame, target_frame )
+            previous_frame = sample_frame_index( start_sample_index - 1, offset_seconds, vid_fps, sample_fps )
+            last_checkpoint_frame = max( first_frame, previous_frame )
 
     while True:
-        target_frame = sample_frame_index( sample_index, offset_seconds, vid_fps, sample_fps )
         if num_frames is not None and target_frame >= num_frames:
             return
         timestamp = sample_time( sample_index, offset_seconds, sample_fps )
         if max_seconds is not None and timestamp >= offset_seconds + max_seconds:
             return
+        if sample_index == start_sample_index:
+            positioned = cap.set( cv2.CAP_PROP_POS_FRAMES, next_position )
+            if start_sample_index > 0 and positioned is False:
+                raise RuntimeError( "Could not seek to the start of the checkpointed video window" )
 
         # Advance to the target. When sample_fps exceeds the video's own
-        # frame rate consecutive targets can repeat; the loop then does
-        # not run and retrieve() re-decodes the already-buffered frame,
-        # matching what a repeated seek used to do.
+        # frame rate, consecutive samples can share the buffered frame.
+        # This also covers a target behind the rounded preview start.
         while next_position <= target_frame:
-            if not cap.grab():
+            grabbed = cap.grab()
+            if producer_stop is not None and producer_stop.is_set():
+                return
+            if start_sample_index > 0:
+                check_stop()
+            if not grabbed:
+                # EOF after the last processed frame is legitimate. Any
+                # earlier would publish a partial checkpoint as complete.
+                if last_checkpoint_frame is not None and next_position <= last_checkpoint_frame:
+                    raise RuntimeError( "Decoder ended before the last checkpointed frame" )
                 return
             next_position += 1
 
         retrieved, frame = cap.retrieve()
         if not retrieved or frame is None:
+            if start_sample_index > 0:
+                check_stop()
+                raise RuntimeError( "Could not retrieve a sampled frame while resuming" )
             return
 
         yield sample_index, timestamp, frame
         sample_index += 1
+        target_frame = sample_frame_index( sample_index, offset_seconds, vid_fps, sample_fps )
 
 
 # ---------------------------------------------------------------------------
 # Shot-cut detection
 # ---------------------------------------------------------------------------
 
-def detect_shot_cuts( cap, vid_fps, sample_fps, threshold=0.6, max_seconds=None ):
+def detect_shot_cuts( cap, vid_fps, sample_fps, threshold=None, max_seconds=None ):
     """
     Find hard-cut timestamps, so tracking never smooths a box across a
     scene change.
@@ -217,7 +295,8 @@ def detect_shot_cuts( cap, vid_fps, sample_fps, threshold=0.6, max_seconds=None 
         sample_fps: Samples per second. Pass betaconfig.video_censor_fps
             so cut timestamps land on the same grid as detections.
         threshold: Bhattacharyya distance a pair must meet. Higher means
-            fewer, more confident cuts.
+            fewer, more confident cuts. None uses the current configured
+            shot_cut_threshold.
         max_seconds: Stop scanning after this many seconds from the
             capture's current position, or None to scan to EOF. A
             preview run passes its window here; previously a 20-second
@@ -227,6 +306,8 @@ def detect_shot_cuts( cap, vid_fps, sample_fps, threshold=0.6, max_seconds=None 
         A sorted list of cut timestamps in seconds. Each is the
         timestamp of the sample that OPENS the new shot.
     """
+    if threshold is None:
+        threshold = betaconfig.shot_cut_threshold
     step_frames = max( 1, round( vid_fps / sample_fps ) )
     max_frames = None if max_seconds is None else int( math.ceil( max_seconds * vid_fps ) )
 
@@ -438,21 +519,111 @@ def video_file_has_audio( filepath, timeout=120 ):
     return 'audio' in result.stdout.decode( 'UTF-8', errors='replace' )
 
 
-def probe_stream_info( filepath, timeout=120 ):
+def _regular_packets( rows, fps, count ):
+    """Require a complete presentation grid, including reordered B frames."""
+    # Keep one rolling word of future ordinals. Reordering beyond it
+    # falls back to sequential decoding without allocating per frame.
+    pending = 0
+    next_index = 0
+    rows = iter( rows )
+    for row in rows:
+        kind, *fields = row.strip().split( b',' )
+        if kind == b'stream':
+            codec, start, frames = fields
+            return ( codec in ( b'h264', b'hevc' ) and float( start ) == 0
+                     and int( frames ) == count == next_index and next( rows, None ) is None )
+        if kind != b'packet':
+            return False
+        timestamp, flags = fields
+        if not flags or flags.strip( b'K_' ):
+            return False
+        seconds = float( timestamp )
+        index = round( seconds * fps )
+        offset = index - next_index
+        # ffprobe prints pts_time to microseconds. Each presentation
+        # instant must identify exactly one ordinal on OpenCV's clock.
+        if ( index >= count or not 0 <= offset < 64 or pending & ( 1 << offset )
+             or abs( seconds - index / fps ) > 0.000001 ):
+            return False
+        pending |= 1 << offset
+        while pending & 1:
+            next_index += 1
+            pending >>= 1
+    return False
+
+
+def has_regular_frame_times( source, timeout=120 ):
+    """Bound the optional seek optimization. Unknown timing needs forward decode.
+
+    Average and nominal rates can agree across a cadence change. Check
+    every packet once on the actual decode path. Limit both the number
+    of rows and the time spent reading the file, even for bad metadata.
+    """
+    count = int( source.num_frames )
+    if count <= 0:
+        return False
+    command = [ 'ffprobe', '-v', 'error', '-select_streams', 'v:0',
+                '-read_intervals', '%+#' + str( count + 1 ),
+                '-show_entries', 'packet=pts_time,flags:stream=codec_name,start_time,nb_frames',
+                '-of', 'csv=p=1', source.decode_path ]
+    regular = False
+
+    def inspect( stream ):
+        nonlocal regular
+        try:
+            rows = iter( lambda: stream.readline( io.DEFAULT_BUFFER_SIZE ), b'' )
+            regular = _regular_packets( rows, source.vid_fps, count )
+        except ( OSError, ValueError, OverflowError ):
+            pass
+
+    bu_signals.check()
+    deadline = time.monotonic() + timeout
+    try:
+        # Keep even a blocked pipe read cancellable. Probe diagnostics
+        # mixed into the rows invalidate the grid.
+        with subprocess.Popen( command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                               stderr=subprocess.STDOUT ) as process:
+            reader = None
+            try:
+                reader = threading.Thread( target=inspect, args=( process.stdout, ), name='packet-times' )
+                reader.start()
+                while process.poll() is None:
+                    bu_signals.check()
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0 or ( not reader.is_alive() and not regular ):
+                        return False
+                    try:
+                        process.wait( timeout=min( remaining, 0.1 ) )
+                    except subprocess.TimeoutExpired:
+                        pass
+            finally:
+                if process.poll() is None:
+                    process.kill()
+                if reader is not None and reader.ident is not None:
+                    reader.join()
+            bu_signals.check()
+            return process.returncode == 0 and regular
+    except ( OSError, RuntimeError, subprocess.SubprocessError ):
+        return False
+
+
+def probe_stream_info( filepath, timeout=120, *, container_duration=False ):
     """
     Codec, dimensions, frame rate and duration for a video's first stream.
 
     Used by the benchmark harness to report what a measurement was taken
     against, and by the render verifier.
+    With container_duration=True, read duration from the container timeline.
 
     Returns:
         A dict with 'codec', 'width', 'height', 'avg_frame_rate',
         'nb_frames' and 'duration' where ffprobe reports them, or {} on
         any failure.
     """
+    entries = 'stream=codec_name,width,height,avg_frame_rate,nb_frames'
+    entries += ':format=duration' if container_duration else ',duration'
     command = [ "ffprobe", '-v', 'error', '-select_streams', 'v:0',
-                '-show_entries',
-                'stream=codec_name,width,height,avg_frame_rate,nb_frames,duration',
+                '-show_entries', entries,
                 '-of', 'default=noprint_wrappers=1:nokey=0', filepath ]
     try:
         result = subprocess.run( command, stdin=subprocess.DEVNULL, capture_output=True, timeout=timeout, text=True )
@@ -737,6 +908,9 @@ class Prefetched( object ):
         return False
 
     def _produce( self, iterator ):
+        # close() can arrive while next() is still replaying the prefix.
+        # Each producer owns its thread and only sees its own stop event.
+        _prefetch_context.stop = self._stop
         try:
             for item in iterator:
                 if not self._put( item ):
@@ -1033,8 +1207,74 @@ class CachedShotCuts( object ):
         self.is_whole_file = is_whole_file
 
 
+_SHOT_CUT_CACHE_ERRORS = ( OSError, EOFError, ValueError, OverflowError, RecursionError, zlib.error )
+
+
+def _read_shot_cut_cache( path ):
+    """Read numeric scan timestamps, rejecting corrupt data before profile selection."""
+    cuts = bu_hash.read_json( path )
+    if not isinstance( cuts, list ) or any(
+        type( cut ) not in ( int, float ) or not math.isfinite( cut ) or cut < 0 for cut in cuts
+    ):
+        raise ValueError( 'expected a list of finite, nonnegative cut timestamps' )
+    return sorted( float( cut ) for cut in cuts )
+
+
+def read_shot_cut_cache( path, logger=None ):
+    """Read a scan by exact path, or return None when it is missing or unusable."""
+    try:
+        return _read_shot_cut_cache( path )
+    except FileNotFoundError:
+        return None
+    except _SHOT_CUT_CACHE_ERRORS as err:
+        if logger is not None:
+            logger.warning( "unreadable shot-cut cache %s (%s)"%(path, err) )
+        return None
+
+
+def _write_shot_cut_cache( cuts, path ):
+    """Publish a complete scan even when workers scan duplicate sources concurrently."""
+    folder = os.path.dirname( path )
+    os.makedirs( folder, exist_ok=True )
+    fd, temporary = tempfile.mkstemp( prefix='.shot-cut-', dir=folder )
+    os.close( fd )
+    try:
+        bu_hash.write_json( cuts, temporary )
+        delays = iter( ( 0.01, 0.02, 0.04, 0.08 ) )
+        while True:
+            try:
+                os.replace( temporary, path )
+                break
+            except OSError as err:
+                # Windows can block replacement while a reader holds the destination open.
+                if getattr( err, 'winerror', None ) not in ( 5, 32 ):
+                    raise
+                if read_shot_cut_cache( path ) is not None:
+                    break  # A competing writer already published a usable scan.
+                delay = next( delays, None )
+                if delay is None:
+                    raise
+                time.sleep( delay )
+    finally:
+        _remove_quietly( temporary )
+
+
+def _scan_matches_suffix( suffix, offset, bound, duration_seconds ):
+    """Check that an archived scan's exact window agrees with its replay suffix."""
+    if not suffix:
+        return offset == 0.0 and bound is None
+    preview = bu_cache.parse_preview_suffix( suffix )
+    if preview is None or offset != preview['offset_seconds']:
+        return False
+    if preview['to_end']:
+        if bound is None:
+            return True
+        return bu_cache.preview_cache_suffix( True, offset, bound, duration_seconds ).endswith( '+all' )
+    return not preview['length_known'] or bound == preview['preview_seconds']
+
+
 def cached_shot_cuts( file_hash, sample_fps, threshold, duration_seconds,
-                      prefer_preview_suffix=None ):
+                      prefer_preview_suffix=None, *, require_preview_suffix=False ):
     """
     The best cached shot-cut scan for one video, for tools that read
     what a run already wrote rather than scanning themselves.
@@ -1054,6 +1294,8 @@ def cached_shot_cuts( file_hash, sample_fps, threshold, duration_seconds,
         prefer_preview_suffix: When given, a scan of exactly that slice
             wins over the default order, so a replay of a slice's
             detections measures the window that slice's run measured.
+            A suffix shared by different windows leaves the scan unknown.
+        require_preview_suffix: Use only the requested suffix.
 
     Returns:
         A CachedShotCuts, or None when no readable cache exists. None
@@ -1061,17 +1303,24 @@ def cached_shot_cuts( file_hash, sample_fps, threshold, duration_seconds,
     """
     candidates = bu_cache.shot_cut_caches_for( file_hash, sample_fps, threshold )
     if prefer_preview_suffix is not None:
-        candidates = ( [ c for c in candidates if c[1]['preview_suffix'] == prefer_preview_suffix ]
-                       + [ c for c in candidates if c[1]['preview_suffix'] != prefer_preview_suffix ] )
+        preferred = [ c for c in candidates if c[1]['preview_suffix'] == prefer_preview_suffix ]
+        windows = { (scan['offset_seconds'], scan['max_seconds']) for _, scan in preferred }
+        if len( windows ) > 1:
+            return None
+        if require_preview_suffix and preferred:
+            offset, bound = next( iter( windows ) )
+            if not _scan_matches_suffix( prefer_preview_suffix, offset, bound, duration_seconds ):
+                return None
+        candidates = ( preferred if require_preview_suffix else
+                       preferred + [ c for c in candidates if c[1]['preview_suffix'] != prefer_preview_suffix ] )
     for path, parsed in candidates:
-        try:
-            cuts = sorted( float( t ) for t in bu_hash.read_json( path ) )
-        except Exception:                                  # noqa: BLE001
+        cuts = read_shot_cut_cache( path )
+        if cuts is None:
             continue
         window = bu_detector.scanned_window_seconds(
             duration_seconds, parsed['offset_seconds'], parsed['max_seconds'] )
-        return CachedShotCuts( cuts, window, parsed['offset_seconds'], path,
-                               parsed['max_seconds'] is None )
+        whole = parsed['max_seconds'] is None and parsed['offset_seconds'] == 0
+        return CachedShotCuts( cuts, window, parsed['offset_seconds'], path, whole )
     return None
 
 
@@ -1125,7 +1374,7 @@ class BackgroundShotCutScan( object ):
 
 def shot_cuts_for_source( source, file_hash, sample_fps, threshold,
                           preview_offset_seconds=0.0, preview_max_seconds=None,
-                          preview_suffix='', enabled=True, logger=None ):
+                          preview_suffix='', enabled=None, logger=None ):
     """
     Shot-cut timestamps for one video, cached on disk.
 
@@ -1144,8 +1393,8 @@ def shot_cuts_for_source( source, file_hash, sample_fps, threshold,
             whole file.
         preview_suffix: Cache-key suffix from
             betautils_cache_paths.preview_cache_suffix.
-        enabled: False returns None with no scan and no cache read, so
-            a project that never sees quick-cut footage pays nothing.
+        enabled: None uses the current configured shot_cut_detection_enabled.
+            False returns None without opening a capture or reading the cache.
         logger: Optional logger.
 
     Returns:
@@ -1154,20 +1403,19 @@ def shot_cuts_for_source( source, file_hash, sample_fps, threshold,
         return [] as well, which made "never looked" indistinguishable
         from "looked and found no cuts" for every caller downstream.
     """
-    logger = logger or bu_log.get_logger()
+    if enabled is None:
+        enabled = betaconfig.shot_cut_detection_enabled
     if not enabled:
         return None
 
+    logger = logger or bu_log.get_logger()
     cache_path = bu_cache.shot_cut_path_for(
-        file_hash, sample_fps, threshold, preview_suffix, preview_max_seconds )
-    if os.path.exists( cache_path ):
-        try:
-            cuts = bu_hash.read_json( cache_path )
-            logger.debug( "shot cuts for %s: %d from cache"%(file_hash, len( cuts )) )
-            return cuts
-        except Exception as err:
-            logger.warning( "corrupt shot-cut cache %s (%s), rescanning"%(cache_path, err) )
-            _remove_quietly( cache_path )
+        file_hash, sample_fps, threshold, preview_suffix, preview_max_seconds,
+        preview_offset_seconds=preview_offset_seconds )
+    cuts = read_shot_cut_cache( cache_path, logger )
+    if cuts is not None:
+        logger.debug( "shot cuts for %s at threshold %r: %d from cache"%(file_hash, threshold, len( cuts )) )
+        return cuts
 
     scan_cap = source.open_capture()
     try:
@@ -1179,9 +1427,9 @@ def shot_cuts_for_source( source, file_hash, sample_fps, threshold,
     finally:
         scan_cap.release()
 
-    logger.info( "shot-cut scan for %s: %d cut(s)"%(
-        os.path.basename( source.original_path ), len( cut_times ) ) )
-    bu_hash.write_json( cut_times, cache_path )
+    logger.info( "shot-cut scan for %s at threshold %r: %d cut(s)"%(
+        os.path.basename( source.original_path ), threshold, len( cut_times ) ) )
+    _write_shot_cut_cache( cut_times, cache_path )
     return cut_times
 
 
@@ -1189,7 +1437,7 @@ SCAN_WORKER_PATHS = ( 'shot_cut_dir', 'transcode_cache_dir', 'file_hash_cache_pa
 
 
 def scan_whole_file_in_worker( path, file_hash, fps, threshold, const_paths=None,
-                               max_seconds=None ):
+                               max_seconds=None, enabled=None ):
     """
     A whole-file shot-cut scan for a worker process, written to betatv's
     own cache. Lives here rather than in betabench so a process pool can
@@ -1207,9 +1455,14 @@ def scan_whole_file_in_worker( path, file_hash, fps, threshold, const_paths=None
 
     max_seconds bounds the scan for measurement (betabench concurrency);
     None, the default, scans the whole file.
+    enabled carries the parent's setting through spawn.
 
     Returns (path, cut_count or None, seconds, error or None).
     """
+    if enabled is None:
+        enabled = betaconfig.shot_cut_detection_enabled
+    if not enabled:
+        return ( path, None, 0.0, None )
     for name, value in ( const_paths or {} ).items():
         setattr( betaconst, name, value )
     worker_logger = bu_log.silent_logger( 'betasuite.scan-worker' )
@@ -1219,7 +1472,7 @@ def scan_whole_file_in_worker( path, file_hash, fps, threshold, const_paths=None
         try:
             cuts = shot_cuts_for_source( source, file_hash, fps, threshold,
                                          preview_max_seconds=max_seconds,
-                                         logger=worker_logger )
+                                         enabled=enabled, logger=worker_logger )
         finally:
             source.cap.release()
         return ( path, len( cuts ), time.perf_counter() - started, None )

@@ -23,6 +23,7 @@ Recording a run also keeps the item in step:
     is followed to where it went: the same item, same status and type
 """
 
+from datetime import datetime, time, timezone
 import json
 import os
 
@@ -130,6 +131,56 @@ class History:
         rows = self.store.read( 'SELECT * FROM runs WHERE hash = ? ORDER BY ended_at DESC, id DESC LIMIT ?',
                                 ( digest, limit ) )
         return [ _run_out( row ) for row in rows ]
+
+    def completed_today( self ):
+        """Items with a full render that ended on today's local calendar date."""
+        today = datetime.fromtimestamp( self.store.clock() ).date()
+        utc_midnight = datetime.combine( today, time.min, timezone.utc ).timestamp()
+        # Bound the query in UTC, then check the local date of each run.
+        # Offsets are under a day and can change within the local date.
+        day_seconds = 86400
+        rows = self.store.read(
+            "SELECT hash, ended_at FROM runs WHERE preview = 0 AND outcome = 'processed'"
+            " AND ended_at >= ? AND ended_at < ?",
+            ( utc_midnight - day_seconds, utc_midnight + 2 * day_seconds ) )
+        return { row['hash'] for row in rows if datetime.fromtimestamp( row['ended_at'] ).date() == today }
+
+    def preview_items( self, candidates ):
+        """The candidate items with at least one currently available preview file."""
+        remaining = set( candidates )
+        found = set()
+        for row in self._present_previews( remaining ):
+            found.add( row['hash'] )
+            remaining.remove( row['hash'] )
+            if not remaining:
+                break
+        return found
+
+    def preview_files( self, digest ):
+        """Each available preview file once, newest successful use first."""
+        return [ { 'path': row['output'], 'ended_at': row['ended_at'] }
+                 for row in self._present_previews( { digest }, digest ) ]
+
+    def _present_previews( self, candidates, digest=None ):
+        if not candidates:
+            return
+        import betaconst
+        import betautils_catalog_scan as bu_scan
+        root = os.path.realpath( betaconst.video_path_censored )
+        where, args = ( '', () ) if digest is None else ( ' AND hash = ?', ( digest, ) )
+        rows = self.store.read(
+            "SELECT hash, output, MAX(ended_at) AS ended_at FROM runs WHERE preview = 1 AND output IS NOT NULL"
+            " AND ( outcome = 'processed' OR ( outcome = 'skipped' AND reason = 'output.present' ) )"
+            + where + ' GROUP BY hash, output ORDER BY ended_at DESC, output', args )
+        for row in rows:
+            if row['hash'] not in candidates:
+                continue
+            path = row['output']
+            fields = bu_scan.output_fields( os.path.basename( path ) )
+            if ( fields is not None and fields['preview'] and fields['hash'] == row['hash']
+                 and os.path.isfile( path ) and not os.path.islink( path )
+                 and bu_index.is_within( os.path.realpath( path ), root ) ):
+                yield row
 
 
 def _run_out( row ):

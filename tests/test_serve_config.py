@@ -21,9 +21,14 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from pathlib import Path
+from unittest.mock import patch
 
 import betaconfig
+import betaconst
+import betautils_cache_paths as bu_cache
 import betautils_cli as bu_cli
+import betautils_config as bu_config
 import betautils_config_store as bu_store
 import betautils_local as bu_local
 import betautils_serve_config as bu_serve_config
@@ -87,7 +92,7 @@ class TestWhatIsSetIsWhatTheCliReads( _ConfigEngineTest ):
         self.assertEqual( [ 'detection' ], result['data']['moves'] )
         backend = read_setting( self.local, "betaconfig.detector_backend['nudenet_v3']" )
         self.assertEqual( 0.5, backend['nms_iou'] )
-        self.assertEqual( 0.15, backend['candidate_floor'] )   # the rest of the block is kept
+        self.assertEqual( 'per_class', backend['nms_mode'] )
 
     def test_the_engine_itself_reads_the_new_value_next( self ):
         engine = self.engine()
@@ -118,22 +123,33 @@ class TestWhatIsSetIsWhatTheCliReads( _ConfigEngineTest ):
 
 class TestFirstUseSelection( _ConfigEngineTest ):
 
-    def cli( self, answers=None ):
+    def cli( self, answers=None, *, reverse=False ):
         script = """
 import sys
 from unittest.mock import patch
 
 import betautils_cli as cli
 
-args = cli.build_arg_parser('test').parse_args([])
-if len(sys.argv) > 1:
-    with patch('sys.stdin.isatty', return_value=True), patch('builtins.input', side_effect=sys.argv[1:]):
+args = cli.build_arg_parser('test').parse_args(['--reverse', 'on'] if sys.argv[1] == 'reverse' else [])
+if len(sys.argv) > 2:
+    with patch('sys.stdin.isatty', return_value=True), patch('builtins.input', side_effect=sys.argv[2:]):
         cli.ensure_censor_selection(args)
 else:
     cli.ensure_censor_selection(args)
 """
-        return subprocess.run( [ sys.executable, '-c', script, *( answers or [] ) ],
+        return subprocess.run( [ sys.executable, '-c', script, 'reverse' if reverse else 'normal', *( answers or [] ) ],
                                cwd=REPO, capture_output=True, text=True, timeout=60 )
+
+    def test_fresh_reverse_with_inherited_roles_offers_to_save_a_selection( self ):
+        unattended = self.cli( reverse=True )
+        self.assertEqual( 0, unattended.returncode, unattended.stderr )
+        self.assertIn( 'To save the default, run:', unattended.stderr )
+        self.assertFalse( os.path.exists( self.local ) )
+        interactive = self.cli( [ 'Default' ], reverse=True )
+        self.assertEqual( 0, interactive.returncode, interactive.stderr )
+        self.assertIn( 'Available labels:', interactive.stdout )
+        self.assertIn( "items_to_censor = ['exposed_vulva', 'exposed_breast']", self.text() )
+        self.assertNotIn( 'reverse', self.text() )
 
     def test_unattended_first_use_prints_the_command_without_writing( self ):
         result = self.cli()
@@ -222,6 +238,99 @@ class TestNothingIsWrittenUnlessItPasses( _ConfigEngineTest ):
         self.assertEqual( [ 'config.bad_choice', 'config.out_of_range' ], codes )
         self.assertEqual( "encode_crf = 20\n", self.text() )
 
+    def test_type_errors_survive_drafts_writes_and_overrides( self ):
+        engine = self.engine()
+        for path, value, expected, received in (
+                ( 'default_min_prob', False, 'number', 'False' ),
+                ( 'video_censor_fps', None, 'number', 'None' ),
+                ( 'items_to_censor', 0, 'labels', '0' ),
+                ( 'detector_backend.nudenet_v3.variants.640m.item_overrides.face_masc.min_prob',
+                  '0', 'number', "'0'" ) ):
+            values = { path: value }
+            for command, data in ( ( 'config.set', { 'values': values } ),
+                                   ( 'config.set', { 'values': values, 'dry_run': True, 'include_draft': True } ),
+                                   ( 'config.get', { 'overrides': values, 'labels': True } ) ):
+                with self.subTest( command=command, data=data ):
+                    result = engine.request( command, data )
+                    self.assertError( result, 'config.invalid' )
+                    self.assertIn( { 'code': 'config.bad_type', 'params': {
+                        'path': path, 'expected': expected, 'received': received,
+                    } }, result['error']['params']['problems'] )
+                    self.assertIsNone( self.text() )
+
+    def test_overflow_is_reported_before_the_literal_writer_loses_the_number( self ):
+        engine = self.engine()
+        for dry_run in ( 'true', 'false' ):
+            line = ( '{"v":1,"kind":"cmd","id":"overflow","name":"config.set","data":'
+                     '{"values":{"default_min_prob":1e309},"dry_run":%s}}\n' )%( dry_run, )
+            engine.write( line.encode( 'utf-8' ) )
+            result = engine.recv()
+            self.assertError( result, 'config.invalid' )
+            self.assertIn( { 'code': 'config.out_of_range', 'params': {
+                'path': 'default_min_prob', 'received': 'inf', 'minimum': 0, 'maximum': 1,
+                'min_open': False, 'max_open': True, 'odd': False,
+            } }, result['error']['params']['problems'] )
+            self.assertIsNone( self.text() )
+
+    def test_invalid_label_list_does_not_block_settings_repair( self ):
+        saved = "items_to_censor = 0\nencode_crf = 24\n"
+        Path( self.local ).write_text( saved, encoding='utf-8' )
+        engine = self.engine()
+        result = engine.request( 'config.get', { 'labels': True } )
+        self.assertTrue( result['ok'], result )
+        self.assertNotIn( 'labels', result['data'] )
+        row = next( row for row in result['data']['settings'] if row['path'] == 'items_to_censor' )
+        self.assertEqual( [ { 'code': 'config.bad_type', 'params': {
+            'path': 'items_to_censor', 'expected': 'labels', 'received': '0',
+        } } ], row['problems'] )
+        self.assertEqual( saved, self.text() )
+        result = engine.request( 'config.set', { 'values': { 'items_to_censor': [ 'face_masc' ] } } )
+        self.assertTrue( result['data']['written'] )
+        repaired = engine.request( 'config.get', { 'labels': True, 'paths': [ 'encode_crf' ] } )['data']
+        self.assertEqual( 24, repaired['settings'][0]['value'] )
+        self.assertEqual( [ 'face_masc' ], [ view['label'] for view in repaired['labels'] if view['rendered'] ] )
+
+    def test_saved_field_problem_belongs_to_the_whole_editable_look( self ):
+        saved = "default_censor_style = [{'type': 'pixel', 'strength': False}]\n"
+        Path( self.local ).write_text( saved, encoding='utf-8' )
+        engine = self.engine()
+        result = engine.request( 'config.get', { 'paths': [ 'default_censor_style' ], 'labels': True } )
+        row, = result['data']['settings']
+        self.assertEqual( [ { 'code': 'config.bad_type', 'params': {
+            'path': "default_censor_style[0]['strength']", 'expected': 'number', 'received': 'False',
+        } } ], row['problems'] )
+        self.assertEqual( saved, self.text() )
+        self.assertTrue( engine.request( 'config.reset', { 'paths': [ row['path'] ] } )['data']['written'] )
+
+    def test_saved_overflow_is_readable_and_can_be_reset_twice( self ):
+        path = 'detector_backend.nudenet_v3.variants.640m.item_overrides.face_masc.min_prob'
+        saved = ( "encode_crf = 24\n"
+                  "detector_backend = {'nudenet_v3': {'variants': {'640m': {'item_overrides': "
+                  "{'face_masc': {'min_prob': 1e309}}}}}}\n" )
+        Path( self.local ).write_text( saved, encoding='utf-8' )
+        engine = self.engine()
+        for data in ( { 'paths': [ path ] }, { 'labels': True } ):
+            result = engine.request( 'config.get', data )
+            self.assertTrue( result['ok'], result )
+            row, = [ item for item in result['data']['settings'] if item['path'] == path ]
+            self.assertEqual( 'inf', row['value'] )
+            self.assertEqual( { 'layer': 'local', 'value': 'inf' }, row['layers'][-1] )
+            self.assertEqual( [ { 'code': 'config.out_of_range', 'params': {
+                'path': path, 'received': 'inf', 'minimum': 0, 'maximum': 1,
+                'min_open': False, 'max_open': True, 'odd': False,
+            } } ], row['problems'] )
+            if 'labels' in data:
+                face = next( view for view in result['data']['labels'] if view['label'] == 'face_masc' )
+                layer = next( item for item in face['fields']['min_prob']['chain'] if item['source'] == path )
+                self.assertEqual( 'inf', layer['value'] )
+            self.assertEqual( saved, self.text() )
+        for written in ( True, False ):
+            reset = engine.request( 'config.reset', { 'paths': [ path ] } )
+            self.assertIs( written, reset['data']['written'] )
+            rows = engine.request( 'config.get', { 'paths': [ path, 'encode_crf' ] } )['data']['settings']
+            self.assertEqual( { path: 0.14, 'encode_crf': 24 }, { row['path']: row['value'] for row in rows } )
+            self.assertTrue( all( 'problems' not in row for row in rows ) )
+
     def test_a_cross_field_problem_is_a_rule_with_an_id( self ):
         engine = self.engine()
         result = engine.request( 'config.set', { 'values': {
@@ -232,7 +341,104 @@ class TestNothingIsWrittenUnlessItPasses( _ConfigEngineTest ):
         self.assertEqual( 'label.hysteresis_inverted', problem['params']['rule'] )
         self.assertEqual( 'detector_backend.nudenet_v3.item_overrides.exposed_breast.min_prob_continue',
                           problem['params']['path'] )
+        self.assertEqual( {
+            'rule': 'label.hysteresis_inverted',
+            'path': 'detector_backend.nudenet_v3.item_overrides.exposed_breast.min_prob_continue',
+            'received': 0.5,
+            'comparison_path': 'detector_backend.nudenet_v3.item_overrides.exposed_breast.min_prob',
+            'comparison_value': betaconfig.detector_backend['nudenet_v3']['item_overrides']['exposed_breast']['min_prob'],
+        }, problem['params'] )
         self.assertIsNone( self.text() )
+
+    def test_threshold_conflicts_on_dry_run_and_read_of_a_saved_value( self ):
+        engine = self.engine()
+        label = 'detector_backend.nudenet_v3.variants.640m.item_overrides.face_masc'
+        for path, rule, value in (
+                ( 'default_min_prob', 'min_prob.default_below_floor', 0.08 ),
+                ( label + '.min_prob', 'min_prob.label_below_floor', 0 ),
+                ( label + '.min_prob_continue', 'label.hysteresis_below_floor', 0.12 ),
+                ( 'reverse.trigger.min_prob', 'reverse_trigger.below_floor', 0 ),
+                ( 'reverse.person_windows.evidence_min_prob', 'person_windows.below_floor', 0 ) ):
+            with self.subTest( path=path ):
+                result = engine.request( 'config.set', { 'values': { path: value }, 'dry_run': True,
+                                                         'include_draft': True } )
+                self.assertError( result, 'config.invalid', { 'problems': [ {
+                    'code': 'config.rule', 'params': dict( path=path, rule=rule, received=value,
+                        comparison_path='global_min_prob', comparison_value=0.12 ),
+                } ] } )
+                self.assertIsNone( self.text() )
+
+        saved = 'encode_crf = 24\nglobal_min_prob = 0\ndefault_min_prob = 0\n'
+        Path( self.local ).write_text( saved, encoding='utf-8' )
+        for request in ( { 'paths': ['default_min_prob'] }, { 'labels': True } ):
+            result = engine.request( 'config.get', request )
+            row = next( row for row in result['data']['settings'] if row['path'] == 'default_min_prob' )
+            self.assertEqual( [ { 'code': 'config.rule', 'params': dict(
+                path='default_min_prob', rule='min_prob.default_below_floor', received=0,
+                comparison_path='global_min_prob', comparison_value=0 ),
+            } ], row['problems'] )
+            self.assertEqual( saved, self.text() )
+        effective_floor = 0.125123456789
+        result = engine.request( 'config.get', { 'overrides': { 'global_min_prob': effective_floor } } )
+        self.assertError( result, 'config.invalid', { 'problems': [ { 'code': 'config.rule', 'params': dict(
+            path='default_min_prob', rule='min_prob.default_below_floor', received=0,
+            comparison_path='global_min_prob', comparison_value=effective_floor ),
+        } ] } )
+        for dry_run in ( True, False ):
+            data = engine.request( 'config.reset', { 'paths': ['default_min_prob'], 'dry_run': dry_run,
+                                                     'include_draft': True } )['data']
+            self.assertIs( not dry_run, data['written'] )
+            if dry_run:
+                self.assertEqual( saved, self.text() )
+                self.assertTrue( all( 'problems' not in row for row in data['draft']['settings'] ) )
+        self.assertEqual( 'encode_crf = 24\nglobal_min_prob = 0\n', self.text() )
+
+    def test_invalid_reverse_operands_remain_readable_and_resettable( self ):
+        engine = self.engine()
+        for path, literal, code, shown in (
+                ( 'global_min_prob', '1e309', 'config.out_of_range', 'inf' ),
+                ( 'global_min_prob', 'True', 'config.bad_type', 'True' ),
+                ( 'reverse.person_windows.evidence_min_prob', '-1e309', 'config.out_of_range', '-inf' ),
+                ( 'reverse.person_windows.evidence_min_prob', 'False', 'config.bad_type', 'False' ) ):
+            with self.subTest( path=path, literal=literal ):
+                reverse = "reverse = {'enabled': True, 'person_windows': {'enabled': True%s}}\n"
+                text = 'encode_crf = 24\n'
+                if path == 'global_min_prob':
+                    text += reverse % '' + f'global_min_prob = {literal}\n'
+                else:
+                    text += reverse % ( ", 'evidence_min_prob': " + literal )
+                Path( self.local ).write_text( text, encoding='utf-8' )
+                result = engine.request( 'config.get', { 'labels': True } )
+                problems = [ problem for row in result['data']['settings'] for problem in row.get( 'problems', [] ) ]
+                problem, = problems
+                self.assertEqual( ( code, path, shown ),
+                                  ( problem['code'], problem['params']['path'], problem['params']['received'] ) )
+                result = engine.request( 'config.set', { 'values': { 'encode_crf': 22 }, 'dry_run': True } )
+                self.assertError( result, 'config.invalid', { 'problems': problems } )
+                self.assertEqual( text, self.text() )
+                self.assertTrue( engine.request( 'config.reset', { 'paths': [path] } )['data']['written'] )
+                self.assertFalse( engine.request( 'config.reset', { 'paths': [path] } )['data']['written'] )
+                rows = engine.request( 'config.get', { 'paths': [path, 'encode_crf'] } )['data']['settings']
+                self.assertTrue( all( 'problems' not in row for row in rows ) )
+                self.assertEqual( 24, next( row for row in rows if row['path'] == 'encode_crf' )['value'] )
+
+    def test_cli_and_saved_config_check_report_the_two_effective_thresholds( self ):
+        saved = "items_to_censor = ['face_masc']\nglobal_min_prob = 0\ndefault_min_prob = 0\n"
+        Path( self.local ).write_text( saved, encoding='utf-8' )
+        check = [ 'tools/setup/local_config.py', 'check' ]
+        def run( args ):
+            return subprocess.run( [ sys.executable, *args ], cwd=REPO, capture_output=True, text=True, timeout=60 )
+
+        for args in ( [ 'betatv.py' ], check ):
+            with self.subTest( args=args ):
+                result = run( args )
+                self.assertEqual( 1, result.returncode, result.stderr + result.stdout )
+                self.assertIn( 'default_min_prob (0) is at or below global_min_prob (0). '
+                               'Raise default_min_prob above global_min_prob.', result.stderr + result.stdout )
+        Path( self.local ).write_text( saved.replace( 'default_min_prob = 0', 'default_min_prob = 0.01' ),
+                                      encoding='utf-8' )
+        result = run( check )
+        self.assertEqual( 0, result.returncode, result.stderr + result.stdout )
 
     def test_an_unknown_path_names_the_closest_real_one( self ):
         engine = self.engine()
@@ -347,6 +553,98 @@ class TestSetWithResets( _ConfigEngineTest ):
         schemas.validate_command_data( 'config.set', { 'values': {}, 'resets': [ WINDOW ] } )
         schemas.validate_command_data( 'preview.look', { 'previews': [ { 'art': { 'style': 'flat', 'item': 'x' } } ],
                                                          'resets': [ WINDOW ] } )
+
+
+class TestDraft( _ConfigEngineTest ):
+    def test_combined_change_matches_a_get_after_applying_and_reports_total_cost( self ):
+        style_path = 'item_overrides.face_femme.censor_style'
+        style = { 'type': 'bar', 'color': [ 1, 2, 3 ] }
+        engine = self.engine()
+        setup = engine.request( 'config.set', { 'values': { 'reverse.enabled': True, WINDOW: { 'type': 'show' },
+                                                           CENSORED: [ 'exposed_breast' ], style_path: style,
+                                                           'encode_crf': 21, 'preview_max_seconds': 30 } } )
+        self.assertTrue( setup['ok'], setup )
+        before = engine.request( 'config.get', { 'labels': True } )['data']
+        old_face = next( row for row in before['labels'] if row['label'] == 'face_femme' )
+        self.assertTrue( old_face['window'] )
+        local_bytes = Path( self.local ).read_bytes()
+        change = { 'values': { CENSORED: [ 'exposed_breast', 'face_femme' ],
+                               'preview_start_seconds': 5 },
+                   'resets': [ WINDOW, style_path, 'encode_crf', 'preview_max_seconds' ] }
+        data = { **change, 'dry_run': True, 'include_draft': True }
+        dry = engine.request( 'config.set', data )['data']
+        again = engine.request( 'config.set', data )['data']
+        self.assertEqual( dry, again )
+        draft = dry['draft']
+        costs = { 'moves': [ 'censor', 'encode' ], 'may_move': [ 'detection' ],
+                  'written': False, 'dry_run': True }
+        self.assertEqual( { **costs, 'draft': draft }, dry )
+        for extra in ( {}, { 'include_draft': False } ):
+            self.assertEqual( costs, engine.request( 'config.set', { **change, **extra, 'dry_run': True } )['data'] )
+        self.assertEqual( local_bytes, Path( self.local ).read_bytes() )
+        self.assertEqual( before, engine.request( 'config.get', { 'labels': True } )['data'] )
+        rows = { row['path']: row for row in draft['settings'] }
+        self.assertNotIn( style_path, rows )
+        self.assertEqual( { 'path': 'encode_crf', 'value': 17, 'default': 17, 'source': 'default',
+                            'changed': False, 'layers': [ { 'layer': 'default', 'value': 17 } ] },
+                          rows['encode_crf'] )
+        self.assertEqual( 'local', rows[CENSORED]['source'] )
+        face = next( row for row in draft['labels'] if row['label'] == 'face_femme' )
+        self.assertEqual( ( True, False ), ( face['rendered'], face['window'] ) )
+        field = face['fields']['censor_style']
+        self.assertEqual( 'default_censor_style', field['source'] )
+        self.assertEqual( rows['default_censor_style']['value'], field['value'] )
+        self.assertEqual( [ 'default_censor_style' ], [ row['source'] for row in field['chain'] if row.get( 'wins' ) ] )
+        self.assertTrue( engine.request( 'config.set', change )['ok'] )
+        self.assertEqual( draft, engine.request( 'config.get', { 'labels': True } )['data'] )
+
+    def test_reset_only_inherits_and_a_noop_has_no_cost( self ):
+        engine = self.engine()
+        engine.request( 'config.set', { 'values': { 'encode_crf': 21 } } )
+        choices = { 'dry_run': True, 'include_draft': True }
+        result = engine.request( 'config.reset', { 'paths': [ 'encode_crf' ], **choices } )['data']
+        self.assertEqual( [ 'encode' ], result['moves'] )
+        self.assertEqual( result, engine.request(
+            'config.set', { 'values': {}, 'resets': [ 'encode_crf' ], **choices } )['data'] )
+        noop = engine.request( 'config.reset', { 'paths': [ 'preview_max_seconds' ], **choices } )['data']
+        self.assertEqual( ( [], [] ), ( noop['moves'], noop['may_move'] ) )
+        self.assertEqual( engine.request( 'config.get', { 'labels': True } )['data'], noop['draft'] )
+        self.assertEqual( 21, read_setting( self.local, 'betaconfig.encode_crf' ) )
+
+    def test_bad_draft_keeps_the_same_error_and_does_not_create_a_file( self ):
+        engine = self.engine()
+        data = { 'values': { 'encode_crf': -1 }, 'dry_run': True }
+        plain = engine.request( 'config.set', data )
+        draft = engine.request( 'config.set', { **data, 'include_draft': True } )
+        self.assertError( draft, 'config.invalid' )
+        self.assertEqual( plain['error'], draft['error'] )
+        self.assertIsNone( self.text() )
+        good = engine.request( 'config.set', { 'values': { 'encode_crf': 21 }, 'include_draft': True } )
+        self.assertEqual( { 'moves': [ 'encode' ], 'may_move': [], 'written': True, 'dry_run': False }, good['data'] )
+
+    def test_malformed_opt_in_is_refused_before_any_direct_write_or_reset( self ):
+        engine = self.engine()
+        engine.request( 'config.set', { 'values': { 'encode_crf': 21 } } )
+        before = self.text()
+        for name, change in ( ( 'config.set', { 'values': { 'encode_crf': 22 } } ),
+                               ( 'config.reset', { 'paths': [ 'encode_crf' ] } ) ):
+            for flags in ( {}, { 'dry_run': False }, { 'dry_run': True } ):
+                with self.subTest( name=name, flags=flags ):
+                    self.assertError( engine.request( name, { **change, **flags, 'include_draft': 'yes' } ),
+                                      'command.bad_params', { 'field': 'include_draft', 'reason': 'type' } )
+                    self.assertEqual( before, self.text() )
+
+    @schemas.needs_jsonschema
+    def test_schemas_take_opt_in_and_require_both_draft_arrays( self ):
+        for command, request in ( ( 'config.set', { 'values': { 'encode_crf': 21 } } ),
+                                   ( 'config.reset', { 'paths': [ 'encode_crf' ] } ) ):
+            with self.subTest( command=command ):
+                schemas.validate_command_data( command, { **request, 'dry_run': True, 'include_draft': True } )
+                response = { 'moves': [], 'may_move': [], 'written': False, 'dry_run': True }
+                schemas.validate_command_result( command, response )
+                for draft in ( { 'settings': [] }, { 'labels': [] } ):
+                    with self.assertRaises( schemas.jsonschema.ValidationError ):
+                        schemas.validate_command_result( command, { **response, 'draft': draft } )
 
 
 class TestSchemaAndGet( _ConfigEngineTest ):
@@ -470,10 +768,12 @@ class TestPrecedence( unittest.TestCase ):
         self.assertEqual( 17, evaluation.local_values['encode_crf'] )
 
     def test_a_nested_override_keeps_the_rest_of_the_block( self ):
-        evaluation = self.evaluate( "detector_backend = { 'nudenet_v3': { 'nms_iou': 0.5 } }\n",
-                                    overrides={ ( 'detector_backend', 'nudenet_v3', 'candidate_floor' ): 0.2 } )
+        evaluation = self.evaluate( "detector_backend = { 'nudenet_v3': { 'nn_batch_size': 8 } }\n",
+                                    overrides={ ( 'detector_backend', 'nudenet_v3', 'nms_iou' ): 0.2 } )
         block = evaluation.values['detector_backend']['nudenet_v3']
-        self.assertEqual( ( 0.5, 0.2, 'per_class' ), ( block['nms_iou'], block['candidate_floor'], block['nms_mode'] ) )
+        local = evaluation.local_values['detector_backend']['nudenet_v3']
+        self.assertEqual( ( 8, 0.2, 'per_class' ), ( block['nn_batch_size'], block['nms_iou'], block['nms_mode'] ) )
+        self.assertEqual( ( 8, 0.45, 'per_class' ), ( local['nn_batch_size'], local['nms_iou'], local['nms_mode'] ) )
 
     def test_a_write_reloads_the_live_config_the_engine_runs_with( self ):
         # Jobs in the engine read the live betaconfig module, not the file.
@@ -510,6 +810,54 @@ class TestPrecedence( unittest.TestCase ):
             store = bu_store.ConfigStore( path=self.local )
             store.evaluate( 'encode_crf = 30\n', { ( 'render_workers', ): 7 } )
             self.assertEqual( before, harness.snapshot() )
+
+    def test_draft_restores_live_overrides_provenance_and_cache_on_success_and_exception( self ):
+        run_keys = Path( self.tmp ) / 'run_keys'
+        run_keys.mkdir()
+        existing = run_keys / 'existing.json'
+        existing.write_bytes( b'{}\n' )
+        recorded = set( bu_cache._recorded_run_keys )
+        with harness.shipped(), patch.object( betaconst, 'run_key_dir', str( run_keys ) ):
+            store = bu_store.ConfigStore( path=self.local )
+            store.write( "items_to_censor = ['face_femme']\nencode_crf = 21\n" )
+            local_bytes = Path( self.local ).read_bytes()
+            with bu_store.overrides_applied( { ( 'items_to_censor', ): [ 'exposed_breast' ],
+                                              ( 'encode_crf', ): 25 } ):
+                before = harness.snapshot()
+                provenance = bu_local.LOADED
+                censor_identity = bu_cache.censor_identity()
+                changes = { ( 'items_to_censor', ): [ 'covered_belly' ] }
+                for fail in ( False, True ):
+                    with self.subTest( fail=fail ):
+                        if fail:
+                            with patch.object( bu_config, 'label_views', side_effect=RuntimeError('label failure') ), \
+                                    self.assertRaisesRegex( RuntimeError, 'label failure' ):
+                                store.edit( changes, [ ( 'encode_crf', ) ], dry_run=True, include_labels=True )
+                        else:
+                            evaluation, moves, written = store.edit( changes, [ ( 'encode_crf', ) ],
+                                                                     dry_run=True, include_labels=True )
+                            self.assertTrue( evaluation.ok )
+                            self.assertEqual( [ 'covered_belly' ], evaluation.values['items_to_censor'] )
+                            self.assertEqual( [ 'censor', 'encode' ], moves )
+                            self.assertFalse( written )
+                        self.assertEqual( before, harness.snapshot() )
+                        self.assertIs( provenance, bu_local.LOADED )
+                        self.assertEqual( [ 'exposed_breast' ], list( bu_config.get_parts_to_blur() ) )
+                        self.assertEqual( censor_identity, bu_cache.censor_identity() )
+                        self.assertEqual( local_bytes, Path( self.local ).read_bytes() )
+                        self.assertEqual( [ existing ], list( run_keys.iterdir() ) )
+                        self.assertEqual( b'{}\n', existing.read_bytes() )
+                        self.assertEqual( recorded, bu_cache._recorded_run_keys )
+
+    def test_invalid_draft_does_not_resolve_labels( self ):
+        with harness.shipped(), patch.object( bu_config, 'label_views' ) as labels:
+            store = bu_store.ConfigStore( path=self.local )
+            evaluation, _moves, written = store.edit( { ( 'encode_crf', ): -1 },
+                                                      dry_run=True, include_labels=True )
+            self.assertFalse( evaluation.ok )
+            self.assertFalse( written )
+            self.assertIsNone( evaluation.labels )
+            labels.assert_not_called()
 
     def test_a_problem_betaconfig_py_already_has_is_not_the_local_files_fault( self ):
         with harness.shipped():

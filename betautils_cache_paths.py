@@ -28,7 +28,7 @@ more. All three appear in the final output filename.
   detection key  "d<6 hex>"   what raw detections come out of the model
       backend, model variant/path, detection size, sample fps,
       global_min_prob, and the backend's own detection-affecting
-      tunables (nudenet_v3: candidate_floor / nms_iou / nms_mode).
+      tunables (nudenet_v3: nms_iou / nms_mode).
       Deliberately NOT nn_batch_size: batching changes how many frames
       per inference call, never the detections themselves. That claim is
       enforced by tests/test_batch_size_invariance.py rather than
@@ -39,7 +39,8 @@ more. All three appear in the final output filename.
       every tracking/smoothing/suppression tunable resolved for the
       active backend, the censor-overlap and censor-scale strategies,
       the geometry sanity filter, cross-size dedup, and the debug
-      overlay flag.
+      overlay flag. Videos also key the profile decision, tracking
+      semantics and the cadence of an enabled shot scan.
 
   encode key     "e<4 hex>"   how the finished frames are compressed
       codec, CRF, preset, container.
@@ -56,8 +57,10 @@ a filename can always be decoded back into the config that produced it.
 """
 
 import glob
+import math
 import os
 import re
+import stat
 import statistics
 
 import betaconst
@@ -65,6 +68,7 @@ import betaconfig
 import betautils_hash as bu_hash
 import betautils_detector as bu_detector
 import betautils_reverse as bu_reverse
+import betautils_settings as bu_settings
 
 
 # Legacy aliases, kept because tools import them by name.
@@ -115,22 +119,30 @@ def preview_cache_suffix( preview_mode_enabled, preview_offset_seconds, preview_
     """
     if not preview_mode_enabled:
         return ''
-    offset = preview_offset_seconds or 0.0
-    to_end = ( not preview_seconds
-               or ( duration_seconds is not None
-                    and offset + preview_seconds >= duration_seconds - 1e-6 ) )
-    start = '@%.1fs'%( offset, ) if offset else ''
-    length = '+all' if to_end else '+%.1fs'%( preview_seconds, )
+    offset = float( preview_offset_seconds or 0.0 )
+    seconds = float( preview_seconds ) if preview_seconds is not None else None
+    to_end = seconds is None
+    if duration_seconds is not None and seconds is not None:
+        # Subtract the larger operand to avoid rounding a short window up to EOF.
+        larger, smaller = ( offset, seconds ) if offset > seconds else ( seconds, offset )
+        to_end = smaller >= duration_seconds - larger
+    start = f'@{offset!r}s' if offset else ''
+    length = '+all' if to_end else f'+{seconds!r}s'
     return '-preview' + start + length
 
 
-_PREVIEW_SUFFIX = re.compile(
-    r'^-preview(?:@(?P<offset>[0-9.]+)s)?(?:\+(?:(?P<seconds>[0-9.]+)s|(?P<all>all)))?$' )
+_FILENAME_NUMBER = r'[0-9]+(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?'
+_PREVIEW_PATTERN = (
+    rf'-preview(?:@(?P<offset>{_FILENAME_NUMBER})s)?'
+    rf'(?:\+(?:(?P<seconds>{_FILENAME_NUMBER})s|(?P<all>all)))?' )
+_PREVIEW_SUFFIX = re.compile( _PREVIEW_PATTERN )
+_PREVIEW_OUTPUT_TAIL = re.compile( _PREVIEW_PATTERN + r'(?=-|\Z)' )
 
 
-def parse_preview_suffix( suffix ):
+def parse_preview_suffix( suffix, *, output_tail=False ):
     """
     Pull a preview suffix apart: the inverse of preview_cache_suffix.
+    An output tail can also carry a mode marker or a user label.
 
     Returns:
         None for '' or anything that is not a preview suffix, else a dict
@@ -138,13 +150,18 @@ def parse_preview_suffix( suffix ):
         the end or the length is unknown), to_end and length_known
         (False for a name written before lengths were added).
     """
-    match = _PREVIEW_SUFFIX.match( suffix or '' )
+    match = ( _PREVIEW_OUTPUT_TAIL.match( suffix or '' ) if output_tail else
+              _PREVIEW_SUFFIX.fullmatch( suffix or '' ) )
     if not match:
         return None
+    offset = float( match.group( 'offset' ) or 0.0 )
     seconds = match.group( 'seconds' )
+    length = float( seconds ) if seconds is not None else None
+    if not math.isfinite( offset ) or ( length is not None and not math.isfinite( length ) ):
+        return None
     return {
-        'offset_seconds': float( match.group( 'offset' ) or 0.0 ),
-        'preview_seconds': float( seconds ) if seconds else None,
+        'offset_seconds': offset,
+        'preview_seconds': length,
         'to_end': bool( match.group( 'all' ) ),
         'length_known': bool( seconds or match.group( 'all' ) ),
     }
@@ -164,7 +181,7 @@ def longest_preview_suffix( suffixes ):
     """
     parsed = [ ( suffix, parse_preview_suffix( suffix ) ) for suffix in suffixes ]
     parsed = [ item for item in parsed if item[1] is not None ]
-    if not parsed or len( { round( info['offset_seconds'], 1 ) for _s, info in parsed } ) != 1:
+    if not parsed or len( { info['offset_seconds'] for _s, info in parsed } ) != 1:
         return None
 
     def rank( item ):
@@ -240,15 +257,20 @@ def detection_identity( backend_name=None, size=None, fps=None, min_prob=None ):
     if fps is None:
         fps = getattr( betaconfig, 'video_censor_fps', None )
     if min_prob is None:
-        min_prob = getattr( betaconfig, 'global_min_prob', betaconst.global_min_prob )
-    return {
+        min_prob = bu_detector.global_min_prob()
+    identity = {
         'box_version':     betaconst.picture_saved_box_version,
         'backend':         backend_name,
         'size':            size,
         'sample_fps':      fps,
-        'global_min_prob': round( float( min_prob ), 6 ),
+        'global_min_prob': float( min_prob ),
         'backend_tunables': bu_detector.get_detection_identity( backend_name ),
     }
+    # Even a shipped value could previously match a rounded override.
+    # NudeNet already changes schema by dropping its backend floor.
+    if backend_name == 'retinanet_v2':
+        identity['threshold_precision'] = 'exact'
+    return identity
 
 
 def detection_key( backend_name=None, size=None, fps=None, min_prob=None ):
@@ -280,17 +302,73 @@ def _profiles_identity( backend_name ):
     return backend.get( 'profiles' ) or None
 
 
+def _suppression_identity( backend ):
+    """Use shipped list form so adding an inactive sibling keeps the same render key."""
+    import betautils_config as bu_config
+    rules = bu_detector.get_class_suppression( backend )
+    historical = None
+    if backend == 'nudenet_v3' and bu_detector.selected_variant_name( backend ) == '640m':
+        historical = bu_config.face_threshold_rule( rules )
+    result = {}
+    for label, entries in rules.items():
+        decisions = []
+        for stored in entries if isinstance( entries, list ) else [ entries ]:
+            rule = bu_detector.suppression_rule( stored )
+            rule.pop( 'variants', None )
+            if label == 'face_femme' and stored is historical:
+                rule['condition'] = bu_settings.FACE_THRESHOLD_CONDITION
+                del rule['require_unique_match']
+            else:
+                if rule['condition'] == bu_settings.DEFAULT_SUPPRESSION_CONDITION:
+                    del rule['condition']
+                if not rule['require_unique_match']:
+                    del rule['require_unique_match']
+            decisions.append( rule )
+        result[label] = decisions
+    return result
+
+
 def censor_identity( backend_name=None, catalog_profile=None ):
+    """Config-wide identity for drafts, including order lost to sorted dictionary hashes."""
+    identity = _censor_settings( backend_name )
+    # Older chunks can group hits by padded start instead of sample time.
+    # Upgrade reporting and video reuse must agree that these expire.
+    identity['video_tracking_version'] = 2
+    patterns = identity['profile_by_path_pattern']
+    if isinstance( patterns, dict ) and len( patterns ) > 1:
+        identity['path_pattern_order'] = list( patterns )
+    _include_profile_ties( identity )
+    if catalog_profile:
+        identity['catalog_profile'] = catalog_profile
+    return identity
+
+
+def _include_profile_ties( identity ):
+    # The first automatic variant at a given threshold wins a tie.
+    # Ignore manual profiles and the order between different thresholds.
+    profiles = identity['profiles'] or {}
+    if ( not isinstance( profiles, dict ) or not identity['default_profile_enabled']
+         or not identity['shot_cut_detection_enabled'] ):
+        return
+    match_on = profiles.get( 'match_on', 'cuts_per_min' )
+    variants = profiles.get( 'variants' )
+    if not isinstance( match_on, str ) or not isinstance( variants, dict ):
+        return  # Invalid drafts still need their validation diagnostics.
+    threshold = bu_detector.PROFILE_THRESHOLD_KEYS.get( match_on )
+    groups = {}
+    for name, variant in variants.items():
+        if isinstance( variant, dict ) and not variant.get( 'manual_only' ):
+            value = variant.get( threshold, 0 )
+            if isinstance( value, ( int, float ) ):
+                groups.setdefault( value, [] ).append( name )
+    ties = sorted( names for names in groups.values() if len( names ) > 1 )
+    if ties:
+        identity['profile_ties'] = ties
+
+
+def _censor_settings( backend_name=None ):
     """
     Everything that changes rendered output for a FIXED set of detections.
-
-    catalog_profile is the structure profile the library catalog chose for
-    this one file (betautils_catalog_types), if it chose one: a type pin,
-    or the folder rule of a watched folder outside the 1.x roots. Neither
-    is in the config keyed below, so the choice is keyed itself, and only
-    while there is one: every other file keeps its key and its finished
-    output, and turning a pin or a folder rule on or off can never reuse
-    an output rendered under another profile.
 
     Resolved against a specific backend AND variant, because per-label
     tracking settings (track_max_gap, min_prob, interpolation,
@@ -311,7 +389,10 @@ def censor_identity( backend_name=None, catalog_profile=None ):
     import betautils_stickers as bu_stickers
 
     per_label = {}
-    for label in sorted( bu_config.get_parts_to_blur( backend_name ).keys() ):
+    parts = bu_config.get_parts_to_blur( backend_name )
+    # Include every diagnostic label's resolved tuning, even when that
+    # label is absent from the normal selection.
+    for label in sorted( parts ):
         settings = bu_config.get_label_settings( label, backend_name )
         settings['censor_style'] = bu_stickers.style_identity( settings['censor_style'] )
         per_label[label] = settings
@@ -319,7 +400,7 @@ def censor_identity( backend_name=None, catalog_profile=None ):
     identity = {
         'labels':                   per_label,
         'variant':                  variant_name,
-        'class_suppression':        bu_detector.get_class_suppression( backend_name ),
+        'class_suppression':        _suppression_identity( backend_name ),
         'class_promotion':          bu_detector.get_class_promotion( backend_name ),
         'censor_overlap_strategy':  getattr( betaconfig, 'censor_overlap_strategy', {} ),
         'censor_scale_strategy':    getattr( betaconfig, 'censor_scale_strategy', 'feature' ),
@@ -364,8 +445,8 @@ def censor_identity( backend_name=None, catalog_profile=None ):
         # unnoticed: lowering shot_cut_threshold correctly rescanned and
         # found more cuts, then reused a rendered file produced from the
         # old ones.
-        'shot_cut_detection_enabled': bool( getattr( betaconfig, 'shot_cut_detection_enabled', True ) ),
-        'shot_cut_threshold':         getattr( betaconfig, 'shot_cut_threshold', 0.5 ),
+        'shot_cut_detection_enabled': betaconfig.shot_cut_detection_enabled,
+        'shot_cut_threshold':         betaconfig.shot_cut_threshold,
 
         # Structure profiles override the per-label timing values above
         # AFTER they are resolved, so the 'labels' entry does not reflect
@@ -403,6 +484,24 @@ def censor_identity( backend_name=None, catalog_profile=None ):
         if bu_reverse.person_windows_enabled():
             import betautils_person as bu_person   # deferred: keeps cv2 out of this import graph
             identity['person_model'] = bu_person.identity()
+    # An unselected label can still suppress a selected box, trigger
+    # reverse mode or cast a person vote. Its geometry changes those
+    # decisions even though its look never appears in the output.
+    evidence = _evidence_geometry( backend_name, per_label, identity['class_suppression'], reverse )
+    if evidence:
+        identity['evidence_geometry'] = evidence
+    thresholds = bu_config.suppression_thresholds( identity['class_suppression'], backend_name )
+    if thresholds:
+        identity['suppression_thresholds'] = thresholds
+    # A face gate can move another label's weighted padding. Expire
+    # affected renders and paused chunks together, keeping raw detections.
+    history = bu_track.face_style_history( backend_name, parts, identity['class_suppression'] )
+    if history:
+        identity['face_style_order'] = dict( version=1, **history )
+    # Dict hashes sort keys, but the first matching promotion wins.
+    promotions = identity['class_promotion']
+    if isinstance( promotions, dict ) and len( promotions ) > 1:
+        identity['promotion_order'] = list( promotions )
     # A feathered circle or ellipse is drawn differently since the mask
     # fix (see betautils_censor._alpha_for), with no config change to show
     # for it, so a render made before it would be reused as current. Keyed
@@ -417,9 +516,40 @@ def censor_identity( backend_name=None, catalog_profile=None ):
     # every other config keeps its key and its finished output.
     if identity['watermark'] or identity['debug_overlay']:
         identity['overlay_layout'] = 2
-    if catalog_profile:
-        identity['catalog_profile'] = catalog_profile
+    if identity['debug_overlay']:
+        # Earlier diagnostic renders and chunks used synthetic tuning
+        # even though 'labels' already recorded the configured values.
+        identity['debug_resolved_tuning'] = 1
     return identity
+
+
+def _evidence_geometry( backend, rendered, suppression, reverse ):
+    labels = set( rendered )
+    if reverse:
+        labels.update( reverse['trigger']['resolved_labels'] )
+        people = reverse['person_windows']
+        if people['enabled']:
+            # ConfigStore also computes keys for invalid drafts. Leave
+            # malformed values to the registry's setting diagnostics.
+            for key in ( 'male_labels', 'female_labels' ):
+                if isinstance( people[key], ( list, tuple ) ):
+                    labels.update( item for item in people[key] if isinstance( item, str ) )
+    # Suppression compares the original candidates in one pass. A
+    # suppressor of a suppressor cannot restore a suppressed detection.
+    if isinstance( suppression, dict ):
+        for label in tuple( labels ):
+            rules = suppression.get( label, [] )
+            for rule in rules if isinstance( rules, list ) else [ rules ]:
+                if isinstance( rule, dict ) and isinstance( rule.get( 'suppressed_by' ), str ):
+                    labels.add( rule['suppressed_by'] )
+    evidence = {}
+    for label in labels.difference( rendered ):
+        overrides = bu_detector.get_item_overrides( label, backend )
+        # The global defaults are already keyed separately.
+        geometry = { key: overrides[key] for key in bu_settings.GEOMETRY_FIELDS if key in overrides }
+        if geometry:
+            evidence[label] = geometry
+    return evidence
 
 
 def _defaults_keyed_once_changed():
@@ -477,8 +607,58 @@ def censor_uses_feathered_shape( per_label ):
 
 
 def censor_key( backend_name=None, catalog_profile=None ):
-    """Short key for censor_identity(). See this module's docstring."""
-    identity = censor_identity( backend_name, catalog_profile )
+    """Video key for callers with a pin or global settings but no source path."""
+    if catalog_profile is None:
+        declared = bu_detector.declared_profile_selection( backend_name=backend_name )
+        catalog_profile = declared[0] if declared is not None else None
+    return video_censor_key( catalog_profile, backend_name )
+
+
+def video_censor_identity( backend_name=None ):
+    """Video settings shared by automatic selection and every declared choice."""
+    identity = censor_identity( backend_name )
+    # A draft has no source. At runtime the winning declaration alone
+    # captures the effect of reordering otherwise identical patterns.
+    identity.pop( 'path_pattern_order', None )
+    if identity['shot_cut_detection_enabled']:
+        # Detection can use a profile rate even when the scan rate changes.
+        identity['shot_cut_fps'] = float( betaconfig.video_censor_fps )
+    return identity
+
+
+def _video_selection( identity, declared_profile ):
+    # An automatic choice is determined by the keyed source, slice, scan
+    # and profile rules. Keep it predictable before a single-rate scan.
+    if declared_profile is None:
+        return identity
+    # A copy may have a different winning rule even with identical bytes
+    # and settings. Once resolved, losing rules cannot change this render.
+    selected = dict( identity, declared_profile=declared_profile )
+    del selected['force_structure_profile'], selected['profile_by_path_pattern'], selected['profile_by_source_dir']
+    selected.pop( 'profile_ties', None )
+    selected.pop( 'default_profile_enabled' )
+    selected['profiles'] = identity['profiles']['variants'][declared_profile]
+    return selected
+
+
+def video_censor_key( declared_profile=None, backend_name=None ):
+    """Render and resume key for one profile selection."""
+    identity = _video_selection( video_censor_identity( backend_name ), declared_profile )
+    return _keyed( 'censor', identity, betaconst.censor_key_len )
+
+
+def video_censor_keys( backend_name=None ):
+    """Freeze all possible video look keys for an estimate without writing manifests."""
+    identity = video_censor_identity( backend_name )
+    variants = ( identity['profiles'] or {} ).get( 'variants' ) or {}
+    return { name: bu_hash.dictionary_hash( _video_selection( identity, name ), betaconst.censor_key_len )
+             for name in ( None, *variants ) }
+
+
+def photo_censor_key( backend_name=None ):
+    """Exclude outputs made before photos used the video filters, keeping raw caches and video keys."""
+    identity = _censor_settings( backend_name )
+    identity['photo_frame_filters'] = 1
     return _keyed( 'censor', identity, betaconst.censor_key_len )
 
 
@@ -506,8 +686,8 @@ def encode_identity( preview_mode_enabled=None ):
     its own short key rather than invalidating detection or render work.
     """
     if preview_mode_enabled is None:
-        preview_mode_enabled = bool( getattr( betaconfig, 'preview_mode_enabled', False ) )
-    preset = ( getattr( betaconfig, 'preview_encode_preset', 'ultrafast' )
+        preview_mode_enabled = betaconfig.preview_mode_enabled
+    preset = ( betaconfig.preview_encode_preset
                if preview_mode_enabled
                else getattr( betaconfig, 'encode_preset', 'fast' ) )
     return {
@@ -570,9 +750,12 @@ def person_cache_path_for( file_hash, fps, backend_name, person_identity, previe
     detection are independent, so retuning either leaves the other's
     cache valid.
     """
-    key = _keyed( 'person', person_identity, betaconst.detection_key_len )
-    return os.path.join( VID_HASH_DIR, '%s-person-%s-%g-p%s%s.npz'%(
-        file_hash, backend_name, fps, key, preview_suffix ) )
+    # The wider key keeps both masks and checkpoints out of the old namespace.
+    # Even a rate formerly spelled "10" could have held masks from 10.00004.
+    key = _keyed( 'person', person_identity, betaconst.person_cache_key_len )
+    rate = repr( fps ).removesuffix( '.0' )
+    return os.path.join( VID_HASH_DIR, '%s-person-%s-%s-p%s%s.npz'%(
+        file_hash, backend_name, rate, key, preview_suffix ) )
 
 
 def pic_hash_path_for( image_hash, size, min_prob, backend_name, det_key=None ):
@@ -590,7 +773,7 @@ def pic_hash_path_for( image_hash, size, min_prob, backend_name, det_key=None ):
 
 
 def shot_cut_path_for( file_hash, fps, threshold, preview_suffix='',
-                       preview_max_seconds=None ):
+                       preview_max_seconds=None, *, preview_offset_seconds=None ):
     """
     Shot-cut cache path.
 
@@ -598,54 +781,119 @@ def shot_cut_path_for( file_hash, fps, threshold, preview_suffix='',
     threshold only, never on picture_sizes / global_min_prob / backend,
     so this is its own cache rather than folded into the detection one.
 
-    preview_max_seconds is part of the key because a bounded preview
-    scan genuinely sees less of the file than an unbounded one and must
-    not be served back to a longer scan.
+    The numbers round-trip at full precision. The preview suffix is kept
+    for replay lookup. A caller with only a suffix can use the offset
+    recorded there. Archived suffixes may carry rounded values.
     """
-    bound = '' if not preview_max_seconds else '-max%gs'%(preview_max_seconds)
-    return os.path.join( betaconst.shot_cut_dir, '%s-%g-%.3f%s%s.gz'%(
-        file_hash, fps, threshold, bound, preview_suffix ) )
+    fps = _shot_cut_number( fps, 'sample_fps', positive=True )
+    prefix = _shot_cut_prefix( file_hash, fps, threshold )
+    if preview_offset_seconds is None:
+        preview = parse_preview_suffix( preview_suffix )
+        preview_offset_seconds = preview['offset_seconds'] if preview is not None else 0.0
+    offset = _shot_cut_number( preview_offset_seconds, 'preview_offset_seconds' )
+    bound = ( '' if preview_max_seconds is None else
+              f"-max{_shot_cut_number( preview_max_seconds, 'preview_max_seconds' )!r}s" )
+    return f'{prefix}at{offset!r}{bound}{preview_suffix}.gz'
+
+
+def _shot_cut_number( value, name, *, positive=False, upper=math.inf ):
+    try:
+        number = float( value ) if type( value ) in ( int, float ) else math.nan
+    except OverflowError:
+        number = math.inf
+    if not math.isfinite( number ) or number < 0 or number > upper or ( positive and number == 0 ):
+        minimum = '(0' if positive else '[0'
+        maximum = 'infinity)' if math.isinf( upper ) else f'{upper}]'
+        raise ValueError( f'{name}={value!r} must be a finite number in {minimum}, {maximum}' )
+    return number or 0.0  # Signed zero makes the same cut decision.
+
+
+_SHOT_CUT_VERSION = 2
+_SHOT_CUT_MARKER = f'sc{_SHOT_CUT_VERSION}'
+
+
+def _shot_cut_prefix( file_hash, fps, threshold ):
+    prefix = os.path.join( betaconst.shot_cut_dir, f'{file_hash}-{_SHOT_CUT_MARKER}-' )
+    if fps is None:
+        return prefix
+    return ( f"{prefix}{_shot_cut_number( fps, 'sample_fps', positive=True )!r}"
+             f"-t{_shot_cut_number( threshold, 'shot_cut_threshold', upper=1 )!r}-" )
+
+
+_SHOT_CUT_TAIL = (
+    rf'(?:-max(?P<max>{_FILENAME_NUMBER})s)?'
+    rf'(?P<preview>{_PREVIEW_PATTERN})?\.gz' )
+_SHOT_CUT_NAME = re.compile(
+    rf'(?P<hash>[0-9a-f]+)-{_SHOT_CUT_MARKER}-(?P<fps>{_FILENAME_NUMBER})-t(?P<threshold>{_FILENAME_NUMBER})'
+    rf'-at(?P<scan_offset>{_FILENAME_NUMBER})' + _SHOT_CUT_TAIL )
+_LEGACY_SHOT_CUT_NAME = re.compile(
+    rf'(?P<hash>[0-9a-f]+)-(?P<fps>{_FILENAME_NUMBER})-(?P<threshold>[0-9]+\.[0-9]{{3}})'
+    + _SHOT_CUT_TAIL )
 
 
 def parse_shot_cut_path( path ):
     """
-    Pull a shot-cut cache filename apart: the inverse of shot_cut_path_for.
+    Inspect a current or archived shot-cut filename.
 
-    Offline tools (betabench, the tuning replay) read caches a run
-    already wrote and need the WINDOW that run scanned, which the
-    filename records and the cut list does not: '-max<N>s' is a
-    preview's bound and '-preview@<X>s' its offset (then '+<length>s'
-    or '+all', see preview_cache_suffix). Before this existed
-    they globbed on the hash and took whichever file was newest, then
-    guessed the window from the spread of their own detections.
-
-    Returns:
-        A dict with file_hash, fps, threshold, max_seconds (None for a
-        whole-file scan), preview_suffix and offset_seconds, or None
-        when the name is not a shot-cut cache this module wrote.
+    In version 1 the threshold and offset describe the rounded values
+    printed in the name. Only version 2 establishes exact provenance
+    for automatic lookup. Invalid or foreign filenames return None.
     """
     base = os.path.basename( path )
-    if not base.endswith( '.gz' ):
-        return None
-    match = _SHOT_CUT_NAME.match( base[ : -len( '.gz' ) ] )
+    match = _SHOT_CUT_NAME.fullmatch( base )
+    legacy = match is None
+    if legacy:
+        match = _LEGACY_SHOT_CUT_NAME.fullmatch( base )
     if not match:
         return None
-    offset = match.group( 'offset' )
-    max_seconds = match.group( 'max' )
+    fields = match.groupdict()
+    if fields['preview'] and parse_preview_suffix( fields['preview'] ) is None:
+        return None
+    try:
+        fps = _shot_cut_number( float( fields['fps'] ), 'sample_fps', positive=True )
+        threshold = _shot_cut_number( float( fields['threshold'] ), 'shot_cut_threshold', upper=1 )
+        offset = _shot_cut_number( float( fields.get( 'scan_offset' ) or fields['offset'] or 0 ),
+                                   'preview_offset_seconds' )
+        bound = ( None if fields['max'] is None else
+                  _shot_cut_number( float( fields['max'] ), 'preview_max_seconds' ) )
+    except ValueError:
+        return None
     return {
-        'file_hash': match.group( 'hash' ),
-        'fps': float( match.group( 'fps' ) ),
-        'threshold': float( match.group( 'threshold' ) ),
-        'max_seconds': float( max_seconds ) if max_seconds else None,
-        'preview_suffix': match.group( 'preview' ) or '',
-        'offset_seconds': float( offset ) if offset else 0.0,
+        'file_hash': fields['hash'],
+        'fps': fps,
+        'threshold': threshold,
+        'max_seconds': bound,
+        'preview_suffix': fields['preview'] or '',
+        'offset_seconds': offset,
+        'version': 1 if legacy else _SHOT_CUT_VERSION,
     }
 
 
-_SHOT_CUT_NAME = re.compile(
-    r'^(?P<hash>[0-9a-f]+)-(?P<fps>[0-9.e+]+)-(?P<threshold>[0-9]+\.[0-9]{3})'
-    r'(?:-max(?P<max>[0-9.e+]+)s)?'
-    r'(?P<preview>-preview(?:@(?P<offset>[0-9.]+)s)?(?:\+(?:[0-9.]+s|all))?)?$' )
+def discover_shot_cut_caches( threshold, *, file_hash=None, fps=None ):
+    """Current scans at an exact threshold, newest first, optionally limited by hash and cadence."""
+    threshold = _shot_cut_number( threshold, 'shot_cut_threshold', upper=1 )
+    if file_hash is None:
+        directory = glob.escape( betaconst.shot_cut_dir )
+        pattern = os.path.join( directory, f'*-{_SHOT_CUT_MARKER}-*.gz' )
+    else:
+        pattern = glob.escape( _shot_cut_prefix( file_hash, fps, threshold ) ) + '*.gz'
+    found = []
+    for path in glob.glob( pattern ):
+        parsed = parse_shot_cut_path( path )
+        if not parsed or parsed['version'] != _SHOT_CUT_VERSION or parsed['threshold'] != threshold:
+            continue
+        if file_hash is not None and parsed['file_hash'] != file_hash:
+            continue
+        if fps is not None and parsed['fps'] != fps:
+            continue
+        try:
+            info = os.stat( path )
+        except OSError:
+            continue  # The entry may have disappeared since discovery.
+        if stat.S_ISREG( info.st_mode ):
+            found.append( ( -info.st_mtime_ns, path, parsed ) )
+    found.sort( key=lambda item: item[ :2 ] )
+    return [ ( path, parsed ) for _, path, parsed in found ]
 
 
 def shot_cut_caches_for( file_hash, fps, threshold ):
@@ -663,30 +911,9 @@ def shot_cut_caches_for( file_hash, fps, threshold ):
     Returns:
         A list of (path, parsed) pairs, parsed as parse_shot_cut_path.
     """
-    if fps is None:
-        prefix = os.path.join( betaconst.shot_cut_dir, '%s-'%( file_hash, ) )
-    else:
-        prefix = os.path.join( betaconst.shot_cut_dir, '%s-%g-%.3f'%( file_hash, fps, threshold ) )
-    found = []
-    for path in glob.glob( glob.escape( prefix ) + '*.gz' ):
-        parsed = parse_shot_cut_path( path )
-        if not parsed or parsed['file_hash'] != file_hash:
-            continue
-        if fps is not None and abs( parsed['fps'] - float( fps ) ) > 1e-9:
-            continue
-        if abs( parsed['threshold'] - float( threshold ) ) > 5e-4:
-            continue
-        found.append( ( path, parsed ) )
-    # No bound means the scan ran to the end of the file. That includes
-    # a '-preview+all' scan of a file shorter than its slice, which betatv
-    # processes whole, so it is a whole-file measurement too.
-    newest_first = lambda item: os.path.getmtime( item[0] )
-    whole = [ item for item in found if item[1]['max_seconds'] is None ]
-    if fps is None:
-        whole.sort( key=newest_first, reverse=True )
-    sliced = sorted( ( item for item in found if item not in whole ),
-                     key=newest_first, reverse=True )
-    return whole + sliced
+    found = discover_shot_cut_caches( threshold, file_hash=file_hash, fps=fps )
+    found.sort( key=lambda item: item[1]['max_seconds'] is not None or item[1]['offset_seconds'] != 0 )
+    return found
 
 
 def transcode_path_for( file_hash ):
@@ -821,6 +1048,18 @@ def video_output_paths( censored_folder, stem, file_hash, sizes, fps,
     """
     base = video_output_basename( stem, file_hash, sizes, fps, det_key,
                                   cen_key, enc_key, preview_suffix, output_label, mode_marker )
+    if preview_suffix:
+        # Keep the exact slice in the name even when a long source stem would
+        # push the chunk metadata's atomic write past a 255-byte component.
+        reserve = len( os.fsencode( f'.video.part0000.{chunk_container}.meta.json.tmp' ) )
+        if len( os.fsencode( base ) ) + reserve > 255:
+            tail = base[len( stem ):]
+            stem_key = '-' + bu_hash.dictionary_hash( stem, 16 )
+            budget = 255 - reserve - len( os.fsencode( stem_key + tail ) )
+            if budget >= 0:
+                while len( os.fsencode( stem ) ) > budget:
+                    stem = stem[:-1]
+                base = stem + stem_key + tail
     final_path = os.path.join( censored_folder, base + '.mp4' )
     intermediate_path = os.path.join( censored_folder, base + '.video.' + chunk_container )
     return final_path, intermediate_path
@@ -1130,7 +1369,7 @@ def discover_cached_configurations( fps=None, min_prob=None, include_preview=Fal
     if fps is None:
         fps = getattr( betaconfig, 'video_censor_fps', None )
     if min_prob is None:
-        min_prob = getattr( betaconfig, 'global_min_prob', betaconst.global_min_prob )
+        min_prob = bu_detector.global_min_prob()
     names = backend_names or bu_detector.registered_backend_names()
 
     # {(backend, size, key, preview): set(file_hash)}
@@ -1181,7 +1420,7 @@ def all_detection_caches( backend_names=None, min_prob=None, include_preview=Fal
     different floor is a different set of raw detections.
     """
     if min_prob is None:
-        min_prob = getattr( betaconfig, 'global_min_prob', betaconst.global_min_prob )
+        min_prob = bu_detector.global_min_prob()
     names = set( backend_names or bu_detector.registered_backend_names() )
     found = []
     for path in glob.glob( os.path.join( VID_HASH_DIR, '*.gz' ) ):
@@ -1390,7 +1629,7 @@ def videos_for_configuration( configuration, fps=None, min_prob=None, include_pr
         rates the videos came from.
     """
     if min_prob is None:
-        min_prob = getattr( betaconfig, 'global_min_prob', betaconst.global_min_prob )
+        min_prob = bu_detector.global_min_prob()
     if include_preview:
         rate = fps if fps is not None else betaconfig.video_censor_fps
         videos, preview_used_for = discover_full_run_videos(
@@ -1940,7 +2179,7 @@ def build_hash_to_video_path( target_hashes ):
 
 
 def load_cached_raw_boxes( file_hash, picture_sizes, fps, min_prob, backend_name,
-                           preview_suffix='' ):
+                           preview_suffix='', *, require_exact_fps=False ):
     """
     Load and flatten every size's cached raw boxes for one video.
 
@@ -1951,6 +2190,9 @@ def load_cached_raw_boxes( file_hash, picture_sizes, fps, min_prob, backend_name
     analysis tooling, which wants to read whatever is on disk, and is
     why missing_sizes is returned: a caller that needs to know it got a
     partial or mismatched picture can say so.
+
+    With require_exact_fps, fallback caches must record the requested
+    sample rate in their run key. The rounded filename can match another rate.
 
     Returns:
         A (raw_boxes, missing_sizes) pair.
@@ -1963,9 +2205,12 @@ def load_cached_raw_boxes( file_hash, picture_sizes, fps, min_prob, backend_name
             path = None
             for candidate in sorted( glob.glob( _cache_glob( backend_name, size, fps, min_prob ) ) ):
                 parsed = parse_cache_name( candidate, backend_name, size, fps, min_prob )
-                if parsed and parsed[0] == file_hash and parsed[2] == preview_suffix:
-                    path = candidate
-                    break
+                if not parsed or parsed[0] != file_hash or parsed[2] != preview_suffix:
+                    continue
+                if require_exact_fps and _identity_for_detection_key( parsed[1] ).get( 'sample_fps' ) != fps:
+                    continue
+                path = candidate
+                break
         if path is None:
             missing_sizes.append( size )
             continue

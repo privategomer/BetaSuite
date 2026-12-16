@@ -33,7 +33,7 @@ def _namespace():
     """A betaconfig-shaped namespace with the kinds of value the merge treats differently."""
     return {
         'detector_backend': { 'selected': 'nudenet_v3', 'defaults': { 'nn_batch_size': 2 },
-                              'nudenet_v3': { 'nn_batch_size': 4, 'candidate_floor': 0.2 } },
+                              'nudenet_v3': { 'nn_batch_size': 4, 'nms_iou': 0.2 } },
         'person_backend': { 'selected': 'yolo11_seg', 'yolo11_seg': { 'batch_size': 4 } },
         'default_censor_style': { 'type': 'blur', 'method': 'triple_box', 'strength': 65 },
         'items_to_censor': [ 'exposed_vulva', 'exposed_breast' ],
@@ -62,8 +62,8 @@ class TempDir( unittest.TestCase ):
         self.path = os.path.join( self.dir, 'betaconfig_local.py' )
         # Never this machine's real ../resources file.
         self.legacy = os.path.join( self.dir, 'betaconfig_machine.py' )
-        saved = bu_local.LOADED
-        self.addCleanup( setattr, bu_local, 'LOADED', saved )
+        self.saved_loaded = bu_local.LOADED
+        self.addCleanup( setattr, bu_local, 'LOADED', self.saved_loaded )
 
     def write( self, text, path=None ):
         with open( path or self.path, 'w', encoding='utf-8' ) as handle:
@@ -80,17 +80,16 @@ class TempDir( unittest.TestCase ):
 class LiveConfig( TempDir ):
     """Applies a local file to the real betaconfig module, and puts it back."""
 
-    NAMES = ( 'detector_backend', 'render_workers', 'encode_video_codec', 'encode_preset', 'encode_crf',
-              'global_min_prob', 'console_palette', 'default_min_prob' )
-
     def setUp( self ):
         super().setUp()
-        self.saved = { name: copy.deepcopy( getattr( betaconfig, name ) ) for name in self.NAMES }
+        namespace = vars( betaconfig )
+        self.saved = copy.deepcopy( { name: namespace[name] for name in bu_local.known_names( namespace ) } )
         self.addCleanup( self._restore )
 
     def _restore( self ):
-        for name, value in self.saved.items():
-            setattr( betaconfig, name, value )
+        # Local overrides mutate nested dictionaries in place, even after a restore.
+        vars( betaconfig ).update( copy.deepcopy( self.saved ) )
+        bu_local.LOADED = self.saved_loaded
         bu_config.invalidate_config_caches()
 
     def apply_live( self, text ):
@@ -148,13 +147,10 @@ class TestWhereItLives( unittest.TestCase ):
         out = subprocess.run( [ sys.executable, '-c',
                                 "import betaconfig as c; print(c.encode_video_codec, c.encode_crf, c.default_min_prob, "
                                 "c.detector_backend['nudenet_v3']['nn_batch_size'], "
-                                "c.detector_backend['nudenet_v3']['candidate_floor'])" ],
+                                "c.detector_backend['nudenet_v3']['nms_mode'])" ],
                               cwd=REPO, env=env, capture_output=True, text=True, timeout=120 )
         self.assertEqual( out.returncode, 0, out.stderr )
-        # candidate_floor is not in the local file, so it keeps whatever
-        # betaconfig.py says: read from the source, not pinned.
-        floor = _shipped_values()['detector_backend']['nudenet_v3']['candidate_floor']
-        self.assertEqual( out.stdout.split(), [ 'h264_nvenc', '21', '0.3', '8', str( floor ) ] )
+        self.assertEqual( out.stdout.split(), [ 'h264_nvenc', '21', '0.3', '8', 'per_class' ] )
 
     def test_a_broken_file_never_stops_the_import( self ):
         # betaconfig is imported by every tool, including the one that
@@ -185,7 +181,7 @@ class TestWhatItMaySet( TempDir ):
         self.assertEqual( namespace['console_palette'], 'deuteranopia' )
         self.assertEqual( namespace['detector_backend'], {
             'selected': 'nudenet_v3', 'defaults': { 'nn_batch_size': 1 },
-            'nudenet_v3': { 'nn_batch_size': 8, 'candidate_floor': 0.2 } } )
+            'nudenet_v3': { 'nn_batch_size': 8, 'nms_iou': 0.2 } } )
         self.assertEqual( loaded.replaced[ ( 'render_workers', ) ], 0 )
         self.assertEqual( loaded.replaced[ ( 'detector_backend', 'nudenet_v3', 'nn_batch_size' ) ], 4 )
         self.assertEqual( loaded.set_names(), [ 'console_palette', 'default_min_prob', 'detector_backend',
@@ -440,6 +436,44 @@ class TestPrecedence( LiveConfig ):
         self.assertEqual( betaconfig.render_workers, 6 )
 
 
+class TestLiveConfigRestoration( unittest.TestCase ):
+
+    def setUp( self ):
+        # Keep a restoration failure from changing the caller's config.
+        self.addCleanup( bu_config.invalidate_config_caches )
+        self.enterContext( mock.patch.multiple(
+            betaconfig,
+            detector_backend=copy.deepcopy( betaconfig.detector_backend ),
+            video_censor_fps=betaconfig.video_censor_fps ) )
+        self.fixture = TestPrecedence()
+        self.addCleanup( self.fixture.doCleanups )
+        self.fixture.setUp()
+
+    def test_repeated_restores_keep_the_nested_snapshot_intact( self ):
+        before = copy.deepcopy( betaconfig.detector_backend )
+        loaded_before = bu_local.LOADED
+        hits = before['nudenet_v3']['item_overrides']['exposed_breast']['min_track_hits']
+        override = 1 if hits != 1 else 2
+        update = ( "detector_backend = { 'nudenet_v3': { 'item_overrides': "
+                   "{ 'exposed_breast': { 'min_track_hits': %d } } } }\n" % override )
+        self.fixture._restore()
+        for _ in range( 2 ):
+            loaded = self.fixture.apply_live( update )
+            self.assertEqual( loaded.problems, [] )
+            self.assertNotEqual( betaconfig.detector_backend, before )
+            self.fixture._restore()
+            self.assertEqual( betaconfig.detector_backend, before )
+            self.assertIs( bu_local.LOADED, loaded_before )
+
+    def test_cleanup_restores_the_cli_fps( self ):
+        before = betaconfig.video_censor_fps
+        override = 12 if before != 12 else 13
+        self.fixture.flags( '--video-censor-fps', str( override ) )
+        self.assertEqual( betaconfig.video_censor_fps, override )
+        self.assertTrue( self.fixture.doCleanups() )
+        self.assertEqual( betaconfig.video_censor_fps, before )
+
+
 class TestCacheKeysAndStats( LiveConfig ):
     """Overrides reach the keys and the stats record through the effective values."""
 
@@ -492,6 +526,18 @@ class TestValidation( LiveConfig ):
             self.path, ), text )
         self.assertIn( 'render_workers must be at least 0, got -2', text )
         self.assertIn( "%s sets console_palette, render_workers; an error naming one of those"%( self.path, ), text )
+
+    def test_rejected_values_in_cli_errors_and_startup_summary( self ):
+        self.apply_live( "encode_crf = 'private/token'\nitems_to_censor = 0\n"
+                         "default_min_prob_continue = 1e309\nblur_approximation_min_kernel = 4\n" )
+        with self.assertLogs( 'betasuite', level='INFO' ) as logs, self.assertRaises( SystemExit ):
+            bu_config.validate_config()
+        text = '\n'.join( logs.output )
+        self.assertNotIn( 'private/token', text )
+        self.assertIn( 'encode_crf must be a whole number, got <str of 13>', text )
+        self.assertIn( 'items_to_censor must be a list of labels, got 0', text )
+        self.assertIn( 'default_min_prob_continue must be a finite number above 0 and below 1, got inf', text )
+        self.assertIn( 'blur_approximation_min_kernel must be an odd number at least 3, got 4', text )
 
     def test_warnings_reach_the_log( self ):
         self.write( "encode_crf = 21\n", self.legacy )
@@ -701,6 +747,24 @@ class TestTool( ToolCase ):
         self.assertEqual( ( status, self.text() ), ( 0, "encode_crf = 21\n" ) )
         self.assertIn( 'already exists', out )
 
+    def test_retired_detector_leaf_is_actionable_and_can_be_removed( self ):
+        old = 'detector_backend.nudenet_v3.candidate_floor'
+        text = "detector_backend = {'nudenet_v3': {'candidate_floor': 0.19, 'nms_iou': 0.32}}\n"
+        self.write( self.path, text )
+        for command in ( 'show', 'check' ):
+            status, out, _ = self.run_tool( command )
+            self.assertEqual( 0, status, out )
+            for phrase in ( old, '0.19', 'global_min_prob' ):
+                self.assertIn( phrase, out )
+        status, out, _ = self.run_tool( 'set', old + '=0.17' )
+        self.assertNotEqual( 0, status )
+        self.assertIn( '0.17', out )
+        self.assertEqual( text, self.text() )
+        self.assertEqual( 0, self.run_tool( 'unset', old )[0] )
+        self.assertEqual( 0, self.run_tool( 'set', 'global_min_prob=0' )[0] )
+        self.assertEqual( { 'detector_backend': { 'nudenet_v3': { 'nms_iou': 0.32 } },
+                            'global_min_prob': 0 }, self.settings() )
+
     def test_set_writes_a_valid_change( self ):
         status, out, _asked = self.run_tool( 'set', 'encode_video_codec=h264_nvenc', 'encode_preset=p5',
                                              'encode_crf=21', 'console_palette=deuteranopia',
@@ -716,7 +780,7 @@ class TestTool( ToolCase ):
         self.run_tool( 'set', 'render_workers=3' )
         before = self.text()
         for bad in ( 'render_workers=-1', 'encode_preset=slow1', 'render_worker=3',
-                     'console_palette=plaid', 'detector_backend.nudenet_v3.candidate_floor=7' ):
+                     'console_palette=plaid', 'detector_backend.nudenet_v3.nms_iou=7' ):
             status, out, _asked = self.run_tool( 'set', bad )
             self.assertEqual( status, 1, bad )
             self.assertIn( 'not written', out )
@@ -837,6 +901,16 @@ class TestMigrate( ToolCase ):
                "render_decode_threads = 0  # tune_machine 20010101_120000\n"
                "encode_video_codec = 'h264_nvenc'\nencode_preset = 'p5'\nencode_crf = 21\n"
                "render_chunk_seconds = 180\n" )
+
+    def test_migration_reports_the_removed_floor_and_keeps_the_other_settings( self ):
+        text = "detector_backend = {'nudenet_v3': {'candidate_floor': 0.18, 'nms_iou': 0.39}}\n"
+        self.write( self.legacy, text )
+        status, out, _asked = self.run_tool( 'migrate' )
+        self.assertEqual( 0, status, out )
+        self.assertEqual( { 'detector_backend': { 'nudenet_v3': { 'nms_iou': 0.39 } } }, self.settings() )
+        for phrase in ( 'detector_backend.nudenet_v3.candidate_floor', '0.18', 'global_min_prob' ):
+            self.assertIn( phrase, out )
+        self.assertEqual( text, self.text( self.legacy + '.migrated' ) )
 
     def test_it_moves_the_values_and_renames_the_old_file( self ):
         self.write( self.legacy, self.LEGACY )

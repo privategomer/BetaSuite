@@ -188,6 +188,46 @@ button.primary:disabled {
   gap: 0.5rem;
 }
 
+.photo-viewer {
+  overflow-y: auto;
+}
+
+.photo-viewer .player-stage {
+  min-block-size: 12rem;
+}
+
+.photo-navigation {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.photo-version {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.photo-version select {
+  max-inline-size: 100%;
+  font: inherit;
+  padding: 0.25rem;
+}
+
+.photo-load-error {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 1rem;
+}
+
+.photo-load-error .player-error {
+  margin: 0;
+  padding: 0;
+}
+
 .player-scrub {
   flex: 1;
   min-inline-size: 6rem;
@@ -243,8 +283,12 @@ button.primary:disabled {
   gap: 0.375rem;
 }
 
-.feedback-cancel {
-  margin-inline-start: auto;
+.feedback-footer {
+  display: flex;
+  justify-content: flex-end;
+  margin-block-start: 0.5rem;
+  padding-block-start: 0.5rem;
+  border-block-start: 1px solid var(--color-border);
 }
 
 .feedback-marks {
@@ -335,6 +379,16 @@ button.primary:disabled {
 .app-nav {
   display: flex;
   gap: 0.25rem;
+  min-inline-size: 0;
+  overflow-x: auto;
+  /* Leave room for the focus rings inside the scrollport. */
+  padding: 5px;
+  margin: -5px;
+}
+
+.nav-tab {
+  flex: none;
+  white-space: nowrap;
 }
 
 .nav-tab[aria-current="page"] {
@@ -372,19 +426,42 @@ button.link {
 
 /* Settings */
 
+.all-settings-view,
 .all-settings {
   flex: 1;
   min-block-size: 0;
-  overflow-y: auto;
   display: flex;
   flex-direction: column;
   gap: 1rem;
 }
 
+.all-settings-view,
+.settings-view {
+  --settings-focus-gutter: 5px;
+}
+
+.settings-search,
+.all-settings-view > .all-settings,
+.settings-tabs,
+.settings-panel {
+  overflow-y: auto;
+  /* The outline extends 3px plus its 2px offset beyond the control. */
+  padding: var(--settings-focus-gutter);
+  scroll-padding: var(--settings-focus-gutter);
+}
+
+.settings-search,
+.settings-tabs {
+  /* Keep results or the selected panel reachable when controls wrap. */
+  max-block-size: 50%;
+  flex-shrink: 0;
+}
+
+.settings-search .settings-intro {
+  margin-block-end: 1rem;
+}
+
 .settings-filters {
-  position: sticky;
-  inset-block-start: 0;
-  z-index: 1;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -395,7 +472,7 @@ button.link {
 
 .settings-filters input[type="search"] {
   flex: 1 1 16rem;
-  min-inline-size: 12rem;
+  min-inline-size: min(12rem, 100%);
 }
 
 .settings-filters .filter {
@@ -424,6 +501,10 @@ button.link {
   border: 1px solid var(--color-border);
   border-radius: 8px;
   background: var(--color-surface);
+}
+
+.setting-row.help-origin {
+  border-color: var(--color-accent);
 }
 
 .setting-row.inactive .setting-label,
@@ -464,9 +545,27 @@ button.link {
 
 .setting-tip,
 .setting-note,
-.setting-layers {
+.setting-guidance {
   margin: 0;
   color: var(--color-text-muted);
+}
+
+.setting-guidance {
+  font-size: 0.875rem;
+}
+
+.settings-intro {
+  margin: 0;
+  color: var(--color-text-muted);
+}
+
+.settings-fold + .settings-fold {
+  margin-block-start: 1rem;
+}
+
+.settings-fold h3 {
+  margin-block: 0.75rem 0.35rem;
+  font-size: 1rem;
 }
 
 .setting-instance {
@@ -555,7 +654,7 @@ button.link {
 .rule {
   display: flex;
   flex-wrap: wrap;
-  align-items: flex-end;
+  align-items: flex-start;
   gap: 0.5rem 0.75rem;
   padding: 0.5rem;
   border: 1px solid var(--color-border);
@@ -569,8 +668,19 @@ button.link {
   font-size: 0.9rem;
 }
 
+.rule-field {
+  max-inline-size: min(100%, 20rem);
+}
+
 .rule-field input[type="number"] {
   inline-size: 7rem;
+}
+
+.rule-cutoffs {
+  display: grid;
+  gap: 0.5rem;
+  flex-basis: 100%;
+  overflow-wrap: anywhere;
 }
 
 .rule-group,
@@ -607,7 +717,6 @@ button.link {
   flex-wrap: wrap;
   gap: 0.25rem;
   border-block-end: 1px solid var(--color-border);
-  padding-block-end: 0.5rem;
 }
 
 .settings-tabs [role="tab"][aria-selected="true"] {
@@ -618,7 +727,6 @@ button.link {
 .settings-panel {
   flex: 1;
   min-block-size: 0;
-  overflow-y: auto;
 }
 
 .fold-toggle {
@@ -651,6 +759,18 @@ button.link {
   flex-direction: column;
   border-inline-start: 1px solid var(--color-border);
   background: var(--color-surface);
+}
+
+@media (max-width: 760px) {
+  .app-body:has(.help-panel) {
+    flex-direction: column;
+  }
+
+  .help-panel {
+    flex-basis: 42%;
+    border-inline-start: 0;
+    border-block-start: 1px solid var(--color-border);
+  }
 }
 
 .help-head {
@@ -746,7 +866,9 @@ button.link {
 /* What to hide */
 
 .hide-view {
+  container-type: inline-size;
   overflow-y: auto;
+  scroll-padding-block-end: 7rem;
   gap: 0.75rem;
 }
 
@@ -755,10 +877,52 @@ button.link {
   font-size: 1.2rem;
 }
 
+/* Reserve space for the review bar even when its cost wraps. */
+.hide-scroll {
+  flex: 1;
+  min-block-size: 0;
+  container-type: size;
+  overflow-y: auto;
+  scroll-padding-block-end: min(7rem, 30%);
+}
+
+.hide-scroll .hide-title {
+  margin-block-end: 0.75rem;
+}
+
 .hide-screen {
+  flex: none;
   display: flex;
   flex-direction: column;
-  gap: 1rem;
+  gap: 0.75rem;
+  overflow-wrap: anywhere;
+}
+
+.hide-screen h3,
+.hide-customize .label-status {
+  margin: 0;
+}
+
+.hide-screen select,
+.style-editor select,
+.style-editor input {
+  max-inline-size: 100%;
+  font: inherit;
+  padding: 0.25rem;
+}
+
+.hide-screen .setting-actions {
+  align-items: center;
+  flex-wrap: wrap;
+  font-size: 0.875rem;
+}
+
+.hide-screen .setting-head {
+  gap: 0.5rem 1rem;
+}
+
+.hide-screen .setting-actions:empty {
+  display: none;
 }
 
 .view-intro,
@@ -776,6 +940,8 @@ button.link {
 }
 
 .art-styles {
+  min-inline-size: 0;
+  align-items: center;
   display: flex;
   flex-wrap: wrap;
   gap: 0.75rem;
@@ -787,7 +953,6 @@ button.link {
 
 .art-style {
   display: flex;
-  flex-direction: column;
   align-items: center;
   gap: 0.25rem;
   padding: 0.35rem;
@@ -813,8 +978,8 @@ button.link {
 .art-style img,
 .art-style-placeholder {
   display: block;
-  inline-size: 3.5rem;
-  block-size: 7rem;
+  inline-size: 1.8rem;
+  block-size: 3.6rem;
   object-fit: contain;
   background: var(--color-bg);
 }
@@ -909,15 +1074,50 @@ button.link {
 
 .hide-layout {
   display: grid;
-  grid-template-columns: minmax(16rem, 2fr) 3fr;
+  grid-template-columns: minmax(18rem, 2fr) minmax(0, 3fr);
   gap: 1.25rem;
   align-items: start;
 }
 
-@media (max-width: 60rem) {
+@container (max-width: 48rem) {
   .hide-layout {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
+
+  .hide-layout .hide-figures {
+    position: static;
+  }
+}
+
+.hide-figures:has(.comparison-pair) .hide-figure-pair {
+  display: none;
+}
+
+@container (width > 48rem) {
+  .hide-scroll .hide-figures {
+    max-block-size: 100cqh;
+    overflow-y: auto;
+  }
+
+  .hide-scroll .hide-figure-pair {
+    inline-size: min(100%, 44vh, max(12rem, 100cqh - 16rem));
+  }
+
+  .hide-scroll .figure-compare img {
+    max-block-size: max(12rem, 100cqh - 16rem);
+  }
+}
+
+.figure-compare,
+.look-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 0.5rem;
+}
+
+.figure-compare .look-comparison:has(.comparison-pair) {
+  flex-basis: 100%;
 }
 
 .hide-figures {
@@ -932,6 +1132,18 @@ button.link {
   display: flex;
   flex-wrap: wrap;
   gap: 0.75rem;
+}
+
+.hide-go-tiles {
+  align-self: center;
+  min-block-size: 44px;
+  max-inline-size: 100%;
+}
+
+/* The jump from the figures needs a visible destination even after a click. */
+.hide-tile-switch:focus-within {
+  outline: 3px solid var(--color-focus);
+  outline-offset: 2px;
 }
 
 .segmented {
@@ -984,6 +1196,8 @@ button.link {
 }
 
 .hide-figure-pair {
+  inline-size: min(100%, 44vh);
+  align-self: center;
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 0.5rem;
@@ -1044,19 +1258,27 @@ button.link {
   font-size: 1rem;
 }
 
-.hide-group h4 {
-  margin-block: 0.75rem 0.35rem;
-  font-size: 0.9rem;
-  color: var(--color-text-muted);
-}
-
-.hide-grid {
+.hide-tiles > div:last-child {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(9.5rem, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(11rem, 100%), 1fr));
   gap: 0.6rem;
 }
 
+.hide-group,
+.hide-grid {
+  display: contents;
+}
+
+.hide-group h4 {
+  position: absolute;
+  clip-path: inset(50%);
+  inline-size: 1px;
+  block-size: 1px;
+  overflow: hidden;
+}
+
 .hide-tile {
+  min-inline-size: 0;
   display: flex;
   flex-direction: column;
   gap: 0.35rem;
@@ -1083,13 +1305,19 @@ button.link {
   border-style: dashed;
 }
 
-.hide-tile-role {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 0.35rem;
-  font-weight: 600;
+.hide-tile[class*="role-"] .hide-tile-switch {
+  font-weight: 400;
+  line-height: 1.25;
+  overflow-wrap: anywhere;
+}
+
+.reverse-summary {
+  margin: 0;
+  padding: 0.75rem;
+  border-inline-start: 3px solid var(--color-accent);
+  background: var(--color-surface);
+  overflow-wrap: anywhere;
+  line-height: 1.45;
 }
 
 .hide-mode {
@@ -1097,7 +1325,7 @@ button.link {
   flex-wrap: wrap;
   align-items: center;
   gap: 0.75rem;
-  margin-block-end: 0.75rem;
+  margin-block-end: 0;
 }
 
 .hide-mode .hide-hint {
@@ -1128,6 +1356,13 @@ button.link {
   gap: 0.35rem;
 }
 
+.person-windows-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem 0.75rem;
+}
+
 .person-windows-switch {
   display: flex;
   align-items: center;
@@ -1146,6 +1381,14 @@ button.link {
 
 .hide-tile.unavailable .hide-tile-art {
   opacity: 0.45;
+}
+
+.hide-tile-art {
+  inline-size: min(100%, 7rem);
+  /* Keep the grid tall while previews are replaced. Otherwise WebKit can
+     clamp the scroll position and hide the focused controls below it. */
+  aspect-ratio: 1;
+  align-self: center;
 }
 
 .hide-tile-art img,
@@ -1169,6 +1412,7 @@ button.link {
 
 .hide-tile-switch {
   display: flex;
+  min-block-size: 44px;
   align-items: center;
   gap: 0.35rem;
   font-weight: 600;
@@ -1176,10 +1420,40 @@ button.link {
 
 .hide-tile-look {
   display: flex;
-  flex-direction: column;
+  margin-block-start: auto;
+  align-items: center;
+  flex-wrap: wrap;
   gap: 0.15rem;
   font-size: 0.85rem;
   color: var(--color-text-muted);
+}
+
+.hide-tile-look select {
+  min-inline-size: 0;
+  flex: 1;
+}
+
+.tile-customize {
+  align-self: start;
+}
+
+.tagged-stickers {
+  min-inline-size: 0;
+}
+
+.tagged-sticker-samples {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.25rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.tagged-sticker-samples .sticker-thumbnail,
+.tagged-sticker-samples .sticker-thumbnail img {
+  height: 2.75rem;
+  overflow: hidden;
 }
 
 .hide-tile-note {
@@ -1202,33 +1476,211 @@ button.link {
   background: var(--color-surface);
 }
 
-.hide-more h3 {
-  margin-block: 0.5rem;
-  font-size: 1rem;
+.draft-bar,
+.suspended-notice {
+  flex: none;
+  max-block-size: 30vh;
+  overflow-wrap: anywhere;
+  padding: 0.4rem 0.6rem;
+  flex-wrap: nowrap;
+  align-items: stretch;
+}
+
+.draft-panel {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-inline-size: 0;
+}
+
+.draft-details {
+  overflow: auto;
+  scroll-padding-block: 0.35rem;
+}
+
+.draft-content {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem 0.75rem;
+}
+
+.draft-scroll-hint {
+  border-block-start: 1px solid var(--color-border);
+  padding-block-start: 0.15rem;
+  font-size: 0.85rem;
+  color: var(--color-text-muted);
+}
+
+.draft-dialog[open] {
+  display: flex;
+  flex-direction: column;
+  overflow-wrap: anywhere;
+}
+
+.draft-dialog .draft-panel {
+  flex: 1 1 auto;
+  min-block-size: 0;
+}
+
+.draft-dialog p {
+  margin-block: 0;
+}
+
+.draft-actions {
+  display: flex;
+  gap: 0.4rem;
+  align-self: center;
+}
+
+@media (max-width: 900px) {
+  .draft-actions {
+    flex-direction: column;
+    max-inline-size: 35%;
+  }
+
+  .draft-actions button {
+    padding: 0.25em 0.6em;
+  }
+}
+
+.draft-bar .cost-notice {
+  flex: 1 1 16rem;
+  margin: 0;
+}
+
+.hide-customize .label-status {
+  display: flex;
+  align-items: baseline;
+  gap: 0.35rem 0.8rem;
+  flex-wrap: wrap;
+}
+
+.hide-customize summary {
+  color: var(--color-accent);
+  cursor: pointer;
+}
+
+.hide-customize code {
+  font-size: 0.85rem;
+}
+
+.hide-customize,
+.hide-frame,
+.hide-advanced {
+  scroll-margin-block-start: 0.75rem;
+}
+
+.hide-customize {
+  gap: 0.65rem;
+}
+
+.hide-advanced .fold-toggle,
+.look-advanced summary {
+  inline-size: 100%;
+  text-align: start;
+  cursor: pointer;
+  color: var(--color-accent);
+  font-weight: 600;
+}
+
+.look-advanced {
+  flex-basis: 100%;
+  border-block-start: 1px solid var(--color-border);
+  padding-block-start: 0.65rem;
+  min-inline-size: 0;
+}
+
+.look-fields,
+.look-workspace {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  align-items: start;
+}
+
+.look-fields {
+  padding-block: 0.75rem;
 }
 
 .style-editor {
   display: flex;
   flex-direction: column;
-  gap: 0.5rem;
+  gap: 0.6rem;
+  overflow-wrap: anywhere;
 }
 
-.style-preview {
-  margin: 0;
-  display: flex;
-  align-items: center;
-  gap: 0.75rem;
+.look-sample {
+  flex: 0 1 16rem;
+  min-inline-size: 0;
+}
+
+.look-sample:has(.comparison-pair) {
+  flex: 1 1 32rem;
+}
+
+.look-comparison .hide-hint {
+  margin-block-start: 0.45rem;
   font-size: 0.85rem;
-  color: var(--color-text-muted);
 }
 
-.style-preview img {
-  inline-size: 8rem;
-  aspect-ratio: 1;
+.look-comparison figure {
+  margin: 0;
+  min-inline-size: 0;
+  text-align: center;
+}
+
+.look-comparison figcaption {
+  margin-block: 0.4rem;
+  font-weight: 600;
+  font-size: 0.9rem;
+}
+
+.look-comparison img {
+  display: block;
+  margin-inline: auto;
+  inline-size: 100%;
+  max-block-size: 58vh;
+  object-fit: contain;
   border-radius: 6px;
 }
 
+.style-preview {
+  --preview-width: 11rem;
+}
+
+/* Reserve the full figure height while the frame redraws. Otherwise
+   replacing the sample moves the focused tile below the viewport. */
+.hide-frame .style-preview figure {
+  display: grid;
+  grid-template-rows: auto 15rem;
+}
+
+.hide-tile-switch {
+  scroll-margin-block: 0.5rem;
+}
+
+/* In a narrow window the square sample stacks above the editor. Reserve
+   its row during a redraw so the controls below stay in place. */
+.hide-customize .style-preview figure {
+  display: grid;
+  grid-template-rows: auto minmax(var(--preview-width), auto);
+}
+
+.style-preview img {
+  max-inline-size: var(--preview-width);
+  max-block-size: 15rem;
+}
+
+.comparison-pair {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.6rem;
+}
+
 .style-card {
+  flex: 1 1 28rem;
+  min-inline-size: 0;
   display: flex;
   flex-wrap: wrap;
   gap: 0.5rem 1rem;
@@ -1239,10 +1691,16 @@ button.link {
 }
 
 .style-field {
+  flex: 1 1 13rem;
+  min-inline-size: 0;
   display: flex;
   flex-direction: column;
   gap: 0.15rem;
   font-size: 0.85rem;
+}
+
+.style-field .editor-hint {
+  margin: 0;
 }
 
 .style-field input[type="number"] {
@@ -1251,7 +1709,8 @@ button.link {
 
 /* Unapplied changes */
 
-.unsaved-dialog {
+.unsaved-dialog,
+.queue-confirm {
   max-inline-size: 32rem;
   padding: 1rem 1.25rem;
   border: 1px solid var(--color-border);
@@ -1260,11 +1719,13 @@ button.link {
   color: var(--color-text);
 }
 
-.unsaved-dialog::backdrop {
+.unsaved-dialog::backdrop,
+.queue-confirm::backdrop {
   background: rgb(0 0 0 / 45%);
 }
 
-.unsaved-dialog h2 {
+.unsaved-dialog h2,
+.queue-confirm h2 {
   margin-block: 0 0.5rem;
   font-size: 1.1rem;
 }
@@ -1429,23 +1890,32 @@ button.link {
   gap: 0.5rem;
 }
 
-/* Library (M7) */
+/* Library */
 .library {
-  display: flex;
-  flex-direction: column;
+  container-type: inline-size;
   gap: 0.75rem;
   padding: 1rem;
-  min-block-size: 0;
+  overflow: auto;
+}
+
+.library > :not(.library-body) {
+  flex: none;
 }
 
 .library-head,
 .library-actions,
-.folders-actions,
+.library-quick-filters,
 .library-filters {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 0.5rem;
+}
+
+.library-quick-filters button[aria-pressed="true"] {
+  border-color: var(--color-accent);
+  box-shadow: inset 0 -2px 0 var(--color-accent);
+  font-weight: 600;
 }
 
 .library-head {
@@ -1471,25 +1941,21 @@ button.link {
 }
 
 .library-body {
+  flex: 1;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(16rem, 22rem);
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr) minmax(16rem, 22rem);
   gap: 1rem;
   align-items: start;
+  /* Wrapped controls or open folders can fill the page above the grid.
+     Keep the panes usable in that case by letting Library scroll too. */
+  min-block-size: min(16rem, 50dvb);
 }
 
-.library-table-wrap {
-  overflow: auto;
-}
-
-/* The full-catalog probe needs the table's scrollport bounded by the
-   window when it renders every page at once. */
-.library-measuring .library-body {
-  min-block-size: 0;
-  grid-template-rows: minmax(0, 1fr);
-}
-
-.library-measuring .library-table-wrap {
+.library-table-wrap,
+.library-side {
+  min-inline-size: 0;
   max-block-size: 100%;
+  overflow: auto;
 }
 
 .library-table {
@@ -1629,6 +2095,15 @@ button.nudged {
   justify-content: space-between;
 }
 
+.queue-actions button[aria-disabled="true"] {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.queue-status p {
+  margin: 0.35rem 0;
+}
+
 .queue-name,
 .item-path {
   overflow-wrap: anywhere;
@@ -1661,6 +2136,10 @@ button.nudged {
   list-style: none;
 }
 
+.folders > button {
+  align-self: start;
+}
+
 .folders li,
 .item-results li,
 .item-locations li,
@@ -1680,6 +2159,22 @@ button.nudged {
   overflow: auto;
   z-index: 5;
   box-shadow: 0 0 1rem rgb(0 0 0 / 25%);
+}
+
+.item-results .item-path {
+  flex-basis: 100%;
+  user-select: text;
+  white-space: pre-wrap;
+}
+
+.item-result-version {
+  margin-inline-start: 0.25em;
+  color: var(--color-text-muted);
+}
+
+.item-results li + li {
+  border-block-start: 1px solid var(--color-border);
+  padding-block-start: 0.4rem;
 }
 
 .item-drawer-head {
@@ -1710,9 +2205,22 @@ button.nudged {
   gap: 0.15rem;
 }
 
-@media (max-width: 60rem) {
+/* Stack by the actual Library width, including when Help is open. Keep
+   the table bounded so reaching the Queue never requires paging past it. */
+@container (max-width: 60rem) {
   .library-body {
-    grid-template-columns: minmax(0, 1fr);
+    flex: none;
+    min-block-size: 0;
+    grid-template: auto auto / minmax(0, 1fr);
+  }
+
+  .library-table-wrap {
+    max-block-size: 50dvb;
+  }
+
+  .library-side {
+    max-block-size: none;
+    overflow: visible;
   }
 }
 
@@ -2067,24 +2575,93 @@ button.danger {
   margin-inline-start: 0.5rem;
 }
 
-/* First run (firstrun/FirstRun.tsx): one column of steps before the app. */
-
-.firstrun-main {
-  display: flex;
-  flex-direction: column;
+.firstrun-main,
+.firstrun-setup {
   gap: 1rem;
-  max-inline-size: 60rem;
-  margin-inline: auto;
   padding-block: 1rem;
   padding-inline: 1.25rem;
 }
 
-.firstrun-main section > h2 {
+.firstrun-main {
+  max-inline-size: 60rem;
+  margin-inline: auto;
+}
+
+/* Contain the chooser's positioned elements in the setup scroll area. */
+.firstrun-setup {
+  position: relative;
+  overflow-y: auto;
+  scroll-padding-block: 1rem;
+  overflow-wrap: anywhere;
+}
+
+.firstrun-setup:focus-visible,
+.firstrun-hide-scroll:focus-visible {
+  outline-offset: -3px;
+}
+
+.firstrun-setup > * {
+  flex: none;
+}
+
+.firstrun-setup > :not(.firstrun-hide) {
+  inline-size: 100%;
+  max-inline-size: 60rem;
+  margin-inline: auto;
+}
+
+.firstrun-setup > section > p,
+.firstrun-hide .view-intro {
+  max-inline-size: 65ch;
+}
+
+.firstrun-main section > h2,
+.firstrun-setup section > h2 {
   margin-block: 0 0.5rem;
 }
 
-.firstrun-main .hide-view {
-  max-inline-size: none;
+.firstrun-setup > .firstrun-hide {
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  gap: 0.5rem;
+  min-block-size: 0;
+  container-type: inline-size;
+}
+
+.firstrun-hide-scroll {
+  display: flex;
+  position: relative;
+  flex: 1;
+  flex-direction: column;
+  gap: 0.75rem;
+  min-block-size: 4rem;
+  overflow-y: auto;
+  scroll-padding-block: 0.5rem;
+  padding-inline: 5px;
+}
+
+.firstrun-hide-scroll > * {
+  flex: none;
+}
+
+.firstrun-hide-scroll > .firstrun-model {
+  max-inline-size: 60rem;
+}
+
+.firstrun-hide .hide-figures,
+.firstrun-hide .hide-pending {
+  position: static;
+}
+
+.firstrun-hide .art-styles {
+  align-self: start;
+}
+
+.firstrun-hide-actions {
+  flex: none;
+  align-self: start;
+  gap: 0.35rem 0.75rem;
 }
 
 .firstrun-options {
@@ -2171,6 +2748,7 @@ button.danger {
 
 .firstrun-step-bytes {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 0.5rem;
   flex-basis: 100%;

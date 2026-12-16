@@ -2,7 +2,7 @@
 
 # Trigger confidence
 
-A trigger counts above this score.
+This score applies to trigger detections.
 
 **Regeneration cost.** Re-render affected media using saved body-part detections when reverse mode is on.
 

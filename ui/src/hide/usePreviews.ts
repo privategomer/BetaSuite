@@ -10,6 +10,7 @@ import { imageUrl, previewLook, type PreviewRequest, type PreviewResult } from '
 
 export interface Drawn {
   readonly url: string;
+  readonly art: string;
   readonly result: PreviewResult;
 }
 
@@ -19,6 +20,8 @@ export interface Previews {
   // An engine refusal, 'unknown' for anything else, null when drawn.
   readonly error: EngineError | 'unknown' | null;
   readonly busy: boolean;
+  readonly retry: () => void;
+  readonly geometry: ( id: string ) => PreviewResult | undefined;
 }
 
 const DELAY_MS = 120;
@@ -40,11 +43,12 @@ async function drawAll( requests: ReadonlyMap<string, PreviewRequest>, overrides
     }
     try {
       const results = await previewLook( ids.map( ( id ) => requests.get( id ) as PreviewRequest ), overrides, resets );
+      if ( results.length !== ids.length ) { throw new Error( 'Incomplete preview batch' ); }
       const drawn = new Map<string, Drawn>();
       await Promise.all( results.map( async ( result, index ) => {
         const id = ids[ index ];
         if ( id !== undefined ) {
-          drawn.set( id, { url: await imageUrl( result ), result } );
+          drawn.set( id, { url: await imageUrl( result ), result, art: itemKey( requests.get( id ) as PreviewRequest ) } );
         }
       } ) );
       return { drawn, missing };
@@ -62,15 +66,16 @@ async function drawAll( requests: ReadonlyMap<string, PreviewRequest>, overrides
   return { drawn: new Map<string, Drawn>(), missing };
 }
 
-type Answer = Omit<Previews, 'busy'> & { readonly signature: string | null };
+type Answer = Pick<Previews, 'drawn' | 'missing' | 'error'> & { readonly signature: string | null; readonly baseline?: object };
 
 // resets: settings drawn as if the local config did not set them (a
 // pending change that removes them).
 export function usePreviews( requests: ReadonlyMap<string, PreviewRequest>, overrides: Readonly<Record<string, unknown>>, enabled: boolean,
-  resets: readonly string[] = [] ): Previews {
+  resets: readonly string[] = [], baseline?: object, refresh?: string ): Previews {
+  const [ attempt, setAttempt ] = useState( 0 );
   const [ state, setState ] = useState<Answer>( { drawn: new Map(), missing: new Set(), error: null, signature: null } );
   // Requests and overrides are rebuilt on every render; compare their content.
-  const signature = JSON.stringify( [ [ ...requests.entries() ], overrides, resets ] );
+  const signature = JSON.stringify( [ [ ...requests.entries() ], overrides, resets, attempt, refresh ] );
 
   useEffect( () => {
     if ( !enabled ) {
@@ -87,23 +92,32 @@ export function usePreviews( requests: ReadonlyMap<string, PreviewRequest>, over
           log.debug( `previews drawn: ${String( drawn.size )} in ${String( Math.round( performance.now() - started ) )} ms, ${String( missing.size )} missing` );
           // Missing items map to their request ids for the screen.
           const missingIds = new Set( [ ...requests.entries() ].filter( ( [ , request ] ) => missing.has( itemKey( request ) ) ).map( ( [ id ] ) => id ) );
-          setState( { drawn, missing: missingIds, error: null, signature } );
+          setState( { drawn, missing: missingIds, error: null, signature, baseline } );
         },
         ( error: unknown ) => {
           if ( !live ) {
             return;
           }
           log.warn( `previews failed: ${describeError( error )}` );
-          // Keep the last pictures: a busy engine or a refused override
-          // should not blank the screen.
-          setState( ( previous ) => ( { ...previous, error: isEngineError( error ) ? error : 'unknown', signature } ) );
+          setState( { drawn: new Map(), missing: new Set(), error: isEngineError( error ) ? error : 'unknown', signature, baseline } );
         },
       );
     }, DELAY_MS );
     return () => { live = false; window.clearTimeout( timer ); };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- signature stands for requests, overrides and resets
-  }, [ signature, enabled ] );
+  }, [ signature, enabled, baseline ] );
 
-  // Busy while the pictures shown were drawn for other requests.
-  return { drawn: state.drawn, missing: state.missing, error: state.error, busy: enabled && state.signature !== signature };
+  // Apply can change the saved pixels even if the request has no overrides.
+  // Keep pointer targets while redrawing the same art, never stale pixels.
+  const current = enabled && state.signature === signature && state.baseline === baseline;
+  return {
+    drawn: current ? state.drawn : new Map(), missing: current ? state.missing : new Set(),
+    error: current ? state.error : null, busy: enabled && !current,
+    retry: () => { setAttempt( count => count + 1 ); },
+    geometry: id => {
+      const picture = state.drawn.get( id );
+      const request = requests.get( id );
+      return picture && request && picture.art === itemKey( request ) ? picture.result : undefined;
+    },
+  };
 }

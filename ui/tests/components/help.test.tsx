@@ -38,3 +38,44 @@ test( 'bundled Help navigates through a settings group and restores its place wi
   await click( link( '../README.md' ) );
   expect( body.querySelector( 'h1' )?.textContent ).toBe( 'BetaSuite desktop docs' );
 } );
+
+test( 'contextual Help reveals the trigger after both layout changes and restores its focus', async () => {
+  const { settingsFixture } = await import( './settings-fixture' );
+  const { handlers } = settingsFixture( { encode_crf: 17 } );
+  ipc( {
+    ...handlers,
+    'engine_request/job.list': () => ( { jobs: [] } ),
+    'engine_request/config.pending': () => ( { pending: [] } ),
+    'engine_request/governor.get': () => ( { active: false, history: [] } ),
+    ui_ready: vi.fn(), tray_setup: vi.fn(), set_unsaved: vi.fn(),
+  } );
+  const appearances: boolean[] = [];
+  const scroll = function ( this: HTMLElement ) {
+    if ( this.classList.contains( 'link' ) ) {
+      appearances.push( document.querySelector( '.help-panel' ) !== null );
+    }
+  };
+  Object.defineProperty( HTMLElement.prototype, 'scrollIntoView', { configurable: true, value: scroll } );
+  try {
+    const { App } = await import( '../../src/App' );
+    const host = await render( <App startup={{
+      version: '2.0.0', view: 'all-settings', search: 'encode_crf', locale: null, theme: null,
+      help_topic: null, measure_scrub: false, measure_scrub_once: false,
+      measure_library_scroll: null, measure_job: null, first_run: false, native_updates: false,
+      native_uninstall_choice: false, upgrade_recovery_log: null, regeneration: null,
+      shell_crash_folder: null, open: null, open_error: null,
+    }} /> );
+    const origin = host.querySelector<HTMLButtonElement>( '[data-path="encode_crf"] .link' )!;
+    origin.focus();
+    await click( origin );
+    await vi.waitFor( () => { expect( document.activeElement?.textContent ).toBe( 'Close help' ); } );
+    expect( appearances ).toEqual( [ true ] );
+    expect( origin.closest( '.setting-row' )?.classList.contains( 'help-origin' ) ).toBe( true );
+    await click( button( host, 'Close help' ) );
+    expect( document.activeElement ).toBe( origin );
+    expect( appearances ).toEqual( [ true, false ] );
+    expect( origin.closest( '.setting-row' )?.classList.contains( 'help-origin' ) ).toBe( false );
+  } finally {
+    Reflect.deleteProperty( HTMLElement.prototype, 'scrollIntoView' );
+  }
+} );

@@ -60,6 +60,22 @@ def is_reparse(info):
     return getattr(info, 'st_file_attributes', 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
 
 
+def check_owner(path, info, *, package_helper=False):
+    if info.st_uid != os.getuid() and not (package_helper and info.st_uid == 0):
+        raise Refused(f'Recovery requires ownership of {path}. Ask your administrator to verify the owner.')
+
+
+def check_permissions(path, info, *, private=False):
+    if info.st_mode & (0o077 if private else 0o022):
+        # A shared profile may already have been modified. Never repair it automatically.
+        access = 'all access' if private else 'write access'
+        raise Refused(
+            f'Recovery requires private write access to {path} (mode {stat.S_IMODE(info.st_mode):04o}). '
+            f'If you own and trust it, open Properties > Permissions and remove {access} for Group and Others. '
+            'Change only this item, then retry. If shared or in doubt, ask your administrator first.'
+        )
+
+
 def checked(path, *, missing=False, private=False):
     """Reject symlinks and reparse points along a profile path."""
     if not path.is_absolute() or '..' in path.parts:
@@ -72,10 +88,11 @@ def checked(path, *, missing=False, private=False):
                 break
             raise
         if stat.S_ISLNK(info.st_mode) or is_reparse(info):
-            raise Refused(f'Links and junctions are unsupported on recovery paths: {entry}')
+            advice = '' if os.name == 'nt' else ' Do not change the link target. Ask your administrator for help.'
+            raise Refused(f'Links and junctions are unsupported on recovery paths: {entry}{advice}')
         if entry == path and os.name != 'nt':
-            if info.st_uid != os.getuid() or info.st_mode & (0o077 if private else 0o022):
-                raise Refused(f'Recovery requires a user-owned path with private write access: {entry}')
+            check_owner(entry, info)
+            check_permissions(entry, info, private=private)
     return path
 
 
@@ -84,7 +101,7 @@ def profile_directory():
         raise Refused('Run recovery as the desktop user. The package manager alone needs root.')
     if paths.data_root() is not None:
         raise Refused('Use the OS profile for installed releases. The 1.x layout has a separate migration.')
-    directory = checked(state.root(), missing=True)
+    directory = checked(state.root(), missing=True, private=True)
     checked(directory.parent, missing=True)
     if os.name == 'nt':
         windows_private_directory(directory)
@@ -104,7 +121,7 @@ def profile_registration():
 
 
 def register_linux_profile():
-    directory = checked(profile_registration(), missing=True)
+    directory = checked(profile_registration(), missing=True, private=True)
     checked(directory.parent, missing=True)
     directory.mkdir(mode=0o700, parents=True, exist_ok=True)
     checked(directory, private=True)
@@ -113,7 +130,7 @@ def register_linux_profile():
 
 
 def use_linux_profile():
-    directory = checked(profile_registration(), missing=True)
+    directory = checked(profile_registration(), missing=True, private=True)
     if not directory.exists():
         return
     checked(directory, private=True)
@@ -267,12 +284,48 @@ def artifact_identity(kind, artifact, expected, checksum):
         raise Refused(f'Expected the official BetaSuite {expected} {kind} x64 installer: {artifact}')
 
 
+def copy_contents(origin, destination):
+    shutil.copyfileobj(origin, destination)
+    destination.flush()
+    os.fsync(destination.fileno())
+
+
 def copy_file(source, target):
     with source.open('rb') as origin, target.open('xb') as destination:
-        shutil.copyfileobj(origin, destination)
-        destination.flush()
-        os.fsync(destination.fileno())
+        copy_contents(origin, destination)
     shutil.copymode(source, target)
+
+
+def verify_staged_linux_installer(kind, target, release, checksum):
+    try:
+        if not checked(target).is_file():
+            raise Refused('Expected a regular installer file.')
+        artifact_identity(kind, target, release, checksum)
+    except (Refused, PermissionError, subprocess.CalledProcessError) as error:
+        raise Refused(
+            f'Cannot reuse the staged installer at {target}. {error} '
+            'To stage a fresh copy, move only the named file aside if it is a regular file you own '
+            'and can safely move, then select the official installer again. '
+            'If it is shared, belongs to another user, or is a link, ask your administrator for help.'
+        ) from error
+
+
+def stage_linux_installer(kind, source, target, release, checksum):
+    if not target.exists() and not target.is_symlink():
+        require_space(target.parent, source.stat().st_size)
+        with (source.open('rb') as origin,
+              tempfile.NamedTemporaryFile(dir=target.parent, prefix='.staging-', suffix=target.suffix) as stream):
+            copy = Path(stream.name)
+            copy_contents(origin, stream)
+            artifact_identity(kind, checked(copy, private=True), release, checksum)
+            try:
+                # Publish the verified inode without overwriting a file that appeared during staging.
+                os.link(copy, target)
+            except FileExistsError:
+                verify_staged_linux_installer(kind, target, release, checksum)
+        state.sync_directory(target.parent)
+    else:
+        verify_staged_linux_installer(kind, target, release, checksum)
 
 
 def stage(directory, kind, source, checksum):
@@ -288,16 +341,19 @@ def stage(directory, kind, source, checksum):
         checked(inbox, private=True)
         filename = f'{checksum}.{KINDS[kind]}'
         target = inbox / filename
-        if not target.exists():
-            require_space(directory, source.stat().st_size)
-            with tempfile.TemporaryDirectory(dir=inbox) as temp:
-                copy = Path(temp) / filename
-                copy_file(source, copy)
-                if digest(copy) != checksum:
-                    raise Refused('The installer changed while it was being copied')
-                copy.replace(target)
-                state.sync_directory(inbox)
-        artifact_identity(kind, checked(target), old_version, checksum)
+        if os.name != 'nt':
+            stage_linux_installer(kind, source, target, old_version, checksum)
+        else:
+            if not target.exists():
+                require_space(directory, source.stat().st_size)
+                with tempfile.TemporaryDirectory(dir=inbox) as temp:
+                    copy = Path(temp) / filename
+                    copy_file(source, copy)
+                    if digest(copy) != checksum:
+                        raise Refused('The installer changed while it was being copied')
+                    copy.replace(target)
+                    state.sync_directory(inbox)
+            artifact_identity(kind, checked(target), old_version, checksum)
         state.write(inbox, {'kind': kind, 'version': old_version, 'sha256': checksum})
 
 
@@ -306,8 +362,11 @@ def staged_artifact(directory, kind, release):
     staged = json.loads(checked(inbox / state.RECORD).read_text(encoding='utf-8'))
     if (staged['kind'], staged['version']) != (kind, release) or not HEX.fullmatch(staged['sha256']):
         raise Refused(f'Stage the published BetaSuite {release} {kind} package and its SHA-256 first')
-    artifact = checked(inbox / f"{staged['sha256']}.{KINDS[kind]}")
-    artifact_identity(kind, artifact, release, staged['sha256'])
+    artifact = inbox / f"{staged['sha256']}.{KINDS[kind]}"
+    if os.name != 'nt':
+        verify_staged_linux_installer(kind, artifact, release, staged['sha256'])
+    else:
+        artifact_identity(kind, checked(artifact), release, staged['sha256'])
     return artifact
 
 
@@ -388,8 +447,8 @@ def inventory(path, runtime=None, *, package_helper=False):
         info = path.lstat()
     except FileNotFoundError:
         return None
-    if os.name != 'nt' and info.st_uid != os.getuid() and not (package_helper and info.st_uid == 0):
-        raise Refused(f'Recovery requires ownership of {path}')
+    if os.name != 'nt':
+        check_owner(path, info, package_helper=package_helper)
     if is_reparse(info):
         return {'junction': windows_junction(path, info, runtime)}
     if stat.S_ISLNK(info.st_mode):
@@ -398,8 +457,8 @@ def inventory(path, runtime=None, *, package_helper=False):
         if runtime is None or not destination.is_relative_to(runtime):
             raise Refused(f'Unexpected link outside the managed runtime: {path}')
         return {'link': link}
-    if os.name != 'nt' and info.st_mode & 0o022:
-        raise Refused(f'Recovery cannot use a file writable by another user: {path}')
+    if os.name != 'nt':
+        check_permissions(path, info)
     mode = stat.S_IMODE(info.st_mode)
     if stat.S_ISDIR(info.st_mode):
         return {'mode': mode, 'children': {child.name: inventory(child, runtime) for child in sorted(path.iterdir())}}

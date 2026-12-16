@@ -261,7 +261,7 @@ def load_cached_detections( backend_name, logger, preview_suffix=None, picture_s
     """
     picture_sizes = bu_cache.resolve_picture_sizes( picture_sizes, backend_name )
     fps = betaconfig.video_censor_fps
-    min_prob = getattr( betaconfig, 'global_min_prob', betaconst.global_min_prob )
+    min_prob = bu_detector.global_min_prob()
     if configuration is not None:
         # The newest run of each video at every rate the configuration
         # covers, and one slice per video for a preview configuration.
@@ -1032,7 +1032,21 @@ def suggest_suppression_rule( ious, margins ):
     return valley, margin, len( same_spot ), ( len( wins ) / len( same_spot ) if same_spot else 0.0 )
 
 
-def _suppression_renderable_counts( raw_boxes, rule_sets, parts_to_blur ):
+class _SuppressionHits:
+    """Measure the production decision, including its first-match attribution."""
+
+    def __init__( self, parts ):
+        self.parts = parts
+        self.adjacent = {}
+
+    def on_suppressed( self, raw, key, other ):
+        settings = self.parts.get( raw['class_id'] )
+        if ( settings and raw['score'] > settings['min_prob']
+             and bu_track.intersection_over_union( raw, other ) < ADJACENT_IOU ):
+            self.adjacent[key] = self.adjacent.get( key, 0 ) + 1
+
+
+def _suppression_renderable_counts( raw_boxes, rule_sets, parts_to_blur, hits, backend_name ):
     """
     {name: {'L<-S': renderable detections removed}} for each named rule
     set, from the production function, per video, in ONE pass over the
@@ -1045,19 +1059,16 @@ def _suppression_renderable_counts( raw_boxes, rule_sets, parts_to_blur ):
         return totals
     for _file_hash, boxes in _videos_of( raw_boxes ):
         for name, rules in active.items():
-            _surviving, counts = bu_track.apply_class_suppression( boxes, rules, parts_to_blur )
+            with bu_track.tracking_observer( hits if name == 'now' else None ):
+                _surviving, counts = bu_track.apply_class_suppression(
+                    boxes, rules, parts_to_blur, backend_name=backend_name )
             for key, entry in counts.items():
                 totals[name][key] = totals[name].get( key, 0 ) + entry['renderable']
     return totals
 
 
-def _suppression_pairs_in( file_hash, records, by_instant, censored_labels, parts_to_blur, rules_for,
-                           pair_data, current_hits ):
-    """
-    One video's cross-label overlaps at each instant, added to pair_data
-    ({'L<-S': {'iou': [...], 'margin': [...]}}) and current_hits
-    ({'L<-S': {(file_hash, index): iou}}).
-    """
+def _suppression_pairs_in( records, by_instant, censored_labels, pair_data ):
+    """Collect same-instant cross-label overlaps for margin suggestions."""
     for indices in by_instant.values():
         if len( indices ) < 2:
             continue
@@ -1065,13 +1076,6 @@ def _suppression_pairs_in( file_hash, records, by_instant, censored_labels, part
             subject = records[i]
             if subject['class_id'] not in censored_labels:
                 continue
-            settings = parts_to_blur.get( subject['class_id'] )
-            renderable = bool( settings ) and subject['score'] > settings['min_prob']
-            # Each removal is credited to the first suppressor that
-            # triggers it, in the same order apply_class_suppression
-            # checks them, so the side-by-side counts add up to the
-            # removals the production function reports.
-            attributed = False
             for j in indices:
                 if i == j:
                     continue
@@ -1086,34 +1090,15 @@ def _suppression_pairs_in( file_hash, records, by_instant, censored_labels, part
                 entry = pair_data.setdefault( key, { 'iou': [], 'margin': [] } )
                 entry['iou'].append( iou )
                 entry['margin'].append( margin )
-                if not renderable or attributed:
-                    continue
-                for rule in rules_for( subject['class_id'] ):
-                    if ( rule['suppressed_by'] == other['class_id']
-                         and iou >= rule.get( 'min_iou', 0.3 )
-                         and margin >= rule.get( 'margin', 0.0 ) ):
-                        current_hits.setdefault( key, {} )[ ( file_hash, i ) ] = iou
-                        attributed = True
-                        break
 
 
 def _bench_suppression_one( args, logger, config, raw_boxes ):
+    with bu_tuning.replay_variant( config.backend_name, getattr( config, 'variant', None ) ):
+        return _measure_suppression( args, logger, config.backend_name, raw_boxes )
+
+
+def _measure_suppression( args, logger, backend_name, raw_boxes ):
     """
-    Cross-label overlap statistics, with suggested class_suppression
-    min_iou and margin per pair, and what the configured rules do now.
-
-    HOW A SUPPRESSION RULE WORKS
-        "Label L is suppressed by label S when an S detection at the
-        same instant overlaps it by at least min_iou and outscores it by
-        at least margin." It exists for one specific failure: the model
-        reporting the same patch of pixels as two different things, and
-        being more confident about the wrong one.
-
-        The analogy is two witnesses describing one object. If they are
-        looking at clearly different places (low IoU) both can be right.
-        If they are looking at the same place, the one who is markedly
-        more certain wins - and 'markedly' is what margin sets.
-
     WHAT THIS MEASURES
         For every ordered label pair seen overlapping at the same instant
         IN THE SAME VIDEO, the IoU and score-difference distributions.
@@ -1130,25 +1115,19 @@ def _bench_suppression_one( args, logger, config, raw_boxes ):
         On 56 videos that was 6.3M "overlaps" for exposed_breast<-face_femme
         against 49k real ones, and every suggestion was fitted to them.
     """
-    backend_name = config.backend_name
-    censored_labels = set( getattr( betaconfig, 'items_to_censor', [] ) )
     parts_to_blur = bu_config.get_parts_to_blur( backend_name )
+    censored_labels = set( parts_to_blur )
     configured = bu_detector.get_class_suppression( backend_name ) or {}
     refused = set( bu_detector.get_class_suppression_refused( backend_name ) )
     pair_data = {}
-    current_hits = {}
     videos = _videos_of( raw_boxes )
 
-    def rules_for( label ):
-        rules = configured.get( label ) or []
-        return [ rules ] if isinstance( rules, dict ) else rules
-
+    fixed = bu_detector.fixed_suppression_pairs( backend_name )
     for file_hash, records in videos:
         by_instant = {}
         for index, raw in enumerate( records ):
             by_instant.setdefault( raw['t'], [] ).append( index )
-        _suppression_pairs_in( file_hash, records, by_instant, censored_labels, parts_to_blur,
-                               rules_for, pair_data, current_hits )
+        _suppression_pairs_in( records, by_instant, censored_labels, pair_data )
 
     results = []
     suggested_rules = {}
@@ -1162,6 +1141,9 @@ def _bench_suppression_one( args, logger, config, raw_boxes ):
             continue
         label, suppressor = key.split( '<-' )
         win_rate = sum( 1 for m in margins if m > 0 ) / iou_summary['n']
+        if key in fixed:
+            logger.info( "  %s has custom matching or variant scope, excluded from margin proposals"%key )
+            continue
         suggestion = suggest_suppression_rule( ious, margins )
         logger.info( "  %-40s n=%-7d iou p25=%.3f median=%.3f p75=%.3f   suppressor wins %.0f%%"%(
             key, iou_summary['n'], iou_summary['p25'], iou_summary['median'],
@@ -1193,16 +1175,16 @@ def _bench_suppression_one( args, logger, config, raw_boxes ):
             win_rates[key] = same_spot_wins
         results.append( row )
 
-    impact = _log_suppression_impact( logger, videos, configured, suggested_rules, current_hits,
-                                      parts_to_blur, refused, win_rates )
+    impact = _log_suppression_impact( logger, videos, configured, suggested_rules,
+                                      parts_to_blur, backend_name, refused, win_rates )
     logger.info( "" )
     logger.info( "These are starting points, not answers. A suppression rule removes real "
                  "detections when it is wrong, so change one pair at a time and look at the output." )
     return { 'suppression': results, 'suppression_impact': impact }
 
 
-def _log_suppression_impact( logger, raw_boxes, configured, suggested_rules, current_hits,
-                             parts_to_blur, refused=(), win_rates=None ):
+def _log_suppression_impact( logger, raw_boxes, configured, suggested_rules,
+                             parts_to_blur, backend_name, refused=(), win_rates=None ):
     """
     What each configured rule removes now, and with the suggestion in its
     place; then what each suggested pair that is not configured (and not
@@ -1216,7 +1198,9 @@ def _log_suppression_impact( logger, raw_boxes, configured, suggested_rules, cur
         for rule in ( [ rules ] if isinstance( rules, dict ) else rules ):
             match = [ r for r in suggested_rules.get( label, [] )
                       if r['suppressed_by'] == rule['suppressed_by'] ]
-            if match:
+            if not bu_detector.supports_margin_proposal( rule ):
+                proposed.setdefault( label, [] ).append( rule )
+            elif match:
                 proposed.setdefault( label, [] ).append( match[0] )
     additions = {}
     for label, rules in sorted( suggested_rules.items() ):
@@ -1228,8 +1212,9 @@ def _log_suppression_impact( logger, raw_boxes, configured, suggested_rules, cur
             if ( rule['suppressed_by'] not in named and key not in refused
                  and ( win_rates or {} ).get( key, 1.0 ) >= ADDITION_MIN_WIN_RATE ):
                 additions.setdefault( label, [] ).append( rule )
+    hits = _SuppressionHits( parts_to_blur )
     counts = _suppression_renderable_counts(
-        raw_boxes, { 'now': configured, 'after': proposed, 'added': additions }, parts_to_blur )
+        raw_boxes, { 'now': configured, 'after': proposed, 'added': additions }, parts_to_blur, hits, backend_name )
     now, after, added_counts = counts['now'], counts['after'], counts['added']
     logger.info( "" )
     logger.info( "What the configured rules remove (renderable detections, production function):" )
@@ -1239,13 +1224,23 @@ def _log_suppression_impact( logger, raw_boxes, configured, suggested_rules, cur
     for label, rules in sorted( configured.items() ):
         for rule in ( [ rules ] if isinstance( rules, dict ) else rules ):
             key = '%s<-%s'%( label, rule['suppressed_by'] )
-            hits = current_hits.get( key, {} )
-            adjacent = sum( 1 for iou in hits.values() if iou < ADJACENT_IOU )
+            adjacent = hits.adjacent.get( key, 0 )
+            if not bu_detector.supports_margin_proposal( rule ):
+                resolved = bu_detector.suppression_rule( rule )
+                logger.info( "  %s: %s, %d removed, retained in proposal"%(
+                    key, resolved, now.get( key, 0 ) ) )
+                rows.append( { 'rule': key, 'condition': rule.get( 'condition', resolved['condition'] ),
+                               'min_iou': rule['min_iou'], 'margin': rule.get( 'margin' ),
+                               'require_unique_match': resolved['require_unique_match'],
+                               'variants': resolved.get( 'variants' ),
+                               'removed': now.get( key, 0 ), 'side_by_side': adjacent,
+                               'suggested': rule, 'removed_suggested': after.get( key, 0 ) } )
+                continue
             match = [ r for r in proposed.get( label, [] ) if r['suppressed_by'] == rule['suppressed_by'] ]
             suggested_text = ( 'iou %.3f m %.3f'%( match[0]['min_iou'], match[0]['margin'] )
                                if match else 'leave out' )
             removed_after = after.get( key, 0 ) if match else 0
-            share = ( '%d%%'%( round( 100.0 * adjacent / len( hits ) ) ) if hits else '-' )
+            share = ( '%d%%'%( round( 100.0 * adjacent / now[key] ) ) if now.get( key ) else '-' )
             logger.info( "  %-34s %-20s %9d %10s   %-20s %9d"%(
                 key, 'iou %.3f m %.3f'%( rule.get( 'min_iou', 0.3 ), rule.get( 'margin', 0.0 ) ),
                 now.get( key, 0 ), share, suggested_text, removed_after ) )
@@ -1368,7 +1363,7 @@ def _bench_hysteresis_one( args, logger, config, raw_boxes ):
     """
     backend_name = config.backend_name
 
-    global_min_prob = getattr( betaconfig, 'global_min_prob', betaconst.global_min_prob )
+    global_min_prob = bu_detector.global_min_prob()
     censored_labels = set( getattr( betaconfig, 'items_to_censor', [] ) )
 
     by_label = {}
@@ -1952,7 +1947,8 @@ def _geometry_of( boxes, frame_width, frame_height ):
 def _measure_source( source, file_hash, boxes, geometry_label, fps, threshold ):
     """One row: timing from the best cached cut scan, geometry from boxes."""
     duration = bu_video.probe_duration_seconds( source['path'] )
-    cached = bu_video.cached_shot_cuts( file_hash, fps, threshold, duration )
+    cached = ( bu_video.cached_shot_cuts( file_hash, fps, threshold, duration )
+               if betaconfig.shot_cut_detection_enabled else None )
     if cached is None:
         signals = bu_detector.structure_signals( None, None )
         mid_fraction = None
@@ -2023,7 +2019,7 @@ def bench_structure( args, logger ):
     --include-held-back.
     """
     fps = betaconfig.video_censor_fps
-    threshold = getattr( betaconfig, 'shot_cut_threshold', 0.5 )
+    threshold = betaconfig.shot_cut_threshold
     labels = set( getattr( betaconfig, 'items_to_censor', [] ) )
 
     sources = selected_source_videos( args, logger )
@@ -2324,7 +2320,13 @@ def bench_structure_scan( args, logger ):
     import concurrent.futures
 
     fps = betaconfig.video_censor_fps
-    threshold = getattr( betaconfig, 'shot_cut_threshold', 0.5 )
+    threshold = betaconfig.shot_cut_threshold
+    scan_enabled = betaconfig.shot_cut_detection_enabled
+    slices = getattr( args, 'geometry_slices', 0 ) or 0
+    if not scan_enabled:
+        logger.info( "whole-file shot-cut scans disabled by shot_cut_detection_enabled" )
+        if not slices:
+            return { 'structure_scan': [] }
     sources = selected_source_videos( args, logger )
     pending = []
     for source in sources:
@@ -2334,7 +2336,10 @@ def bench_structure_scan( args, logger ):
             logger.warning( "cannot read %s: %s"%( source['path'], err ) )
             continue
         source['file_hash'] = file_hash
-        if os.path.exists( bu_cache.shot_cut_path_for( file_hash, fps, threshold ) ):
+        if not scan_enabled:
+            continue
+        scan_path = bu_cache.shot_cut_path_for( file_hash, fps, threshold )
+        if bu_video.read_shot_cut_cache( scan_path, logger ) is not None:
             logger.debug( "already scanned: %s"%( source['name'], ) )
             continue
         pending.append( source )
@@ -2350,7 +2355,7 @@ def bench_structure_scan( args, logger ):
             const_paths = { name: getattr( betaconst, name )
                             for name in bu_video.SCAN_WORKER_PATHS }
             futures = { pool.submit( bu_video.scan_whole_file_in_worker, s['path'],
-                                     s['file_hash'], fps, threshold, const_paths ): s
+                                     s['file_hash'], fps, threshold, const_paths, enabled=scan_enabled ): s
                         for s in pending }
             for done_count, future in enumerate( concurrent.futures.as_completed( futures ), 1 ):
                 path, cut_count, seconds, error = future.result()
@@ -2365,7 +2370,6 @@ def bench_structure_scan( args, logger ):
                                   'seconds': round( seconds, 1 ), 'error': error } )
         logger.info( "whole-file scans finished in %.0fs"%( time.perf_counter() - started, ) )
 
-    slices = getattr( args, 'geometry_slices', 0 ) or 0
     if slices > 0:
         _detect_geometry_slices( args, logger, [ s for s in sources if s.get( 'file_hash' ) ],
                                  slices )
@@ -2511,7 +2515,7 @@ def _measure_overlap( args, logger, video_path, caches ):
 
     seconds = args.seconds
     fps = betaconfig.video_censor_fps
-    threshold = getattr( betaconfig, 'shot_cut_threshold', 0.5 )
+    threshold = betaconfig.shot_cut_threshold
     file_hash = bu_hash.md5_for_file( video_path, 16 )
     source = bu_video.open_video_source( video_path, file_hash, logger )
     detector = bu_detector.get_detector()
@@ -2594,7 +2598,8 @@ def _run_scan_pool( workers, video_paths, hashes, fps, threshold, seconds, cache
     with concurrent.futures.ProcessPoolExecutor( max_workers=workers ) as pool:
         results = list( pool.map( bu_video.scan_whole_file_in_worker, video_paths, hashes,
                                   [ fps ] * count, [ threshold ] * count,
-                                  [ const_paths ] * count, [ seconds ] * count ) )
+                                  [ const_paths ] * count, [ seconds ] * count,
+                                  [ betaconfig.shot_cut_detection_enabled ] * count ) )
     wall = time.perf_counter() - started
     return wall, [ r[3] for r in results if r[3] ]
 
@@ -2603,7 +2608,7 @@ def _measure_scan_workers( args, logger, video_paths, caches ):
     """structure-scan throughput at several worker counts, on the same files."""
     seconds = args.seconds
     fps = betaconfig.video_censor_fps
-    threshold = getattr( betaconfig, 'shot_cut_threshold', 0.5 )
+    threshold = betaconfig.shot_cut_threshold
     hashes = [ bu_hash.md5_for_file( path, 16 ) for path in video_paths ]
     cores = os.cpu_count() or 1
     counts, untested = _scan_worker_counts( cores, len( video_paths ) )
@@ -2664,6 +2669,9 @@ def bench_concurrency( args, logger ):
     warm-up pass, so no timing is a cache hit and nothing real is read
     or written. --trials repeats the overlap measurement (median kept).
     """
+    if not betaconfig.shot_cut_detection_enabled:
+        logger.info( "shot-cut concurrency measurements disabled by shot_cut_detection_enabled" )
+        return { 'concurrency': {} }
     sources = [ s['path'] for s in selected_source_videos( args, logger ) ]
     if not sources and not args.video:
         logger.warning( "no source videos found" )
@@ -3539,7 +3547,7 @@ def _reverse_trigger_share( args, logger ):
     """
     labels = set( getattr( betaconfig, 'items_to_censor', [] ) )
     backend_name = getattr( args, 'backend', None ) or bu_detector.selected_backend_name()
-    floor = getattr( betaconfig, 'global_min_prob', betaconst.global_min_prob )
+    floor = bu_detector.global_min_prob()
     if args.trigger_min_prob < floor:
         logger.warning( "trigger min_prob %.2f is below the cache floor global_min_prob %.2f; "
                         "detections under %.2f were never cached, so the share is a floor"%(
@@ -4376,7 +4384,7 @@ def main():
     logger.debug( "backend=%s picture_sizes=%s video_censor_fps=%s global_min_prob=%s"%(
         bu_detector.selected_backend_name(), bu_detector.get_picture_sizes(),
         betaconfig.video_censor_fps,
-        getattr( betaconfig, 'global_min_prob', betaconst.global_min_prob ) ) )
+        bu_detector.global_min_prob() ) )
 
     commands = GROUPS.get( args.command, [ args.command ] )
     results = { 'run': { 'command': args.command, 'started': time.time() } }

@@ -8,6 +8,8 @@ Keeps each box at its largest size within the configured time window.
 
 **Example.** Try `0.5` to hold box size over a half-second window and reduce visible pulsing.
 
+See [how size hold relates to smooth motion](../guides/smoothing.md#compare-smooth-motion-between-samples).
+
 Configuration key: `render_motion_size_window_seconds`
 
 - Type: Number

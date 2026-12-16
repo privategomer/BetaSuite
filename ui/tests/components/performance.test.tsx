@@ -1,7 +1,8 @@
 import { act } from 'react';
 import { expect, test, vi } from 'vitest';
 import type { Evidence, GovernorState, Machine, PlanStep, Sample } from '../../src/resources/api';
-import { button, click } from './editing-controls';
+import { button, checkEdits, click } from './editing-controls';
+import { settingsFixture } from './settings-fixture';
 import { ipc, render, send } from './harness';
 
 const idle: GovernorState = {
@@ -27,7 +28,10 @@ const evidence: Evidence = {
 };
 
 async function performance( current = () => idle, handlers: Parameters<typeof ipc>[0] = {} ) {
+  const config = settingsFixture( { gpu_enabled: 0 } ).handlers;
   ipc( {
+    'engine_request/config.schema': config[ 'engine_request/config.schema' ],
+    'engine_request/config.get': config[ 'engine_request/config.get' ],
     engine_status: () => ( { state: 'ready', pid: 42, version: '2.0.0', protocol: 1 } ),
     'engine_request/governor.get': current,
     'engine_request/config.pending': () => ( { pending: [] } ),
@@ -143,8 +147,21 @@ test( 'the governor switch changes the live state and explains a deferred save',
   const controls = section( 'governor' );
   const toggle = controls.querySelector<HTMLInputElement>( 'input[type="checkbox"]' )!;
   expect( toggle.labels?.[ 0 ]?.textContent ).toBe( 'Slow down when the computer needs it' );
+  const review = controls.querySelector( 'dialog' )!;
+  review.showModal = () => { review.open = true; };
+  review.close = () => { review.open = false; };
+  await click( toggle );
+  expect( review.open ).toBe( true );
+  expect( review.textContent ).toContain( 'Turn off automatic slowing' );
+  expect( review.textContent ).toContain( 'takes effect immediately and saves your preference' );
+  expect( review.textContent ).toContain( 'No videos are regenerated' );
+  await click( button( review, 'Cancel' ) );
+  expect( review.open ).toBe( false );
+  expect( enable ).not.toHaveBeenCalled();
   expect( toggle.checked ).toBe( true );
   await click( toggle );
+  expect( enable ).not.toHaveBeenCalled();
+  await click( button( review, 'Apply' ) );
   expect( enable ).toHaveBeenCalledExactlyOnceWith( expect.objectContaining( { data: { on: false } } ) );
   expect( toggle.checked ).toBe( false );
   expect( controls.querySelector( '.perf-state' )?.textContent ).toBe( 'Running at full speed: slowing down is off' );
@@ -155,6 +172,9 @@ test( 'the governor switch changes the live state and explains a deferred save',
   governor = { ...governor, active: false, time: 2 };
   await event( 'governor.change', governor );
   await click( toggle );
+  expect( review.textContent ).toContain( 'Turn on automatic slowing' );
+  expect( enable ).toHaveBeenCalledTimes( 1 );
+  await click( button( review, 'Apply' ) );
   expect( enable ).toHaveBeenNthCalledWith( 2, expect.objectContaining( { data: { on: true } } ) );
   expect( toggle.checked ).toBe( true );
   expect( controls.querySelector( '.perf-state' )?.textContent ).toBe( 'Nothing is running. A run would start at full speed.' );
@@ -241,4 +261,37 @@ test( 'Optimize shows evidence, stops without applying, and waits for the propos
   expect( apply ).toHaveBeenCalledExactlyOnceWith( expect.objectContaining( { data: {} } ) );
   expect( panel.querySelector( '.models-result' )?.textContent ).toBe( 'One setting changed.' );
   expect( check ).toHaveBeenCalledTimes( 1 );
+} );
+
+test( 'hardware and past run fixes share a guarded review and discard or apply together', async () => {
+  vi.useFakeTimers();
+  const f = settingsFixture( { gpu_enabled: 0, video_censor_fps: 10, encode_crf: 17 } );
+  const values = { video_censor_fps: 15, encode_crf: 20 };
+  const { section } = await performance( () => idle, {
+    ...f.handlers,
+    'engine_request/hw.detect': () => ( { ...machine, safe_settings: [ { code: 'hw.gpu_usable', setting: 'gpu_enabled', value: 1 } ] } ),
+    'engine_request/perf.evidence': () => ( { ...evidence, nudges: [
+      { code: 'perf.memory_capped', params: { runs: 2, of: 5 }, action: { kind: 'set', values } },
+    ] } ),
+  } );
+  const { getGuard } = await import( '../../src/unsaved' );
+  const bar = () => section( 'pc' ).parentElement!.querySelector( '.draft-bar' )!;
+  for ( const action of [ 'Discard', 'Apply' ] ) {
+    await click( button( section( 'pc' ), 'Fix it' ) );
+    expect( getGuard()?.count ).toBe( 1 );
+    await click( button( section( 'runs' ), 'Fix it' ) );
+    expect( getGuard()?.count ).toBe( 3 );
+    expect( button( bar(), 'Apply' ).disabled ).toBe( true );
+    await checkEdits();
+    expect( f.set ).toHaveBeenLastCalledWith( expect.objectContaining( {
+      data: { values: { gpu_enabled: 1, ...values }, dry_run: true, include_draft: true },
+    } ) );
+    expect( bar().textContent ).toContain( 'Every video is detected again' );
+    expect( bar().textContent ).toContain( 'Every video is encoded again' );
+    expect( f.local.size ).toBe( 0 );
+    await click( button( bar(), action ) );
+    expect( getGuard() ).toBeNull();
+  }
+  expect( f.set ).toHaveBeenCalledTimes( 3 );
+  expect( Object.fromEntries( f.local ) ).toEqual( { gpu_enabled: 1, ...values } );
 } );

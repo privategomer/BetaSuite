@@ -49,11 +49,11 @@ sys.path.insert( 0, _REPO_ROOT )
 import betaconfig
 import betaconst
 import betautils_cache_paths as bu_cache
-import betautils_censor as bu_censor
 import betautils_detector as bu_detector
 import betautils_hash as bu_hash
 import betautils_log as bu_log
 import betautils_track as bu_track
+import betautils_video as bu_video
 
 
 LEVELS = bu_log.LEVEL_NAMES
@@ -79,10 +79,9 @@ def find_detection_caches( label ):
 
 
 def find_shot_cut_caches():
-    pattern = os.path.join( betaconst.shot_cut_dir, '*' )
-    found = [ p for p in glob.glob( pattern ) if os.path.isfile( p ) ]
-    found.sort( key=os.path.getmtime, reverse=True )
-    return found
+    if not betaconfig.shot_cut_detection_enabled:
+        return []
+    return [ path for path, _ in bu_cache.discover_shot_cut_caches( betaconfig.shot_cut_threshold ) ]
 
 
 def main():
@@ -117,22 +116,23 @@ def main():
     # ---------------------------------------------------------------
     # 1. Are cuts being detected at all?
     # ---------------------------------------------------------------
-    enabled = getattr( betaconfig, 'shot_cut_detection_enabled', True )
+    enabled = betaconfig.shot_cut_detection_enabled
     cut_files = find_shot_cut_caches()
-    cut_times = []
-    if cut_files:
-        try:
-            cut_times = bu_hash.read_json( cut_files[0] ) or []
-        except Exception as exc:                       # noqa: BLE001
-            logger.debug( 'could not read %s: %s', cut_files[0], exc )
+    newest = None
+    cut_times = None
+    for path in cut_files:
+        cut_times = bu_video.read_shot_cut_cache( path, logger )
+        if cut_times is not None:
+            newest = path
+            break
     record( 1, 'shot cuts detected',
             bool( enabled and cut_times ),
             'shot_cut_detection_enabled = %s\n'
-            'shot-cut cache files on disk: %d\n'
-            'cuts in newest cache: %d\n'
+            'shot-cut caches at threshold %r: %d\n'
+            'cuts in newest readable cache: %s\n'
             'newest cache: %s'
-            % ( enabled, len( cut_files ), len( cut_times ),
-                cut_files[0] if cut_files else '(none)' ) )
+            % ( enabled, betaconfig.shot_cut_threshold, len( cut_files ),
+                len( cut_times ) if cut_times is not None else 'unknown', newest or '(none)' ) )
 
     # ---------------------------------------------------------------
     # 2. Frame step vs time_safety - the inverted-interval bug
@@ -203,32 +203,37 @@ def main():
         record( 5, 'independent style rolls', None, 'skipped: no cache' )
         record( 6, 'observed variety', None, 'skipped: no cache' )
     else:
+        info = bu_cache.parse_any_cache_name( used_cache )
+        scan = ( bu_video.cached_shot_cuts( info['file_hash'], betaconfig.video_censor_fps,
+                                           betaconfig.shot_cut_threshold, None,
+                                           prefer_preview_suffix=info['preview_suffix'],
+                                           require_preview_suffix=True )
+                 if enabled and info else None )
+        tracking_cuts = bu_video.absolute_cut_times( scan.cuts, scan.offset_seconds ) if scan is not None else None
         width = max( ( b['x'] + b['w'] for b in raw_boxes ), default=1920 )
         height = max( ( b['y'] + b['h'] for b in raw_boxes ), default=1080 )
         width = max( width, 1920 )
         height = max( height, 1080 )
 
-        rolls = { 'count': 0 }
-        original_resolve = bu_censor.resolve_censor_style
+        # A resolver wrapper would count discarded compatibility draws.
+        class RollCounter:
+            count = 0
 
-        def counting_resolve( style ):
-            rolls['count'] += 1
-            return original_resolve( style )
+            def on_independent_style_resolve( self, label, box, tracks, settings ):
+                self.count += 1
 
-        bu_censor.resolve_censor_style = counting_resolve
-        try:
+        rolls = RollCounter()
+        with bu_track.tracking_observer( rolls ):
             with_cuts, stats_with = bu_track.prepare_boxes_for_render(
                 [ dict( b ) for b in raw_boxes ], width, height,
-                cut_times or None, backend_name=backend, logger=logger )
-            rolls_with = rolls['count']
+                tracking_cuts, backend_name=backend, logger=logger )
+            rolls_with = rolls.count
 
-            rolls['count'] = 0
+            rolls.count = 0
             without_cuts, stats_without = bu_track.prepare_boxes_for_render(
                 [ dict( b ) for b in raw_boxes ], width, height,
                 None, backend_name=backend, logger=logger )
-            rolls_without = rolls['count']
-        finally:
-            bu_censor.resolve_censor_style = original_resolve
+            rolls_without = rolls.count
 
         record( 4, 'cuts change tracking',
                 stats_with['tracks'] > stats_without['tracks'],

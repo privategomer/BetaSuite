@@ -13,6 +13,7 @@ within CHANGE_INTERVAL of the last event are merged into the next one,
 which lists every item touched (or says `all` past CHANGED_ITEMS_MAX).
 """
 
+import re
 import threading
 import time
 
@@ -300,7 +301,7 @@ def _filters( data ):
         value = _string_list( raw, field, required=False, choices=choices, label='filter.' + field ) if field in raw else None
         if value is not None:
             filters[field] = value
-    for field in ( 'duplicates', 'pinned' ):
+    for field in ( 'duplicates', 'pinned', 'previews', 'done_today' ):
         if field in raw:
             if not isinstance( raw[field], bool ):
                 raise _bad_params( 'filter.' + field, bu_proto.REASON_TYPE )
@@ -347,7 +348,7 @@ def catalog_list( server, data ):
 
 
 def catalog_get( server, data ):
-    """One item with its locations and outputs."""
+    """One item with its locations, outputs, previews and history."""
     item = _item_id( data )
     return _call( catalog_for( server ).get, item )
 
@@ -390,8 +391,21 @@ def catalog_add_files( server, data ):
 
 
 def catalog_rescan( server, data ):
-    _call( catalog_for( server ).rescan )
-    return {}
+    """Schedule a pass and optionally report its outcome by request ID."""
+    if 'scan_id' not in data:
+        _call( catalog_for( server ).rescan )
+        return {}
+    scan_id = data['scan_id']
+    if not isinstance( scan_id, str ):
+        raise _bad_params( 'scan_id', bu_proto.REASON_TYPE )
+    if re.fullmatch( '[0-9a-f]{32}', scan_id ) is None:
+        raise _bad_params( 'scan_id', bu_proto.REASON_VALUE )
+
+    def finished( ok ):
+        server.send_event( 'catalog.rescan_finished', { 'scan_id': scan_id, 'ok': ok } )
+
+    accepted = _call( catalog_for( server ).rescan, finished )
+    return { 'scan_id': scan_id, 'accepted': accepted }
 
 
 def catalog_pin_type( server, data ):
@@ -440,4 +454,4 @@ HANDLERS = {
     'catalog.thumbnail':     catalog_thumbnail,
 }
 
-EVENTS = ( 'catalog.changed', )
+EVENTS = ( 'catalog.changed', 'catalog.rescan_finished' )

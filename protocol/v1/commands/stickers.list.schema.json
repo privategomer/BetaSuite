@@ -24,7 +24,8 @@
         "stickers": {
           "type": "array",
           "items": {
-            "$ref": "#/$defs/sticker"
+            "$ref": "#/$defs/sticker",
+            "required": ["eligible"]
           }
         },
         "labels": {
@@ -75,6 +76,10 @@
         },
         "added": {
           "type": "number"
+        },
+        "eligible": {
+          "type": "boolean",
+          "description": "On list results, whether the stored copy matches the renderer's catalog content hash."
         },
         "labels": {
           "type": "array",

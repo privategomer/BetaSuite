@@ -229,8 +229,9 @@ class TestHandshake( _EngineTest ):
                                                'feedback.add', 'feedback.list', 'feedback.remove',
                                                'governor.enable', 'governor.get', 'governor.override',
                                                'governor.override_clear',
-                                               'hello', 'hw.detect', 'job.cancel', 'job.estimate', 'job.list', 'job.move',
-                                               'job.pause', 'job.restart_with_changes', 'job.resume', 'job.submit',
+                                               'hello', 'hw.detect', 'job.cancel', 'job.cancel_all', 'job.estimate',
+                                               'job.list', 'job.move', 'job.pause', 'job.pause_all',
+                                               'job.restart_with_changes', 'job.resume', 'job.resume_all', 'job.submit',
                                                'models.cancel', 'models.import', 'models.install', 'models.list',
                                                'models.remove', 'models.use',
                                                'perf.evidence', 'perf.optimize', 'perf.optimize_apply',
@@ -240,9 +241,10 @@ class TestHandshake( _EngineTest ):
                                                'storage.clean', 'storage.clear_history', 'storage.history', 'storage.usage' ] )
         self.assertEqual( hello['events'], [ 'protocol.rejected', 'job.state', 'job.file', 'job.progress',
                                              'job.decision', 'job.error', 'job.probed', 'catalog.changed',
-                                             'catalog.strip_ready', 'models.state', 'models.progress', 'resource.sample',
+                                             'catalog.rescan_finished', 'catalog.strip_ready', 'models.state',
+                                             'models.progress', 'resource.sample',
                                              'governor.change', 'perf.optimize_progress', 'config.applied',
-                                             'config.pending_failed' ] )
+                                             'config.pending_failed', 'job.queue_state' ] )
         self.assertEqual( hello['limits'], { 'max_line_bytes': bu_proto.MAX_LINE_BYTES } )
         self.assertEqual( hello['engine']['platform'], sys.platform )
         self.assertTrue( engine.request( 'ping' )['ok'] )

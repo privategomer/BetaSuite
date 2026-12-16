@@ -1,182 +1,182 @@
 {
  "nudenet_v3/320n/none/reverse_off/preview_off": {
-  "censor": "2de43e",
-  "detection": "abadee",
+  "censor": "c014f7",
+  "detection": "845e1e",
   "encode": "1638"
  },
  "nudenet_v3/320n/none/reverse_off/preview_on": {
-  "censor": "2de43e",
-  "detection": "abadee",
+  "censor": "c014f7",
+  "detection": "845e1e",
   "encode": "5bbe"
  },
  "nudenet_v3/320n/none/reverse_on/preview_off": {
-  "censor": "41a8ea",
-  "detection": "abadee",
+  "censor": "c6b68c",
+  "detection": "845e1e",
   "encode": "1638"
  },
  "nudenet_v3/320n/none/reverse_on/preview_on": {
-  "censor": "41a8ea",
-  "detection": "abadee",
+  "censor": "c6b68c",
+  "detection": "845e1e",
   "encode": "5bbe"
  },
  "nudenet_v3/320n/none/reverse_on_person_windows/preview_off": {
-  "censor": "c030b0",
-  "detection": "abadee",
+  "censor": "9fda9c",
+  "detection": "845e1e",
   "encode": "1638"
  },
  "nudenet_v3/320n/none/reverse_on_person_windows/preview_on": {
-  "censor": "c030b0",
-  "detection": "abadee",
+  "censor": "9fda9c",
+  "detection": "845e1e",
   "encode": "5bbe"
  },
  "nudenet_v3/320n/suite/reverse_off/preview_off": {
-  "censor": "b43bf5",
-  "detection": "abadee",
+  "censor": "e7971f",
+  "detection": "845e1e",
   "encode": "1638"
  },
  "nudenet_v3/320n/suite/reverse_off/preview_on": {
-  "censor": "b43bf5",
-  "detection": "abadee",
+  "censor": "e7971f",
+  "detection": "845e1e",
   "encode": "5bbe"
  },
  "nudenet_v3/320n/suite/reverse_on/preview_off": {
-  "censor": "f86f7c",
-  "detection": "abadee",
+  "censor": "479174",
+  "detection": "845e1e",
   "encode": "1638"
  },
  "nudenet_v3/320n/suite/reverse_on/preview_on": {
-  "censor": "f86f7c",
-  "detection": "abadee",
+  "censor": "479174",
+  "detection": "845e1e",
   "encode": "5bbe"
  },
  "nudenet_v3/320n/suite/reverse_on_person_windows/preview_off": {
-  "censor": "c5fb82",
-  "detection": "abadee",
+  "censor": "14dcf5",
+  "detection": "845e1e",
   "encode": "1638"
  },
  "nudenet_v3/320n/suite/reverse_on_person_windows/preview_on": {
-  "censor": "c5fb82",
-  "detection": "abadee",
+  "censor": "14dcf5",
+  "detection": "845e1e",
   "encode": "5bbe"
  },
  "nudenet_v3/640m/none/reverse_off/preview_off": {
-  "censor": "b828f8",
-  "detection": "7b573b",
+  "censor": "b81fbe",
+  "detection": "a58d9f",
   "encode": "1638"
  },
  "nudenet_v3/640m/none/reverse_off/preview_on": {
-  "censor": "b828f8",
-  "detection": "7b573b",
+  "censor": "b81fbe",
+  "detection": "a58d9f",
   "encode": "5bbe"
  },
  "nudenet_v3/640m/none/reverse_on/preview_off": {
-  "censor": "1a18ec",
-  "detection": "7b573b",
+  "censor": "81c923",
+  "detection": "a58d9f",
   "encode": "1638"
  },
  "nudenet_v3/640m/none/reverse_on/preview_on": {
-  "censor": "1a18ec",
-  "detection": "7b573b",
+  "censor": "81c923",
+  "detection": "a58d9f",
   "encode": "5bbe"
  },
  "nudenet_v3/640m/none/reverse_on_person_windows/preview_off": {
-  "censor": "ab0482",
-  "detection": "7b573b",
+  "censor": "b592e7",
+  "detection": "a58d9f",
   "encode": "1638"
  },
  "nudenet_v3/640m/none/reverse_on_person_windows/preview_on": {
-  "censor": "ab0482",
-  "detection": "7b573b",
+  "censor": "b592e7",
+  "detection": "a58d9f",
   "encode": "5bbe"
  },
  "nudenet_v3/640m/suite/reverse_off/preview_off": {
-  "censor": "0d55e5",
-  "detection": "7b573b",
+  "censor": "6fcbc4",
+  "detection": "a58d9f",
   "encode": "1638"
  },
  "nudenet_v3/640m/suite/reverse_off/preview_on": {
-  "censor": "0d55e5",
-  "detection": "7b573b",
+  "censor": "6fcbc4",
+  "detection": "a58d9f",
   "encode": "5bbe"
  },
  "nudenet_v3/640m/suite/reverse_on/preview_off": {
-  "censor": "fd1e0d",
-  "detection": "7b573b",
+  "censor": "577654",
+  "detection": "a58d9f",
   "encode": "1638"
  },
  "nudenet_v3/640m/suite/reverse_on/preview_on": {
-  "censor": "fd1e0d",
-  "detection": "7b573b",
+  "censor": "577654",
+  "detection": "a58d9f",
   "encode": "5bbe"
  },
  "nudenet_v3/640m/suite/reverse_on_person_windows/preview_off": {
-  "censor": "761f5f",
-  "detection": "7b573b",
+  "censor": "695b1d",
+  "detection": "a58d9f",
   "encode": "1638"
  },
  "nudenet_v3/640m/suite/reverse_on_person_windows/preview_on": {
-  "censor": "761f5f",
-  "detection": "7b573b",
+  "censor": "695b1d",
+  "detection": "a58d9f",
   "encode": "5bbe"
  },
  "retinanet_v2/None/none/reverse_off/preview_off": {
-  "censor": "1096a8",
-  "detection": "924d3b",
+  "censor": "f2c0f1",
+  "detection": "85dcec",
   "encode": "1638"
  },
  "retinanet_v2/None/none/reverse_off/preview_on": {
-  "censor": "1096a8",
-  "detection": "924d3b",
+  "censor": "f2c0f1",
+  "detection": "85dcec",
   "encode": "5bbe"
  },
  "retinanet_v2/None/none/reverse_on/preview_off": {
-  "censor": "4fcfae",
-  "detection": "924d3b",
+  "censor": "331c06",
+  "detection": "85dcec",
   "encode": "1638"
  },
  "retinanet_v2/None/none/reverse_on/preview_on": {
-  "censor": "4fcfae",
-  "detection": "924d3b",
+  "censor": "331c06",
+  "detection": "85dcec",
   "encode": "5bbe"
  },
  "retinanet_v2/None/none/reverse_on_person_windows/preview_off": {
-  "censor": "6c4da5",
-  "detection": "924d3b",
+  "censor": "052a63",
+  "detection": "85dcec",
   "encode": "1638"
  },
  "retinanet_v2/None/none/reverse_on_person_windows/preview_on": {
-  "censor": "6c4da5",
-  "detection": "924d3b",
+  "censor": "052a63",
+  "detection": "85dcec",
   "encode": "5bbe"
  },
  "retinanet_v2/None/suite/reverse_off/preview_off": {
-  "censor": "fd0f43",
-  "detection": "924d3b",
+  "censor": "e44030",
+  "detection": "85dcec",
   "encode": "1638"
  },
  "retinanet_v2/None/suite/reverse_off/preview_on": {
-  "censor": "fd0f43",
-  "detection": "924d3b",
+  "censor": "e44030",
+  "detection": "85dcec",
   "encode": "5bbe"
  },
  "retinanet_v2/None/suite/reverse_on/preview_off": {
-  "censor": "a32857",
-  "detection": "924d3b",
+  "censor": "ecae05",
+  "detection": "85dcec",
   "encode": "1638"
  },
  "retinanet_v2/None/suite/reverse_on/preview_on": {
-  "censor": "a32857",
-  "detection": "924d3b",
+  "censor": "ecae05",
+  "detection": "85dcec",
   "encode": "5bbe"
  },
  "retinanet_v2/None/suite/reverse_on_person_windows/preview_off": {
-  "censor": "af5f4f",
-  "detection": "924d3b",
+  "censor": "45ca15",
+  "detection": "85dcec",
   "encode": "1638"
  },
  "retinanet_v2/None/suite/reverse_on_person_windows/preview_on": {
-  "censor": "af5f4f",
-  "detection": "924d3b",
+  "censor": "45ca15",
+  "detection": "85dcec",
   "encode": "5bbe"
  }
 }

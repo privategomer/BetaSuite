@@ -1,12 +1,9 @@
-//! Changes the page holds but has not applied (the what-to-hide screen's
-//! pending choices). While the page says it has some, closing the window
-//! does not close it: the shell emits `close-requested` and the page asks
-//! the user to apply, discard or stay. The page then calls `close_window`
-//! to close for real.
+//! Native close requests go through the page once its listener is ready.
+//! Only an explicit close_window response may bypass that check.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
-/// Whether the page holds unapplied changes.
+/// Whether the page handles native close requests.
 pub struct Unsaved(AtomicBool);
 
 impl Unsaved {
@@ -32,7 +29,7 @@ pub enum OnClose {
     AskPage,
 }
 
-/// The page is asked only while it holds changes and only once: a close it
+/// The page is asked once the listener is ready: a close it
 /// asked for itself (`close_window`) goes through.
 pub fn on_close(unsaved: bool, page_confirmed: bool) -> OnClose {
     if unsaved && !page_confirmed {
@@ -47,7 +44,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn asks_only_with_unapplied_changes() {
+    fn asks_until_the_page_confirms() {
         assert_eq!(on_close(false, false), OnClose::Close);
         assert_eq!(on_close(true, false), OnClose::AskPage);
         assert_eq!(on_close(true, true), OnClose::Close);

@@ -31,7 +31,8 @@ Envelope, every message:
     client knows what it wrote on that line.
 
 The engine never sends sentences. An error is a code from ERRORS with
-exactly the parameters ERRORS lists for it; the UI owns the wording.
+exactly the parameters for that code and, for config.rule, its rule id.
+The UI owns the wording.
 Both sides ignore fields they do not know, and v changes only on a
 breaking change. The machine-readable schemas for all of this live in
 protocol/v1/ and tests hold this module and those files in step.
@@ -62,7 +63,8 @@ _DISCARD_CHUNK = 64*1024
 
 # --- Error codes --------------------------------------------------------------
 
-# code -> the parameter names it always carries, no more and no fewer.
+# code -> the parameter names it always carries. Threshold rules add the
+# operands listed in THRESHOLD_RULE_PARAMS below.
 # protocol/v1/errors.schema.json describes the same codes with types.
 ERRORS = {
     'protocol.bad_encoding':        (),
@@ -75,17 +77,21 @@ ERRORS = {
     'command.bad_params':           ( 'field', 'reason' ),
     'engine.internal':              ( 'exception_type', ),
     # config.*: a value's problem (alone, or inside config.invalid)
-    'config.bad_type':              ( 'path', 'expected' ),
-    'config.out_of_range':          ( 'path', 'minimum', 'maximum', 'min_open', 'max_open', 'odd' ),
+    'config.bad_type':              ( 'path', 'expected', 'received' ),
+    'config.out_of_range':          ( 'path', 'received', 'minimum', 'maximum', 'min_open', 'max_open', 'odd' ),
     'config.bad_choice':            ( 'path', 'choices' ),
+    'config.invalid_strength':      ( 'path', 'received' ),
     'config.rule':                  ( 'rule', 'path' ),
+    'config.suppression_conflict':  ( 'path', 'variants', 'cycle' ),
     # config.*: why a command changed nothing
     'config.invalid':               ( 'problems', ),
+    'config.retired_setting':       ( 'path', 'received', 'replacement' ),
     'config.unknown_key':           ( 'path', 'suggestion' ),
     'config.not_settable':          ( 'path', 'setting' ),
     'config.local_off':             (),
     'config.local_unparsable':      (),
     'config.local_unwritable':      ( 'reason', ),
+    'config.local_changed':         (),
     'run.locked':                   ( 'program', 'pid', 'started_at' ),
     'config.busy':                  ( 'job', ),
     # job.*: why a job command was refused
@@ -93,6 +99,8 @@ ERRORS = {
     'job.bad_state':                ( 'job', 'state' ),
     'job.no_such_file':             ( 'index', ),
     'job.nothing_to_render':        (),
+    'job.restart_pending':           (),
+    'job.restart_timeout':           (),
     # preview.look
     'preview.unknown_art':          ( 'style', 'item' ),
     'preview.bad_image':            (),
@@ -144,6 +152,17 @@ ERRORS = {
     'storage.trash_failed':         ( 'category', ),
 }
 
+THRESHOLD_RULES = frozenset( {
+    'label.hysteresis_below_floor',
+    'label.hysteresis_inverted',
+    'min_prob.default_below_floor',
+    'min_prob.label_below_floor',
+    'person_windows.below_floor',
+    'reverse_trigger.below_floor',
+} )
+THRESHOLD_RULE_PARAMS = ( 'received', 'comparison_path', 'comparison_value' )
+
+
 # Values of the 'reason' parameter.
 REASON_MISSING = 'missing'
 REASON_TYPE = 'type'
@@ -161,6 +180,8 @@ def error( code, **params ):
     expected = ERRORS.get( code )
     if expected is None:
         raise ValueError( "unregistered error code %r"%( code, ) )
+    if code == 'config.rule' and isinstance( params.get( 'rule' ), str ) and params['rule'] in THRESHOLD_RULES:
+        expected += THRESHOLD_RULE_PARAMS
     if set( params ) != set( expected ):
         raise ValueError( "error %s takes params %s, got %s"%(
             code, sorted( expected ), sorted( params ) ) )

@@ -3,10 +3,12 @@
 // their own folds; Other is a tab of its own.
 import { useId, useRef, useState, type KeyboardEvent } from 'react';
 import type { OpenHelp } from '../help/location';
-import { errorText } from '../i18n/errors';
+import { DraftBar } from '../settings/DraftBar';
 import { t } from '../i18n/format';
 import { SCREENS, type Screen } from './model';
+import { revealSettingsFocus } from './revealFocus';
 import { SettingsFold } from './SettingsFold';
+import { SettingLink, useSettingLink } from './settingLink';
 import { screenName } from './text';
 import { useSettings } from './useSettings';
 
@@ -15,11 +17,11 @@ interface SettingsViewProps {
 }
 
 export function SettingsView( { onHelp }: SettingsViewProps ) {
-  const { settings, reload } = useSettings();
+  const { data, draft } = useSettings();
   const [ current, setCurrent ] = useState<Screen>( SCREENS[ 0 ] ?? 'run' );
+  const link = useSettingLink( data, row => { setCurrent( row.entry.screen ); } );
   const tabs = useRef( new Map<Screen, HTMLButtonElement>() );
   const baseId = useId();
-  const data = settings.state === 'ready' ? settings.data : settings.state === 'loading' ? settings.last : null;
 
   // Arrow keys, Home and End move between tabs, as a tab list does.
   const onKey = ( event: KeyboardEvent ) => {
@@ -32,6 +34,7 @@ export function SettingsView( { onHelp }: SettingsViewProps ) {
     event.preventDefault();
     const next = SCREENS[ ( target + SCREENS.length ) % SCREENS.length ];
     if ( next !== undefined ) {
+      link.clear();
       setCurrent( next );
       tabs.current.get( next )?.focus();
     }
@@ -40,17 +43,15 @@ export function SettingsView( { onHelp }: SettingsViewProps ) {
   if ( data === null ) {
     return (
       <div className="settings-view">
-        <p className="settings-wait" role="status">
-          {settings.state === 'failed' ? ( settings.error === null ? t( 'settings.request_failed' ) : errorText( settings.error ) )
-            : t( 'settings.loading' )}
-        </p>
+        {draft.loadError === null && <p className="settings-wait" role="status">{t( 'settings.loading' )}</p>}
+        <DraftBar draft={draft} />
       </div>
     );
   }
 
   return (
     <div className="settings-view">
-      <div role="tablist" aria-label={t( 'settings.tabs_label' )} className="settings-tabs">
+      <div role="tablist" aria-label={t( 'settings.tabs_label' )} className="settings-tabs" onFocusCapture={revealSettingsFocus}>
         {SCREENS.map( ( screen ) => (
           <button
             key={screen}
@@ -62,15 +63,18 @@ export function SettingsView( { onHelp }: SettingsViewProps ) {
             aria-controls={`${baseId}-${screen}-panel`}
             tabIndex={screen === current ? 0 : -1}
             onKeyDown={onKey}
-            onClick={() => { setCurrent( screen ); }}
+            onClick={() => { link.clear(); setCurrent( screen ); }}
           >
             {screenName( screen )}
           </button>
         ) )}
       </div>
-      <div role="tabpanel" id={`${baseId}-${current}-panel`} aria-labelledby={`${baseId}-${current}-tab`} className="settings-panel">
-        <SettingsFold key={current} screen={current} data={data} onHelp={onHelp} onChanged={reload} />
+      <div role="tabpanel" id={`${baseId}-${current}-panel`} aria-labelledby={`${baseId}-${current}-tab`} className="settings-panel" onFocusCapture={revealSettingsFocus}>
+        <SettingLink.Provider value={link}>
+          <SettingsFold key={current} screen={current} data={data} onHelp={onHelp} />
+        </SettingLink.Provider>
       </div>
+      <DraftBar draft={draft} />
     </div>
   );
 }

@@ -8,6 +8,8 @@ Sets how a detected part is hidden, with optional weighted looks.
 
 **Example.** Use `{'type': 'pixel', 'pattern': 'square', 'strength': 25}` for square mosaic blocks.
 
+Each blur or pixel look must use a finite strength greater than 0 when a strength is set.
+
 In the [pixelation example](../guides/looks.md#compare-pixelation-strength), changing only strength keeps the face box in the same place. See [what regenerates when a look changes](../explanations/regeneration.md#when-betasuite-redraws-or-re-encodes).
 
 See [the blur strength and frame dimming comparisons](../guides/mask-coverage.md#change-how-much-detail-shows-through).

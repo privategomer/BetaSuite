@@ -5,6 +5,7 @@ from contextlib import contextmanager
 
 import betautils_protocol as bu_proto
 from betautils_serve_catalog import catalog_for
+from betautils_serve_config import config_access
 from betautils_serve_config import store as config_store
 
 
@@ -68,7 +69,7 @@ def stickers_list( server, data ):
     if label is not None and label not in LABELS:
         raise bu_proto.ProtocolError( 'sticker.unknown_label', { 'label': label } )
     with _library( server ) as library:
-        return { 'stickers': library.list( label ), 'labels': list( LABELS ) }
+        return { 'stickers': library.list( label, include_eligibility=True ), 'labels': list( LABELS ) }
 
 
 def stickers_import( server, data ):
@@ -106,7 +107,7 @@ def stickers_migrate( server, data ):
 
     dry_run = _flag( data, 'dry_run', default=True )
     # Config evaluation temporarily applies the local layer in this process.
-    with _library( server, changing=True ) as library:
+    with config_access( server ), _library( server, changing=True ) as library:
         return bu_stickers.migrate_all( library, config_store(), dry_run=dry_run )
 
 

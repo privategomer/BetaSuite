@@ -3,6 +3,7 @@ The catalog.* commands and the catalog.changed event, in process: every
 message checked against its schema (tests.test_serve_job.Wire).
 """
 
+from datetime import datetime
 import io
 import json
 import logging
@@ -11,13 +12,17 @@ import shutil
 import tempfile
 import threading
 import unittest
+from unittest.mock import patch
 
+import betaconst
 import betautils_catalog as bu_catalog
 import betautils_catalog_store as bu_store
 import betautils_hash as bu_hash
+import betautils_run_record as bu_record
 import betautils_serve as bu_serve
 import betautils_serve_catalog as bu_serve_catalog
 
+from tests import protocol_schemas as schemas
 from tests.test_serve_job import Wire
 
 
@@ -79,6 +84,42 @@ class _ServeTest( unittest.TestCase ):
 
 
 class TestCommands( _ServeTest ):
+    def test_quick_filters_and_preview_paths_on_the_wire( self ):
+        catalog = bu_serve_catalog.catalog_for( self.server )
+        now = datetime( 2024, 3, 5, 12 ).timestamp()
+        digest = 'a' * 16
+        path = os.path.join( self.watched, 'source.mp4' )
+        with open( path, 'wb' ) as handle:
+            handle.write( b'source' )
+        output_root = os.path.join( self.tmp, 'results' )
+        os.makedirs( output_root )
+        preview = os.path.join( output_root, f'source-{digest}-640-10-da-cb-ec-preview+all.mp4' )
+        with open( preview, 'wb' ) as handle:
+            handle.write( b'preview' )
+        with patch.object( catalog.store, 'clock', return_value=now ), patch.object(
+                betaconst, 'video_path_censored', output_root ):
+            run = bu_record.RunRecord( path, program='engine', clock=lambda: now )
+            run.hash, run.preview, run.output = digest, True, preview
+            catalog.history.record( run.end( 'processed' ) )
+            request = { 'filter': { 'previews': True, 'done_today': True }, 'limit': 1 }
+            if schemas.HAVE_JSONSCHEMA:
+                schemas.validate_command_data( 'catalog.list', request )
+            self.assertEqual( self.ok( 'catalog.list', request )['total'], 0 )
+            run = bu_record.RunRecord( path, program='engine', clock=lambda: now )
+            run.hash = digest
+            catalog.history.record( run.end( 'processed' ) )
+            run = bu_record.RunRecord( path, program='engine', clock=lambda: now )
+            run.hash = digest
+            catalog.history.record( run.end( 'failed', 'file.failed' ) )
+            request['filter']['status'] = ['failed']
+            listed = self.ok( 'catalog.list', request )
+            self.assertEqual( ( listed['total'], [ item['item'] for item in listed['items'] ] ), ( 1, [ digest ] ) )
+            detail = self.ok( 'catalog.get', { 'item': digest } )
+            self.assertEqual( detail['preview_files'], [ { 'path': preview, 'ended_at': now } ] )
+            self.assertEqual( ( detail['status'], detail['output_files'] ), ( 'failed', [] ) )
+            pinned = self.ok( 'catalog.pin_type', { 'item': digest, 'type': None } )
+            self.assertEqual( pinned['preview_files'], detail['preview_files'] )
+
     def test_a_watched_folder_reports_its_files_and_lists_them( self ):
         path = self.write( 'a.mp4' )
         added = self.ok( 'catalog.add_folder', { 'path': self.watched, 'type_from_folder': True } )
@@ -106,6 +147,65 @@ class TestCommands( _ServeTest ):
         path = self.write( 'later.mp4' )
         self.ok( 'catalog.rescan' )
         self.changed_with( bu_hash.md5_for_file( path, 16, use_memo=False ) )
+
+    def test_tagged_rescan_completes_an_unchanged_pass( self ):
+        request = { 'scan_id': 'a' * 32 }
+        self.assertEqual( self.ok( 'catalog.rescan', request ), { **request, 'accepted': True } )
+        result = self.wire.wait_for( lambda m: m.get( 'name' ) == 'catalog.rescan_finished', 'completed scan' )
+        self.assertEqual( result['data'], { **request, 'ok': True } )
+        self.assertEqual( self.wire.events( 'catalog.changed' ), [] )
+
+    def test_rescan_validates_an_optional_tag( self ):
+        for bad, reason in ( ( None, 'type' ), ( 'a' * 32 + '\n', 'value' ), ( 'X' * 32, 'value' ) ):
+            with self.subTest( bad=bad ):
+                self.assertEqual( self.refused( 'catalog.rescan', { 'scan_id': bad }, 'command.bad_params' ),
+                                  { 'field': 'scan_id', 'reason': reason } )
+        self.assertEqual( self.ok( 'catalog.rescan' ), {} )
+
+    def test_rescan_queues_behind_a_running_pass_and_recovers_after_failure( self ):
+        started, release = threading.Event(), threading.Event()
+        self.addCleanup( release.set )
+        passes = []
+
+        def factory( **kwargs ):
+            catalog = self.factory( **kwargs )
+            real_pass = catalog.scanner.pass_now
+
+            def run_pass():
+                passes.append( None )
+                if len( passes ) == 1:
+                    started.set()
+                    if not release.wait( 5 ):
+                        raise RuntimeError( 'test did not release the startup pass' )
+                if len( passes ) == 2:
+                    raise OSError( 'injected scan failure' )
+                return real_pass()
+
+            catalog.scanner.pass_now = run_pass
+            return catalog
+
+        self.server.catalog_factory = factory
+        self.ok( 'catalog.list' )
+        self.assertTrue( started.wait( 5 ) )
+        with patch( 'betautils_catalog_scan.MAX_RESCAN_NOTIFICATIONS', 2 ):
+            for token, accepted in ( ( 'a', True ), ( 'b', True ), ( 'c', False ) ):
+                request = { 'scan_id': token * 32 }
+                self.assertEqual( self.ok( 'catalog.rescan', request ), { **request, 'accepted': accepted } )
+            self.ok( 'ping' )
+            self.assertEqual( self.wire.events( 'catalog.rescan_finished' ), [] )
+            with self.assertLogs( self.server._logger, level='ERROR' ) as logs:
+                release.set()
+                self.wire.wait_for( lambda m: m.get( 'data', {} ).get( 'scan_id' ) == 'b' * 32
+                                    and m.get( 'name' ) == 'catalog.rescan_finished', 'failed rescan' )
+                retry = { 'scan_id': 'd' * 32 }
+                self.assertEqual( self.ok( 'catalog.rescan', retry ), { **retry, 'accepted': True } )
+                self.wire.wait_for( lambda m: m.get( 'data', {} ).get( 'scan_id' ) == retry['scan_id']
+                                    and m.get( 'name' ) == 'catalog.rescan_finished', 'retried rescan' )
+        self.assertTrue( any( 'injected scan failure' in entry for entry in logs.output ) )
+        self.assertEqual( [ m['data'] for m in self.wire.events( 'catalog.rescan_finished' ) ],
+                          [ { 'scan_id': 'a' * 32, 'ok': False }, { 'scan_id': 'b' * 32, 'ok': False },
+                            { **retry, 'ok': True } ] )
+        self.assertEqual( len( passes ), 3 )
 
     def test_remove_folder_and_forget( self ):
         path = self.write( 'a.mp4' )
@@ -170,6 +270,8 @@ class TestRefusals( _ServeTest ):
             ( 'catalog.list', { 'offset': -1 }, { 'field': 'offset', 'reason': 'value' } ),
             ( 'catalog.list', { 'filter': { 'status': [ 'odd' ] } }, { 'field': 'filter.status', 'reason': 'value' } ),
             ( 'catalog.list', { 'filter': { 'duplicates': 1 } }, { 'field': 'filter.duplicates', 'reason': 'type' } ),
+            ( 'catalog.list', { 'filter': { 'previews': 1 } }, { 'field': 'filter.previews', 'reason': 'type' } ),
+            ( 'catalog.list', { 'filter': { 'done_today': None } }, { 'field': 'filter.done_today', 'reason': 'type' } ),
             ( 'catalog.list', { 'filter': [] }, { 'field': 'filter', 'reason': 'type' } ),
         )
         for name, data, params in cases:
@@ -225,7 +327,8 @@ class TestOpening( _ServeTest ):
         hello = bu_serve._hello( self.server, { 'protocol': [ 1 ] } )
         for name in bu_serve_catalog.HANDLERS:
             self.assertIn( name, hello['commands'] )
-        self.assertIn( 'catalog.changed', hello['events'] )
+        for name in bu_serve_catalog.EVENTS:
+            self.assertIn( name, hello['events'] )
 
 
 class TestChangeEvents( unittest.TestCase ):

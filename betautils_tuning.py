@@ -158,11 +158,11 @@ def _style_choice_held_fixed():
     """
     original = bu_censor.resolve_censor_style
 
-    def held( style_config ):
+    def held( style_config, rng=None ):
         if isinstance( style_config, dict ):
             return style_config
         if not style_config:
-            return original( style_config )
+            return original( style_config, rng )
         return max( style_config, key=lambda entry: entry.get( 'weight', 1 ) )
 
     bu_censor.resolve_censor_style = held
@@ -340,8 +340,11 @@ def replay_tracking_context( file_hash, video_path, cache_paths, backend_name,
         never scanned), profile_name, sample_fps and signals.
     """
     detection_name = ( bu_cache.parse_any_cache_name( cache_paths[0] ) or {} ) if cache_paths else {}
-    duration_seconds = bu_video.probe_duration_seconds( video_path )
-    if shot_cuts_by_hash is not None and file_hash in shot_cuts_by_hash:
+    enabled = betaconfig.shot_cut_detection_enabled
+    duration_seconds = bu_video.probe_duration_seconds( video_path ) if enabled else None
+    if not enabled:
+        tracking_cuts, signals = None, bu_detector.structure_signals( None, None )
+    elif shot_cuts_by_hash is not None and file_hash in shot_cuts_by_hash:
         tracking_cuts = shot_cuts_by_hash[file_hash]
         signals = bu_detector.structure_signals( tracking_cuts, duration_seconds )
     else:
@@ -350,11 +353,12 @@ def replay_tracking_context( file_hash, video_path, cache_paths, backend_name,
         # used. Betatv scans at the global rate, so after the global rate
         # changes, every earlier run's cuts sit under the old one.
         cached = None
+        suffix = detection_name.get( 'preview_suffix', '' )
         for scan_fps in ( betaconfig.video_censor_fps, None ):
             cached = bu_video.cached_shot_cuts(
                 file_hash, scan_fps,
-                getattr( betaconfig, 'shot_cut_threshold', 0.5 ), duration_seconds,
-                prefer_preview_suffix=detection_name.get( 'preview_suffix', '' ) )
+                betaconfig.shot_cut_threshold, duration_seconds,
+                prefer_preview_suffix=suffix, require_preview_suffix=bool( suffix ) )
             if cached is not None:
                 break
         if cached is None:
@@ -428,6 +432,31 @@ def merge_counts( results ):
     return merged
 
 
+@contextlib.contextmanager
+def replay_variant( backend_name, variant ):
+    """Use the cached model's thresholds and rules during a single-model analysis."""
+    if backend_name != 'nudenet_v3' or variant not in ( '320n', '640m' ):
+        yield
+        return
+    key = bu_detector._VARIANT_OVERRIDE_ENV_VAR
+    previous = os.environ.get( key )
+    try:
+        os.environ[key] = variant
+        bu_config.invalidate_config_caches()
+        yield
+    finally:
+        if previous is None:
+            os.environ.pop( key, None )
+        else:
+            os.environ[key] = previous
+        bu_config.invalidate_config_caches()
+
+
+def _cached_variant( backend_name, cache_paths ):
+    variant = bu_cache.configuration_variant_of_cache_filename( cache_paths[0] ) if cache_paths else None
+    return replay_variant( backend_name, variant )
+
+
 def replay_tracking_inputs( file_hash, video_path, cache_paths, raw_boxes, vid_w, vid_h,
                             backend_name, labels=None ):
     """
@@ -440,10 +469,11 @@ def replay_tracking_inputs( file_hash, video_path, cache_paths, raw_boxes, vid_w
     smooth_boxes. raw_boxes is consumed; pass a copy.
     """
     tracking = replay_tracking_context( file_hash, video_path, cache_paths, backend_name )
-    boxes, _stats = bu_track.prepare_tracking_inputs( raw_boxes, vid_w, vid_h, backend_name,
-                                                      logger=_QUIET_LOGGER )
+    with _cached_variant( backend_name, cache_paths ):
+        boxes, _stats = bu_track.prepare_tracking_inputs( raw_boxes, vid_w, vid_h, backend_name,
+                                                          logger=_QUIET_LOGGER )
     if labels:
-        boxes = [ box for box in boxes if box['label'] in labels ]
+        boxes = bu_track.select_tracking_inputs( boxes, lambda box: box['label'] in labels )
     return boxes, tracking
 
 
@@ -462,11 +492,12 @@ def replay_rendered( file_hash, video_path, cache_paths, raw_boxes, vid_w, vid_h
     """
     if tracking is None:
         tracking = replay_tracking_context( file_hash, video_path, cache_paths, backend_name )
-    rendered, stats = bu_track.prepare_boxes_for_render(
-        raw_boxes, vid_w, vid_h, shot_cut_times=tracking['shot_cut_times'],
-        backend_name=backend_name, logger=logger or _QUIET_LOGGER,
-        profile_name=tracking['profile_name'], sample_fps=tracking['sample_fps'],
-        style_seed=file_hash )
+    with _cached_variant( backend_name, cache_paths ):
+        rendered, stats = bu_track.prepare_boxes_for_render(
+            raw_boxes, vid_w, vid_h, shot_cut_times=tracking['shot_cut_times'],
+            backend_name=backend_name, logger=logger or _QUIET_LOGGER,
+            profile_name=tracking['profile_name'], sample_fps=tracking['sample_fps'],
+            style_seed=file_hash )
     return rendered, stats, tracking
 
 
@@ -931,7 +962,7 @@ def measure_replay( videos, hash_to_path, backend_name, labels, shot_cuts_by_has
         sample_fps = tracking['sample_fps']
         metrics['profiles'][file_hash] = profile_name
 
-        with _style_choice_held_fixed():
+        with _cached_variant( backend_name, cache_paths ), _style_choice_held_fixed():
             with bu_track.tracking_observer( observer ):
                 # raw_boxes is already a fresh deep copy from
                 # _read_raw_boxes, so prepare_boxes_for_render may mutate

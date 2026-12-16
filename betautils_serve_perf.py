@@ -201,16 +201,17 @@ def perf_optimize_apply( server, _data ):
     last = optimizer.last
     if not last or last['state'] != bu_optimize.FINISHED:
         raise bu_proto.ProtocolError( 'perf.no_proposal', {} )
-    busy = _busy_job( server )
-    if busy is not None:
-        raise bu_proto.ProtocolError( 'config.busy', { 'job': busy } )
-    rows = bu_optimize.proposal_rows( last['proposal'], betaconfig )
-    updates = { tuple( row['setting'].split( '.' ) ): row['value'] for row in rows }
-    answer = bu_serve_config._edit( {}, updates, [] ) if updates else { 'moves': [], 'may_move': [],
-                                                                       'written': False, 'dry_run': False }
+    with bu_serve_config.config_access( server ):
+        busy = _busy_job( server )
+        if busy is not None:
+            raise bu_proto.ProtocolError( 'config.busy', { 'job': busy } )
+        rows = bu_optimize.proposal_rows( last['proposal'], betaconfig )
+        updates = { tuple( row['setting'].split( '.' ) ): row['value'] for row in rows }
+        answer = bu_serve_config._edit( {}, updates, [] ) if updates else { 'moves': [], 'may_move': [],
+                                                                           'written': False, 'dry_run': False }
+        settings = _settings_snapshot( betaconfig )
     _facts, fingerprint = machine()
-    shared_index().record_optimization( last['at'], fingerprint, _settings_snapshot( betaconfig ),
-                                        last['proposal'], True )
+    shared_index().record_optimization( last['at'], fingerprint, settings, last['proposal'], True )
     answer['applied'] = [ row['setting'] for row in rows ]
     return answer
 

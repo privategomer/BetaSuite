@@ -6,13 +6,14 @@ that owns each stage:
 
     1. apply_cross_size_dedup   collapse the same object detected at two
                                 picture sizes into one detection
-    2. apply_geometry_filter    drop detections whose box shape is
-                                implausible for their label
-    3. apply_class_suppression  drop detections that are more likely a
+    2. apply_class_promotion    relabel using the full evidence set
+    3. apply_geometry_filter    apply the resulting label's limits
+    4. relevant_labels_for_suppression keeps targets and suppressors
+    5. apply_class_suppression  drop detections that are more likely a
                                 misclassification of a nearby, more
                                 confident detection of a different label
-    4. (betautils_censor.process_raw_box, per detection)
-    5. smooth_boxes             match detections into per-instance
+    6. (betautils_censor.process_raw_box, per detection)
+    7. smooth_boxes (video)     match detections into per-instance
                                 tracks, resolve one style per track,
                                 smooth position, interpolate gaps,
                                 confirm tracks, and drop what fails
@@ -41,11 +42,14 @@ import bisect
 import contextlib
 import random
 
+import numpy as np
+
 import betaconfig
 import betautils_censor as bu_censor
 import betautils_config as bu_config
 import betautils_detector as bu_detector
 import betautils_log as bu_log
+import betautils_local as bu_local
 import betautils_settings as bu_settings
 import betautils_reverse as bu_reverse
 
@@ -397,16 +401,46 @@ def relevant_labels_for_suppression( suppression_rules, censorable_labels ):
     return relevant
 
 
-def apply_class_suppression( raw_boxes, suppression_rules=None, parts_to_blur=None ):
-    """
-    Drop detections that look like a misclassification of a nearby,
-    more confident detection of a different label.
+def _suppression_matches( boxes, indices, by_pair, thresholds ):
+    """Resolve ties against the original instant, independently for each directed rule."""
+    matches = []
+    counts = {}
+    for index in indices:
+        target = boxes[index]
+        rules = by_pair.get( target['class_id'] )
+        if not rules:
+            continue
+        for other_index in indices:
+            other = boxes[other_index]
+            rule = rules.get( other['class_id'] )
+            if not rule or target['class_id'] == other['class_id']:
+                continue
+            if rule['condition'] == bu_settings.BOTH_ABOVE_THRESHOLD:
+                if not ( target['score'] > thresholds[target['class_id']]
+                         and other['score'] > thresholds[other['class_id']] ):
+                    continue
+            elif not ( other['score'] - target['score'] >= rule['margin'] ):
+                continue
+            if not ( intersection_over_union( target, other ) >= rule['min_iou'] ):
+                continue
+            if rule['require_unique_match']:
+                ends = ( ( 'target', index, other['class_id'] ), ( 'other', other_index, target['class_id'] ) )
+                for end in ends:
+                    counts[end] = counts.get( end, 0 ) + 1
+            else:
+                ends = ()
+            matches.append( ( index, other_index, ends ) )
+    for index, other_index, ends in matches:
+        if all( counts[end] == 1 for end in ends ):
+            yield index, other_index
 
-    A rule reads: label L is suppressed by label S when an S detection
-    at the same instant overlaps it by at least min_iou AND outscores it
-    by at least margin. Both thresholds are required by config
-    validation; the .get() fallbacks below are a safety net, not the
-    intended path.
+
+def apply_class_suppression( raw_boxes, suppression_rules=None, parts_to_blur=None, *,
+                             backend_name=None, logger=None ):
+    """
+    A margin rule requires the suppressor to outscore the target by
+    at least the margin. A threshold rule requires both scores to clear
+    their own cutoffs. Either condition can require uniqueness both ways.
 
     Only boxes from the exact same instant are ever compared. Grouping
     by timestamp up front turns what used to be an O(n^2) scan over every
@@ -434,19 +468,16 @@ def apply_class_suppression( raw_boxes, suppression_rules=None, parts_to_blur=No
         it suppressed was below min_prob and headed for the bin anyway.
     """
     if suppression_rules is None:
-        suppression_rules = bu_detector.get_class_suppression()
+        suppression_rules = bu_detector.get_class_suppression( backend_name )
+    else:
+        suppression_rules = bu_detector.active_suppression_rules( suppression_rules, backend_name )
     if not suppression_rules:
         return raw_boxes, {}
 
-    def rules_for( label ):
-        # A label's entry may be a single rule dict (old style) or a
-        # list of them, each with its own suppressed_by/margin/min_iou,
-        # so one label can be suppressed by several others, each judged
-        # with its own bar.
-        rules = suppression_rules.get( label )
-        if not rules:
-            return []
-        return [ rules ] if isinstance( rules, dict ) else rules
+    by_pair = {}
+    for label, entries in suppression_rules.items():
+        rules = entries if isinstance( entries, list ) else [ entries ]
+        by_pair[label] = { rule['suppressed_by']: bu_detector.suppression_rule( rule ) for rule in rules }
 
     def is_renderable( raw ):
         if not parts_to_blur:
@@ -454,41 +485,26 @@ def apply_class_suppression( raw_boxes, suppression_rules=None, parts_to_blur=No
         settings = parts_to_blur.get( raw['class_id'] )
         return bool( settings ) and raw['score'] > settings['min_prob']
 
+    thresholds = bu_config.suppression_thresholds( suppression_rules, backend_name )
     suppressed = set()
     suppression_counts = {}
-
     for indices in _group_by_instant( raw_boxes ).values():
         if len( indices ) < 2:
             continue
-        for index in indices:
-            raw = raw_boxes[index]
-            rules = rules_for( raw['class_id'] )
-            if not rules:
+        for index, other_index in _suppression_matches( raw_boxes, indices, by_pair, thresholds ):
+            if index in suppressed:
                 continue
-            for other_index in indices:
-                if other_index == index:
-                    continue
-                other = raw_boxes[other_index]
-                matching_rules = [ r for r in rules if r['suppressed_by'] == other['class_id'] ]
-                if not matching_rules:
-                    continue
-                box_iou = intersection_over_union( raw, other )
-                for rule in matching_rules:
-                    if box_iou < rule.get( 'min_iou', 0.3 ):
-                        continue
-                    if other['score'] - raw['score'] >= rule.get( 'margin', 0.0 ):
-                        suppressed.add( index )
-                        rule_key = '%s<-%s'%( raw['class_id'], other['class_id'] )
-                        _notify( 'on_suppressed', raw, rule_key, other )
-                        entry = suppression_counts.setdefault(
-                            rule_key, { 'total': 0, 'renderable': 0 } )
-                        entry['total'] += 1
-                        if is_renderable( raw ):
-                            entry['renderable'] += 1
-                        break
-                if index in suppressed:
-                    break
+            suppressed.add( index )
+            raw, other = raw_boxes[index], raw_boxes[other_index]
+            rule_key = '%s<-%s'%( raw['class_id'], other['class_id'] )
+            _notify( 'on_suppressed', raw, rule_key, other )
+            entry = suppression_counts.setdefault( rule_key, { 'total': 0, 'renderable': 0 } )
+            entry['total'] += 1
+            if is_renderable( raw ):
+                entry['renderable'] += 1
 
+    if logger and suppressed:
+        logger.debug( "suppression removals=%s, strict min_prob=%s"%( suppression_counts, thresholds ) )
     if not suppressed:
         return raw_boxes, suppression_counts
     surviving = [ raw for index, raw in enumerate( raw_boxes ) if index not in suppressed ]
@@ -570,7 +586,7 @@ def _evidence_satisfied( source, others, rule ):
     return any( results )
 
 
-def apply_class_promotion( raw_boxes, promotion_rules=None ):
+def apply_class_promotion( raw_boxes, promotion_rules=None, rendered_labels=None ):
     """
     Relabel detections that corroborating evidence says are something
     more specific. Suppression's inverse, and additive by construction.
@@ -593,12 +609,14 @@ def apply_class_promotion( raw_boxes, promotion_rules=None ):
 
     Evidence is judged against ORIGINAL labels only. A box promoted in
     this pass cannot serve as evidence for another promotion in the same
-    pass, so rule order cannot change the outcome.
+    pass. When several targets match one source, the first match wins.
 
     Args:
         raw_boxes: Raw detections across every label and timestamp.
         promotion_rules: Resolved rules. Read from the active backend
             when omitted.
+        rendered_labels: A preview's explicit selection, including an
+            empty selection. Otherwise use the run's selection.
 
     Returns:
         A (boxes, promotion_counts) pair. raw_boxes is not mutated;
@@ -613,7 +631,7 @@ def apply_class_promotion( raw_boxes, promotion_rules=None ):
     if not promotion_rules:
         return raw_boxes, {}
 
-    rendered = set( bu_config.rendered_labels() )
+    rendered = set( bu_config.rendered_labels() if rendered_labels is None else rendered_labels )
     rules_by_source = {}
     for target, rules in promotion_rules.items():
         for rule in ( [ rules ] if isinstance( rules, dict ) else rules ):
@@ -714,8 +732,7 @@ class TrackingObserver:
 
     def on_independent_style_resolve( self, label, box, tracks, settings ):
         """
-        A box rolled its own style rather than sharing a pair's: a new
-        track, or a continuing one re-rolled at a shot cut. tracks is the
+        A new track rolled its own style. tracks is the list of
         OTHER tracks of the label live beside it (live_track_indices),
         the candidates paired style had, not every track in the video.
         """
@@ -931,6 +948,98 @@ def nearest_unambiguous( candidates, x, y, w, h, settings ):
     return None  # too close to call
 
 
+_FACES = { 'face_femme', 'face_masc' }
+
+
+def face_style_history( backend, parts, rules ):
+    """The earlier gates that can change the draw position of another label."""
+    if ( backend != 'nudenet_v3' or bu_detector.selected_variant_name( backend ) != '640m'
+            or not parts.keys() - _FACES ):
+        return None
+    history = {}
+    if 'face_femme' in parts and bu_config.face_threshold_rule( rules ):
+        history['restore_suppressed'] = True
+    if 'face_masc' in parts:
+        male = parts['face_masc']
+        # Only undo the shipped variant change. An explicit reverse
+        # override, for example, applied to the earlier run too.
+        gate = bu_config.label_view( 'face_masc', backend )['min_prob']
+        path = ( 'detector_backend', 'nudenet_v3', 'variants', '640m', 'item_overrides', 'face_masc', 'min_prob' )
+        loaded = bu_local.LOADED
+        explicit = loaded is not None and ( path in loaded.applied or path in loaded.run_paths )
+        if ( not explicit and gate['source'] == '.'.join( path )
+                and male['min_prob'] == gate['value'] == bu_settings.processor_defaults( *path ) ):
+            layers = [ layer for layer in gate['chain'] if 'inactive' not in layer ]
+            if layers[-2]['value'] != gate['value']:
+                history['min_prob'] = layers[-2]['value']
+        # The old adapter omitted these draws in the archived sequence.
+        # Only the parallel style replay uses this historical identity.
+        boundary = betaconfig._archived_face_draw_boundary
+        prior_gate = history.get( 'min_prob', male['min_prob'] )
+        continuation = male.get( 'min_prob_continue' )
+        # Label gates use Python floats. The archived NMS cutoff was float32.
+        draw_limit = float( np.float32( boundary ) )
+        if any( isinstance( value, ( int, float ) ) and value < draw_limit for value in ( prior_gate, continuation ) ):
+            # Preserve the field name in the historical censor identity.
+            history['candidate_floor'] = boundary
+    return history or None
+
+
+class _StyleInputs( list ):
+    """Keep the earlier draw order off the boxes seen by observers and renderers."""
+
+    def __init__( self, boxes, previous, rng ):
+        super().__init__( boxes )
+        self.previous = previous
+        self.rng = rng
+
+
+def select_tracking_inputs( boxes, keep ):
+    """Narrow the label or frame selection after all sticker seeds were drawn."""
+    selected = [ box for box in boxes if keep( box ) ]
+    if isinstance( boxes, _StyleInputs ):
+        previous = [ box for box in boxes.previous if keep( box ) ]
+        return _StyleInputs( selected, previous, boxes.rng )
+    return selected
+
+
+def _by_label( boxes ):
+    groups = {}
+    for box in boxes:
+        groups.setdefault( box['label'], [] ).append( box )
+    return groups
+
+
+def _style_groups( boxes, rng, advance ):
+    """Follow both original group orders, emitting only the current labels.
+
+    A weighted style changes padding, which can change later matches and
+    hence the number of draws. Only run a discarded group if another
+    label still needs its stream. Never estimate draws from track counts.
+    """
+    current = _by_label( boxes )
+    if not isinstance( boxes, _StyleInputs ):
+        for label, group in current.items():
+            yield label, group, rng
+        return
+
+    previous = iter( _by_label( boxes.previous ).items() )
+    faces_left = current.keys() & _FACES
+    for label, group in current.items():
+        if label in _FACES:
+            faces_left.remove( label )
+            yield label, group, rng
+            continue
+        with tracking_observer( None ):
+            if faces_left:
+                advance( [ dict( box ) for box in group ], rng )
+            for old_label, old_group in previous:
+                if old_label == label:
+                    break
+                advance( old_group, boxes.rng )
+        yield label, group, boxes.rng
+
+
 def resolve_still_styles( boxes, backend_name=None, rng=None ):
     """
     Resolve the looks of one still image's boxes (a photo, a look
@@ -953,10 +1062,10 @@ def resolve_still_styles( boxes, backend_name=None, rng=None ):
         boxes: censorable boxes from process_raw_box (mutated in place).
         rng: A random.Random; default the shared generator.
     """
-    by_label = {}
-    for box in boxes:
-        by_label.setdefault( box['label'], [] ).append( box )
-    for label, group in by_label.items():
+    def advance( group, draws ):
+        resolve_still_styles( group, backend_name, draws )
+
+    for label, group, draws in _style_groups( boxes, rng, advance ):
         settings = _LabelSettings( label, backend_name, 1.0 )
         resolved = []
         for box in group:
@@ -967,7 +1076,7 @@ def resolve_still_styles( boxes, backend_name=None, rng=None ):
                 for key in ( 'censor_style', 'censor_shape', 'censor_sticker_seed' ):
                     box[key] = resolved[paired][key]
             else:
-                box['censor_style'] = bu_censor.resolve_censor_style( box['censor_style'], rng )
+                box['censor_style'] = bu_censor.resolve_censor_style( box['censor_style'], draws )
                 box['censor_shape'] = bu_censor.resolve_censor_shape(
                     box['censor_style'], box.get( 'censor_shape', 'box' ) )
             _apply_style_area_safety( box, box['censor_style'],
@@ -975,15 +1084,15 @@ def resolve_still_styles( boxes, backend_name=None, rng=None ):
             box['style_scale_w'] = box['w']
             box['style_scale_h'] = box['h']
             resolved.append( box )
-    return boxes
+    return list( boxes ) if isinstance( boxes, _StyleInputs ) else boxes
 
 
 class _LabelSettings:
     """Every tracking knob for one label, resolved once per label."""
 
     __slots__ = ( 'label', 'alpha', 'interpolation_enabled', 'interpolation_max_gap',
-                  'max_gap', 'match_distance_multiplier', 'time_safety', 'item_x_safety',
-                  'item_y_safety', 'paired_style', 'paired_style_max_distance',
+                  'max_gap', 'match_distance_multiplier', 'time_safety', 'profile_sets_time_safety',
+                  'item_x_safety', 'item_y_safety', 'paired_style', 'paired_style_max_distance',
                   'paired_style_tiebreak_margin', 'paired_style_max_age',
                   'min_track_hits', 'confirm_score', 'unresolved_censor_style', 'size_alpha',
                   'style_min_dwell_seconds', 'profile_name' )
@@ -994,8 +1103,9 @@ class _LabelSettings:
         # A profile layers ON TOP of the backend's own item_overrides, so
         # it only states the keys whose right value depends on how the
         # footage is cut. See betautils_detector.get_profiles.
-        overrides.update(
-            bu_detector.get_profile_item_overrides( profile_name, label, backend_name ) )
+        profile_overrides = bu_detector.get_profile_item_overrides( profile_name, label, backend_name )
+        self.profile_sets_time_safety = 'time_safety' in profile_overrides
+        overrides.update( profile_overrides )
         # Reverse mode's own keys (a window entry, a censored label's
         # overrides) win over the profile too: they are reverse-specific
         # tuning (a window wants precision where the normal censor wants
@@ -1009,10 +1119,6 @@ class _LabelSettings:
             overrides.update( bu_reverse.censor_override( label ) or {} )
         self.profile_name = profile_name
 
-        # The UNRESOLVED censor_style (the weighted list), kept so a shot
-        # cut can re-roll a surviving track's look. censor_style always
-        # comes from the shared item_overrides block, never a backend's -
-        # see ITEM_OVERRIDE_BACKEND_TUNABLE_KEYS.
         # How long a style is held before a shot cut may re-roll it.
         # Without it, footage cut faster than the dwell changes style
         # every shot - which on a dressing scene, where a subject is
@@ -1022,12 +1128,7 @@ class _LabelSettings:
             'style_min_dwell_seconds',
             getattr( betaconfig, 'default_style_min_dwell_seconds', 0.0 ) )
 
-        # Read from the resolved overrides rather than the shared block
-        # directly: in normal mode that is the same value (no lower tier
-        # may set a look key), and in reverse mode it is the window's
-        # style, or a censored label's override. Reading the shared block
-        # re-rolled a window into the label's normal-mode look at every
-        # shot cut.
+        # Observers can inspect the effective look, including reverse windows.
         self.unresolved_censor_style = overrides.get(
             'censor_style', betaconfig.default_censor_style )
 
@@ -1166,7 +1267,7 @@ def cut_separates( cut_times, earlier_time, later_time ):
 
 
 def smooth_boxes( boxes, shot_cut_times=None, backend_name=None, profile_name=None,
-                  sample_fps=None, logger=None, cut_bursts=None ):
+                  sample_fps=None, logger=None, cut_bursts=None, *, rng=None ):
     """
     Match detections into per-instance tracks, then smooth, style,
     interpolate and confirm them.
@@ -1230,9 +1331,9 @@ def smooth_boxes( boxes, shot_cut_times=None, backend_name=None, profile_name=No
 
     Args:
         boxes: Censorable boxes from process_raw_box, any order, all
-            labels. Mutated in place (position, style, shape) - the
-            returned list is a filtered view of the same dicts plus new
-            interpolated ones.
+            labels. Mutated in place (position, style, shape, display bounds).
+            The returned list is a filtered view of the same dicts plus
+            new interpolated ones.
         shot_cut_times: Sorted cut timestamps in seconds, or None.
         backend_name: Backend whose per-label settings apply.
         profile_name: Structure profile whose overrides apply, or None.
@@ -1240,12 +1341,63 @@ def smooth_boxes( boxes, shot_cut_times=None, backend_name=None, profile_name=No
         logger: Where per-label lines go; the shared run log by default.
         cut_bursts: How bursts of cuts are merged first; see
             tracking_cut_times. None follows the config.
+        rng: A private draw stream when advancing earlier style groups.
 
     Returns:
         A (rendered_boxes, stats) pair. stats is a dict with
         'interpolated', 'dropped_provisional', 'dropped_unconfirmed',
         'tracks' and 'cuts_merged' (cuts the burst merge removed).
     """
+    return _smooth_boxes( boxes, shot_cut_times, backend_name, profile_name, sample_fps,
+                          logger, cut_bursts, rng )
+
+
+def _tracking_frames( boxes, archive_start_times ):
+    """Group detections and bound pruning by the earliest remaining padded start."""
+    frames = {}
+    for box in boxes:
+        # Padding can clamp different samples to zero. Only boxes from
+        # the same detection pass should compete for the same track.
+        # Legacy boxes without a timestamp use their start as before.
+        instant = box['start'] if archive_start_times else box.get( 't', box['start'] )
+        frames.setdefault( instant, [] ).append( box )
+
+    # With differing padding or legacy boxes, starts can go backwards
+    # in detection order. Preserve any track that can still match.
+    ordered = []
+    earliest_start = math.inf
+    changed_order = False
+    for instant in sorted( frames, reverse=True ):
+        group = frames[instant]
+        start = group[0]['start']
+        frame_start = start
+        for box in group:
+            padded_start = box['start']
+            changed_order = changed_order or padded_start != start or padded_start >= earliest_start
+            frame_start = min( frame_start, padded_start )
+        earliest_start = min( earliest_start, frame_start )
+        ordered.append( ( earliest_start, group ) )
+    ordered.reverse()
+    return ordered, changed_order
+
+
+def _archived_tracking_looks( boxes, cuts, backend_name, profile_name, sample_fps, draws ):
+    """Preserve rolls used by unaffected tracks and the following labels."""
+    # Matching can change the number of rolls, and a style's geometry
+    # can affect later matches. Use copies and keep only fresh draws.
+    copies = [ dict( box ) for box in boxes ]
+    looks = {}
+    with tracking_observer( None ):
+        _smooth_boxes( copies, cuts, backend_name, profile_name, sample_fps,
+                       bu_log.silent_logger( 'betasuite.styles' ), False, draws, archive=looks )
+    new_draws = random.Random( 0 )
+    new_draws.setstate( ( draws or random ).getstate() )
+    return { id(box): looks[id(archived)] for box, archived in zip( boxes, copies )
+             if id(archived) in looks }, new_draws
+
+
+def _smooth_boxes( boxes, shot_cut_times, backend_name, profile_name, sample_fps,
+                   logger, cut_bursts, rng, *, archive=None ):
     scanned_cut_count = len( shot_cut_times or [] )
     shot_cut_times = tracking_cut_times( shot_cut_times, cut_bursts )
     logger = logger or bu_log.get_logger()
@@ -1256,9 +1408,9 @@ def smooth_boxes( boxes, shot_cut_times=None, backend_name=None, profile_name=No
     def cut_between( earlier_time, later_time ):
         return cut_separates( shot_cut_times, earlier_time, later_time )
 
-    by_label = {}
-    for box in boxes:
-        by_label.setdefault( box['label'], [] ).append( box )
+    def advance( group, draws ):
+        smooth_boxes( group, shot_cut_times, backend_name, profile_name, sample_fps,
+                      logger=bu_log.silent_logger( 'betasuite.styles' ), cut_bursts=False, rng=draws )
 
     # The rate the detections were actually SAMPLED at, which a profile
     # can raise above the global one. Every frame-count rule below
@@ -1272,16 +1424,15 @@ def smooth_boxes( boxes, shot_cut_times=None, backend_name=None, profile_name=No
               'dropped_unconfirmed': 0, 'tracks': 0, 'confirmed_by_score': 0,
               'cuts_merged': scanned_cut_count - len( shot_cut_times ) }
 
-    for label, boxes_for_label in by_label.items():
+    for label, boxes_for_label, draws in _style_groups( boxes, rng, advance ):
         settings = _LabelSettings( label, backend_name, frame_step, profile_name )
+        half_time_safety = settings.time_safety / 2
 
-        # Every box from one detection pass shares an identical 'start'
-        # (derived only from t and the label's fixed time_safety), so
-        # grouping on 'start' reliably reconstructs "what was detected
-        # together in this frame".
-        frames = {}
-        for box in boxes_for_label:
-            frames.setdefault( box['start'], [] ).append( box )
+        frames, changed_order = _tracking_frames( boxes_for_label, archive is not None )
+        archived_looks = {}
+        if changed_order and archive is None:
+            archived_looks, draws = _archived_tracking_looks(
+                boxes_for_label, shot_cut_times, backend_name, profile_name, sample_fps, draws )
 
         # The style this label last resolved, and when it first showed.
         # A shot cut ENDS a track, so without this the dwell rule would
@@ -1297,23 +1448,12 @@ def smooth_boxes( boxes, shot_cut_times=None, backend_name=None, profile_name=No
         boxes_by_track = {}      # track id -> [box, ...] including interpolated
         next_track_id = 0
 
-        for start in sorted( frames.keys() ):
-            frame_boxes = frames[start]
-            # This frame's true timestamp. Every box from one detection
-            # pass shares it. Cut checks must use this, not the
-            # time_safety-padded 'start'/'end' - see cut_between's callers.
-            frame_t = frame_boxes[0].get( 't', start )
-
-            # Prune tracks that can never match again. 'start' only
-            # increases, and every liveness test below is
-            # `start - track['end'] > max_gap`, so this is exactly
-            # equivalent to leaving them in place - but it keeps the
-            # candidate scan proportional to LIVE tracks rather than to
-            # every track ever created. On a long video with frequent
-            # resets the unpruned list made this loop quadratic.
+        for prune_start, frame_boxes in frames:
+            first = frame_boxes[0]
+            frame_t = first.get( 't', first['start'] )
             if tracks:
                 tracks = [ track for track in tracks
-                           if start - track['end'] <= settings.max_gap ]
+                           if prune_start - track['end'] <= settings.max_gap ]
 
             # Every (box, track) pairing close enough in time and space
             # to plausibly be the same instance, then greedily assign
@@ -1322,6 +1462,7 @@ def smooth_boxes( boxes, shot_cut_times=None, backend_name=None, profile_name=No
             # toward two simultaneous detections.
             candidates = []
             for box_index, box in enumerate( frame_boxes ):
+                box_t = box.get( 't', box['start'] )
                 centre_x = box['x'] + box['w']/2
                 centre_y = box['y'] + box['h']/2
                 for track_index, track in enumerate( tracks ):
@@ -1337,7 +1478,7 @@ def smooth_boxes( boxes, shot_cut_times=None, backend_name=None, profile_name=No
                     # so every cut was invisible here: a 30s slice with 50
                     # detected cuts and 16 different women produced 3
                     # tracks and ONE style for the whole slice.
-                    if cut_between( track['t'], box.get( 't', box['start'] ) ):
+                    if cut_between( track['t'], box_t ):
                         continue
                     track_cx = track['x'] + track['w']/2
                     track_cy = track['y'] + track['h']/2
@@ -1360,16 +1501,14 @@ def smooth_boxes( boxes, shot_cut_times=None, backend_name=None, profile_name=No
             candidates.sort( key=lambda candidate: ( candidate[0], candidate[1] ) )
 
             matched_box_ids = set()
-            matched_track_indices = set()
-            box_track_index = {}
+            matched_boxes = {}
 
             for distance, _box_index, box, track_index in assign_candidates( candidates ):
                 box_id = id( box )
-                if box_id in matched_box_ids or track_index in matched_track_indices:
+                if box_id in matched_box_ids or track_index in matched_boxes:
                     continue
                 matched_box_ids.add( box_id )
-                matched_track_indices.add( track_index )
-                box_track_index[box_id] = track_index
+                matched_boxes[track_index] = box
                 track = tracks[track_index]
                 _notify( 'on_match', label, track_index, distance, box, tracks, settings )
 
@@ -1383,8 +1522,9 @@ def smooth_boxes( boxes, shot_cut_times=None, backend_name=None, profile_name=No
                 # smoothing this box, so the synthetic boxes run between
                 # the track's actual last rendered position and this
                 # box's actual new raw position.
-                gap = box.get( 't', box['start'] ) - track['t']
-                if ( settings.interpolation_enabled
+                box_t = box.get( 't', box['start'] )
+                gap = box_t - track['t']
+                if ( archive is None and settings.interpolation_enabled
                         and gap > 1.5*frame_step
                         and gap <= settings.interpolation_max_gap ):
                     steps = round( gap / frame_step )
@@ -1392,8 +1532,8 @@ def smooth_boxes( boxes, shot_cut_times=None, backend_name=None, profile_name=No
                         fraction = step / steps
                         synthetic_t = track['t'] + fraction*gap
                         synthetic = {
-                            'start': max( synthetic_t - settings.time_safety/2, 0 ),
-                            'end':   synthetic_t + settings.time_safety/2,
+                            'start': max( synthetic_t - half_time_safety, 0 ),
+                            'end':   synthetic_t + half_time_safety,
                             't': synthetic_t,
                             'x': int( track['x'] + fraction*( box['x']-track['x'] ) ),
                             'y': int( track['y'] + fraction*( box['y']-track['y'] ) ),
@@ -1471,68 +1611,12 @@ def smooth_boxes( boxes, shot_cut_times=None, backend_name=None, profile_name=No
                 box['y'] = max( 0, min( box['y'], box['_vid_h'] - 1 ) )
                 box['w'] = max( 1, min( box['w'], box['_vid_w'] - box['x'] ) )
                 box['h'] = max( 1, min( box['h'], box['_vid_h'] - box['y'] ) )
-                # A shot cut re-rolls the style WITHOUT ending the track.
-                #
-                # Style variety and censor continuity pull in opposite
-                # directions, and separating them is the point here. A
-                # style is resolved once per track and held for its
-                # lifetime, which is right: re-rolling mid-shot is the
-                # flicker this whole module exists to prevent. But a
-                # long-lived track then wears one style for as long as it
-                # survives, and on compilation footage that is the whole
-                # file: measured on real caches, exposed_breast continued
-                # 99.7% of its boxes (46315/46470) and opened only 155 new
-                # tracks across 77 minutes - about ONE new track, and so
-                # ONE style roll, per 30 seconds. That is why a 30s slice
-                # comes out a single style even though the configured mix
-                # is hex 33% / mosaic 33% / sticker 15% / blur 13% / bar 6%
-                # and the resolver samples those weights correctly.
-                #
-                # The obvious lever, a shorter track_max_gap, is the wrong
-                # one: auto_tune measured 27.0s -> 13.5s as +92 track
-                # resets, and a reset mid-scene is a censor that blinks
-                # off and back on. Never trade censor continuity for
-                # cosmetic variety.
-                #
-                # A shot cut is the one moment where a new style costs
-                # nothing, because the picture has already changed
-                # completely - nobody reads it as the censor flickering.
-                # The track itself continues, so coverage is untouched;
-                # only the look is re-rolled.
-                # Compare the two frames' real timestamps, NOT box['start']:
-                # time_safety back-dates 'start' by half its value, so
-                # box['start'] can land BEFORE track['t'] and the cut then
-                # falls outside the interval and is never seen.
-                # A cut re-rolls the style only once the current one has
-                # been showing for style_min_dwell_seconds. Without that,
-                # footage cut faster than the dwell re-rolls every shot.
-                box_t = box.get( 't', box['start'] )
-                style_age = box_t - track.get( 'style_since', track['t'] )
-                crossed_cut = ( style_age >= settings.style_min_dwell_seconds
-                                and cut_between( track['t'], box_t ) )
-                if crossed_cut:
-                    box['censor_style'] = bu_censor.resolve_censor_style(
-                        settings.unresolved_censor_style )
-                    box['censor_shape'] = bu_censor.resolve_censor_shape(
-                        box['censor_style'], box.get( 'censor_shape', 'box' ) )
-                    box['censor_sticker_seed'] = random.random()
-                    box['_style_since'] = box_t
-                    last_style.update( style=box['censor_style'],
-                                       shape=box['censor_shape'],
-                                       seed=box['censor_sticker_seed'],
-                                       since=box_t )
-                    if _observed( 'on_independent_style_resolve' ):
-                        _notify( 'on_independent_style_resolve', label, box,
-                                 [ tracks[index] for index in live_track_indices(
-                                     tracks, box['start'], box_t,
-                                     min( settings.paired_style_max_age, settings.max_gap ),
-                                     cut_between, track_index ) ],
-                                 settings )
-                else:
-                    box['_style_since'] = track.get( 'style_since', track['t'] )
-                    box['censor_style'] = track['censor_style']
-                    box['censor_shape'] = track['censor_shape']
-                    box['censor_sticker_seed'] = track['censor_sticker_seed']
+                # Matching already excluded cuts. Only a new track can
+                # roll a style, and dwell can carry the last look across a cut.
+                box['_style_since'] = track.get( 'style_since', track['t'] )
+                box['censor_style'] = track['censor_style']
+                box['censor_shape'] = track['censor_shape']
+                box['censor_sticker_seed'] = track['censor_sticker_seed']
                 box['style_scale_w'] = track['style_scale_w']
                 box['style_scale_h'] = track['style_scale_h']
                 box['_track_id'] = track['id']
@@ -1546,16 +1630,11 @@ def smooth_boxes( boxes, shot_cut_times=None, backend_name=None, profile_name=No
                 tracks[track_index] = {
                     'id': track['id'],
                     'x': box['x'], 'y': box['y'], 'w': box['w'], 'h': box['h'],
-                    'end': box['end'], 't': box.get( 't', box['start'] ), 'score': box['score'],
-                    # Taken from the BOX, not the track: a shot cut may
-                    # have just re-rolled these, and the new style has to
-                    # persist for the rest of the track or the next frame
-                    # would revert to the old one - which would be a real
-                    # one-frame flicker.
+                    'end': box['end'], 't': box_t, 'score': box['score'],
                     'censor_style': box['censor_style'],
                     'censor_shape': box['censor_shape'],
                     'censor_sticker_seed': box['censor_sticker_seed'],
-                    'style_since': box.get( '_style_since', track.get( 'style_since', track['t'] ) ),
+                    'style_since': box['_style_since'],
                     # Deliberately NOT updated from box: holding it is
                     # the point.
                     'style_scale_w': track['style_scale_w'],
@@ -1664,13 +1743,15 @@ def smooth_boxes( boxes, shot_cut_times=None, backend_name=None, profile_name=No
                 # it onward in the same pass.
                 already_synced = set()
                 nearest_by_track = {}
-                for track_index in sorted( matched_track_indices ):
+                matched_indices = sorted( matched_boxes )
+                for track_index in matched_indices:
                     track = tracks[track_index]
+                    reference_box = first if archive is not None else matched_boxes[track_index]
                     nearest_by_track[track_index] = nearest_unambiguous_live_track(
-                        track['x'], track['y'], track['w'], track['h'], start,
+                        track['x'], track['y'], track['w'], track['h'], reference_box['start'],
                         exclude_track_index=track_index, reference_t=frame_t )
 
-                for track_index in sorted( matched_track_indices ):
+                for track_index in matched_indices:
                     other_index = nearest_by_track.get( track_index )
                     if other_index is None:
                         continue
@@ -1692,10 +1773,7 @@ def smooth_boxes( boxes, shot_cut_times=None, backend_name=None, profile_name=No
                     # would over-blur it.
                     for key in ( 'censor_style', 'censor_shape', 'censor_sticker_seed' ):
                         tracks[higher][key] = tracks[lower][key]
-                    for box in frame_boxes:
-                        if box_track_index.get( id( box ) ) == higher:
-                            for key in ( 'censor_style', 'censor_shape', 'censor_sticker_seed' ):
-                                box[key] = tracks[lower][key]
+                        matched_boxes[higher][key] = tracks[lower][key]
 
             # Anything unmatched starts a new track - first sighting, or
             # nothing nearby survived max_gap. This is also the only
@@ -1710,9 +1788,10 @@ def smooth_boxes( boxes, shot_cut_times=None, backend_name=None, profile_name=No
                     stats['dropped_provisional'] += 1
                     continue
 
+                box_t = box.get( 't', box['start'] )
                 paired_index = ( nearest_unambiguous_live_track(
                     box['x'], box['y'], box['w'], box['h'], box['start'],
-                    reference_t=box.get( 't', box['start'] ) )
+                    reference_t=box_t )
                     if settings.paired_style else None )
                 if paired_index is not None:
                     source = tracks[paired_index]
@@ -1720,10 +1799,9 @@ def smooth_boxes( boxes, shot_cut_times=None, backend_name=None, profile_name=No
                     box['censor_shape'] = source['censor_shape']
                     box['censor_sticker_seed'] = source['censor_sticker_seed']
                 else:
-                    new_t = box.get( 't', box['start'] )
                     reuse = ( last_style['style'] is not None
                               and last_style['since'] is not None
-                              and new_t - last_style['since']
+                              and box_t - last_style['since']
                                   < settings.style_min_dwell_seconds )
                     if reuse:
                         # Still inside the dwell window, so this keeps
@@ -1734,22 +1812,25 @@ def smooth_boxes( boxes, shot_cut_times=None, backend_name=None, profile_name=No
                         box['censor_shape'] = last_style['shape']
                         box['censor_sticker_seed'] = last_style['seed']
                     else:
-                        box['censor_style'] = bu_censor.resolve_censor_style( box['censor_style'] )
-                        box['censor_shape'] = bu_censor.resolve_censor_shape(
-                            box['censor_style'], box.get( 'censor_shape', 'box' ) )
-                        # censor_sticker_seed keeps whatever
-                        # process_raw_box already rolled: a fresh
-                        # per-track pick is exactly what a genuinely new
-                        # track should get.
-                        box.setdefault( 'censor_sticker_seed', random.random() )
+                        archived_look = archived_looks.get( id( box ) )
+                        if archived_look is not None:
+                            box['censor_style'], box['censor_shape'], box['censor_sticker_seed'] = archived_look
+                        else:
+                            box['censor_style'] = bu_censor.resolve_censor_style( box['censor_style'], draws )
+                            box['censor_shape'] = bu_censor.resolve_censor_shape(
+                                box['censor_style'], box.get( 'censor_shape', 'box' ) )
+                            # Keep the prepared sticker seed and consume the existing draw.
+                            box.setdefault( 'censor_sticker_seed', ( draws or random ).random() )
+                        if archive is not None:
+                            archive[id(box)] = ( box['censor_style'], box['censor_shape'], box['censor_sticker_seed'] )
                         last_style.update( style=box['censor_style'],
                                            shape=box['censor_shape'],
                                            seed=box['censor_sticker_seed'],
-                                           since=new_t )
+                                           since=box_t )
                         if _observed( 'on_independent_style_resolve' ):
                             _notify( 'on_independent_style_resolve', label, box,
                                      [ tracks[index] for index in live_track_indices(
-                                         tracks, box['start'], new_t,
+                                         tracks, box['start'], box_t,
                                          min( settings.paired_style_max_age, settings.max_gap ),
                                          cut_between ) ],
                                      settings )
@@ -1774,15 +1855,18 @@ def smooth_boxes( boxes, shot_cut_times=None, backend_name=None, profile_name=No
                 tracks.append( {
                     'id': track_id,
                     'x': box['x'], 'y': box['y'], 'w': box['w'], 'h': box['h'],
-                    'end': box['end'], 't': box.get( 't', box['start'] ), 'score': box['score'],
+                    'end': box['end'], 't': box_t, 'score': box['score'],
                     'censor_style': box['censor_style'],
                     'censor_shape': box['censor_shape'],
                     'censor_sticker_seed': box['censor_sticker_seed'],
-                    'style_since': box.get( 't', box['start'] ),
+                    'style_since': box_t,
                     'style_scale_w': box['w'],
                     'style_scale_h': box['h'],
                 } )
                 _notify( 'on_new_track', label, tracks, len( tracks )-1, box, settings )
+
+        if archive is not None:
+            continue
 
         # Track confirmation: a track that never reached min_track_hits
         # real detections contributes nothing, including its synthetic
@@ -1791,6 +1875,7 @@ def smooth_boxes( boxes, shot_cut_times=None, backend_name=None, profile_name=No
         # real exposure far more often than a misfire; the hit count
         # exists for the low-scoring single hits.
         dropped_here = 0
+        first_retained = len( output_boxes )
         for track_id, track_boxes in boxes_by_track.items():
             if track_hits.get( track_id, 0 ) >= settings.min_track_hits:
                 output_boxes.extend( track_boxes )
@@ -1804,6 +1889,15 @@ def smooth_boxes( boxes, shot_cut_times=None, backend_name=None, profile_name=No
                 dropped_here += len( track_boxes )
         stats['dropped_unconfirmed'] += dropped_here
 
+        # The prepared bounds still govern match gaps and style pairing.
+        # Use the resolved profile timing only once those decisions are final.
+        if settings.profile_sets_time_safety:
+            for index in range( first_retained, len( output_boxes ) ):
+                box = output_boxes[index]
+                if 't' in box and not box.get( 'interpolated' ):
+                    box['start'] = max( box['t'] - half_time_safety, 0 )
+                    box['end'] = box['t'] + half_time_safety
+
         # This label's own count: stats is shared across labels, so its
         # running total would credit the second label with the first's.
         if settings.min_track_hits > 1:
@@ -1814,15 +1908,13 @@ def smooth_boxes( boxes, shot_cut_times=None, backend_name=None, profile_name=No
 
 
 def filter_raw_detections( raw_boxes, vid_w, vid_h, labels, backend_name=None, logger=None,
-                           parts_to_blur=None ):
+                           parts_to_blur=None, rendered_labels=None, *, before_suppression=None ):
     """
     Cross-size dedup, class promotion, the geometry filter, the relevance
     filter and class suppression, in production order.
 
-    One sequence for every consumer: tracking (via
-    prepare_tracking_inputs) and reverse mode's trigger
-    (trigger_detection_times) both read detections that went through
-    exactly these stages, so a stage added here reaches both.
+    Photos, previews, tracking, triggers and person evidence all use
+    this sequence. Only the labels needed after filtering differ.
 
     Args:
         raw_boxes: Raw detections. Not mutated: every stage returns new
@@ -1834,6 +1926,10 @@ def filter_raw_detections( raw_boxes, vid_w, vid_h, labels, backend_name=None, l
         logger: Optional logger, for the promotion summary lines.
         parts_to_blur: Optional resolved settings, only for suppression's
             renderable counts.
+        rendered_labels: Explicit preview selection for promotion. The
+            trigger and evidence labels alone never select a target.
+        before_suppression: Optional destination for the original order
+            of eligible candidates used to recover earlier style draws.
 
     Returns:
         A (surviving_raw_boxes, stats) pair.
@@ -1854,7 +1950,7 @@ def filter_raw_detections( raw_boxes, vid_w, vid_h, labels, backend_name=None, l
     # min_prob. It also has to run before the relevance filter, which
     # would otherwise discard the evidence labels it reads.
     raw_boxes, promotion_counts = apply_class_promotion(
-        raw_boxes, bu_detector.get_class_promotion( backend_name ) )
+        raw_boxes, bu_detector.get_class_promotion( backend_name ), rendered_labels )
     stats['promotion_counts'] = promotion_counts
     stats['promoted'] = sum( entry['promoted'] for entry in promotion_counts.values() )
     for rule_key, entry in sorted( promotion_counts.items() ):
@@ -1874,14 +1970,61 @@ def filter_raw_detections( raw_boxes, vid_w, vid_h, labels, backend_name=None, l
     raw_boxes = [ raw for raw in raw_boxes if raw['class_id'] in relevant ]
     stats['irrelevant_labels_dropped'] = before_relevance - len( raw_boxes )
 
+    if before_suppression is not None:
+        before_suppression.extend( raw_boxes )
     raw_boxes, suppression_counts = apply_class_suppression(
-        raw_boxes, suppression_rules, parts_to_blur )
+        raw_boxes, suppression_rules, parts_to_blur, backend_name=backend_name, logger=logger )
     stats['suppression_counts'] = suppression_counts
     stats['after_suppression'] = len( raw_boxes )
     return raw_boxes, stats
 
 
-def prepare_tracking_inputs( raw_boxes, vid_w, vid_h, backend_name=None, logger=None ):
+def _prior_style_inputs( boxes, accepted, candidates, history, parts, rules, width, height, rng, backend_name ):
+    """Reconstruct only the face inputs and seed positions used by other labels."""
+    if not accepted:
+        return boxes
+    if 'min_prob' in history:
+        parts = dict( parts, face_masc=dict( parts['face_masc'], min_prob=history['min_prob'] ) )
+    if 'candidate_floor' in history:
+        # Both NMS modes compared float32 scores with a float32 cutoff.
+        # This copy reconstructs draw positions only. Keep all actual boxes.
+        boundary = float( np.float32( history['candidate_floor'] ) )
+        candidates = [ row for row in candidates if row['class_id'] != 'face_masc'
+                       or row['score'] > boundary ]
+    # Replay all other rules, including custom threshold rules on faces.
+    historical = bu_config.face_threshold_rule( rules )
+    face_rules = {}
+    for label in _FACES:
+        entries = rules.get( label, [] )
+        entries = [ entries ] if isinstance( entries, dict ) else entries
+        remaining = [ rule for rule in entries if rule is not historical ]
+        if remaining:
+            face_rules[label] = remaining
+    if face_rules:
+        with tracking_observer( None ):
+            candidates, _ = apply_class_suppression( candidates, face_rules, backend_name=backend_name )
+
+    previous = []
+    # Suppression preserves order. Match by identity so coincident
+    # detections (even repeated references) keep separate sticker picks.
+    nonfaces = iter( accepted )
+    source, current = next( nonfaces )
+    for row in candidates:
+        if row['class_id'] in _FACES:
+            old = bu_censor.process_raw_box( row, width, height, parts, rng )
+            if old:
+                previous.append( old )
+        elif row is source:
+            current['censor_sticker_seed'] = rng.random()
+            previous.append( current )
+            source, current = next( nonfaces, ( None, None ) )
+    if previous != boxes:
+        return _StyleInputs( boxes, previous, rng )
+    return boxes
+
+
+def prepare_tracking_inputs( raw_boxes, vid_w, vid_h, backend_name=None, logger=None, *,
+                             parts_to_blur=None, rng=None ):
     """
     Everything prepare_boxes_for_render does before tracking.
 
@@ -1891,15 +2034,24 @@ def prepare_tracking_inputs( raw_boxes, vid_w, vid_h, backend_name=None, logger=
     real run feeds it; they used to rebuild this sequence by hand and had
     silently lost promotion and the geometry filter.
 
+    Stills stop here before resolving looks. An explicit table lets a
+    preview demonstrate a different selection without editing settings.
+
     Returns:
         A (boxes, stats) pair: censorable boxes ready for smooth_boxes,
         and the per-stage counts prepare_boxes_for_render reports.
     """
     logger = logger or bu_log.get_logger()
     backend_name = backend_name or bu_detector.selected_backend_name()
-    parts_to_blur = bu_config.get_parts_to_blur( backend_name )
+    selection = None if parts_to_blur is None else parts_to_blur.keys()
+    if parts_to_blur is None:
+        parts_to_blur = bu_config.get_parts_to_blur( backend_name )
+    rules = bu_detector.get_class_suppression( backend_name )
+    history = face_style_history( backend_name, parts_to_blur, rules )
+    candidates = [] if history else None
     raw_boxes, stats = filter_raw_detections( raw_boxes, vid_w, vid_h, parts_to_blur.keys(),
-                                              backend_name, logger, parts_to_blur )
+                                              backend_name, logger, parts_to_blur, selection,
+                                              before_suppression=candidates )
 
     label_counts = {}
     for raw in raw_boxes:
@@ -1907,19 +2059,27 @@ def prepare_tracking_inputs( raw_boxes, vid_w, vid_h, backend_name=None, logger=
     stats['label_counts'] = label_counts
 
     boxes = []
+    accepted = []
+    if history:
+        previous_rng = random.Random( 0 )
+        previous_rng.setstate( ( rng or random ).getstate() )
     for raw in raw_boxes:
-        censorable = bu_censor.process_raw_box( raw, vid_w, vid_h, parts_to_blur )
+        censorable = bu_censor.process_raw_box( raw, vid_w, vid_h, parts_to_blur, rng )
         if censorable:
             boxes.append( censorable )
+            if history and raw['class_id'] not in _FACES:
+                accepted.append( ( raw, censorable ) )
     stats['censorable_boxes'] = len( boxes )
+    if history:
+        boxes = _prior_style_inputs( boxes, accepted, candidates, history, parts_to_blur,
+                                    rules, vid_w, vid_h, previous_rng, backend_name )
     return boxes, stats
 
 
-def trigger_detection_times( raw_boxes, vid_w, vid_h, backend_name=None ):
+def trigger_candidates( raw_boxes, vid_w, vid_h, backend_name=None, rendered_labels=None ):
     """
-    When reverse mode's trigger fires: the time of every detection of a
-    trigger label scoring above the trigger's min_prob, after the same
-    dedup, promotion, geometry and suppression stages tracking sees.
+    Trigger inputs after the same dedup, promotion, geometry and
+    suppression stages tracking sees.
 
     Deliberately NOT after each label's own min_prob or tracking: the
     trigger wants recall (a miss leaves the whole frame clear) while a
@@ -1927,19 +2087,21 @@ def trigger_detection_times( raw_boxes, vid_w, vid_h, backend_name=None ):
     window rejects. Tracking observers are switched off for this pass, so
     an analysis tool watching suppression does not count every rule
     twice.
-
-    Returns:
-        A sorted list of times in seconds.
     """
     labels = bu_reverse.trigger_labels()
     if not labels:
         return []
-    min_prob = bu_reverse.settings()['trigger']['min_prob']
     with tracking_observer( None ):
         survivors, _stats = filter_raw_detections( raw_boxes, vid_w, vid_h, labels, backend_name,
-                                                   bu_log.silent_logger( 'betasuite.reverse_trigger' ) )
-    return sorted( raw['t'] for raw in survivors
-                   if raw['class_id'] in labels and raw['score'] > min_prob )
+                                                   bu_log.silent_logger( 'betasuite.reverse_trigger' ),
+                                                   rendered_labels=rendered_labels )
+    return survivors
+
+
+def trigger_detection_times( raw_boxes, vid_w, vid_h, backend_name=None ):
+    """Sorted trigger times in seconds, before video lead, hold and fade."""
+    candidates = trigger_candidates( raw_boxes, vid_w, vid_h, backend_name )
+    return sorted( raw['t'] for raw in bu_reverse.qualifying_triggers( candidates ) )
 
 
 def prepare_boxes_for_render( raw_boxes, vid_w, vid_h, shot_cut_times=None,

@@ -1,13 +1,19 @@
 import { expect, test, vi } from 'vitest';
 import catalog from '../../../assets/models/catalog.json';
-import { button, click } from './editing-controls';
+import { button, checkEdits, click } from './editing-controls';
+import { settingsFixture } from './settings-fixture';
 import { ipc, render, send } from './harness';
 import { defaultPerson, large, modelsFixture, small } from './models-fixture';
 
 const older = 'nudenet-retinanet';
 
 async function models( handlers: Parameters<typeof ipc>[0] ) {
-  ipc( handlers );
+  const config = settingsFixture( { gpu_enabled: 0 } ).handlers;
+  ipc( {
+    'engine_request/config.schema': config[ 'engine_request/config.schema' ],
+    'engine_request/config.get': config[ 'engine_request/config.get' ],
+    ...handlers,
+  } );
   const { ModelsView } = await import( '../../src/models/ModelsView' );
   const { StatusStrip } = await import( '../../src/components/StatusStrip' );
   const host = await render( <><ModelsView /><StatusStrip /></> );
@@ -76,6 +82,8 @@ test.each( catalog.models )( '$id installs, takes its own selection slot and can
   fixture.setRow( id, 'installed' );
   await state( id, 'installed' );
 
+  expect( fixture.review ).toHaveBeenCalledWith( expect.objectContaining( { data: { id, gpu: false, dry_run: true } } ) );
+  expect( row( id ).textContent ).toContain( kind === 'detector' ? 'Every video is detected again' : 'Every video is censored again' );
   await click( button( row( id ), 'Use' ) );
   expect( fixture.use ).toHaveBeenCalledExactlyOnceWith( expect.objectContaining( {
     data: { id, gpu: false, dry_run: false },
@@ -113,6 +121,9 @@ test.each( [ false, true ] )( 'install and use waits for verified installation a
   expect( host.querySelector( '.models-notice' )?.textContent ).toContain( hasGpu
     ? 'detection runs on the processor'
     : 'NudeNet RetinaNet is several times slower without a GPU. NudeNet 320n is recommended for this PC.' );
+  expect( recommendation.textContent ).toContain( 'repeat detection and censoring' );
+  expect( recommendation.textContent?.includes( 'turns on GPU detection' ) ).toBe( hasGpu );
+  expect( fixture.review ).not.toHaveBeenCalled();
   await click( button( recommendation, 'Install and use' ) );
   expect( install ).toHaveBeenCalledExactlyOnceWith( expect.objectContaining( { data: { id } } ) );
   expect( button( recommendation, 'Installing…' ).disabled ).toBe( true );
@@ -217,4 +228,66 @@ test( 'the local picker can cancel, refuse an unknown file or import a known fil
   expect( remove.mock.calls.map( ( [ request ] ) => request.data ) ).toEqual( [ { id: older }, { id: older } ] );
   expect( row( older ).querySelector( '.model-state' )?.textContent ).toBe( 'Not installed' );
   expect( host.querySelector( '.models-result[role="status"]' )?.textContent ).toBe( 'NudeNet RetinaNet was removed.' );
+} );
+
+test( 'the GPU shortcut waits for a review even with no regeneration cost', async () => {
+  vi.useFakeTimers();
+  const f = settingsFixture( { gpu_enabled: 0 } );
+  const { host } = await models( { ...modelsFixture( true ).handlers, ...f.handlers } );
+  const { getGuard } = await import( '../../src/unsaved' );
+  await click( button( host, 'Use the GPU' ) );
+  expect( getGuard()?.canApply ).toBe( false );
+  await checkEdits();
+  const bar = host.querySelector( '.draft-bar' )!;
+  expect( bar.textContent ).toContain( 'Nothing is made again' );
+  expect( f.set ).toHaveBeenCalledExactlyOnceWith( expect.objectContaining( {
+    data: { values: { gpu_enabled: 1 }, dry_run: true, include_draft: true },
+  } ) );
+  expect( f.local.size ).toBe( 0 );
+  await click( button( bar, 'Apply' ) );
+  expect( f.set ).toHaveBeenCalledTimes( 2 );
+  expect( f.local.get( 'gpu_enabled' ) ).toBe( 1 );
+  expect( getGuard() ).toBeNull();
+} );
+
+test( 'a model review cannot overwrite a later GPU edit, even after a verified installation', async () => {
+  vi.useFakeTimers();
+  const fixture = modelsFixture( true, older );
+  const f = settingsFixture( { gpu_enabled: 0 } );
+  const { host, row } = await models( { ...fixture.handlers, ...f.handlers, 'engine_request/models.install': vi.fn() } );
+  const recommendation = host.querySelector( '.models-recommend' )!;
+  await click( button( recommendation, 'Install and use' ) );
+  await click( button( host, 'Use the GPU' ) );
+  fixture.setRow( large, 'installed' );
+  await state( large, 'installed' );
+  expect( fixture.use ).not.toHaveBeenCalled();
+  expect( host.textContent ).toContain( 'Settings changed during installation' );
+  expect( button( row( large ), 'Use' ).disabled ).toBe( true );
+  const use = recommendation.querySelector( 'button' )!;
+  expect( use.disabled ).toBe( true );
+  expect( recommendation.textContent ).toContain( 'turns on GPU detection' );
+  expect( recommendation.textContent ).toContain( 'Every video is detected again' );
+  expect( fixture.review ).toHaveBeenCalledWith( expect.objectContaining( { data: { id: large, gpu: true, dry_run: true } } ) );
+  await click( button( host.querySelector( '.draft-bar' )!, 'Discard' ) );
+  expect( f.local.size ).toBe( 0 );
+  await click( use );
+  expect( fixture.use ).toHaveBeenCalledExactlyOnceWith( expect.objectContaining( { data: { id: large, gpu: true, dry_run: false } } ) );
+} );
+
+test( 'a busy installed model can retry its review in place before Use', async () => {
+  const fixture = modelsFixture();
+  fixture.setRow( older, 'installed' );
+  fixture.review.mockRejectedValueOnce( { code: 'config.busy', params: { job: 'running' } } );
+  const { row } = await models( fixture.handlers );
+  const model = row( older );
+  expect( button( model, 'Use' ).disabled ).toBe( true );
+  expect( fixture.review ).toHaveBeenCalledTimes( 1 );
+  await click( button( model, 'Retry' ) );
+  expect( fixture.review ).toHaveBeenCalledTimes( 2 );
+  expect( fixture.review ).toHaveBeenLastCalledWith( expect.objectContaining( { data: { id: older, gpu: false, dry_run: true } } ) );
+  expect( model.textContent ).toContain( 'Every video is detected again' );
+  expect( button( model, 'Use' ).disabled ).toBe( false );
+  expect( fixture.use ).not.toHaveBeenCalled();
+  await click( button( model, 'Use' ) );
+  expect( fixture.use ).toHaveBeenCalledExactlyOnceWith( expect.objectContaining( { data: { id: older, gpu: false, dry_run: false } } ) );
 } );

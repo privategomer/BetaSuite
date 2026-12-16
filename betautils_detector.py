@@ -52,7 +52,6 @@ Adding a backend is: write a module under detectors/ implementing the
 three calls, register it in _BACKENDS, add its key to detector_backend.
 """
 
-import fnmatch
 import importlib
 import os
 
@@ -60,6 +59,8 @@ import betaconfig
 import betaconst
 import betautils_paths as bu_paths
 import betautils_reverse as bu_reverse
+import betautils_settings as bu_settings
+from betautils_structure_profile import ProfileRules
 
 
 # Process-scoped backend override, read from the environment rather than
@@ -269,6 +270,14 @@ def selected_variant_name( backend_name=None ):
     return resolve_backend_setting( 'model_variant', backend_name, None )
 
 
+def global_min_prob():
+    """The live cutoff shared by all detectors, including local and draft overrides."""
+    try:
+        return betaconfig.global_min_prob
+    except AttributeError:
+        raise bu_settings.missing_processor_tuning( 'global_min_prob' ) from None
+
+
 def get_nn_batch_size( backend_name=None ):
     """
     Frames to batch into one inference call, for a given backend.
@@ -342,9 +351,10 @@ def get_picture_sizes( backend_name=None ):
     return []
 
 
-def get_class_suppression( backend_name=None ):
+def get_class_suppression( backend_name=None, *, include_inactive=False ):
     """
-    The class_suppression ruleset for a backend.
+    The active class_suppression ruleset for a backend. Validation and
+    tools that replace a label's entire rule list need inactive entries too.
 
     Per-backend rather than shared because two structurally different
     models produce different box geometry, and an IoU threshold
@@ -360,10 +370,64 @@ def get_class_suppression( backend_name=None ):
     An empty result is legitimate - it means this backend arbitrates
     nothing and every detection stands on its own score.
     """
-    resolved = resolve_backend_setting( 'class_suppression', backend_name, None )
-    if resolved is not None:
+    name = backend_name or selected_backend_name()
+    resolved = resolve_backend_setting( 'class_suppression', name, {} )
+    if include_inactive:
         return resolved
-    return {}
+    return active_suppression_rules( resolved, name )
+
+
+def suppression_rule( rule ):
+    """Expand the saved shorthand without changing settings or bench reports."""
+    if rule.get( 'condition' ) == bu_settings.FACE_THRESHOLD_CONDITION:
+        return dict( rule, condition=bu_settings.BOTH_ABOVE_THRESHOLD, require_unique_match=True,
+                     variants=[ '640m' ] )
+    fields = bu_settings.RULE_FIELDS['suppression']
+    return { 'condition': fields['condition']['default'],
+             'require_unique_match': fields['require_unique_match']['default'], **rule }
+
+
+def suppression_rule_for_variant( rule, variant ):
+    """Apply the same variant scope to saved rules during validation and processing."""
+    resolved = suppression_rule( rule )
+    variants = resolved.get( 'variants' )
+    if variants is None or ( isinstance( variants, list ) and variant in variants ):
+        return resolved
+    return None
+
+
+def active_suppression_rules( rules, backend_name=None ):
+    """Keep the stored spelling for analysis. Ignore malformed drafts while computing keys."""
+    variant = selected_variant_name( backend_name )
+    result = {}
+    if not isinstance( rules, dict ):
+        return result
+    for label, entries in rules.items():
+        active = []
+        for rule in entries if isinstance( entries, list ) else [ entries ]:
+            if not isinstance( rule, dict ):
+                continue
+            if suppression_rule_for_variant( rule, variant ) is not None:
+                active.append( rule )
+        if active:
+            result[label] = active if isinstance( entries, list ) else active[0]
+    return result
+
+
+def supports_margin_proposal( rule ):
+    """A fitted margin cannot represent variant scope, uniqueness or individual cutoffs."""
+    resolved = suppression_rule( rule )
+    return ( resolved['condition'] == bu_settings.DEFAULT_SUPPRESSION_CONDITION
+             and not resolved['require_unique_match'] and 'variants' not in resolved )
+
+
+def fixed_suppression_pairs( backend ):
+    """Reserve inactive pairs too, so a generic proposal cannot overwrite their rules."""
+    configured = get_class_suppression( backend, include_inactive=True )
+    return { "%s<-%s"%( label, rule['suppressed_by'] )
+             for label, entries in configured.items()
+             for rule in ( entries if isinstance( entries, list ) else [ entries ] )
+             if not supports_margin_proposal( rule ) }
 
 
 # Suppression pairs ('label<-suppressor') never proposed, for any backend
@@ -890,29 +954,7 @@ def source_dir_rule( source_path, backend_name=None, uncensored_root=None ):
         that decided, as a '/'-joined string, for the run log. Both are
         None when no key matches.
     """
-    mapping = getattr( betaconfig, 'profile_by_source_dir', None )
-    if not mapping:
-        return ( None, None )
-    parts = source_dir_parts( source_path, uncensored_root )
-    if not parts:
-        # None (outside the tree) and () (in the root) both mean no
-        # folder rule applies.
-        return ( None, None )
-    variants = get_profiles( backend_name ).get( 'variants' ) or {}
-    best_depth, best_name, best_key = 0, None, None
-    for key, name in mapping.items():
-        key_parts = _dir_key_parts( key )
-        if not key_parts:
-            # An empty key would match every file, which is what the
-            # root fallthrough already means. Ignored, and reported by
-            # validation.
-            continue
-        if parts[:len( key_parts )] == key_parts and len( key_parts ) > best_depth:
-            best_depth = len( key_parts )
-            best_name, best_key = name, '/'.join( key_parts )
-    if best_name is None or best_name not in variants:
-        return ( None, None )
-    return ( best_name, best_key )
+    return ProfileRules.current( backend_name ).folder_rule( source_path, uncensored_root )
 
 
 def profile_for_path( source_path, backend_name=None ):
@@ -939,18 +981,7 @@ def profile_for_path( source_path, backend_name=None ):
     validation - silently selecting nothing would be the quiet-wrong-output
     failure this module keeps trying to avoid.
     """
-    if not source_path:
-        return None
-    mapping = getattr( betaconfig, 'profile_by_path_pattern', None )
-    if not mapping:
-        return None
-    variants = get_profiles( backend_name ).get( 'variants' ) or {}
-    full = str( source_path )
-    base = os.path.basename( full )
-    for pattern, name in mapping.items():
-        if fnmatch.fnmatch( full, pattern ) or fnmatch.fnmatch( base, pattern ):
-            return name if name in variants else None
-    return None
+    return ProfileRules.current( backend_name ).path_profile( source_path )
 
 
 SHORT_SHOT_SECONDS = 1.0
@@ -1201,32 +1232,7 @@ def declared_profile_selection( source_path=None, backend_name=None ):
         (None, reason) of a forced name that is not a variant; None when
         nothing was declared and the choice depends on measurement.
     """
-    variants = get_profiles( backend_name ).get( 'variants' ) or {}
-
-    # An explicit choice wins over everything, including the off switch:
-    # asking for a profile by name and silently getting none because
-    # profiles were disabled in config would be the same class of
-    # confusing failure the off-switch comment in profile_selection
-    # describes.
-    forced = getattr( betaconfig, 'force_structure_profile', None )
-    if forced:
-        return ( ( forced, Reason( 'forced by --profile', 'forced' ) ) if forced in variants
-                 else ( None, Reason( 'forced profile %r is not a variant'%(forced,), 'forced_unknown',
-                                      requested=forced ) ) )
-
-    # A path rule is a standing explicit choice, so it outranks the cut
-    # rate and the off switch for the same reason --profile does. It loses
-    # to --profile, which is the one-off override.
-    by_path = profile_for_path( source_path, backend_name )
-    if by_path:
-        return ( by_path, Reason( 'matched profile_by_path_pattern', 'path_pattern' ) )
-
-    # The folder convention. Below path patterns, above measurement.
-    by_dir, matched_key = source_dir_rule( source_path, backend_name )
-    if by_dir:
-        return ( by_dir, Reason( 'source folder %s/'%( matched_key, ), 'source_folder', folder=matched_key ) )
-
-    return None
+    return ProfileRules.current( backend_name ).declared( source_path )
 
 
 def profile_selection( cuts_per_min, backend_name=None, source_path=None,
@@ -1302,58 +1308,7 @@ def measured_profile_selection( cuts_per_min, backend_name=None, short_shot_frac
 
     Args and Returns: as profile_selection.
     """
-    profiles = get_profiles( backend_name )
-    variants = profiles.get( 'variants' ) or {}
-
-    # The off switch. Without this check the setting existed in config
-    # and in the censor key but was read by nothing, so turning profiles
-    # off changed the output filename and not the output - the most
-    # confusing possible failure, because it looks like it worked.
-    if not getattr( betaconfig, 'default_profile_enabled', True ):
-        return ( None, Reason( 'profiles disabled', 'disabled' ) )
-
-    if not variants:
-        return ( None, Reason( 'backend has no profiles', 'no_profiles' ) )
-
-    # manual_only profiles are invisible to automatic selection. They
-    # exist so a profile can be written for footage the cut rate cannot
-    # identify - a compilation that happens to cut slowly, say - and
-    # reached only by naming it.
-    auto = { name: variant for name, variant in variants.items()
-             if not variant.get( 'manual_only' ) }
-    if not auto:
-        return ( None, Reason( 'every profile is manual_only', 'all_manual' ) )
-
-    default_name = profiles.get( 'default' )
-    fallback = ( ( default_name, Reason( 'the configured default', 'default' ) )
-                 if default_name in auto
-                 else ( None, Reason( 'the default names no auto-selectable variant', 'default_unusable' ) ) )
-
-    match_on = profiles.get( 'match_on', 'cuts_per_min' )
-    threshold_key = PROFILE_THRESHOLD_KEYS.get( match_on )
-    if threshold_key is None:
-        return fallback
-
-    measured = ( short_shot_fraction if match_on == 'short_shot_fraction'
-                 else cuts_per_min )
-    if measured is None:
-        return fallback
-
-    # Highest threshold the measurement clears, so thresholds can be
-    # written in any order and adding one cannot silently reorder the
-    # others. A variant with no threshold defaults to 0 and so is only
-    # ever beaten, never a winner over a tuned one, which is what lets
-    # the catch-all profile sit in the same list as the tuned ones.
-    best_name, best_threshold = None, None
-    for name, variant in auto.items():
-        threshold = variant.get( threshold_key, 0 )
-        if measured >= threshold and ( best_threshold is None
-                                       or threshold > best_threshold ):
-            best_name, best_threshold = name, threshold
-
-    if best_name is not None:
-        return ( best_name, Reason( 'measured %s'%( match_on, ), 'measured', signal=match_on ) )
-    return fallback
+    return ProfileRules.current( backend_name ).measured( cuts_per_min, short_shot_fraction )
 
 
 def get_profile_sample_fps( profile_name, backend_name=None ):
@@ -1374,13 +1329,7 @@ def get_profile_sample_fps( profile_name, backend_name=None ):
     Returns:
         A positive number of samples per second.
     """
-    base = getattr( betaconfig, 'video_censor_fps', 9 )
-    if not profile_name:
-        return base
-    variant = ( get_profiles( backend_name ).get( 'variants' ) or {} ).get( profile_name )
-    if not isinstance( variant, dict ):
-        return base
-    return variant.get( 'video_censor_fps', base )
+    return ProfileRules.current( backend_name ).sample_fps( profile_name )
 
 
 def profile_sample_rates( backend_name=None ):

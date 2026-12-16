@@ -1,0 +1,15 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://betasuite.invalid/protocol/v1/commands/job.cancel_all.schema.json",
+  "title": "job.cancel_all",
+  "description": "Cancel unfinished active, waiting and restored jobs while preserving completed outputs and detection caches.",
+  "$defs": {
+    "data": {
+      "type": "object",
+      "additionalProperties": false
+    },
+    "result": {
+      "$ref": "../events/job.queue_state.schema.json#/$defs/data"
+    }
+  }
+}

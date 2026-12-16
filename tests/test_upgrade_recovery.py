@@ -1,6 +1,6 @@
 """Exercise installer recovery with a synthetic profile and whole catalog."""
 
-from contextlib import closing, contextmanager
+from contextlib import closing, contextmanager, nullcontext
 import errno
 import hashlib
 import json
@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 import shutil
 import sqlite3
+import stat
 import sys
 import tempfile
 from types import SimpleNamespace
@@ -233,6 +234,160 @@ class UpgradeTest(unittest.TestCase):
                 upgrade.stage(self.directory, 'deb', source, self.checksum)
         staged = upgrade.staged_artifact(self.directory, 'deb', self.old)
         self.assertEqual(staged.read_bytes(), b'synthetic package')
+
+    @unittest.skipIf(os.name == 'nt', 'POSIX permissions')
+    def test_new_linux_offline_copy_is_private_and_reused(self):
+        source = self.engine.parent / 'download.deb'
+        with patch.object(upgrade, 'native_engine', return_value=self.engine):
+            for mode in (0o664, 0o644, 0o777):
+                with self.subTest(mode=oct(mode)):
+                    source.write_bytes(f'package from {mode:04o}'.encode())
+                    source.chmod(mode)
+                    checksum = upgrade.digest(source)
+                    mask = os.umask(0o000)
+                    try:
+                        upgrade.stage(self.directory, 'deb', source, checksum)
+                    finally:
+                        os.umask(mask)
+                    staged = upgrade.staged_artifact(self.directory, 'deb', self.old)
+                    before = staged.stat()
+                    with patch.object(upgrade, 'require_space', side_effect=AssertionError('copy already staged')):
+                        upgrade.stage(self.directory, 'deb', source, checksum)
+                    self.assertTrue(os.path.samestat(before, staged.stat()))
+                    self.assertFalse(source.samefile(staged))
+                    self.assertEqual(stat.S_IMODE(staged.stat().st_mode), 0o600)
+                    self.assertEqual(stat.S_IMODE(source.stat().st_mode), mode)
+                    self.assertEqual(upgrade.digest(source), checksum)
+                    self.assertEqual(upgrade.digest(staged), checksum)
+
+    @unittest.skipIf(os.name == 'nt', 'POSIX permissions and links')
+    def test_existing_linux_staged_installer_is_preserved_on_refusal(self):
+        source = self.engine.parent / 'previous.deb'
+        staged = upgrade.staged_artifact(self.directory, 'deb', self.old)
+        receipt = staged.parent / state.RECORD
+        receipt_bytes = receipt.read_bytes()
+        original = staged.read_bytes()
+
+        def refuse(reason):
+            with self.assertRaisesRegex(upgrade.Refused, reason) as refusal:
+                upgrade.stage(self.directory, 'deb', source, self.checksum)
+            self.assertIn(str(staged), str(refusal.exception))
+            self.assertIn('select the official installer again', str(refusal.exception))
+            self.assertEqual(receipt.read_bytes(), receipt_bytes)
+            self.assertEqual(upgrade.digest(source), self.checksum)
+
+        with patch.object(upgrade, 'native_engine', return_value=self.engine):
+            staged.chmod(0o644)
+            upgrade.stage(self.directory, 'deb', source, self.checksum)
+            self.assertEqual(stat.S_IMODE(staged.stat().st_mode), 0o644)
+            staged.chmod(0o000)
+
+            def deny_staged_read(kind, path, release, checksum):
+                if path == staged:
+                    raise PermissionError(errno.EACCES, os.strerror(errno.EACCES), path)
+                return self.check_hash(kind, path, release, checksum)
+
+            # Root can read mode 0000. Emulate the desktop user's failed read in that case.
+            denied = patch.object(self.identity, 'side_effect', deny_staged_read) if os.getuid() == 0 else nullcontext()
+            with denied:
+                refuse('Cannot reuse the staged installer')
+            self.assertEqual(stat.S_IMODE(staged.stat().st_mode), 0o000)
+            staged.chmod(0o664)
+            for _ in range(2):
+                refuse('private write access')
+                self.assertEqual(stat.S_IMODE(staged.stat().st_mode), 0o664)
+                self.assertEqual(staged.read_bytes(), original)
+            moved = staged.rename(self.engine.parent / 'moved.deb')
+            staged.write_bytes(b'wrong bytes')
+            refuse('checksum mismatch')
+            self.assertEqual(staged.read_bytes(), b'wrong bytes')
+            staged.unlink()
+            missing = self.engine.parent / 'missing.deb'
+            staged.symlink_to(missing)
+            refuse('Links and junctions')
+            self.assertEqual(staged.readlink(), missing)
+            self.assertFalse(missing.exists())
+            staged.unlink()
+            staged.mkdir()
+            refuse('regular installer file')
+            staged.rmdir()
+            upgrade.stage(self.directory, 'deb', source, self.checksum)
+            self.assertEqual(stat.S_IMODE(staged.stat().st_mode), 0o600)
+            self.assertEqual(stat.S_IMODE(moved.stat().st_mode), 0o664)
+            self.assertEqual(moved.read_bytes(), original)
+
+    @unittest.skipIf(os.name == 'nt', 'POSIX permissions')
+    def test_linux_checks_the_candidate_before_publishing(self):
+        source = self.engine.parent / 'download.deb'
+        source.write_bytes(b'new package')
+        checksum = upgrade.digest(source)
+        inbox = self.directory / 'previous'
+        target = inbox / f'{checksum}.deb'
+        existing_files = set(inbox.iterdir())
+        receipt = inbox / state.RECORD
+        receipt_bytes = receipt.read_bytes()
+        copy_contents = upgrade.copy_contents
+
+        def copy_with_fault(origin, destination):
+            copy_contents(origin, destination)
+            if fault == 'mode':
+                os.fchmod(destination.fileno(), 0o644)
+            if fault == 'checksum':
+                destination.write(b'corruption')
+                destination.flush()
+
+        def verify(kind, path, release, expected):
+            self.check_hash(kind, path, release, expected)
+            if path != source:
+                self.assertFalse(target.exists())
+                if fault == 'identity':
+                    raise upgrade.Refused('invalid package identity')
+
+        with patch.object(upgrade, 'native_engine', return_value=self.engine):
+            for fault, reason in (('mode', 'private write access'), ('checksum', 'checksum mismatch'),
+                                  ('identity', 'invalid package identity')):
+                with (self.subTest(fault=fault),
+                      patch.object(upgrade, 'copy_contents', side_effect=copy_with_fault),
+                      patch.object(upgrade, 'artifact_identity', side_effect=verify)):
+                    with self.assertRaisesRegex(upgrade.Refused, reason):
+                        upgrade.stage(self.directory, 'deb', source, checksum)
+                    self.assertEqual(set(inbox.iterdir()), existing_files)
+                    self.assertEqual(receipt.read_bytes(), receipt_bytes)
+                    self.assertEqual(upgrade.digest(source), checksum)
+            upgrade.stage(self.directory, 'deb', source, checksum)
+            self.assertEqual(upgrade.staged_artifact(self.directory, 'deb', self.old), target)
+
+    @unittest.skipIf(os.name == 'nt', 'POSIX installer publication')
+    def test_linux_staging_does_not_replace_a_concurrent_copy(self):
+        source = self.engine.parent / 'download.deb'
+        source.write_bytes(b'new package')
+        checksum = upgrade.digest(source)
+        target = self.directory / 'previous' / f'{checksum}.deb'
+        receipt = target.parent / state.RECORD
+        receipt_bytes = receipt.read_bytes()
+
+        def verify(kind, path, release, expected):
+            self.check_hash(kind, path, release, expected)
+            if path != source and path != target:
+                self.assertFalse(target.exists())
+                target.write_bytes(b'concurrent file')
+
+        with (patch.object(upgrade, 'native_engine', return_value=self.engine),
+              patch.object(upgrade, 'artifact_identity', side_effect=verify)):
+            with self.assertRaisesRegex(upgrade.Refused, 'checksum mismatch'):
+                upgrade.stage(self.directory, 'deb', source, checksum)
+        self.assertEqual(target.read_bytes(), b'concurrent file')
+        self.assertEqual(receipt.read_bytes(), receipt_bytes)
+        self.assertFalse(list(target.parent.glob('.staging-*')))
+
+    @unittest.skipIf(os.name == 'nt', 'POSIX backup modes')
+    def test_backup_copy_still_preserves_source_mode(self):
+        source = self.files['settings']
+        target = self.engine.parent / 'settings.backup'
+        source.chmod(0o640)
+        upgrade.copy_file(source, target)
+        self.assertEqual(target.read_bytes(), source.read_bytes())
+        self.assertEqual(stat.S_IMODE(target.stat().st_mode), 0o640)
 
     def test_preflight_runs_the_previous_engine_key_calculation_before_replacement(self):
         venv.create(self.files['venv'], with_pip=False)
@@ -494,6 +649,8 @@ class UpgradeTest(unittest.TestCase):
         info = self.helper.stat()
         package_file = SimpleNamespace(st_uid=0, st_mode=info.st_mode, st_size=info.st_size)
         with patch.object(Path, 'lstat', return_value=package_file), patch.object(upgrade.os, 'getuid', return_value=1000):
+            with self.assertRaisesRegex(upgrade.Refused, 'verify the owner'):
+                upgrade.checked(self.helper)
             with self.assertRaisesRegex(upgrade.Refused, 'requires ownership'):
                 upgrade.inventory(self.helper)
             self.assertEqual(upgrade.inventory(self.helper, package_helper=True)['sha256'],
@@ -562,19 +719,78 @@ class UpgradeTest(unittest.TestCase):
         with self.assertRaisesRegex(upgrade.Refused, 'awaiting installation'):
             self.restore()
 
+    @unittest.skipIf(os.name == 'nt' or os.getuid() == 0, 'Linux desktop user')
+    def test_reinstall_retries_only_after_the_user_fixes_the_named_folder(self):
+        folder = self.directory.parent
+        for mode in (0o775, 0o755, 0o755, 0o757):
+            with self.subTest(mode=oct(mode)):
+                folder.chmod(mode)
+                if mode == 0o755:
+                    self.assertEqual(upgrade.profile_directory(), self.directory)
+                    self.assertIsNone(self.prepare(self.old))
+                else:
+                    with self.assertRaises(upgrade.Refused) as refusal:
+                        upgrade.profile_directory()
+                    message = str(refusal.exception)
+                    self.assertIn(str(folder), message)
+                    self.assertIn(f'{mode:04o}', message)
+                    self.assertIn('remove write access for Group and Others', message)
+                    self.assertIn('only this item', message)
+                self.assertEqual(folder.stat().st_mode & 0o777, mode)
+                self.assertEqual(self.directory.stat().st_mode & 0o777, 0o700)
+
+    @unittest.skipIf(os.name == 'nt', 'POSIX permissions')
+    def test_upgrade_refuses_writable_profile_entries_without_repairing_them(self):
+        model = upgrade.model_path('fixture.onnx')
+        model.parent.mkdir(parents=True, exist_ok=True)
+        model.write_bytes(b'model')
+        wheel = self.files['venv'] / 'installed'
+        for path, check in (
+            (self.files['settings'].parent, self.prepare),
+            (self.files['settings'], self.prepare),
+            (self.files['catalog'].parent, self.prepare),
+            (self.files['catalog'], self.prepare),
+            (self.files['setup-state'].parent, self.prepare),
+            (self.files['setup-state'], self.prepare),
+            (self.directory / 'upgrade.lock', self.prepare),
+            (model, lambda: upgrade.model_path(model.name)),
+            (wheel, lambda: upgrade.inventory(self.files['venv'], self.files['venv'].parent)),
+        ):
+            with self.subTest(path=path):
+                mode = path.stat().st_mode & 0o777
+                path.chmod(mode | 0o020)
+                try:
+                    with self.assertRaises(upgrade.Refused) as refusal:
+                        check()
+                    self.assertIn(str(path), str(refusal.exception))
+                    self.assertIn('only this item', str(refusal.exception))
+                    self.assertEqual(path.stat().st_mode & 0o777, mode | 0o020)
+                finally:
+                    path.chmod(mode)
+        self.assertIsNone(state.read(self.directory))
+        self.assertEqual(self.files['settings'].read_bytes(), b'setting = 7\n')
+        transaction = self.prepare()
+        self.assertEqual(transaction['phase'], 'prepared')
+        self.assertEqual(self.prepare(), transaction)
+
     @unittest.skipIf(os.name == 'nt', 'POSIX permissions')
     def test_recovery_permissions_and_symlink_escape(self):
         with patch.object(upgrade.os, 'getuid', return_value=self.directory.stat().st_uid):
             if self.directory.stat().st_uid != 0:
                 self.assertEqual(upgrade.profile_directory(), self.directory)
                 self.directory.chmod(0o755)
-                with self.assertRaisesRegex(upgrade.Refused, 'private write access'):
+                with self.assertRaisesRegex(upgrade.Refused, 'private write access') as refusal:
                     upgrade.profile_directory()
+                self.assertIn('all access', str(refusal.exception))
+                self.assertEqual(self.directory.stat().st_mode & 0o777, 0o755)
                 self.directory.chmod(0o700)
         self.files['settings'].unlink()
         self.files['settings'].symlink_to(self.helper)
-        with self.assertRaisesRegex(upgrade.Refused, 'Links and junctions'):
+        with self.assertRaisesRegex(upgrade.Refused, 'Links and junctions') as refusal:
             self.prepare()
+        self.assertIn('Do not change', str(refusal.exception))
+        self.assertTrue(self.files['settings'].is_symlink())
+        self.assertEqual(self.helper.read_bytes(), b'fake recovery helper')
 
     @unittest.skipIf(os.name == 'nt', 'uv Linux venv links')
     def test_relative_and_absolute_runtime_links_survive_rollback(self):

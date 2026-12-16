@@ -2,11 +2,13 @@
 
 # Label suppression
 
-Drops a detection when a configured, overlapping label beats it by the rule's confidence margin.
+In Settings → Other → Advanced, add or remove rules for the detector. Choose the label to suppress, its suppressor, the minimum overlap, and either a confidence advantage or a score above each label's own cutoff. Use the cutoff links to edit the settings currently supplying those values. Either condition can require a unique match in both directions and apply to selected model variants. NudeNet 640m also drops Female face when both face scores exceed their cutoffs and the boxes uniquely match each other at the same instant. The default minimum overlap for this pair is 0.975 intersection over union.
 
 **Regeneration cost.** Re-render affected media using saved body-part detections when the backend in the path is the selected one.
 
 **Example.** Under `exposed_breast`, use `{'suppressed_by': 'covered_breast', 'margin': 0.09, 'min_iou': 0.4}` to drop a weaker exposed detection when a stronger covered detection sufficiently overlaps it.
+
+Read the current mapping before writing the whole setting through `config.set`. Keep the other target entries and any other rules for the same target. An empty list removes all rules for its target, including inherited ones. See [detector cutoffs and suppression](../explanations/precedence.md#detector-cutoffs-and-suppression).
 
 Configuration key: `detector_backend.<backend>.class_suppression`
 

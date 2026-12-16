@@ -7,6 +7,7 @@ is allowed and what it means), where it may be set (scope, from the
 placeholders in its path), whether the UI shows it by default (level)
 and on which screen (SCREEN_RULES), which settings must be set for it
 to have any effect (REQUIRES_RULES),
+how edits are saved in the desktop app (saving),
 what changing it costs (the cache keys it moves, and under which
 conditions; and the keys it can move for some files only, by changing
 which structure profile or preview slice a file gets), and where its
@@ -28,9 +29,11 @@ i18n/en-US/settings.json, and its text to CONFIG_REFERENCE.md. The
 registry tests then require its cache-key tags to be true.
 """
 
+from copy import deepcopy
 import difflib
 import fnmatch
 import functools
+import math
 import re
 
 import betautils_labels as bu_labels
@@ -47,6 +50,8 @@ CACHE_KEYS = ( DETECTION, CENSOR, ENCODE )
 
 SIMPLE = 'simple'
 ADVANCED = 'advanced'
+AUTOMATIC = 'automatic'
+REVIEWED = 'reviewed'
 
 PLACEHOLDERS = ( '<backend>', '<label>', '<model_variant>', '<profile>', '<style_type>',
                  '<person_backend>', '<folder>', '<pattern>' )
@@ -55,6 +60,8 @@ PLACEHOLDERS = ( '<backend>', '<label>', '<model_variant>', '<profile>', '<style
 # one up, check the tags hold with it, and check nothing moves without it.
 CONDITIONS = {
     'backend_selected':       "the backend in the path is the selected one",
+    'geometry_relevant':      "the label is drawn, triggers the background, supplies person evidence or suppresses one of those labels",
+    'threshold_relevant':     "the label is drawn or its score cutoff participates in suppression",
     'label_rendered':         "the label in the path is censored (or a reverse-mode window)",
     'model_variant_selected': "the model variant in the path is the selected one",
     'person_backend_selected': "the person backend in the path is the selected one",
@@ -68,11 +75,11 @@ CONDITIONS = {
 
 KINDS = ( 'bool', 'int', 'number', 'choice', 'string', 'path', 'paths', 'labels', 'color', 'sizes',
           'censor_style', 'window_style', 'frame_style', 'geometry_action', 'suppression_rules',
-          'promotion_rules', 'refused_pairs', 'profile_map' )
+          'promotion_rules', 'refused_pairs', 'profile_map', 'inactive_censor' )
 
 STRUCTURED_KINDS = frozenset( { 'censor_style', 'window_style', 'frame_style', 'geometry_action',
                                 'suppression_rules', 'promotion_rules', 'refused_pairs',
-                                'profile_map' } )
+                                'profile_map', 'inactive_censor' } )
 
 
 class Setting( object ):
@@ -80,12 +87,12 @@ class Setting( object ):
 
     __slots__ = ( 'path', 'kind', 'family', 'help', 'level', 'moves', 'when', 'minimum',
                   'maximum', 'min_open', 'max_open', 'choices', 'nullable', 'none_means',
-                  'odd', 'cli', 'probe', 'note', 'may_move', 'app_only' )
+                  'odd', 'cli', 'probe', 'note', 'may_move', 'app_only', 'saving' )
 
     def __init__( self, path, kind, family, help, level=ADVANCED, moves=(), when=(),
                   minimum=None, maximum=None, min_open=False, max_open=False, choices=None,
                   nullable=False, none_means=None, odd=False, cli=None, probe=None, note=None,
-                  may_move=(), app_only=False ):
+                  may_move=(), app_only=False, saving=REVIEWED ):
         self.path = tuple( path.split( '.' ) ) if isinstance( path, str ) else tuple( path )
         self.kind = kind
         self.family = family
@@ -108,6 +115,7 @@ class Setting( object ):
         # Changes only the desktop app itself (its art, icon, tray), right
         # away; never what a run writes, so it moves no cache key.
         self.app_only = app_only
+        self.saving = saving
 
     @property
     def dotted( self ):
@@ -300,14 +308,16 @@ STYLE_COMMON_FIELDS = {
     'height_area_safety': _field( 'number', 'style_area_safety' ),
 }
 
+_STRENGTH_FIELD = _field( 'number', 'style_strength', minimum=0, min_open=True )
+
 STYLE_TYPE_FIELDS = {
     'blur': {
         'method':   _field( 'choice', 'style_blur_method', choices=BLUR_METHODS ),
-        'strength': _field( 'number', 'style_strength' ),
+        'strength': _STRENGTH_FIELD,
     },
     'pixel': {
         'pattern':  _field( 'choice', 'style_pixel_pattern', choices=PIXEL_PATTERNS ),
-        'strength': _field( 'number', 'style_strength' ),
+        'strength': _STRENGTH_FIELD,
     },
     'bar': {
         'color':       _field( 'color', 'style_color' ),
@@ -333,11 +343,19 @@ FRAME_STYLE_EXTRA_FIELDS = {
 }
 
 # Suppression and promotion rule fields.
+FACE_THRESHOLD_CONDITION = '640m_face_thresholds'
+BOTH_ABOVE_THRESHOLD = 'both_above_threshold'
+DEFAULT_SUPPRESSION_CONDITION = 'margin'
 RULE_FIELDS = {
     'suppression': {
         'suppressed_by': _field( 'choice', 'rule_suppressed_by', choices=label_names ),
+        'condition':     _field( 'choice', 'rule_condition', default=DEFAULT_SUPPRESSION_CONDITION,
+                                 choices=( DEFAULT_SUPPRESSION_CONDITION, BOTH_ABOVE_THRESHOLD,
+                                           FACE_THRESHOLD_CONDITION ) ),
         'margin':        _field( 'number', 'rule_margin', minimum=0, maximum=1 ),
         'min_iou':       _field( 'number', 'rule_min_iou', minimum=0, maximum=1 ),
+        'require_unique_match': _field( 'bool', 'rule_unique_match', default=False ),
+        'variants':      _field( 'labels', 'rule_variants', choices=model_variant_names ),
     },
     'promotion': {
         'from':          _field( 'choice', 'rule_promote_from', choices=label_names ),
@@ -404,7 +422,8 @@ _LABEL_FIELD_HELP = {
 
 # name: ( kind, family, limits, the default_* setting it falls back to or None )
 LABEL_FIELDS = {
-    'min_prob':           ( 'number', 'min_prob', dict( minimum=0, maximum=1 ), 'default_min_prob' ),
+    'min_prob':           ( 'number', 'min_prob', dict( minimum=0, maximum=1, max_open=True ),
+                            'default_min_prob' ),
     'min_prob_continue':  ( 'number', 'min_prob_continue',
                             dict( minimum=0, maximum=1, min_open=True, max_open=True, nullable=True,
                                   none_means='no score hysteresis' ),
@@ -456,16 +475,19 @@ LABEL_FIELDS = {
     'geometry_action':    ( 'geometry_action', 'geometry_action', {}, 'default_geometry_action' ),
 }
 
+GEOMETRY_FIELDS = ( 'min_area_fraction', 'max_area_fraction', 'min_aspect_ratio',
+                    'max_aspect_ratio', 'geometry_action' )
+
 # The tiers a per-label field may be set at, most specific last, with
 # what must hold for a change there to reach the render.
+_PROFILE_LABEL_TIER = 'detector_backend.<backend>.profiles.variants.<profile>.item_overrides.<label>'
 LABEL_TIERS = (
     ( 'detector_backend.<backend>.item_overrides.<label>',
       ( 'backend_selected', 'label_rendered' ) ),
     ( 'detector_backend.nudenet_v3.variants.<model_variant>.item_overrides.<label>',
       ( 'backend_selected', 'model_variant_selected', 'label_rendered' ) ),
     # The whole profiles block is in the censor key, rendered or not.
-    ( 'detector_backend.<backend>.profiles.variants.<profile>.item_overrides.<label>',
-      ( 'backend_selected', ) ),
+    ( _PROFILE_LABEL_TIER, ( 'backend_selected', ) ),
     # Reverse mode's own per-label tuning; the whole reverse block is keyed while it is on.
     ( 'reverse.censor.overrides.<label>', ( 'reverse_on', ) ),
     ( 'reverse.windows.<label>', ( 'reverse_on', ) ),
@@ -486,12 +508,26 @@ _LABEL_PROBES = {
 
 def _label_field_entries():
     entries = []
+    validation_only = []
     for name, ( kind, family, limits, default_name ) in LABEL_FIELDS.items():
         for tier, when in LABEL_TIERS:
-            entries.append( Setting( '%s.%s'%( tier, name ), kind, family,
-                                     _LABEL_FIELD_HELP[family], moves=( CENSOR, ), when=when,
-                                     probe=_LABEL_PROBES[name], **limits ) )
-    return entries
+            # Profile thresholds never govern admission. Keep recognizing
+            # their old values so validation can direct users to remove them.
+            is_profile_threshold = tier == _PROFILE_LABEL_TIER and name in ( 'min_prob', 'min_prob_continue' )
+            entry_limits = ( { **limits, 'max_open': False }
+                             if is_profile_threshold and name == 'min_prob' else limits )
+            if name in GEOMETRY_FIELDS:
+                when = tuple( 'geometry_relevant' if key == 'label_rendered' else key for key in when )
+            elif name == 'min_prob':
+                when = tuple( 'threshold_relevant' if key == 'label_rendered' else key for key in when )
+            entry = Setting( '%s.%s'%( tier, name ), kind, family,
+                             _LABEL_FIELD_HELP[family], moves=( CENSOR, ), when=when,
+                             probe=_LABEL_PROBES[name], **entry_limits )
+            if is_profile_threshold:
+                validation_only.append( entry )
+            else:
+                entries.append( entry )
+    return entries, tuple( validation_only )
 
 
 # The global fallbacks. Every default_* is keyed directly, so each moves
@@ -549,9 +585,6 @@ _ENTRIES = [
        moves=( DETECTION, ), when=( 'backend_selected', ), probe='../resources/model/other.onnx' ),
     S( 'detector_backend.nudenet_v3.native_size', 'int', 'native_size', 'picture_sizes-per-backend',
        minimum=32, moves=( DETECTION, ), when=( 'backend_selected', ), probe=416 ),
-    S( 'detector_backend.nudenet_v3.candidate_floor', 'number', 'candidate_floor',
-       'candidate_floor-nudenet_v3-per-backend', minimum=0, maximum=1,
-       moves=( DETECTION, ), when=( 'backend_selected', ), probe=0.18 ),
     S( 'detector_backend.nudenet_v3.nms_iou', 'number', 'nms_iou', 'nms_iou-nudenet_v3-per-backend',
        minimum=0, maximum=1, moves=( DETECTION, ), when=( 'backend_selected', ), probe=0.5 ),
     S( 'detector_backend.nudenet_v3.nms_mode', 'choice', 'nms_mode', 'nms_mode-nudenet_v3-per-backend',
@@ -730,6 +763,8 @@ _ENTRIES = [
     S( 'reverse.trigger.labels', 'labels', 'reverse_trigger_labels', 'when-the-trigger-fires',
        choices=label_names, nullable=True, none_means='every censored label', moves=( CENSOR, ),
        when=( 'reverse_on', ), probe=[ 'exposed_breast' ] ),
+    S( 'reverse.trigger.overrides.<label>', 'bool', 'reverse_trigger_override', 'when-the-trigger-fires',
+       moves=( CENSOR, ), when=( 'reverse_on', ), probe=True ),
     S( 'reverse.trigger.min_prob', 'number', 'reverse_trigger_min_prob', 'when-the-trigger-fires',
        minimum=0, maximum=1, max_open=True, moves=( CENSOR, ), when=( 'reverse_on', ),
        probe=0.45 ),
@@ -738,11 +773,15 @@ _ENTRIES = [
     S( 'reverse.censor.labels', 'labels', 'reverse_censor_labels', 'what-each-kind-inherits',
        choices=label_names, nullable=True, none_means='items_to_censor', moves=( CENSOR, ),
        when=( 'reverse_on', ), probe=[ 'exposed_vulva' ] ),
+    S( 'reverse.censor.inactive.<label>', 'inactive_censor', 'reverse_inactive_censor',
+       'what-each-kind-inherits', probe={ 'censor_shape': 'ellipse' } ),
     S( 'reverse.censor.overrides.<label>.censor_style', 'censor_style', 'censor_style',
        'what-each-kind-inherits', moves=( CENSOR, ), when=( 'reverse_on', ),
        probe=[ { 'type': 'pixel', 'pattern': 'square', 'strength': 25 } ] ),
     S( 'reverse.censor.overrides.<label>.censor_shape', 'choice', 'censor_shape', 'what-each-kind-inherits',
        choices=CENSOR_SHAPES, moves=( CENSOR, ), when=( 'reverse_on', ), probe='box' ),
+    S( 'reverse.windows.<label>.activates_background', 'bool', 'reverse_window_activation',
+       'when-the-trigger-fires', moves=( CENSOR, ), when=( 'reverse_on', ), probe=True ),
     S( 'reverse.windows.<label>.censor_style', 'window_style', 'reverse_window_style',
        'what-each-kind-inherits', moves=( CENSOR, ), when=( 'reverse_on', ),
        probe={ 'type': 'show', 'feather': 0.2 } ),
@@ -816,12 +855,13 @@ _ENTRIES = [
     S( 'log_path', 'path', 'log_path', 'logging-and-stats', nullable=True,
        none_means='no log file', probe='../output/logs/other.log' ),
     S( 'log_level', 'choice', 'log_level', 'logging-and-stats', choices=log_levels, cli='--log-level',
-       probe='info' ),
+       probe='info', saving=AUTOMATIC ),
     S( 'console_level', 'choice', 'console_level', 'logging-and-stats', choices=log_levels,
-       cli='--console-level', probe='warn' ),
-    S( 'console_color', 'choice', 'console_color', 'logging-and-stats', choices=color_modes, probe='never' ),
+       cli='--console-level', probe='warn', saving=AUTOMATIC ),
+    S( 'console_color', 'choice', 'console_color', 'logging-and-stats', choices=color_modes,
+       probe='never', saving=AUTOMATIC ),
     S( 'console_palette', 'choice', 'console_palette', 'logging-and-stats', choices=palette_names,
-       probe='monochrome' ),
+       probe='monochrome', saving=AUTOMATIC ),
     S( 'stats_enabled', 'bool', 'stats_enabled', 'stats', cli='--stats', probe=False ),
     S( 'cache_dir', 'path', 'cache_dir', 'cache_dir', nullable=True,
        none_means="the operating system's cache folder", probe='/elsewhere/betasuite-cache' ),
@@ -838,12 +878,13 @@ _ENTRIES = [
 
     # --- the desktop app ---
     S( 'art_style', 'choice', 'art_style', 'art_style', level=SIMPLE, choices=art_style_names,
-       probe='cel', app_only=True ),
+       probe='cel', app_only=True, saving=AUTOMATIC ),
     S( 'app_icon', 'choice', 'app_icon', 'app_icon', choices=app_icon_names, probe='bars_shield',
-       app_only=True ),
-    S( 'tray_icon_shown', 'bool', 'tray_icon_shown', 'tray_icon_shown', probe=False, app_only=True ),
+       app_only=True, saving=AUTOMATIC ),
+    S( 'tray_icon_shown', 'bool', 'tray_icon_shown', 'tray_icon_shown', probe=False, app_only=True,
+       saving=AUTOMATIC ),
     S( 'check_updates_on_launch', 'bool', 'check_updates_on_launch', 'check_updates_on_launch',
-       probe=True, app_only=True ),
+       probe=True, app_only=True, saving=AUTOMATIC ),
 ]
 
 # Keys an entry can move for some files only. A config-level key cannot
@@ -876,7 +917,8 @@ for _entry in _ENTRIES:
     if _entry.dotted in MAY_MOVE:
         _entry.may_move = frozenset( MAY_MOVE[_entry.dotted] )
 
-REGISTRY = tuple( _ENTRIES + _default_entries() + _label_field_entries() )
+_label_entries, _VALIDATION_ONLY = _label_field_entries()
+REGISTRY = tuple( _ENTRIES + _default_entries() + _label_entries )
 
 
 # ---------------------------------------------------------------------------
@@ -1045,6 +1087,15 @@ def screen_of( entry ):
 # Lookup
 # ---------------------------------------------------------------------------
 
+def processor_defaults( *path ):
+    """Return a copy of a processor block as shipped, before local overrides."""
+    import betaconfig
+    block = betaconfig._processor_defaults
+    for key in path:
+        block = block.get( key, {} )
+    return deepcopy( block )
+
+
 def _segment_matches( pattern, part ):
     return pattern == part or ( pattern in PLACEHOLDERS and isinstance( part, str ) )
 
@@ -1077,7 +1128,7 @@ def find( path ):
 def _find( path ):
     """find() for a tuple path; memoised, since validation walks the same paths every run."""
     candidates = []
-    for entry in REGISTRY:
+    for entry in REGISTRY + _VALIDATION_ONLY:
         if _matches( entry.path, path ):
             candidates.append( entry )
         elif ( entry.kind in STRUCTURED_KINDS and len( path ) > len( entry.path )
@@ -1151,6 +1202,13 @@ def rule( rule_id, text, **params ):
     return Problem( text, 'config.rule', **params )
 
 
+def threshold_rule( rule_id, message, path, received, comparison_path, comparison_value ):
+    """Word a threshold conflict using the same operands the engine sends."""
+    params = dict( path=path, received=received, comparison_path=comparison_path,
+                   comparison_value=comparison_value )
+    return rule( rule_id, message.format( **params ), **params )
+
+
 _LOCATION = re.compile( r"^(?:betaconfig\.)?([A-Za-z_][A-Za-z0-9_]*)((?:\[[^\]]*\]|\.[A-Za-z_][A-Za-z0-9_]*)*)" )
 
 
@@ -1189,8 +1247,7 @@ def _range_text( spec ):
 
 def _range_params( spec ):
     """
-    The bounds an out_of_range error carries: always the same six, as
-    the protocol requires (None where there is no bound).
+    The bounds an out_of_range error carries (None where there is no bound).
     """
     return { 'minimum': spec.get( 'minimum' ), 'maximum': spec.get( 'maximum' ),
              'min_open': bool( spec.get( 'min_open' ) ), 'max_open': bool( spec.get( 'max_open' ) ),
@@ -1214,6 +1271,17 @@ _EXPECTED = {
 }
 
 
+def missing_processor_tuning( path, expected=None ):
+    """A required processor value has no supplied or shipped source."""
+    if expected is None:
+        spec = find( path )
+        bounds = { key: getattr( spec, key ) for key in ( 'minimum', 'maximum', 'min_open', 'max_open' ) }
+        expected = f'{_EXPECTED[spec.kind]} {_range_text( bounds )}'.strip()
+        if spec.nullable:
+            expected += ' or None'
+    return RuntimeError( f'{path} is missing from the supplied settings and betaconfig.py. Expected {expected}.' )
+
+
 def check_value( where, value, spec, params_path=None ):
     """
     Problems with one value against an entry's or a field's limits.
@@ -1228,6 +1296,7 @@ def check_value( where, value, spec, params_path=None ):
         A list of Problem, empty when the value is fine. Structured kinds
         return [] here; their own checkers handle them.
     """
+    import betautils_local as bu_local
     if isinstance( spec, Setting ):
         spec = { name: getattr( spec, name ) for name in Setting.__slots__ }
     path = params_path or where
@@ -1242,23 +1311,41 @@ def check_value( where, value, spec, params_path=None ):
     expected = _EXPECTED.get( kind )
 
     def bad_type( what=None ):
-        what = what or expected
-        return [ Problem( "%s must be %s, got %r"%( where, what + ( ' or None' if spec.get( 'nullable' ) else '' ),
-                                                    value ),
-                          'config.bad_type', path=path, expected=kind ) ]
+        description = ( what or expected ) + ( ' or None' if spec.get( 'nullable' ) else '' )
+        received = bu_local.received_value( value )
+        return [ Problem( f"{where} must be {description}, got {received}",
+                          'config.bad_type', path=path, expected=kind, received=received ) ]
+
+    def out_of_range( prefix='' ):
+        limits = ( prefix + _range_text( spec ) ).strip()
+        received = bu_local.received_value( value )
+        return [ Problem( f"{where} must be {limits}, got {received}{suffix}",
+                          'config.out_of_range', path=path, received=received, **_range_params( spec ) ) ]
 
     if kind == 'bool':
         return [] if isinstance( value, bool ) else bad_type()
     if kind in ( 'int', 'number' ):
         if not ( _is_whole( value ) if kind == 'int' else _is_number( value ) ):
             return bad_type()
-        if not _in_range( value, spec ):
-            return [ Problem( "%s must be %s, got %r%s"%( where, _range_text( spec ), value, suffix ),
-                              'config.out_of_range', path=path,
-                              **_range_params( spec ) ) ]
-        if spec.get( 'odd' ) and value % 2 == 0:
-            return [ Problem( "%s must be an odd number, got %r"%( where, value ),
-                              'config.out_of_range', path=path, **_range_params( spec ) ) ]
+        if spec.get( 'family' ) in ( 'preview_max_seconds', 'preview_start_seconds', 'global_min_prob',
+                                    'nms_iou', 'min_prob', 'min_prob_continue', 'rule_margin', 'rule_min_iou' ):
+            # NaN passes ordinary range comparisons against both endpoints.
+            try:
+                finite = math.isfinite( value )
+            except OverflowError:
+                finite = False
+            if not finite:
+                return out_of_range( 'a finite number ' )
+        if spec.get( 'family' ) == 'style_strength' and (
+                ( isinstance( value, float ) and not math.isfinite( value ) ) or not _in_range( value, spec ) ):
+            # Send the rejected number as text so inf and nan can be reported in JSON.
+            return [ Problem( "%s must be a finite number %s, got %r"%(
+                                  where, _range_text( spec ), value ),
+                              'config.invalid_strength', path=params_path or located( where ),
+                              received=repr( value ) ) ]
+        odd = spec.get( 'odd' )
+        if not _in_range( value, spec ) or ( odd and value % 2 == 0 ):
+            return out_of_range( 'an odd number ' if odd else '' )
         return []
     if kind == 'choice':
         choices = spec['choices']() if callable( spec['choices'] ) else spec['choices']
@@ -1356,9 +1443,10 @@ def heading_anchors( markdown ):
 # ---------------------------------------------------------------------------
 
 def _jsonable( value ):
-    if isinstance( value, tuple ):
-        return [ _jsonable( item ) for item in value ]
-    if isinstance( value, list ):
+    # Keep saved settings repairable even when a nested literal overflowed.
+    if isinstance( value, float ) and not math.isfinite( value ):
+        return repr( value )
+    if isinstance( value, ( tuple, list ) ):
         return [ _jsonable( item ) for item in value ]
     if isinstance( value, dict ):
         return { str( key ): _jsonable( item ) for key, item in value.items() }
@@ -1374,6 +1462,8 @@ def _field_schema( spec ):
     for key in ( 'min_open', 'max_open' ):
         if spec.get( key ):
             out[key] = True
+    if 'default' in spec:
+        out['default'] = spec['default']
     if spec.get( 'choices' ) is not None:
         choices = spec['choices']() if callable( spec['choices'] ) else spec['choices']
         out['choices'] = _jsonable( list( choices ) )
@@ -1390,6 +1480,7 @@ def schema():
             'when': list( entry.when ), 'per_run': entry.per_run,
             'tip': entry.tip, 'label': entry.label_key, 'help': entry.help,
             'screen': entry.screen,
+            'saving': entry.saving,
             'requires': [ { 'path': path, 'test': test } for path, test in entry.requires ],
         }
         for key in ( 'minimum', 'maximum' ):

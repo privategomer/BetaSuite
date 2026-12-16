@@ -11,7 +11,7 @@ never censor a photo differently.
 
     process_one_photo()
       -> pixel_hash()               output names and detection caches
-      -> output_path()              the name carries the detection and
+      -> output_paths()             the name carries the detection and
                                     censor keys, so an existing output is
                                     exactly this run's result
       -> raw_boxes_for_all_sizes()  detect at every picture size, each
@@ -23,8 +23,7 @@ never censor a photo differently.
 
 A photo's catalog identity is its file hash, as a video's is. Its output
 names and detection caches keep the hash of the decoded pixels they have
-always used, so no existing photo output is redone; the catalog keeps
-both hashes (betautils_catalog_index).
+always used. The catalog keeps both hashes (betautils_catalog_index).
 """
 
 import hashlib
@@ -38,6 +37,7 @@ import betaconst
 import betautils_cache_paths as bu_cache
 import betautils_catalog_index as bu_index
 import betautils_censor as bu_censor
+import betautils_config as bu_config
 import betautils_detector as bu_detector
 import betautils_estimate as bu_estimate
 import betautils_hash as bu_hash
@@ -45,6 +45,7 @@ import betautils_person as bu_person
 import betautils_reverse as bu_reverse
 import betautils_run_record as bu_run_record
 import betautils_signals as bu_signals
+import betautils_stickers as bu_stickers
 import betautils_still as bu_still
 
 
@@ -66,12 +67,20 @@ def pixel_hash( image ):
     return hashlib.md5( memoryview( image ) ).hexdigest()[16:32]
 
 
+def output_paths( censored_folder, stem, suffix, image_hash ):
+    """Use the same keys for skip checks, the output name and the catalog record."""
+    detection = bu_cache.detection_key()
+    censor = bu_cache.photo_censor_key()
+    final = bu_cache.picture_output_path( censored_folder, stem, suffix, image_hash,
+                                          bu_detector.get_picture_sizes(), detection, censor,
+                                          bu_cache.output_mode_marker() )
+    return { 'final': final, 'detection_key': detection, 'censor_key': censor,
+             'encode_key': None, 'pixel_hash': image_hash }
+
+
 def output_path( censored_folder, stem, suffix, image_hash ):
-    """Where one photo's censored copy goes (betautils_cache_paths owns the name)."""
-    return bu_cache.picture_output_path( censored_folder, stem, suffix, image_hash,
-                                         bu_detector.get_picture_sizes(),
-                                         bu_cache.detection_key(), bu_cache.censor_key(),
-                                         bu_cache.output_mode_marker() )
+    """Where one photo's censored copy goes."""
+    return output_paths( censored_folder, stem, suffix, image_hash )['final']
 
 
 def output_folder_for( path ):
@@ -100,7 +109,7 @@ def raw_boxes_for_size( image, size, session, image_hash ):
         ( raw_boxes, used_neural_net ): used_neural_net is False when the
         detections came from the cache.
     """
-    global_min_prob = getattr( betaconfig, 'global_min_prob', betaconst.global_min_prob )
+    global_min_prob = bu_detector.global_min_prob()
     backend_name = bu_detector.selected_backend_name()
     # The backend is part of the path so a switched backend is never
     # served another model's detections. This is the one shared path
@@ -119,28 +128,28 @@ def raw_boxes_for_all_sizes( image, session, image_hash, logger=None ):
     Raw detections for one image at every picture size, in order.
 
     Returns:
-        ( all_raw_boxes, used_neural_net ): one list of boxes per size.
-        used_neural_net is the LAST size's answer, not an OR over sizes;
-        it only feeds the nn= field of the progress line.
+        ( all_raw_boxes, fresh_sizes ): one list per size and the count
+        that required inference. The last size alone can hide a partial hit.
     """
     all_raw_boxes = []
-    used_neural_net = False
+    fresh_sizes = 0
     for size in bu_detector.get_picture_sizes():
         raw_boxes, used_neural_net = raw_boxes_for_size( image, size, session, image_hash )
+        fresh_sizes += int( used_neural_net )
         all_raw_boxes.append( raw_boxes )
 
     if betaconfig.debug_mode & 1 and logger is not None:
         logger.debug( "raw detections: %r"%( all_raw_boxes, ) )
-    return all_raw_boxes, used_neural_net
+    return all_raw_boxes, fresh_sizes
 
 
-def render( image, all_raw_boxes, boxes, img_w, img_h ):
+def render( image, all_raw_boxes, boxes, img_w, img_h, stats=None ):
     """Censor one image: reverse mode's compositor, or the normal render."""
     if not bu_reverse.enabled():
         return bu_censor.censor_img_for_boxes( image, boxes )
 
     flat = [ raw_box for raw_boxes in all_raw_boxes for raw_box in raw_boxes ]
-    frame_alpha = bu_reverse.frame_alpha_for_still( flat, boxes )
+    frame_alpha = bu_still.frame_alpha( flat, boxes, img_w, img_h, stats=stats )
     window_mask = None
     if frame_alpha > 0 and bu_reverse.person_windows_enabled():
         people = bu_person.persons_for_imgs( [ image ], [ 0.0 ] )
@@ -158,6 +167,7 @@ def _write( path, image ):
     os.replace( partial, path )
 
 
+@bu_stickers.snapshot_path_stickers
 def process_one_photo( root, fname, censored_folder, file_index, total_files, session, logger,
                        reporter=None ):
     """
@@ -198,6 +208,16 @@ def process_one_photo( root, fname, censored_folder, file_index, total_files, se
             recorder.record( run.end( 'skipped', 'source.unreadable' ) )
             return 'skipped'
 
+        # Direct per-file calls also need the dispatch guard. Keep the
+        # source hash so the catalog can show a refused run.
+        reason = bu_config.nothing_to_render_reason()
+        if reason:
+            logger.warning( "failed %d/%d: %s: %s", number, total_files, reason, fname )
+            run.stage = reporter.stage
+            recorder.record( run.end( 'failed', 'job.nothing_to_render' ) )
+            reporter.error( 'job.nothing_to_render' )
+            return 'failed'
+
         stem, suffix = os.path.splitext( fname )
         image = cv2.imread( path )
         if image is None:
@@ -208,9 +228,8 @@ def process_one_photo( root, fname, censored_folder, file_index, total_files, se
 
         img_h, img_w = image.shape[:2]
         image_hash = pixel_hash( image )
-        out_path = output_path( censored_folder, stem, suffix, image_hash )
-        paths = { 'final': out_path, 'detection_key': bu_cache.detection_key(),
-                  'censor_key': bu_cache.censor_key(), 'encode_key': None, 'pixel_hash': image_hash }
+        paths = output_paths( censored_folder, stem, suffix, image_hash )
+        out_path = paths['final']
         reporter.output_paths( paths )
         run.set_paths( paths )
         hashed_at = time.perf_counter()
@@ -221,11 +240,12 @@ def process_one_photo( root, fname, censored_folder, file_index, total_files, se
             recorder.record( run.end( 'skipped', 'output.present' ) )
             return 'skipped'
 
-        all_raw_boxes, used_neural_net = raw_boxes_for_all_sizes( image, session, image_hash, logger )
+        all_raw_boxes, fresh_sizes = raw_boxes_for_all_sizes( image, session, image_hash, logger )
         detected_at = time.perf_counter()
 
         boxes = bu_still.still_boxes( all_raw_boxes, img_w, img_h )
-        image = render( image, all_raw_boxes, boxes, img_w, img_h )
+        stats = {}
+        image = render( image, all_raw_boxes, boxes, img_w, img_h, stats )
         rendered_at = time.perf_counter()
 
         _write( out_path, image )
@@ -233,13 +253,14 @@ def process_one_photo( root, fname, censored_folder, file_index, total_files, se
 
         logger.info( "processed %d/%d (nn=%d) hash=%.3fs detect=%.3fs render=%.3fs write=%.3fs "
                      "total=%.3fs: %s"%(
-            number, total_files, used_neural_net,
+            number, total_files, bool( fresh_sizes ),
             hashed_at - started_at, detected_at - hashed_at, rendered_at - detected_at,
             written_at - rendered_at, written_at - started_at, fname ) )
         sizes = bu_detector.get_picture_sizes()
         run.timing = timing_for( detected_at - hashed_at, written_at - detected_at, written_at - started_at,
-                                 used_neural_net, sizes, img_w, img_h )
+                                 fresh_sizes, sizes, img_w, img_h )
         recorder.record( run.end( 'processed' ) )
+        bu_job.report_reverse_result( reporter, logger, fname, stats )
         return 'processed'
     except bu_signals.Interrupted:
         raise
@@ -260,15 +281,18 @@ def process_one_photo( root, fname, censored_folder, file_index, total_files, se
         return 'failed'
 
 
-def timing_for( detect_seconds, render_seconds, total_seconds, used_neural_net, sizes, width, height ):
+def timing_for( detect_seconds, render_seconds, total_seconds, fresh_sizes, sizes, width, height ):
     """
     A processed photo's timing, in the shape betautils_estimate reads: one
     frame detected at every size and one frame rendered, marked as a
     photo so a photo's rates never mix with a video's.
     """
+    state = bu_estimate.CACHED
+    if fresh_sizes:
+        state = bu_estimate.FRESH if fresh_sizes == len( sizes ) else bu_estimate.PARTIAL
     timing = bu_estimate.timing_for(
         detect_seconds, render_seconds, total_seconds,
-        bu_estimate.FRESH if used_neural_net else bu_estimate.CACHED, 1.0, 1.0, sizes, width, height, 1.0,
+        state, 1.0, 1.0, sizes, width, height, 1.0,
         bu_estimate.identity() )
     timing['kind'] = KIND
     return timing

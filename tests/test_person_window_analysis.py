@@ -218,6 +218,34 @@ class TestTool( Harness ):
         self.assertEqual( self.tool.shares( tally )['shown'], 2 )
         self.assertEqual( self.tool.shares( tally )['backstop_hidden'], 1 )
 
+    def test_aggregate_evidence_lines_show_only_fixed_categories_and_counts( self ):
+        cases = (
+            ( collections.Counter( evidence_male_one=2, evidence_male_shared=3, evidence_male_outside=5,
+                                   evidence_female_one=4, evidence_female_outside=1 ),
+              [ '  male   evidence detections        10: 20% inside one outline, 30% inside two or more, '
+                '50% outside every outline',
+                '  female evidence detections         5: 80% inside one outline, 0% inside two or more, '
+                '20% outside every outline' ] ),
+            ( collections.Counter(),
+              [ '  male   evidence detections         0: 0% inside one outline, 0% inside two or more, '
+                '0% outside every outline',
+                '  female evidence detections         0: 0% inside one outline, 0% inside two or more, '
+                '0% outside every outline' ] ),
+        )
+        settings = bu_person.bu_reverse.settings()['person_windows']
+        for tally, expected in cases:
+            with self.subTest( tally=tally ):
+                row = self.tool.video_row( 'synthetic-source.mp4', tally, 0.1 )
+                row['person_attributes'] = { 'identity': 'synthetic-person-id', 'category': 'synthetic-person-category' }
+                results = { 'test model': { 'tally': tally, 'videos': [ row ], 'seconds': 0.0 } }
+                lines = self.tool.report( results, 1, settings )
+                ranked_heading = lines.index( '  most unattributed person-seconds (where to look at a reverse preview):' )
+                summary = lines[ :ranked_heading ]
+                self.assertEqual( [ line for line in summary if 'evidence detections' in line ], expected )
+                for sentinel in ( row['name'], *row['person_attributes'].values() ):
+                    self.assertNotIn( sentinel, '\n'.join( summary ) )
+                self.assertTrue( lines[-1].endswith( row['name'] ) )
+
     def test_no_caches_says_how_to_make_them( self ):
         text = '\n'.join( self.tool.report( {}, 5, {} ) )
         self.assertIn( '--reverse on', text )

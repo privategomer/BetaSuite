@@ -135,7 +135,7 @@ def run_variant( flat_raw, vid_w, vid_h, file_hash, video_path, cache_paths,
             "cannot apply a class_suppression patch: betaconfig.detector_backend has no "
             "block for backend %r"%( backend_name, ) )
     tracking = bu_tuning.replay_tracking_context( file_hash, video_path, cache_paths, backend_name )
-    suppression = copy.deepcopy( bu_detector.get_class_suppression( backend_name ) )
+    suppression = copy.deepcopy( bu_detector.get_class_suppression( backend_name, include_inactive=True ) )
     suppression.update( copy.deepcopy( class_suppression_patch or {} ) )
     with bu_tuning.item_overrides_in_effect( backend_name, item_overrides_patch,
                                              tracking['profile_name'] ), \
@@ -195,7 +195,7 @@ def main():
         help="must match the video_censor_fps the detection cache was built with (default: betaconfig.py's current value)" )
     parser.add_argument( '--preview-start-seconds', type=float, required=True,
         help="the preview slice offset the detection cache was built with - required, since there's no sensible default that would reliably hit an existing cache" )
-    parser.add_argument( '--preview-seconds', type=float, default=float( os.environ.get( 'PREVIEW_SECONDS', getattr( betaconfig, 'preview_max_seconds', 20.0 ) ) ),
+    parser.add_argument( '--preview-seconds', type=float, default=float( os.environ.get( 'PREVIEW_SECONDS', betaconfig.preview_max_seconds ) ),
         help="preview_max_seconds the detection cache was built with (default: betaconfig.py's preview_max_seconds, or $PREVIEW_SECONDS if set) - needed to correctly predict the cache suffix for a video shorter than --preview-start-seconds, which falls back to a whole-file '-preview' suffix instead of '-preview@<offset>s' (see betautils_video.resolve_preview_slice)" )
     parser.add_argument( '--variants', help="path to a JSON file of variants to compare against the current config (see this script's docstring for the format). If omitted, just reports the current config's counts." )
     parser.add_argument( '--backend', choices=sorted( bu_detector._BACKENDS.keys() ), default=None,
@@ -247,7 +247,7 @@ def main():
         print( "couldn't read frame dimensions from %s"%(video_path) )
         sys.exit(1)
 
-    global_min_prob = getattr( betaconfig, 'global_min_prob', betaconst.global_min_prob )
+    global_min_prob = bu_detector.global_min_prob()
     # a video shorter than --preview-start-seconds falls back (in betatv.py)
     # to processing the whole file, suffix '-preview+all' instead of
     # '-preview@<offset>s+<length>s' - resolve_preview_slice and

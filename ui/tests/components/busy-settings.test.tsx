@@ -40,7 +40,7 @@ test.each( [
   const input = setting.querySelector( 'input' )!;
   await change( input, '20' );
   await checkEdits();
-  expect( set ).toHaveBeenCalledExactlyOnceWith( expect.objectContaining( { data: { values, dry_run: true } } ) );
+  expect( set ).toHaveBeenCalledExactlyOnceWith( expect.objectContaining( { data: { values, dry_run: true, include_draft: true } } ) );
   expect( button( setting, 'Apply' ).disabled ).toBe( true );
   const choice = () => button( setting.querySelector( '[role="group"][aria-label="Keep this change?"]' )!, label );
   await click( choice() );

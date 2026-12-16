@@ -75,6 +75,7 @@ pub enum Status {
         version: String,
         protocol: u64,
         pid: u32,
+        commands: Vec<String>,
     },
     /// Shutting down on request.
     Stopping,
@@ -571,6 +572,13 @@ impl Inner {
     fn on_hello(&self, generation: u64, pid: u32, data: &Value, started: Instant) {
         let version = data["engine"]["version"].as_str().unwrap_or("").to_owned();
         let protocol = data["protocol"].as_u64().unwrap_or(0);
+        let commands = data["commands"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .map(str::to_owned)
+            .collect();
         let max_line = data["limits"]["max_line_bytes"]
             .as_u64()
             .and_then(|n| usize::try_from(n).ok())
@@ -592,6 +600,7 @@ impl Inner {
                 version,
                 protocol,
                 pid,
+                commands,
             },
         );
     }

@@ -21,9 +21,9 @@
 // "censored too much" at the time they are pressed (../feedback).
 //
 // PHOTOS. A photo (by its extension, as the catalog decides) is shown by
-// PhotoViewer instead: no timeline, no strip, a before and after switch.
+// the photo viewer instead: no timeline, no strip, a before and after switch.
 import { convertFileSrc } from '@tauri-apps/api/core';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { isEngineError, type EngineError } from '../engine/client';
 import { FeedbackPanel } from '../feedback/FeedbackPanel';
 import { errorText } from '../i18n/errors';
@@ -34,7 +34,7 @@ import { openVideo } from '../library/api';
 import { isPhotoPath, MEDIA_EXTENSIONS } from '../library/names';
 import { pickVideo, uiMark, type PlayableVideo } from '../shell';
 import { clock } from './clock';
-import { PhotoViewer } from './PhotoViewer';
+import { StandalonePhotoViewer } from './PhotoViewer';
 import { frameAt, tileRect, useStrip, type LoadedStrip } from './strip';
 
 function source( video: PlayableVideo ): string {
@@ -78,34 +78,79 @@ interface PlayerProps {
   openError: EngineError | null;
   // A library video to play (a result or a source); nonce changes to play it again.
   request: { path: string; nonce: number } | null;
+  suspendPlayback?: boolean;
+  onBack?: (() => void) | undefined;
+  onPicked?: () => void;
   // --measure-scrub: sweep the scrub track once per strip pass and log what it showed.
   measureScrub?: boolean;
   measureScrubOnce?: boolean;
 }
 
-export function Player( { openAtStart, openError, request, measureScrub = false, measureScrubOnce = false }: PlayerProps ) {
+export function Player( { openAtStart, openError, request, suspendPlayback = false, onBack, onPicked, measureScrub = false, measureScrubOnce = false }: PlayerProps ) {
   const [ video, setVideo ] = useState<PlayableVideo | null>( openAtStart );
+  const [ playbackNonce, setPlaybackNonce ] = useState( 0 );
   const [ autoPlay, setAutoPlay ] = useState( openAtStart !== null );
   // Only --open starts muted: it plays with no one having asked.
   const [ muted, setMuted ] = useState( openAtStart !== null );
   const [ error, setError ] = useState<string | null>( openError === null ? null : errorText( openError ) );
+  const [ openingMedia, setOpeningMedia ] = useState( request !== null );
+  const [ previousRequest, setPreviousRequest ] = useState( request );
   const element = useRef<HTMLVideoElement>( null );
+  const picker = useRef<HTMLButtonElement>( null );
+  const back = useRef<HTMLButtonElement>( null );
+  const pickRequest = useRef( 0 );
+  const openRequest = useRef( 0 );
+  const pausedRequest = useRef<PlayerProps['request']>( null );
+  const initialFileRead = useRef<{ video: PlayableVideo; canPlay: boolean } | null>( null );
+
+  // Clear the previous result while the shell authorizes the next file.
+  if ( request !== previousRequest ) {
+    setPreviousRequest( request );
+    if ( request !== null ) {
+      setVideo( null );
+      setError( null );
+      setAutoPlay( false );
+      setOpeningMedia( true );
+    }
+  }
+  // A pending open can resolve while the player is hidden. Consume its
+  // autoplay request so returning to the retained video also stays paused.
+  if ( suspendPlayback && autoPlay ) { setAutoPlay( false ); }
+
+  useLayoutEffect( () => {
+    if ( suspendPlayback && element.current?.paused === false ) { element.current.pause(); }
+  }, [ suspendPlayback, video ] );
+
+  useLayoutEffect( () => { back.current?.focus( { preventScroll: true } ); }, [ request ] );
+  useLayoutEffect( () => {
+    if ( suspendPlayback ) {
+      initialFileRead.current = null;
+      pickRequest.current++;
+      pausedRequest.current = request;
+    }
+  }, [ request, suspendPlayback ] );
 
   useEffect( () => {
     if ( request === null ) {
       return;
     }
     let live = true;
+    const opening = ++openRequest.current;
+    initialFileRead.current = null;
+    pickRequest.current++;
     openVideo( request.path ).then( ( playable ) => {
-      if ( live ) {
+      if ( live && openRequest.current === opening ) {
+        setOpeningMedia( false );
         setError( null );
-        setAutoPlay( true );
+        setAutoPlay( pausedRequest.current !== request );
         setMuted( false );
         setVideo( playable );
+        setPlaybackNonce( nonce => nonce + 1 );
       }
     }, ( reason: unknown ) => {
       log.warn( `open_video failed: ${describeError( reason )}` );
-      if ( live ) {
+      if ( live && openRequest.current === opening ) {
+        setOpeningMedia( false );
         setError( isEngineError( reason ) ? errorText( reason ) : t( 'player.error.open_failed' ) );
       }
     } );
@@ -136,21 +181,32 @@ export function Player( { openAtStart, openError, request, measureScrub = false,
         node.removeEventListener( step, onStep );
       }
     };
-  }, [ video ] );
+  }, [ video, playbackNonce ] );
 
   const open = () => {
+    const picking = ++pickRequest.current;
     pickVideo( t( 'player.dialog_title' ), t( 'player.dialog_filter' ), MEDIA_EXTENSIONS ).then(
       ( picked ) => {
-        if ( picked !== null ) {
+        if ( picked !== null && pickRequest.current === picking ) {
+          onPicked?.();
+          openRequest.current++;
+          initialFileRead.current = picked.file_url?.startsWith( 'file:' ) === true ? { video: picked, canPlay: false } : null;
+          setOpeningMedia( false );
           setError( null );
           setAutoPlay( false );
           setMuted( false );
           setVideo( picked );
+          setPlaybackNonce( nonce => nonce + 1 );
         }
       },
       ( reason: unknown ) => {
         log.error( `pick_video failed: ${describeError( reason )}` );
-        setError( t( 'player.error.open_failed' ) );
+        if ( pickRequest.current === picking ) {
+          onPicked?.();
+          openRequest.current++;
+          setOpeningMedia( false );
+          setError( t( 'player.error.open_failed' ) );
+        }
       },
     );
   };
@@ -174,6 +230,7 @@ export function Player( { openAtStart, openError, request, measureScrub = false,
   const seek = useCallback( ( seconds: number ) => {
     const node = element.current;
     if ( node !== null && Number.isFinite( seconds ) ) {
+      initialFileRead.current = null;
       node.currentTime = seconds;
     }
   }, [] );
@@ -197,6 +254,7 @@ export function Player( { openAtStart, openError, request, measureScrub = false,
   }, [ seek ] );
 
   const startDrag = () => {
+    initialFileRead.current = null;
     drag.current = { started: performance.now(), drawn: 0 };
     setDragTime( current );
   };
@@ -283,13 +341,14 @@ export function Player( { openAtStart, openError, request, measureScrub = false,
       node.removeEventListener( 'pause', onPause );
       node.removeEventListener( 'seeked', onSeeked );
     };
-  }, [ video ] );
+  }, [ video, playbackNonce ] );
 
   const togglePlay = () => {
     const node = element.current;
     if ( node === null ) {
       return;
     }
+    initialFileRead.current = null;
     if ( node.paused ) {
       node.play().catch( ( reason: unknown ) => { log.warn( `play failed: ${describeError( reason )}` ); } );
     } else {
@@ -382,26 +441,59 @@ export function Player( { openAtStart, openError, request, measureScrub = false,
   return (
     <section className="player">
       <div className="player-bar">
-        <button type="button" className="primary" onClick={open}>{t( 'player.open' )}</button>
-        {video !== null && <span className="player-file">{video.name}</span>}
+        {onBack !== undefined && !( error === null && photo ) && (
+          <button ref={back} type="button" onClick={onBack}>{t( 'player.back_library' )}</button>
+        )}
+        <button ref={picker} type="button" className="primary" onClick={open}>{t( 'player.open' )}</button>
+        {video !== null && !photo && <span className="player-file">{video.name}</span>}
       </div>
-      {error === null && video !== null && photo && <PhotoViewer key={video.path} photo={video} />}
+      {error === null && video !== null && photo && (
+        <StandalonePhotoViewer key={`${video.path}:${String( playbackNonce )}`} photo={video} onClose={() => {
+          if ( onBack !== undefined ) { onBack(); return; }
+          pickRequest.current++;
+          openRequest.current++;
+          setVideo( null );
+          picker.current?.focus( { preventScroll: true } );
+        }} />
+      )}
       {!( error === null && photo ) && <div className="player-stage">
         {error !== null && <p className="player-error" role="alert">{error}</p>}
-        {error === null && video === null && <p className="player-empty">{t( 'player.empty' )}</p>}
+        {error === null && video === null && ( openingMedia
+          ? <p className="player-empty" role="status">{t( 'player.loading' )}</p>
+          : <p className="player-empty">{t( 'player.empty' )}</p> )}
         {error === null && video !== null && (
           <div className="player-frame">
             {/* eslint-disable-next-line jsx-a11y-x/media-has-caption -- the user's own files come with no caption track */}
             <video
-              key={video.path}
+              key={`${video.path}:${String( playbackNonce )}`}
               ref={element}
               src={source( video )}
-              autoPlay={autoPlay}
+              autoPlay={autoPlay && !suspendPlayback}
               muted={muted}
               preload="auto"
+              onPlay={event => {
+                initialFileRead.current = null;
+                if ( suspendPlayback ) { event.currentTarget.pause(); }
+              }}
+              onCanPlay={() => {
+                const read = initialFileRead.current;
+                if ( read?.video === video ) { read.canPlay = true; }
+              }}
               onClick={togglePlay}
               onError={( event ) => {
-                const code = event.currentTarget.error?.code;
+                const node = event.currentTarget;
+                if ( node !== element.current ) { return; }
+                const code = node.error?.code;
+                const read = initialFileRead.current;
+                initialFileRead.current = null;
+                // WebKit can report a read error after canplay while a picked file
+                // is still waiting for Play. Reload only before play or seek can
+                // be interrupted. Keep the node so controls and feedback stay put.
+                if ( code === MediaError.MEDIA_ERR_NETWORK && read?.video === video && read.canPlay ) {
+                  log.warn( `retrying initial read of ${video.name}: media error ${String( code )} after canplay` );
+                  node.load();
+                  return;
+                }
                 log.warn( `cannot play ${video.name}: media error ${String( code )}` );
                 setError( errorMessage( code ) );
               }}

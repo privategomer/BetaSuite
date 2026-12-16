@@ -35,11 +35,13 @@ export interface SettingSchema {
   readonly nullable?: true;
   readonly odd?: true;
   readonly app_only?: true;
+  readonly saving?: 'automatic' | 'reviewed';
   readonly choices?: readonly unknown[];
   readonly none?: string;
 }
 
 export interface FieldSchema {
+  readonly default?: unknown;
   readonly kind: string;
   readonly tip: string;
   readonly label: string;
@@ -88,6 +90,7 @@ export interface ValueRow {
   readonly source: Source;
   readonly changed: boolean;
   readonly layers: readonly Layer[];
+  readonly problems?: readonly import( '../engine/client' ).EngineError[];
 }
 
 // The tabs, in the order the app shows them. 'other' holds the tuning no
@@ -107,6 +110,7 @@ export const EDITOR_FOR_KIND = {
   labels: 'labels',
   color: 'color',
   sizes: 'sizes',
+  inactive_censor: 'inactive_censor',
   censor_style: 'style_slot',
   window_style: 'style_slot',
   frame_style: 'style_slot',
@@ -120,6 +124,9 @@ export const EDITOR_FOR_KIND = {
 // A setting whose values need more than its kind's editor shows.
 export const EDITOR_FOR_PATH = {
   app_icon: 'icon_choice',
+  force_structure_profile: 'video_type',
+  'profile_by_source_dir.<folder>': 'video_type',
+  'detector_backend.<backend>.profiles.default': 'video_type',
 } as const;
 
 export type Kind = keyof typeof EDITOR_FOR_KIND;
@@ -279,6 +286,7 @@ export function filterRows(
   textOf: ( row: Row ) => string,
   values: ReadonlyMap<string, ValueRow>,
 ): Row[] {
+  const reported = values.get( filters.query.trim() );
   const words = fold( filters.query ).split( /\s+/ ).filter( ( word ) => word.length > 0 );
   return rows.filter( ( row ) => {
     if ( filters.screen !== null && row.entry.screen !== filters.screen ) {
@@ -289,6 +297,10 @@ export function filterRows(
     }
     if ( filters.changedOnly && !rowChanged( row, values ) ) {
       return false;
+    }
+    // A copied error path names the concrete setting, including its label or variant.
+    if ( reported?.problems?.length && matches( row.entry.path, reported.path ) ) {
+      return true;
     }
     if ( words.length === 0 ) {
       return true;

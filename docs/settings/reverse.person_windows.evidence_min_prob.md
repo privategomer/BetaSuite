@@ -8,6 +8,8 @@ A label inside an outline counts as evidence above this score.
 
 **Example.** At `0.5`, a qualifying label scoring 0.45 does not count as person evidence.
 
+With the shipped cutoff of 0.40, a body-part score must reach 0.40 to count as evidence inside a person outline. This requirement is separate from window activation, explicit trigger confidence and the segmentation model's confidence.
+
 Configuration key: `reverse.person_windows.evidence_min_prob`
 
 - Type: Number

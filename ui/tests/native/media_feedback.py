@@ -12,14 +12,17 @@ import sys
 
 from driver import CATALOG, LOG, wait
 from editing import checked, focused, text_of, tile
-from library import Atspi, Input, app_session, close_session, messages, nodes, submit
-from media_fixture import MODEL, MODEL_ID, PHOTO_BAR_RGB, PHOTO_SOURCE_RGB, PREVIEW_OFFSET, STICKER_RGB, legacy_sticker
+from library import Atspi, GLib, Input, app_session, close_session, messages, nodes, submit
+from media_fixture import (
+    MODEL, MODEL_ID, PHOTO_BAR_RGB, PHOTO_SOURCE_RGB, PREVIEW_OFFSET, STICKER_RGB, legacy_sticker, solid_png,
+)
 from tools.release.installer_smoke import require
 
 ROOT = Path.cwd()
 CATALOG_DB = Path(os.environ['XDG_DATA_HOME']) / 'betasuite/data/catalog.sqlite'
 MOTION = ROOT / 'input/motion.mp4'
 PHOTO = ROOT / 'input/still.png'
+ADJACENT = ROOT / 'input/adjacent.png'
 LABEL = 'exposed_breast'
 LABEL_NAME = CATALOG[f'label.{LABEL}.name']
 
@@ -91,6 +94,8 @@ def mark(ui, verdict, label):
 
 
 def photo_flow(ui):
+    import_media(ui, ADJACENT)
+    adjacent = render_job(ui, ADJACENT)
     import_media(ui, PHOTO)
     result = render_job(ui, PHOTO)
     ui.click(PHOTO.name)
@@ -110,6 +115,45 @@ def photo_flow(ui):
     ui.click(CATALOG['photo.show_result'], None)
     ui.log(r'photo shown at ', log_at)
     wait(ui.app, 'rendered photo shows the bar again', lambda: bar_color in frame(ui, result_alt))
+    ui.click(CATALOG['photo.close'])
+    wait(ui.app, 'Close restores focus to View censored', lambda: focused(ui.named(CATALOG['library.view'])))
+
+    log_at = LOG.stat().st_size
+    since = len(messages())
+    ui.click(CATALOG['library.view_source'])
+    ui.log(r'photo shown at ', log_at)
+    wait(ui.app, 'View original opens the same comparison', lambda: source_color in frame(ui, original_alt))
+    require(not ui.find(lambda node: node.get_name() == CATALOG['feedback.missed']),
+            'an unseen censored result offered feedback')
+    close = ui.named(CATALOG['photo.close'], Atspi.Role.PUSH_BUTTON)
+    require(close.grab_focus(), 'the photo viewer must accept keyboard focus')
+    log_at = LOG.stat().st_size
+    ui.pointer.key('Right')
+    ui.log(r'photo shown at ', log_at)
+    adjacent_alt = CATALOG['photo.alt'].format(name=adjacent.name)
+    wait(ui.app, 'Right shows the next censored photo', lambda: bar_color in frame(ui, adjacent_alt))
+    require(not ui.find(lambda node: node.get_name() == CATALOG['photo.alt_original'].format(name=ADJACENT.name)),
+            'navigation revealed the next original')
+    require(not any(msg['name'] == 'catalog.thumbnail' and msg['kind'] == 'cmd' and msg['data']['reveal']
+                    for msg in messages()[since:]), 'the viewer requested a clear thumbnail')
+    log_at = LOG.stat().st_size
+    ui.pointer.key('Left')
+    ui.log(r'photo shown at ', log_at)
+    wait(ui.app, 'Left shows the previous censored photo', lambda: bar_color in frame(ui, result_alt))
+
+    index = len(messages())
+    opener = ui.named(CATALOG['feedback.missed'], Atspi.Role.PUSH_BUTTON)
+    ui.activate(opener)
+    first = ui.named(CATALOG['label.exposed_feet.name'])
+    wait(ui.app, 'first alphabetized label receives focus', lambda: focused(first))
+    not_sure = ui.named(CATALOG['feedback.not_sure']).get_extents(Atspi.CoordType.SCREEN)
+    cancel = ui.named(CATALOG['feedback.cancel'], Atspi.Role.PUSH_BUTTON)
+    require(cancel.get_extents(Atspi.CoordType.SCREEN).y >= not_sure.y + not_sure.height,
+            'Cancel shares a row with the label choices')
+    ui.activate(cancel)
+    wait(ui.app, 'Cancel restores feedback focus', lambda: focused(opener))
+    require(not any(msg['name'] == 'feedback.add' for msg in messages()[index:]), 'Cancel saved feedback')
+
     row = mark(ui, 'missed', LABEL)
     visible_text(ui, CATALOG['feedback.saved_still'])
     require(row['time'] is None and row['at_seconds'] is None, 'photo feedback has a timestamp')
@@ -219,24 +263,117 @@ def video_flow(ui):
     return output, [first, later]
 
 
+def find_sticker_tag(ui, name):
+    def matches(node):
+        return node.get_role() == Atspi.Role.CHECK_BOX and node.get_name() == name
+
+    try:
+        visible = ui.find(matches)
+        if visible is not None:
+            return visible if visible.get_state_set().contains(Atspi.StateType.SENSITIVE) else None
+
+        # A short window can clip the tag list. Scroll to the exact control,
+        # then let the next probe resolve it again through the SHOWING filter.
+        app = ui.find(lambda node: node.get_name() == CATALOG['nav.stickers']
+                      and node.get_role() == Atspi.Role.PUSH_BUTTON)
+        if app is None:
+            return None
+        while app.get_role() != Atspi.Role.APPLICATION:
+            app = app.get_parent()
+        control = next((node for node in nodes(app) if matches(node)), None)
+        if control is not None and control.get_state_set().contains(Atspi.StateType.SENSITIVE):
+            control.scroll_to(Atspi.ScrollType.ANYWHERE)
+    except GLib.Error:
+        pass  # The sticker list refresh can replace accessible nodes.
+    return None
+
+
 def tag(ui, label, enabled):
     index = len(messages())
     name = CATALOG[f'label.{label}.name']
-    control = ui.named(name, Atspi.Role.CHECK_BOX)
+    control = wait(ui.app, f'visible and enabled checkbox {name!r}', lambda: find_sticker_tag(ui, name))
     require(checked(control) != enabled, f'unexpected initial state for {name}')
     ui.click(name, Atspi.Role.CHECK_BOX)
     ui.wire('stickers.tag' if enabled else 'stickers.untag', since=index)
     ui.wire('stickers.list', lambda data: (label in data['stickers'][0]['labels']) == enabled, since=index)
-    wait(ui.app, f'{name} checkbox updated', lambda: checked(ui.named(name, Atspi.Role.CHECK_BOX)) == enabled)
+    wait(ui.app, f'{name} checkbox updated', lambda: (
+        (control := find_sticker_tag(ui, name)) is not None and checked(control) == enabled))
 
 
 def sticker_preview(ui):
     ui.click(CATALOG['nav.what_to_hide'])
-    toggle = tile(ui, LABEL_NAME)
-    require(toggle.grab_focus(), 'could not focus the tagged look tile')
-    ui.pointer.key('Tab')
-    wait(ui.app, 'tagged tile look control focused', lambda: ui.find(
-        lambda node: node.get_role() == Atspi.Role.COMBO_BOX and focused(node)))
+    root = ui.named(CATALOG['nav.what_to_hide'])
+    while root.get_role() != Atspi.Role.APPLICATION:
+        root = root.get_parent()
+    window = ui.named(CATALOG['app.window_title'], Atspi.Role.FRAME)
+    original_window = window.get_extents(Atspi.CoordType.SCREEN)
+    ui.pointer.move(150, 150)
+    ui.pointer.resize(CATALOG['app.window_title'], 720, 480)
+    wait(ui.app, '720×480 sticker viewport', lambda: window.get_extents(Atspi.CoordType.SCREEN).height == 480
+         and window.get_extents(Atspi.CoordType.SCREEN).width == 720)
+    manage = CATALOG['hide.sticker.manage_for'].format(label=LABEL_NAME)
+    back = CATALOG['stickers.back_to_part'].format(label=LABEL_NAME)
+    alt = CATALOG['hide.tile.alt'].format(label=LABEL_NAME)
+
+    def in_view(node):
+        if not node.get_state_set().contains(Atspi.StateType.SHOWING):
+            return False
+        bounds = node.get_extents(Atspi.CoordType.SCREEN)
+        port = window.get_extents(Atspi.CoordType.SCREEN)
+        review = ui.find(lambda child: child.get_name() == CATALOG['hide.pending.region']
+                         and child.get_role() == Atspi.Role.LANDMARK)
+        bottom = review.get_extents(Atspi.CoordType.SCREEN).y if review is not None else port.y + port.height
+        return (port.x <= bounds.x < bounds.x + bounds.width <= port.x + port.width
+                and port.y <= bounds.y < bounds.y + bounds.height <= bottom)
+
+    def reveal(predicate, description):
+        def find():
+            try:
+                node = next((item for item in nodes(root) if predicate(item)), None)
+                if node is None or in_view(node):
+                    return node
+                node.scroll_to(Atspi.ScrollType.ANYWHERE)
+            except GLib.Error:
+                pass  # Reacquire the accessible after WebKit replaces a tile.
+            return None
+        return wait(ui.app, description, find)
+
+    def count_text(count):
+        return f'{count} usable sticker{"s" if count != 1 else ""} tagged for {LABEL_NAME}'
+
+    def count_visible(count):
+        return ui.find(lambda node: text_of(node) == count_text(count) and in_view(node))
+
+    def displayed_colors():
+        picture = reveal(lambda node: node.get_name() == alt and node.get_role() == Atspi.Role.IMAGE,
+                         'look image visible after scrolling')
+        return ui.pointer.picture(picture.get_extents(Atspi.CoordType.SCREEN))
+
+    def focus_look():
+        require(tile(ui, LABEL_NAME).grab_focus(), 'could not focus the tagged tile')
+        ui.pointer.key('Tab')
+        return wait(ui.app, 'Look focused and in view', lambda: ui.find(
+            lambda node: node.get_role() == Atspi.Role.COMBO_BOX and focused(node) and in_view(node)))
+
+    def open_management(count):
+        focus_look()
+        wait(ui.app, 'sticker count in view with focused Look', lambda: count_visible(count))
+        ui.pointer.key('Tab')
+        wait(ui.app, 'Tab reaches visible Manage stickers on the active tile', lambda: ui.find(
+            lambda node: node.get_name() == manage and focused(node) and in_view(node)))
+        wait(ui.app, 'sticker count in view with focused Manage', lambda: count_visible(count))
+        ui.pointer.key('space')
+        wait(ui.app, 'return to the pending part has keyboard focus', lambda: focused(ui.named(back)))
+
+    def return_to_part(count):
+        reveal(lambda node: node.get_name() == back and node.get_role() == Atspi.Role.PUSH_BUTTON,
+               'Back to the pending part visible after scrolling')
+        ui.click(back)
+        wait(ui.app, 'focus restored to visible Manage stickers', lambda: ui.find(
+            lambda node: node.get_name() == manage and focused(node) and in_view(node)))
+        wait(ui.app, f'visible text {count_text(count)!r} after returning', lambda: count_visible(count))
+
+    focus_look()
     index = len(messages())
     ui.pointer.key('End')  # Stickers is the last available preset for the tagged label.
     ui.pointer.key('Return')
@@ -248,9 +385,30 @@ def sticker_preview(ui):
     preview = Path(result['previews'][slot]['path'])
     require(preview.is_relative_to(ROOT / 'media-cache') and preview.is_file(), 'no scratch look preview')
     color = int.from_bytes(bytes(STICKER_RGB), 'big')
-    alt = CATALOG['hide.tile.alt'].format(label=LABEL_NAME)
-    wait(ui.app, 'tagged sticker color in the displayed look', lambda: color in frame(ui, alt))
+    # The native select can still own the key after choosing a preset.
+    ui.pointer.key('Escape')
+    wait(ui.app, 'tagged sticker color in the displayed look', lambda: color in displayed_colors())
+    reveal(lambda node: text_of(node) == count_text(1), 'initial sticker count visible after scrolling')
+    open_management(1)
+    ui.click('1 label', None)
+    tag(ui, LABEL, False)
+    since = len(messages())
+    return_to_part(0)
+    _, fallback = exchange(ui, 'preview.look', since, lambda data: data.get('overrides', {}).get(
+        f'item_overrides.{LABEL}.censor_style') == {'type': 'sticker'}
+        and any(item.get('labels') == [LABEL] for item in data['previews']))
+    require(fallback['previews'][slot]['key'] != result['previews'][slot]['key'],
+            'removing the only tag reused the sticker preview')
+    wait(ui.app, 'fallback replaced tagged sticker', lambda: (colors := displayed_colors()) and color not in colors)
+    open_management(0)
+    ui.click('0 labels', None)
+    tag(ui, LABEL, True)
+    return_to_part(1)
+    wait(ui.app, 'restored sticker in the pending look', lambda: color in displayed_colors())
     ui.click(CATALOG['hide.pending.discard'])
+    ui.pointer.resize(CATALOG['app.window_title'], original_window.width, original_window.height)
+    wait(ui.app, 'original viewport restored', lambda: window.get_extents(Atspi.CoordType.SCREEN).width == original_window.width
+         and window.get_extents(Atspi.CoordType.SCREEN).height == original_window.height)
 
 
 def stickers_flow(ui):
@@ -341,19 +499,18 @@ def reverse_flow(ui):
         return wait(ui.app, f'reverse control {name!r}', lambda: next((
             node for node in nodes(app) if node.get_name() == name and node.get_role() == kind), None))
 
-    def role(label, name, *, activate=False):
-        title = CATALOG['hide.tile.role_label'].format(label=CATALOG[f'label.{label}.name'],
-                                                      role=CATALOG[f'hide.role.{name}'])
-        node = control(title, Atspi.Role.PUSH_BUTTON)
-        if activate:
-            require(node.grab_focus(), f'could not focus {title}')
-            ui.pointer.key('Return')
+    def toggle(label, choice, selected):
+        title = CATALOG['hide.tile.choice'].format(label=CATALOG[f'label.{label}.name'],
+                                                  choice=CATALOG[f'hide.tile.{choice}'])
+        node = control(title, Atspi.Role.CHECK_BOX)
+        require(checked(node) != selected and node.grab_focus(), f'could not toggle {title}')
+        ui.pointer.key('space')
+        wait(ui.app, title, lambda: checked(node) == selected and focused(node))
 
-    role('face_masc', 'ignore', activate=True)
-    role('face_masc', 'show')
-    for state in ('hide', 'ignore', 'show'):
-        role(LABEL, state, activate=True)
-    role(LABEL, 'hide')
+    toggle('face_masc', 'clear', True)
+    toggle(LABEL, 'censor', False)
+    toggle(LABEL, 'clear', True)
+    toggle(LABEL, 'censor', True)
 
     def model_state(state, since=0):
         return ui.wire('models.state', lambda data: data['id'] == MODEL_ID and data['state'] == state,
@@ -397,7 +554,8 @@ def backup(*args, code=0):
 
 def run(binary):
     command = [binary, '--locale', 'en-US', '--log-level', 'trace', '--log-file', str(LOG.resolve())]
-    sources = {path: path.read_bytes() for path in (PHOTO, MOTION, ROOT / 'sticker.png', legacy_sticker(ROOT))}
+    solid_png(ADJACENT, (21, 74, 160), size=(192, 144))
+    sources = {path: path.read_bytes() for path in (PHOTO, ADJACENT, MOTION, ROOT / 'sticker.png', legacy_sticker(ROOT))}
     with ExitStack() as stack:
         pointer = Input()
         stack.callback(pointer.close)

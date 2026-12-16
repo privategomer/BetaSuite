@@ -244,8 +244,7 @@ def run_one_backend( backend_name, args, video_files, global_min_prob ):
             find_video_files() - discovered once in main() and passed
             in, not re-walked per backend, since the set of files on
             disk doesn't depend on which backend is being tested.
-        global_min_prob: betaconfig.global_min_prob (or its
-            betaconst.py fallback), resolved once in main().
+        global_min_prob: betaconfig.global_min_prob, resolved once in main().
     """
     env = dict( os.environ )
     env[ 'BETASUITE_DETECTOR_BACKEND_OVERRIDE' ] = backend_name
@@ -523,8 +522,8 @@ def main():
         help="video_censor_fps to use for every run (default: betaconfig.py's current value)" )
     parser.add_argument( '--preview-start-seconds', type=float, default=float( os.environ.get( 'PREVIEW_START_SECONDS', 30.0 ) ),
         help="pinned preview slice start, same for every run (default: 30.0, or $PREVIEW_START_SECONDS if set - same env var tune_sweep.sh reads, e.g. PREVIEW_START_SECONDS=450 ./batch_ab_test.py)" )
-    parser.add_argument( '--preview-seconds', type=float, default=float( os.environ.get( 'PREVIEW_SECONDS', 20.0 ) ),
-        help="preview slice length (default: 20.0, or $PREVIEW_SECONDS if set)" )
+    parser.add_argument( '--preview-seconds', type=float, default=float( os.environ.get( 'PREVIEW_SECONDS', betaconfig.preview_max_seconds ) ),
+        help="preview slice length (default: betaconfig.py's preview_max_seconds, or $PREVIEW_SECONDS if set)" )
     parser.add_argument( '--score-tol', type=float, default=1e-4,
         help="max score difference still counted as 'the same detection' (accounts for ordinary floating-point noise between batched/unbatched GPU inference, not a real difference) - default 1e-4" )
     parser.add_argument( '--coord-tol', type=float, default=1.0,
@@ -544,7 +543,7 @@ def main():
 
     backends = args.backends or sorted( bu_detector._BACKENDS.keys() )
 
-    global_min_prob = getattr( betaconfig, 'global_min_prob', betaconst.global_min_prob )
+    global_min_prob = bu_detector.global_min_prob()
 
     video_files = find_video_files()
     if not video_files:

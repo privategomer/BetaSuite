@@ -121,6 +121,7 @@ class Plan:
         self.unknown = {}    # 1.x top-level entry -> [ files, bytes ]
         self.skipped = { 'transient': [ 0, 0 ], 'link': [ 0, 0 ], 'cache_left_out': [ 0, 0 ] }
         self.config_refs = []
+        self.config_warnings = []
 
     def to_copy( self ):
         return [ item for item in self.items if item.action == COPY ]
@@ -168,7 +169,7 @@ def _inside( path, folder ):
     return path == folder or path.startswith( folder.rstrip( os.sep ) + os.sep )
 
 
-def _config_references( local_config ):
+def _config_references( local_config, warnings ):
     """1.x paths a local config names that the migration does not carry: (setting, value) pairs."""
     import betautils_local as bu_local
     if not local_config or not os.path.isfile( local_config ):
@@ -190,7 +191,7 @@ def _config_references( local_config ):
         elif isinstance( value, ( list, tuple ) ):
             for index, inner in enumerate( value ):
                 walk( '%s[%d]'%( name, index ), inner )
-    for name, value, _lineno in entries:
+    for name, value, _lineno in bu_local.without_retired_floor( entries, LOCAL_CONFIG_NAME, warnings ):
         walk( name, value )
     return found
 
@@ -261,7 +262,7 @@ def make_plan( source_root, local_config=None, targets=None, include_cache=True 
         dest = os.path.join( targets['config'], LOCAL_CONFIG_NAME )
         plan.items.append( Item( local_config, LOCAL_CONFIG_NAME, 'config', dest, stat.st_size,
                                  _action( local_config, dest, stat ) ) )
-        plan.config_refs = _config_references( local_config )
+        plan.config_refs = _config_references( local_config, plan.config_warnings )
 
     plan.items.sort( key=lambda item: ( COPY_ORDER.index( item.kind ), item.relative ) )
     return plan
@@ -414,6 +415,7 @@ def report( plan, outcome, errors=(), started_at=None, finished_at=None ):
         'unknown_left_in_place': [ { 'path': path, 'files': n, 'bytes': size }
                                    for path, ( n, size ) in sorted( plan.unknown.items() ) ],
         'skipped': { reason: { 'files': n, 'bytes': size } for reason, ( n, size ) in plan.skipped.items() },
+        'config_warnings': plan.config_warnings,
         'config_references_not_carried': [ { 'setting': name, 'value': value } for name, value in plan.config_refs ],
         'errors': list( errors ),
     }
@@ -471,6 +473,7 @@ def summary_lines( document ):
     for reason, entry in sorted( document['skipped'].items() ):
         if entry['files'] and reason != 'cache_left_out':
             lines.append( "  skipped (%s): %d"%( reason, entry['files'] ) )
+    lines.extend( document.get( 'config_warnings', [] ) )
     for ref in document['config_references_not_carried']:
         lines.append( "  note: %s = %r names a folder the migration does not copy"%( ref['setting'], ref['value'] ) )
     conflicts = [ f for f in document['files'] if f['action'] == CONFLICT ]

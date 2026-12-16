@@ -22,9 +22,23 @@ when reporting the issue.
 
 If your installed build shows **App updates** in **About**, use **Check for
 updates** and **Review available update** to see the official release and its
-installer. Under **Prepare offline recovery**, select and verify the official
-installer for your current version before closing BetaSuite and running the
-new installer. Stop any command-line jobs before installing.
+installer. Under **Prepare offline recovery**, select the official installer
+for your installed version. For an offline update, bring both matching
+installer packages and the published checksums from the official releases.
+Enter the installed package's full SHA-256 if BetaSuite asks for it, and
+choose **Choose local package and verify**. Wait for confirmation that the
+recovery package is staged. Then close the app, stop any command-line jobs,
+and run the new installer.
+
+On Linux, BetaSuite makes a verified private copy and reuses it if it still
+passes verification. The installer you selected keeps its permissions.
+If the action fails, check the app log for the reason. If the log says an
+existing staged installer cannot be reused, find the exact file named in
+the message. If it is a regular file you own and can
+safely move, move that file out of the recovery folder and select the
+official installer again under **Prepare offline recovery**. If the named
+item is shared, belongs to someone else or is a link, ask your administrator
+for help.
 
 When reopening BetaSuite, review any requested runtime or model downloads.
 Use **Later** to postpone a download. If activation fails, retry when connected
@@ -32,13 +46,30 @@ or close BetaSuite and check the recovery log named on the screen. Once the
 app shows **What this update will regenerate**, review the cost and select
 **Continue to BetaSuite**.
 
+## Linux refuses an update or reinstall because of permissions
+
+Close BetaSuite and stop any jobs. Find the exact file or folder in the
+installer details or app log. If it is a link, belongs to another user,
+is shared on purpose or might have been changed by someone else, leave it
+alone and ask your administrator for help.
+
+For an item you own and trust, open **Properties** in your file manager
+and select **Permissions**. Remove write access for **Group** and **Others**.
+If the message requires a private recovery folder, remove all access for
+those two groups. Keep your own permissions. Apply the change only to the
+named item, never to its contents, then retry the installer.
+
 ## Files from my folder are missing
 
 In **Library**, clear filters that might hide the item. Open **Watched folders**
 and check that the folder is readable. Reconnect a drive or network share,
 then choose **Look for changes now**. Hashing new files waits while a job is
-running. If you moved the file, use **Add files...** to add its new location.
-If the content matches, the Library can find the same item and its history.
+running. Wait for **Finished checking watched folders**, then allow any new
+files to finish being read. If the check fails, reconnect the folder or
+restore read access and try again. If the check cannot be confirmed, wait
+for the engine to be ready and retry. If you moved the file, use
+**Add files...** to add its new location. If the content matches, the
+Library can find the same item and its history.
 
 ## My job is waiting or stopped
 
@@ -48,12 +79,27 @@ reported error and the file's **Runs** history under its Library details.
 If another app or command-line run is using the same library, let it finish
 before trying again.
 
+## The job says it has nothing it can hide
+
+Open **What to hide**. In **Hide the parts**, choose at least one part the
+selected [model can find](guides/looks.md#change-models). In **Reverse mode**,
+choose **Censor this part** or **Trigger effect** for a detectable part.
+Check the trigger rules in advanced settings if you use inherited choices. To
+obscure the background even without activation, set **Frames with nothing
+found** to `obscure`. Choose **Apply** and submit the job again.
+
+If a completed run in **Queue** reports **0 qualifying trigger intervals**,
+read whether the whole-picture effect stayed off or the **Frames with nothing
+found** setting kept it on. This can happen even if the detector finds parts.
+See [how reverse mode activates the effect](guides/looks.md#show-selected-parts-through-an-obscured-frame)
+to check the settings that run used.
+
 ## I changed a look and still see the old result
 
 Check that you chose **Apply** in **What to hide** and that the change has
 taken effect if it was queued. Select the source in **Library**, choose
-**Censor**, and open the new entry under **Results**. If the change applied
-but had no effect on that part, check [which setting wins](explanations/precedence.md)
+**Censor**, and open the new entry under **Result locations**. If the change
+applied but had no effect on that part, check [which setting wins](explanations/precedence.md)
 and [what regenerates](explanations/regeneration.md).
 
 ## The result missed a part or hid too much
@@ -61,17 +107,19 @@ and [what regenerates](explanations/regeneration.md).
 Check the selected parts in **What to hide** and whether your current
 [model can detect the part](guides/looks.md#change-models).
 Review a short representative clip with **Preview 20 s** before rerunning a long
-video. In **Player**, mark the issue with **Missed something** or
-**Censored too much** if you want to keep a local record. See
+video. On the censored result, choose **Missed something** or
+**Censored too much** to keep a local record. See
 [how to change an existing result](guides/change-result.md).
 
 ## A result is deleted or will not open
 
-Open the item's details in **Library** and check **Results** and
-**Where it is**. A file can still show a completed run after its result was
-deleted. If the source is available, select it and choose **Censor** to
-make the result again. If the result is present but fails in **Player**,
-try the saved file in your usual player to help identify a decoding issue.
+Open the item's details in **Library**. Check the exact output under
+**Result locations** and the input under **Original locations**. A file
+can still show a completed run after its result was deleted. If the source
+is available, select it and choose **Censor** to make the result again.
+Use **Retry photo** if the restored photo still needs reloading. For a
+present video that fails in **Player**, use **Show result in folder** to
+find that file and try it in your usual player.
 
 ## Runs are slower than expected
 

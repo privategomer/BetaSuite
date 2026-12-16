@@ -217,6 +217,7 @@ def setup(ui, session, mirror, archive):
     require(set(state['steps']) == {'uv', 'python', 'venv', 'packages'} and state['package_set'] == 'cpu',
             'CPU provisioning incomplete')
     require(state['finished'] is None and not state['completed_before'], 'premature completion')
+    ui.named(CATALOG['firstrun.hide.done'], Atspi.Role.PUSH_BUTTON)
     ui.click(CATALOG['firstrun.hide.skip'])
     ui.named(CATALOG['firstrun.done.title'])
     visible_text(ui, CATALOG['firstrun.done.hide_skipped'])

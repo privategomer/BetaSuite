@@ -170,9 +170,11 @@ function ResourcesItem() {
 
 // Settings changes kept for when the jobs are done.
 function PendingItem() {
-  const { pending } = useResources();
+  const { pending, lastChange } = useResources();
+  const failure = lastChange?.applied === false
+    ? <span role="alert">{t( 'busy.failed' )} {lastChange.error !== null && errorText( lastChange.error )}</span> : null;
   if ( pending.length === 0 ) {
-    return null;
+    return failure;
   }
   const discard = () => {
     discardPending()
@@ -181,6 +183,7 @@ function PendingItem() {
   };
   return (
     <div className="status-item" data-state="waiting">
+      {failure}
       <StatusIcon tone="busy" />
       <span>{t( 'status.pending.waiting', { count: pending.length } )}</span>
       <button type="button" onClick={discard}>{t( 'status.pending.discard' )}</button>

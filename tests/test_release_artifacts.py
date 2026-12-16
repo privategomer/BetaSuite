@@ -121,6 +121,35 @@ class ArtifactTests(unittest.TestCase):
                 releases.stage_hosted_candidate(args)
         self.assertFalse(output.exists())
 
+    def test_hosted_candidate_refuses_expired_pinned_recipient_before_sealing(self):
+        archive_digest = releases.read_json(releases.FFMPEG_PIN)['builds']['win64']['sha256']
+        self.provenance['ffmpeg'] = {'platform': 'win64', 'archive_sha256': archive_digest}
+        releases.write_json(self.directory / releases.PROVENANCE, self.provenance)
+        (self.directory / 'windows-signatures.json').write_bytes(b'unsigned signature report')
+        certificate_der = b'expired pinned DER'
+        review = self.directory / 'review.json'
+        releases.write_json(review, {
+            'win64': {'binary_archive_sha256': archive_digest, 'source_sha256': DIGEST},
+            'sealed_candidate_recipient_sha256': hashlib.sha256(certificate_der).hexdigest(),
+        })
+        cert = self.directory / 'recipient.pem'
+        cert.write_bytes(b'synthetic certificate')
+        output = self.directory / 'out' / 'candidate.cms'
+        args = SimpleNamespace(kind='nsis', directory=self.directory, commit=COMMIT, ref=REF, output=output)
+
+        def expired(command, *, check, timeout):
+            self.assertEqual(command, ['openssl', 'x509', '-in', str(cert), '-checkend', '0', '-noout'])
+            self.assertTrue(check)
+            raise subprocess.CalledProcessError(1, command)
+
+        with patch.object(releases, 'SOURCE_REVIEW', review), patch.object(releases, 'CANDIDATE_CERT', cert), \
+                patch.object(releases.subprocess, 'check_output', return_value=certificate_der), \
+                patch.object(releases.subprocess, 'run', side_effect=expired) as openssl:
+            with self.assertRaises(subprocess.CalledProcessError):
+                releases.stage_hosted_candidate(args)
+            openssl.assert_called_once()
+        self.assertFalse(output.parent.exists())
+
     def test_reachable_source_still_seals_milestone_candidate(self):
         archive_digest = releases.read_json(releases.FFMPEG_PIN)['builds']['win64']['sha256']
         self.provenance['ffmpeg'] = {'platform': 'win64', 'archive_sha256': archive_digest}

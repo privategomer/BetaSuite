@@ -123,6 +123,7 @@ class LocalConfig( object ):
             A setting path is a tuple: ( 'render_workers', ) or
             ( 'detector_backend', 'nudenet_v3', 'nn_batch_size' ).
         replaced: { setting path: betaconfig.py's value, or MISSING }.
+        run_paths: explicit overrides on top of this file, including values equal to defaults.
         new_keys: [ ( setting path, closest existing key or None, line ) ]
             for merged keys betaconfig.py's dict does not have.
         problems: Human-readable strings, one per skipped line.
@@ -140,13 +141,14 @@ class LocalConfig( object ):
         self.exists = False
         self.applied = {}
         self.replaced = {}
+        self.run_paths = set()
         self.new_keys = []
         self.problems = []
         self.retired = []
         self.legacy_machine_path = None
         self.ignored_repo_path = None
 
-    def describe( self ):
+    def describe( self, invalid_roots=() ):
         """The one run-start line: where the file is and what it overrides."""
         if self.path is None:
             return "local config: off (%s=none)"%( ENV_VAR, )
@@ -155,7 +157,8 @@ class LocalConfig( object ):
         if not self.applied:
             return "local config: %s overrides nothing"%( self.path, )
         return "local overrides active: %s (from %s)"%( ', '.join(
-            "%s=%s"%( format_setting_path( path ), short_value( value ) )
+            "%s=%s"%( format_setting_path( path ),
+                      received_value( value ) if path[0] in invalid_roots else short_value( value ) )
             for path, value in self.applied.items() ), self.path )
 
     def set_names( self ):
@@ -215,6 +218,27 @@ def short_value( value ):
     return "<%s>"%( type( value ).__name__, )
 
 
+def received_value( value ):
+    """Keep literal types distinct without copying arbitrary text or nested settings into errors."""
+    if isinstance( value, str ) and len( value ) <= SHORT_VALUE_CHARS:
+        if value.lower() in ( '', 'true', 'false', 'none', 'null' ):
+            return short_value( value )
+        try:
+            float( value )
+        except ValueError:
+            pass
+        else:
+            return short_value( value )
+    if isinstance( value, ( str, list, tuple, dict ) ):
+        return "<%s of %d>"%( type( value ).__name__, len( value ) )
+    # Even repr can fail for an integer with thousands of digits.
+    if isinstance( value, int ) and value.bit_length() > 4 * SHORT_VALUE_CHARS:
+        return '<int>'
+    if value is None or isinstance( value, ( int, float ) ):
+        return short_value( value )
+    return '<object>'
+
+
 def known_names( namespace ):
     """The settings a namespace defines: its public names that are not modules or functions."""
     return sorted( name for name, value in namespace.items()
@@ -230,6 +254,27 @@ RETIRED = dict.fromkeys(
     'the BetaVision screen-capture scripts were removed in 2.0' )
 RETIRED[ 'input_delete_probability' ] = ( 'deleting sources after a render was retired in 2.0; '
                                           'move_completed_sources moves them instead' )
+
+
+RETIRED_FLOOR = ( 'detector_backend', 'nudenet_v3', 'candidate_floor' )
+
+
+def retired_floor_message( value ):
+    return ( f"{'.'.join( RETIRED_FLOOR )} = {value!r} was removed. Remove this key. "
+             "Set global_min_prob separately to change the detection floor for all models." )
+
+
+def without_retired_floor( entries, filename, warnings ):
+    """Skip just the retired leaf, keeping siblings in the same assignment."""
+    for name, value, lineno in entries:
+        if name == RETIRED_FLOOR[0] and isinstance( value, dict ):
+            block = value.get( RETIRED_FLOOR[1] )
+            if isinstance( block, dict ) and RETIRED_FLOOR[2] in block:
+                block = block.copy()
+                removed = block.pop( RETIRED_FLOOR[2] )
+                warnings.append( f"{filename} line {lineno}: {retired_floor_message( removed )}" )
+                value = { **value, RETIRED_FLOOR[1]: block }
+        yield name, value, lineno
 
 
 def _unknown_name_message( name, known ):
@@ -323,7 +368,7 @@ VALIDATED_LABEL_MAPS = ( 'item_overrides', 'windows', 'overrides' )
 
 def is_validated_new_key( path ):
     """Whether a new key at this setting path is, or sits inside, a map validation checks."""
-    return any( part in VALIDATED_LABEL_MAPS for part in path )
+    return path[:3] == ( 'reverse', 'censor', 'inactive' ) or any( part in VALIDATED_LABEL_MAPS for part in path )
 
 
 def resolve( entries, namespace, filename=FILE_NAME ):
@@ -416,6 +461,7 @@ def apply( namespace, path=None, environ=None, stderr=None, legacy_path=None, re
         result.retired = [ "%s line %d: %s"%( filename, lineno, _unknown_name_message( name, () ) )
                            for name, _value, lineno in entries if name in RETIRED ]
         entries = [ entry for entry in entries if entry[0] not in RETIRED ]
+        entries = without_retired_floor( entries, filename, result.retired )
         updates, new_keys, resolve_problems = resolve( entries, namespace, filename )
         result.problems.extend( problems + resolve_problems )
         result.new_keys = new_keys

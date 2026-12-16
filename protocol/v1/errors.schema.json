@@ -22,19 +22,25 @@
     { "$ref": "#/$defs/config.bad_type" },
     { "$ref": "#/$defs/config.out_of_range" },
     { "$ref": "#/$defs/config.bad_choice" },
+    { "$ref": "#/$defs/config.invalid_strength" },
+    { "$ref": "#/$defs/config.suppression_conflict" },
     { "$ref": "#/$defs/config.rule" },
     { "$ref": "#/$defs/config.invalid" },
+    { "$ref": "#/$defs/config.retired_setting" },
     { "$ref": "#/$defs/config.unknown_key" },
     { "$ref": "#/$defs/config.not_settable" },
     { "$ref": "#/$defs/config.local_off" },
     { "$ref": "#/$defs/config.local_unparsable" },
     { "$ref": "#/$defs/config.local_unwritable" },
+    { "$ref": "#/$defs/config.local_changed" },
     { "$ref": "#/$defs/run.locked" },
     { "$ref": "#/$defs/config.busy" },
     { "$ref": "#/$defs/job.unknown" },
     { "$ref": "#/$defs/job.bad_state" },
     { "$ref": "#/$defs/job.no_such_file" },
     { "$ref": "#/$defs/job.nothing_to_render" },
+    { "$ref": "#/$defs/job.restart_pending" },
+    { "$ref": "#/$defs/job.restart_timeout" },
     { "$ref": "#/$defs/preview.unknown_art" },
     { "$ref": "#/$defs/preview.bad_image" },
     { "$ref": "#/$defs/engine.stopping" },
@@ -231,8 +237,12 @@
         "code": { "const": "config.bad_type" },
         "params": {
           "type": "object",
-          "required": [ "path", "expected" ],
-          "properties": { "path": { "type": "string" }, "expected": { "type": "string" } },
+          "required": [ "path", "expected", "received" ],
+          "properties": {
+            "path": { "type": "string" },
+            "expected": { "type": "string" },
+            "received": { "type": "string", "minLength": 1, "maxLength": 40 }
+          },
           "additionalProperties": false
         }
       }
@@ -243,9 +253,10 @@
         "code": { "const": "config.out_of_range" },
         "params": {
           "type": "object",
-          "required": [ "path", "minimum", "maximum", "min_open", "max_open", "odd" ],
+          "required": [ "path", "received", "minimum", "maximum", "min_open", "max_open", "odd" ],
           "properties": {
             "path": { "type": "string" },
+            "received": { "type": "string", "minLength": 1, "maxLength": 40 },
             "minimum": { "type": [ "number", "null" ] },
             "maximum": { "type": [ "number", "null" ] },
             "min_open": { "type": "boolean" },
@@ -268,8 +279,41 @@
         }
       }
     },
+    "config.invalid_strength": {
+      "description": "A blur or pixel strength must be finite and greater than zero. received is its text representation, which can carry nonfinite values.",
+      "properties": {
+        "code": { "const": "config.invalid_strength" },
+        "params": {
+          "type": "object",
+          "required": [ "path", "received" ],
+          "properties": { "path": { "type": "string" }, "received": { "type": "string" } },
+          "additionalProperties": false
+        }
+      }
+    },
+    "config.suppression_conflict": {
+      "description": "A loop can suppress every detection. cycle maps dotted rule paths to their configured values. variants is empty for a detector without variants.",
+      "properties": {
+        "code": { "const": "config.suppression_conflict" },
+        "params": {
+          "type": "object",
+          "required": [ "path", "variants", "cycle" ],
+          "properties": {
+            "path": { "type": "string", "pattern": "^detector_backend[.][a-z0-9_]+[.]class_suppression$" },
+            "variants": { "type": "array", "uniqueItems": true, "items": { "type": "string", "minLength": 1 } },
+            "cycle": {
+              "type": "object",
+              "minProperties": 2,
+              "propertyNames": { "pattern": "^detector_backend[.][a-z0-9_]+[.]class_suppression[.][a-z0-9_]+([.][0-9]+)?$" },
+              "additionalProperties": { "type": "object", "required": [ "suppressed_by", "min_iou" ] }
+            }
+          },
+          "additionalProperties": false
+        }
+      }
+    },
     "config.rule": {
-      "description": "A check between values, or of a structure, failed. rule is a stable id (area.what); path is the setting it is about, or empty.",
+      "description": "A check between values, or of a structure, failed. rule is a stable id (area.what). Threshold rules carry both numeric operands and their setting paths.",
       "properties": {
         "code": { "const": "config.rule" },
         "params": {
@@ -297,6 +341,9 @@
                 "class_promotion.unknown_label",
                 "class_suppression.bad_refused_pair",
                 "class_suppression.duplicate_suppressor",
+                "class_suppression.invalid_condition",
+                "class_suppression.invalid_variants",
+                "class_suppression.threshold_margin",
                 "class_suppression.missing_margin",
                 "class_suppression.missing_min_iou",
                 "class_suppression.missing_suppressed_by",
@@ -357,8 +404,10 @@
                 "profiles.source_dir_unknown_profile",
                 "profiles.threshold_for_other_signal",
                 "profiles.unknown_keys",
+                "profiles.unused_threshold",
                 "reverse.not_a_mapping",
                 "reverse.unknown_keys",
+                "reverse_censor.invalid_inactive",
                 "reverse_censor.not_a_mapping",
                 "reverse_censor.override_not_censored",
                 "reverse_censor.unknown_keys",
@@ -390,14 +439,38 @@
                 "variant_item_overrides.unknown_variant"
               ]
             },
-            "path": { "type": "string" }
+            "path": { "type": "string" },
+            "received": { "type": "number", "minimum": 0, "exclusiveMaximum": 1 },
+            "comparison_path": { "type": "string", "pattern": "^[a-z][a-z0-9_]*(\\.[a-z0-9][a-z0-9_]*)*$" },
+            "comparison_value": { "type": "number", "minimum": 0, "exclusiveMaximum": 1 }
           },
+          "if": {
+            "properties": {
+              "rule": {
+                "enum": [
+                  "label.hysteresis_below_floor",
+                  "label.hysteresis_inverted",
+                  "min_prob.default_below_floor",
+                  "min_prob.label_below_floor",
+                  "person_windows.below_floor",
+                  "reverse_trigger.below_floor"
+                ]
+              }
+            }
+          },
+          "then": {
+            "required": [ "received", "comparison_path", "comparison_value" ],
+            "properties": {
+              "path": { "$ref": "#/$defs/config.rule/properties/params/properties/comparison_path" }
+            }
+          },
+          "else": { "propertyNames": { "enum": [ "rule", "path" ] } },
           "additionalProperties": false
         }
       }
     },
     "config.invalid": {
-      "description": "A change was not made because the result would fail validation. Each problem is a config.bad_type, config.out_of_range, config.bad_choice or config.rule error.",
+      "description": "A change was not made because the result would fail validation. Each problem identifies the failing setting or rule.",
       "properties": {
         "code": { "const": "config.invalid" },
         "params": {
@@ -414,10 +487,28 @@
                   { "$ref": "#/$defs/config.bad_type" },
                   { "$ref": "#/$defs/config.out_of_range" },
                   { "$ref": "#/$defs/config.bad_choice" },
+                  { "$ref": "#/$defs/config.invalid_strength" },
+                  { "$ref": "#/$defs/config.suppression_conflict" },
                   { "$ref": "#/$defs/config.rule" }
                 ]
               }
             }
+          },
+          "additionalProperties": false
+        }
+      }
+    },
+    "config.retired_setting": {
+      "description": "A removed setting was supplied. Remove it and configure the replacement separately.",
+      "properties": {
+        "code": { "const": "config.retired_setting" },
+        "params": {
+          "type": "object",
+          "required": [ "path", "received", "replacement" ],
+          "properties": {
+            "path": { "type": "string" },
+            "received": { "type": "string" },
+            "replacement": { "type": "string" }
           },
           "additionalProperties": false
         }
@@ -471,6 +562,13 @@
           "properties": { "reason": { "type": "string" } },
           "additionalProperties": false
         }
+      }
+    },
+    "config.local_changed": {
+      "description": "The local settings file changed while a requeue was being checked. The engine kept the external edit.",
+      "properties": {
+        "code": { "const": "config.local_changed" },
+        "params": { "type": "object", "required": [], "properties": {}, "additionalProperties": false }
       }
     },
     "run.locked": {
@@ -560,6 +658,30 @@
       "description": "The settings this job would run with censor nothing, so it would change no frame.",
       "properties": {
         "code": { "const": "job.nothing_to_render" },
+        "params": {
+          "type": "object",
+          "required": [],
+          "properties": {},
+          "additionalProperties": false
+        }
+      }
+    },
+    "job.restart_pending": {
+      "description": "Another settings restart is still in progress.",
+      "properties": {
+        "code": { "const": "job.restart_pending" },
+        "params": {
+          "type": "object",
+          "required": [],
+          "properties": {},
+          "additionalProperties": false
+        }
+      }
+    },
+    "job.restart_timeout": {
+      "description": "The engine did not reach a safe point before the settings restart timed out.",
+      "properties": {
+        "code": { "const": "job.restart_timeout" },
         "params": {
           "type": "object",
           "required": [],

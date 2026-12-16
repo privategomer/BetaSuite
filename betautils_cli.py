@@ -38,28 +38,58 @@ def ensure_censor_selection( args ):
     from betautils_labels import FIRST_RUN_ITEMS
 
     path = ( 'items_to_censor', )
-    if ( betaconfig.items_to_censor or path in bu_local.LOADED.applied
-            or ( bu_reverse.enabled() and bu_config.nothing_to_render_reason() is None ) ):
+    if betaconfig.items_to_censor or path in bu_local.LOADED.applied:
         return
+
+    reverse_flag = getattr( args, 'reverse', None )
+    reverse_enabled = bu_reverse.enabled() if reverse_flag is None else _on_off_to_bool( reverse_flag )
+    defaults = list( FIRST_RUN_ITEMS )
+    remedy = "To save the default, run: " + bu_config.CENSOR_SOMETHING_HINT
+    if reverse_enabled:
+        # Only inherited censor roles can be repaired by choosing parts here.
+        # Leave other reverse settings and validation to the ordinary startup.
+        overrides = { ( 'reverse', ): dict( bu_reverse.raw_block(), enabled=True ) }
+        if args.backend is not None:
+            overrides[('detector_backend', 'selected')] = args.backend
+        if getattr( args, 'debug_mode', None ) is not None:
+            overrides[('debug_mode',)] = args.debug_mode
+        with bu_store.overrides_applied( overrides ):
+            if ( bu_reverse.settings()['censor']['labels'] is not None
+                 or bu_config._collect_validation_errors()
+                 or bu_config.nothing_to_render_reason() is None ):
+                return
+            supported = bu_config.selectable_labels() - set( bu_reverse.window_labels() )
+        if not supported:
+            return
+        defaults = [ label for label in defaults if label in supported ]
+        if defaults:
+            remedy = "To save the default, run: " + bu_local.set_command( [ ( path, defaults ) ] )
+        else:
+            remedy = "Choose parts with: " + bu_local.set_command( [ ( path, [ min( supported ) ] ) ] )
+
     store = bu_store.ConfigStore()
     if not sys.stdin.isatty() or not store.path:
-        print( "items_to_censor is empty and no selection is saved. Nothing was processed. "
-               "To save the default, run: "
-               + bu_config.CENSOR_SOMETHING_HINT, file=sys.stderr )
+        print( "items_to_censor is empty and no selection is saved. Nothing was processed. " + remedy,
+               file=sys.stderr )
         raise SystemExit( 0 )
 
-    backend = args.backend or bu_detector.selected_backend_name()
-    supported = bu_detector.supported_labels( backend )
+    if not reverse_enabled:
+        # The process override also wins over --backend during the run.
+        overrides = { ('detector_backend', 'selected'): args.backend } if args.backend else {}
+        with bu_store.overrides_applied( overrides ):
+            supported = bu_config.selectable_labels()
     choices = ', '.join( sorted( supported ) )
     print( "Available labels: " + choices )
     while True:
         try:
-            answer = input( "What should be censored? Enter labels, Default, Skip, or None [Default]: " ).strip().lower()
+            prompt = ( "What should be censored? Enter labels, Default, Skip, or None [Default]: "
+                       if defaults else "What should be censored? Enter labels or None: " )
+            answer = input( prompt ).strip().lower()
         except ( EOFError, KeyboardInterrupt ):
             print( "\nSelection cancelled.", file=sys.stderr )
             raise SystemExit( 1 ) from None
-        if answer in ( '', 'default', 'skip' ):
-            items = list( FIRST_RUN_ITEMS )
+        if defaults and answer in ( '', 'default', 'skip' ):
+            items = defaults
         elif answer == 'none':
             items = []
         else:

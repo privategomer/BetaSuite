@@ -8,12 +8,14 @@ waits. Everything under the test OS root (tests/__init__.py).
 """
 
 import json
+import logging
 import os
 import random
 import shutil
 import sqlite3
 import tempfile
 import unittest
+from unittest.mock import patch
 
 import betaconst
 import betautils_cache_paths as bu_cache
@@ -580,6 +582,52 @@ class TestSchedule( unittest.TestCase ):
         scanner = self.scanner( 0 )
         scanner._last_pass_end = 100.0
         self.assertIsNone( scanner.next_pass_due( 10_000.0 ) )
+
+    def test_stop_at_wake_clear_prevents_a_pass_and_another_wait( self ):
+        scanner = self.scanner( 0 )
+        clear = scanner._wake.clear
+
+        def stop_before_clear():
+            scanner.stop()
+            clear()
+
+        with patch.object( scanner._wake, 'clear', side_effect=stop_before_clear ), \
+                patch.object( scanner, 'pass_now' ) as run, patch.object( scanner._wake, 'wait' ) as wait:
+            scanner._run( None )
+        run.assert_not_called()
+        wait.assert_not_called()
+
+
+class TestRescanPass( _CatalogTest ):
+    def test_pass_reports_changes_and_leaves_hashing_on_hold( self ):
+        self.watch()
+        known = self.write( 'known.mp4' )
+        self.settle_and_hash()
+        [ item ] = self.items()
+        self.changes.clear()
+        os.rename( known, os.path.join( self.watched, 'renamed.mp4' ) )
+        self.write( 'new.mp4' )
+        self.busy = True
+        scanner = self.catalog.scanner
+        outcomes = []
+
+        def failed_notification( ok ):
+            raise RuntimeError( 'injected delivery failure' )
+
+        def record( ok ):
+            outcomes.append( ( ok, self.changes[:], self.catalog.list()['pending'] ) )
+
+        self.catalog.rescan( failed_notification )
+        self.catalog.rescan( record )
+        scanner.logger = logging.getLogger( 'test_rescan_notification' )
+        with self.assertLogs( scanner.logger, level='ERROR' ) as logs, \
+                patch.object( scanner._wake, 'wait', side_effect=lambda _timeout: scanner._stop.set() ), \
+                patch.object( scanner, 'hash_ready', wraps=scanner.hash_ready ) as hash_ready:
+            scanner._run( None )
+        self.assertTrue( any( 'injected delivery failure' in entry for entry in logs.output ) )
+        self.assertEqual( outcomes, [ ( True, [ ( { item['item'] }, 'scan' ) ], 1 ) ] )
+        hash_ready.assert_not_called()
+        self.assertEqual( self.hashed, [ 'known.mp4' ] )
 
 
 class TestExternalWrites( _CatalogTest ):

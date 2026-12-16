@@ -1,8 +1,10 @@
-import { lazy, Suspense, useCallback, useEffect, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { UnsavedDialog } from './components/UnsavedDialog';
 import { Player } from './components/Player';
+import { LibraryPhotoViewer } from './components/PhotoViewer';
 import { StatusStrip } from './components/StatusStrip';
 import { t } from './i18n/format';
+import { revealHelpOrigin } from './help/focus';
 import { HELP_HOME, type HelpRequest, type OpenHelp } from './help/location';
 import { describeError, log } from './log';
 import { StyleEditor } from './hide/StyleEditor';
@@ -11,7 +13,8 @@ import { useAppIcon } from './appIcon';
 import { JobBenchmark } from './benchmark';
 import { useBackground } from './library/background';
 import { queueNow } from './library/jobs';
-import { LibraryView } from './library/LibraryView';
+import { LibraryView, type PlaybackOrigin } from './library/LibraryView';
+import type { LibraryPhotoSession } from './library/photos';
 import { RunCloseDialog } from './library/RunCloseDialog';
 import { ModelsView } from './models/ModelsView';
 import { PerformanceView } from './resources/PerformanceView';
@@ -22,7 +25,7 @@ import { AllSettings } from './settings/AllSettings';
 import { SettingsView } from './settings/SettingsView';
 import { registerStyleEditor } from './settings/structured';
 import { uiReady, type StartupInfo } from './shell';
-import { closeWindow, getGuard, onCloseRequested, useGuard } from './unsaved';
+import { closeWindow, onCloseRequested, protect, stay, usePrompt } from './unsaved';
 
 interface AppProps {
   startup: StartupInfo | null;
@@ -37,7 +40,7 @@ registerStyleEditor( 'censor_style', StyleEditor );
 registerStyleEditor( 'frame_style', StyleEditor );
 registerStyleEditor( 'window_style', StyleEditor );
 
-type View = 'library' | 'player' | 'what_to_hide' | 'models' | 'stickers' | 'performance' | 'storage' | 'settings' | 'all_settings' | 'about';
+type View = 'library' | 'player' | 'photo' | 'what_to_hide' | 'models' | 'stickers' | 'performance' | 'storage' | 'settings' | 'all_settings' | 'about';
 
 function startView( view: StartupInfo[ 'view' ] | undefined, opening: boolean ): View {
   switch ( view ) {
@@ -56,53 +59,92 @@ function startView( view: StartupInfo[ 'view' ] | undefined, opening: boolean ):
 
 export function App( { startup }: AppProps ) {
   const [ view, setView ] = useState<View>( startView( startup?.view, startup?.open !== null && startup?.open !== undefined ) );
+  const [ libraryVisited, setLibraryVisited ] = useState( view === 'library' );
   // A library video to play: the path, and a count so the same one plays again.
   const [ playing, setPlaying ] = useState<{ path: string; nonce: number } | null>( null );
+  const [ photo, setPhoto ] = useState<LibraryPhotoSession | null>( null );
+  const [ playback, setPlayback ] = useState<{ origin: PlaybackOrigin; viewer: 'player' | 'photo' } | null>( null );
   const [ closingRun, setClosingRun ] = useState( false );
+  const [ stickerOrigin, setStickerOrigin ] = useState<{ label: string; opener: HTMLButtonElement } | null>( null );
+  const [ stickerVisit, setStickerVisit ] = useState( 0 );
+  const [ managingStickers, setManagingStickers ] = useState( false );
+  const returnFocus = useRef<HTMLButtonElement | null>( null );
+  const manageStickers = useCallback( ( label: string, opener: HTMLButtonElement ) => {
+    setStickerOrigin( { label, opener } );
+    setView( 'stickers' );
+  }, [] );
+  const returnToLook = () => {
+    if ( stickerOrigin === null || managingStickers ) { return; }
+    returnFocus.current = stickerOrigin.opener;
+    setStickerVisit( visit => visit + 1 );
+    setView( 'what_to_hide' );
+    setStickerOrigin( null );
+  };
+  useLayoutEffect( () => {
+    if ( view === 'what_to_hide' && returnFocus.current !== null ) {
+      returnFocus.current.focus();
+      returnFocus.current = null;
+    }
+  }, [ view ] );
   const updates = useReleaseUpdates( startup?.native_updates === true );
   useBackground();
   useAppIcon();
-  const play = useCallback( ( path: string ) => {
-    setPlaying( ( current ) => ( { path, nonce: ( current?.nonce ?? 0 ) + 1 } ) );
-    setView( 'player' );
+  const play = useCallback( ( path: string, origin: PlaybackOrigin ) => {
+    protect( 'leave', () => {
+      setPlayback( { origin, viewer: 'player' } );
+      setPlaying( ( current ) => ( { path, nonce: ( current?.nonce ?? 0 ) + 1 } ) );
+      setView( 'player' );
+    } );
+  }, [] );
+  const viewPhoto = useCallback( ( session: LibraryPhotoSession, origin: PlaybackOrigin ) => {
+    protect( 'leave', () => {
+      setPlayback( { origin, viewer: 'photo' } );
+      setPhoto( session );
+      setView( 'photo' );
+    } );
   }, [] );
   const [ help, setHelp ] = useState<HelpRequest | null>( () => (
     startup?.help_topic == null ? null : { topic: startup.help_topic }
   ) );
-  const onHelp = useCallback<OpenHelp>( ( topic, legacyAnchor ) => { setHelp( { topic, legacyAnchor } ); }, [] );
+  const onHelp = useCallback<OpenHelp>( ( topic, legacyAnchor, origin ) => { setHelp( { topic, legacyAnchor, origin } ); }, [] );
   const closeHelp = useCallback( () => { setHelp( null ); }, [] );
-  // Where to go once the user has answered about unapplied changes: a view,
-  // or 'close' for the window.
-  const [ asking, setAsking ] = useState<View | 'close' | null>( null );
-  const guard = useGuard();
-  const go = ( target: View ) => {
-    if ( target !== view && getGuard() !== null ) {
-      setAsking( target );
-    } else {
-      setView( target );
+  const previousHelp = useRef<HelpRequest | null>( null );
+  useLayoutEffect( () => {
+    const origin = previousHelp.current?.origin;
+    previousHelp.current = help;
+    if ( help === null && origin?.isConnected === true ) {
+      // The panel is gone and the settings have their full width again.
+      revealHelpOrigin( origin );
+      origin.focus( { preventScroll: true } );
     }
-  };
-  const answered = () => {
-    const target = asking;
-    setAsking( null );
-    if ( target === 'close' ) {
-      closeWindow().catch( ( error: unknown ) => { log.error( `close_window failed: ${describeError( error )}` ); } );
-    } else if ( target !== null ) {
-      setView( target );
+  }, [ help ] );
+  const prompt = usePrompt();
+  const go = ( target: View ) => {
+    if ( managingStickers ) { return; }
+    if ( target === 'what_to_hide' && stickerOrigin !== null ) {
+      returnToLook();
+      return;
+    }
+    if ( target !== view ) {
+      protect( 'leave', () => {
+        if ( target === 'library' ) { setLibraryVisited( true ); }
+        if ( view === 'library' ) { setPlayback( null ); }
+        if ( view === 'photo' ) { setPhoto( null ); }
+        setStickerOrigin( null );
+        setView( target );
+      } );
     }
   };
 
   useEffect( () => {
-    // The shell holds a window close while the page has unapplied changes.
-    const unlisten = onCloseRequested( () => {
-      if ( getGuard() !== null ) {
-        setAsking( 'close' );
-      } else if ( queueNow().busy ) {
+    const unlisten = onCloseRequested( () => { protect( 'close', () => {
+      const queue = queueNow();
+      if ( queue.busy || queue.submitting ) {
         setClosingRun( true );
       } else {
         closeWindow().catch( ( error: unknown ) => { log.error( `close_window failed: ${describeError( error )}` ); } );
       }
-    } );
+    } ); } );
     return () => { unlisten.then( ( stop ) => { stop(); }, () => undefined ); };
   }, [] );
 
@@ -116,7 +158,8 @@ export function App( { startup }: AppProps ) {
   }, [] );
 
   const tab = ( id: View, label: string ) => (
-    <button type="button" className="nav-tab" aria-current={view === id ? 'page' : undefined} onClick={() => { go( id ); }}>
+    <button type="button" className="nav-tab" disabled={managingStickers}
+      aria-current={view === id ? 'page' : undefined} onClick={() => { go( id ); }}>
       {label}
     </button>
   );
@@ -137,9 +180,9 @@ export function App( { startup }: AppProps ) {
           {tab( 'settings', t( 'nav.settings' ) )}
           {tab( 'all_settings', t( 'nav.all_settings' ) )}
           {tab( 'about', t( 'nav.about' ) )}
-          <button type="button" className="nav-tab" aria-expanded={help !== null} aria-controls={help === null ? undefined : 'desktop-help'} onClick={() => {
+          <button type="button" className="nav-tab" aria-expanded={help !== null} aria-controls={help === null ? undefined : 'desktop-help'} onClick={( event ) => {
             if ( help === null ) {
-              onHelp( HELP_HOME );
+              onHelp( HELP_HOME, undefined, event.currentTarget );
             } else {
               closeHelp();
             }
@@ -152,12 +195,19 @@ export function App( { startup }: AppProps ) {
       <main className="app-main">
         {/* The player stays mounted, so a video keeps its place across views. */}
         <div className="view" hidden={view !== 'player'}>
-          <Player openAtStart={startup?.open ?? null} openError={startup?.open_error ?? null} request={playing} measureScrub={startup?.measure_scrub ?? false} measureScrubOnce={startup?.measure_scrub_once ?? false} />
+          <Player openAtStart={startup?.open ?? null} openError={startup?.open_error ?? null} request={playing}
+            suspendPlayback={view !== 'player'} onBack={view === 'player' && playback?.viewer === 'player' ? () => { go( 'library' ); } : undefined}
+            onPicked={() => { setPlayback( null ); }} measureScrub={startup?.measure_scrub ?? false}
+            measureScrubOnce={startup?.measure_scrub_once ?? false} />
         </div>
-        {view === 'library' && <LibraryView onPlay={play} onHelp={onHelp} refreshMs={startup?.measure_library_scroll ?? null} />}
-        {view === 'what_to_hide' && <WhatToHide onHelp={onHelp} />}
+        {libraryVisited && <LibraryView active={view === 'library'} returnOrigin={view === 'library' ? playback?.origin ?? null : null}
+          onPlay={play} onViewPhoto={viewPhoto} onHelp={onHelp} refreshMs={startup?.measure_library_scroll ?? null} />}
+        {view === 'photo' && photo !== null && <LibraryPhotoViewer session={photo} onClose={() => { go( 'library' ); }} />}
+        {( view === 'what_to_hide' || stickerOrigin !== null ) &&
+          <WhatToHide onHelp={onHelp} active={view === 'what_to_hide'} visit={stickerVisit} onManageStickers={manageStickers} />}
         {view === 'models' && <ModelsView />}
-        {view === 'stickers' && <StickersView />}
+        {view === 'stickers' && <StickersView onBusyChange={setManagingStickers}
+          returnToLook={stickerOrigin === null ? undefined : { label: stickerOrigin.label, back: returnToLook }} />}
         {view === 'performance' && <PerformanceView />}
         {view === 'storage' && <StorageView />}
         {view === 'settings' && <SettingsView onHelp={onHelp} />}
@@ -173,8 +223,8 @@ export function App( { startup }: AppProps ) {
       )}
       </div>
       {startup?.native_updates === true && <UpdateDialog updates={updates} installed={startup.version} />}
-      {asking !== null && guard !== null && (
-        <UnsavedDialog guard={guard} closing={asking === 'close'} onDone={answered} onStay={() => { setAsking( null ); }} />
+      {prompt !== null && (
+        <UnsavedDialog guard={prompt.guard} intent={prompt.intent} onStay={stay} />
       )}
       {closingRun && (
         <RunCloseDialog

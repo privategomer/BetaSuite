@@ -14,7 +14,9 @@ import os
 import random
 import shutil
 import tempfile
+import threading
 import unittest
+from pathlib import Path
 from unittest import mock
 
 import cv2
@@ -25,15 +27,19 @@ import betastare
 import betautils_art as bu_art
 import betautils_config_store as bu_store
 import betautils_detector as bu_detector
+import betautils_local as bu_local
 import betautils_log as bu_log
 import betautils_looks as bu_looks
 import betautils_preview as bu_preview
 import betautils_protocol as bu_proto
+import betautils_reverse as bu_reverse
+import betautils_serve_config as bu_serve_config
 import betautils_serve_preview as bu_serve_preview
 import betautils_settings as bu_settings
 import betautils_still as bu_still
 import betautils_track as bu_track
 
+from tests import config_harness as harness
 from tests.test_serve import _EngineTest
 
 FIGURE = ( 'flat', 'figure.female.front.unclothed' )
@@ -121,7 +127,9 @@ class PreviewEqualsPhotoTest( _CacheDir ):
 class PreviewOverProtocolTest( _EngineTest ):
 
     def test_engine_preview_equals_the_photo_pipeline( self ):
-        engine = self.start()
+        cache_dir = os.path.join( self.tmp, 'cache' )
+        with mock.patch.dict( os.environ, { 'BETASUITE_CACHE_DIR': cache_dir } ):
+            engine = self.start()
         self.hello( engine )
         overrides = { 'items_to_censor': LABELS }
         for label in LABELS:
@@ -132,6 +140,7 @@ class PreviewOverProtocolTest( _EngineTest ):
         self.assertTrue( result['ok'], result )
         entry = result['data']['previews'][0]
         self.assertFalse( entry['cached'] )
+        self.assertEqual( os.path.commonpath( [ cache_dir, entry['path'] ] ), cache_dir )
         self.assertEqual( entry['boxes'], bu_art.art_item( *FIGURE )['boxes'] )
         served = cv2.imread( entry['path'], cv2.IMREAD_COLOR )
         _art_entry, image, raw = _art( *FIGURE )
@@ -175,6 +184,10 @@ class PreviewOverProtocolTest( _EngineTest ):
 
 class LabelsFieldTest( unittest.TestCase ):
 
+    def setUp( self ):
+        self.enterContext( mock.patch.object( bu_serve_config, '_STORE', None ) )
+        bu_serve_config.store()
+
     def test_labels_render_a_label_that_is_switched_off( self ):
         server = mock.Mock( jobs=None )
         tile = { 'art': { 'style': 'flat', 'item': 'tile.exposed_vulva.female' } }
@@ -185,11 +198,121 @@ class LabelsFieldTest( unittest.TestCase ):
         self.assertTrue( np.array_equal( cv2.imread( off['path'] ), original ) )
         self.assertFalse( np.array_equal( cv2.imread( on['path'] ), original ) )
 
+    def test_invalid_live_strength_is_refused_before_rendering( self ):
+        server = mock.Mock( jobs=None )
+        data = { 'previews': [ { 'image': 'not-read.png', 'boxes': [] } ] }
+        overrides = { ( 'default_censor_style', ): { 'type': 'pixel', 'strength': 0 } }
+        with bu_store.overrides_applied( overrides ), \
+                mock.patch.object( bu_serve_preview, '_render_all', return_value=[ {} ] ) as render:
+            with self.assertRaises( bu_proto.ProtocolError ) as caught:
+                bu_serve_preview.preview_look( server, data )
+            render.assert_not_called()
+        self.assertEqual( caught.exception.error, { 'code': 'config.invalid', 'params': { 'problems': [
+            { 'code': 'config.invalid_strength', 'params': { 'path': 'default_censor_style.strength', 'received': '0' } },
+        ] } } )
+
+
+class SavedPreviewTest( _CacheDir ):
+
+    def setUp( self ):
+        super().setUp()
+        self.enterContext( harness.shipped() )
+        self.local = Path( self.tmp, 'betaconfig_local.py' )
+        self.store = bu_store.ConfigStore( path=str( self.local ) )
+        self.store.base['items_to_censor'] = [ 'exposed_vulva' ]
+        self.enterContext( mock.patch.object( bu_serve_config, '_STORE', self.store ) )
+        self.server = mock.Mock( jobs=None )
+        self.figure = { 'art': { 'style': FIGURE[0], 'item': FIGURE[1] } }
+        self.store.write( 'items_to_censor = []\n' )
+        self.loaded = bu_local.LOADED
+
+    def draw( self, entries, **draft ):
+        return bu_serve_preview.preview_look( self.server, { 'previews': entries, **draft } )['previews']
+
+    def test_external_labels_match_the_explicit_preview( self ):
+        text = "items_to_censor = ['exposed_breast']\n"
+        self.local.write_text( text, encoding='utf-8' )
+        plain, explicit = self.draw( [ self.figure, dict( self.figure, labels=[ 'exposed_breast' ] ) ] )
+        original = cv2.imread( bu_art.art_item( *FIGURE )['path'] )
+        expected = cv2.imread( explicit['path'] )
+        self.assertFalse( np.array_equal( expected, original ) )
+        self.assertTrue( np.array_equal( cv2.imread( plain['path'] ), expected ) )
+        self.assertEqual( betaconfig.items_to_censor, [] )
+        self.assertIs( bu_local.LOADED, self.loaded )
+        self.assertEqual( self.local.read_text( encoding='utf-8' ), text )
+
+    def test_mixed_modes_share_one_snapshot_and_restore_live_settings( self ):
+        self.store.write( "items_to_censor = ['exposed_breast']\nreverse = {'enabled': True}\n" )
+        loaded = bu_local.LOADED
+        entries = [ dict( self.figure, mode='reverse' ), self.figure, dict( self.figure, labels=[] ) ]
+        seen = []
+
+        def draw_batch( batch ):
+            seen.append( ( bu_reverse.enabled(), list( betaconfig.items_to_censor ) ) )
+            if len( seen ) == 1 and self.local.read_text( encoding='utf-8' ):
+                bu_local.write_text( self.local, '' )
+            return [ entry[5] for entry in batch ]
+
+        with mock.patch.object( bu_serve_preview, '_render_all', side_effect=draw_batch ):
+            result = self.draw( entries )
+            self.assertEqual( result, [ 'reverse', 'normal', 'normal' ] )
+            self.assertCountEqual( seen, [ ( False, [ 'exposed_breast' ] ), ( True, [ 'exposed_breast' ] ) ] )
+            seen.clear()
+            self.draw( entries )
+        self.assertCountEqual( seen, [ ( False, [ 'exposed_vulva' ] ), ( True, [ 'exposed_vulva' ] ) ] )
+        self.assertEqual( betaconfig.items_to_censor, [ 'exposed_breast' ] )
+        self.assertTrue( bu_reverse.enabled() )
+        self.assertIs( bu_local.LOADED, loaded )
+        self.assertEqual( self.local.read_text( encoding='utf-8' ), '' )
+
+    def test_mode_overrides_stale_reverse_and_draft_reset_uses_defaults( self ):
+        # The running engine has reverse off. The on-disk change must affect
+        # the saved looks, but each entry still selects its own mode.
+        text = ("items_to_censor = ['exposed_breast']\n"
+                "reverse = {'enabled': True, 'censor': {'labels': ['exposed_feet']}}\n")
+        self.local.write_text( text, encoding='utf-8' )
+        entries = [ dict( self.figure, mode='reverse' ), self.figure, dict( self.figure, labels=[] ) ]
+
+        def draw_setting( _image, _raw, labels, _seed, *, mode, frame ):
+            return { 'labels': labels, 'reverse': bu_reverse.enabled() }
+
+        with mock.patch.object( bu_preview, 'preview', side_effect=draw_setting ):
+            saved = self.draw( entries )
+            draft = self.draw( entries, overrides={ 'reverse.censor.labels': [ 'exposed_armpits' ] },
+                               resets=[ 'items_to_censor' ] )
+        self.assertEqual( [ ( row['mode'], row['reverse'], row['labels'] ) for row in saved ],
+                          [ ( 'reverse', True, [ 'exposed_feet' ] ),
+                            ( 'normal', False, [ 'exposed_breast' ] ), ( 'normal', False, [] ) ] )
+        self.assertEqual( [ ( row['mode'], row['reverse'], row['labels'] ) for row in draft ],
+                          [ ( 'reverse', True, [ 'exposed_armpits' ] ),
+                            ( 'normal', False, [ 'exposed_vulva' ] ), ( 'normal', False, [] ) ] )
+        self.assertEqual( self.local.read_text( encoding='utf-8' ), text )
+        self.assertFalse( bu_reverse.enabled() )
+        self.assertIs( bu_local.LOADED, self.loaded )
+
+    def test_refuses_invalid_saved_input_before_rendering( self ):
+        for text, code in (
+            ( 'items_to_censor = unknown()\n', 'local_config.line_not_applied' ),
+            ( "default_censor_style = {'type': 'pixel', 'strength': 1e309}\n", 'config.invalid_strength' ),
+        ):
+            with self.subTest( code=code ):
+                self.local.write_text( text, encoding='utf-8' )
+                with mock.patch.object( bu_serve_preview, '_render_all', return_value=[ {} ] ) as render:
+                    with self.assertRaises( bu_proto.ProtocolError ) as caught:
+                        self.draw( [ self.figure ] )
+                    render.assert_not_called()
+                error = caught.exception.error
+                self.assertEqual( error['code'], 'config.invalid' )
+                self.assertIn( code, [ problem['params'].get( 'rule', problem['code'] )
+                                       for problem in error['params']['problems'] ] )
+                self.assertEqual( self.local.read_text( encoding='utf-8' ), text )
+                self.assertIs( bu_local.LOADED, self.loaded )
+
 
 class BusyTest( unittest.TestCase ):
 
     def test_refused_while_a_job_holds_the_queue( self ):
-        server = mock.Mock()
+        server = mock.Mock( jobs=mock.Mock( _cond=threading.Condition() ) )
         server.jobs.busy_job.return_value = 'job-1'
         with self.assertRaises( bu_proto.ProtocolError ) as caught:
             bu_serve_preview.preview_look( server, { 'previews': [ { 'art': { 'style': 'flat', 'item': FIGURE[1] } } ] } )

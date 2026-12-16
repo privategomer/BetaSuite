@@ -47,7 +47,7 @@ sys.path.insert( 0, os.path.dirname( os.path.dirname( os.path.dirname(
     os.path.abspath( __file__ ) ) ) ) )
 
 import betaconfig
-import betaconst
+import betautils_detector as bu_detector
 import betautils_cache_paths as bu_cache
 import betautils_track as bu_track
 import betautils_tuning as bu_tuning
@@ -280,7 +280,7 @@ def main( argv=None ):
     variants = variants_from( args.windows, [ parse_span( span ) for span in args.max_spans ],
                               args.keep )
     labels = args.labels or sorted( betaconfig.items_to_censor )
-    min_prob = getattr( betaconfig, 'global_min_prob', betaconst.global_min_prob )
+    min_prob = bu_detector.global_min_prob()
     configurations = bu_cache.configurations_to_analyse(
         None, backend_names=args.backends, variant_names=args.model_variants,
         min_prob=min_prob, include_preview=False )

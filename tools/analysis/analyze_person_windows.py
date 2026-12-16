@@ -51,7 +51,6 @@ import sys
 sys.path.insert( 0, os.path.dirname( os.path.dirname( os.path.dirname(
     os.path.abspath( __file__ ) ) ) ) )
 
-import betaconfig
 import betaconst
 import betautils_cache_paths as bu_cache
 import betautils_detector as bu_detector
@@ -61,8 +60,9 @@ import betautils_reverse as bu_reverse
 import betautils_tuning as bu_tuning
 
 
-PERSON_CACHE = re.compile( r'^(?P<hash>[0-9a-f]+)-person-(?P<backend>[A-Za-z0-9_]+)-(?P<fps>[0-9.]+)'
-                           r'-p(?P<key>[0-9a-f]+)(?P<suffix>(-preview(@[0-9.]+s)?(\+([0-9.]+s|all))?)?)\.npz$' )
+PERSON_CACHE = re.compile( r'^(?P<hash>[0-9a-f]+)-person-(?P<backend>[A-Za-z0-9_]+)-'
+                           r'(?P<fps>[0-9.]+(?:e[+-][0-9]+)?)'
+                           r'-p(?P<key>[0-9a-f]+)(?P<suffix>.*)\.npz$' )
 
 OUTLINE_KINDS = ( ( 'shown', 'shown as a man' ),
                   ( 'female', 'hidden: female evidence' ),
@@ -73,10 +73,12 @@ OUTLINE_KINDS = ( ( 'shown', 'shown as a man' ),
 
 def parse_person_cache_name( name ):
     """{'hash', 'backend', 'fps', 'key', 'suffix'} for a person cache filename, or None."""
-    match = PERSON_CACHE.match( name )
+    match = PERSON_CACHE.fullmatch( name )
     if not match:
         return None
     parsed = match.groupdict()
+    if parsed['suffix'] and bu_cache.parse_preview_suffix( parsed['suffix'] ) is None:
+        return None
     parsed['fps'] = float( parsed['fps'] )
     return parsed
 
@@ -91,33 +93,32 @@ def person_caches( directory ):
     return without_superseded_legacy( found )
 
 
-def _slice_of( suffix ):
-    """(offset, length or None) of a preview suffix; length None for a legacy name without one."""
-    match = re.match( r'^-preview(?:@(?P<offset>[0-9.]+)s)?(?:\+(?P<length>[0-9.]+s|all))?$', suffix )
-    if not match:
-        return None
-    return ( float( match.group( 'offset' ) or 0.0 ), match.group( 'length' ) )
-
-
 def without_superseded_legacy( caches ):
-    """
-    caches less every legacy preview name (no length, '-preview') that a
-    named-length cache of the same video, model and offset replaces.
-
-    Both were read, so one preview counted twice: every video in the
-    report appeared as '-preview' and '-preview+20.0s' with the same
-    numbers, and every total doubled.
-    """
+    """Prefer exact-rate names and previews with known lengths over their older aliases."""
+    exact_rate_aliases = set()
     named = set()
     for _path, parsed in caches:
-        window = _slice_of( parsed['suffix'] ) if parsed['suffix'] else None
-        if window and window[1] is not None:
-            named.add( ( parsed['hash'], parsed['backend'], parsed['key'], parsed['fps'], window[0] ) )
+        suffix = parsed['suffix']
+        window = bu_cache.parse_preview_suffix( suffix )
+        subject = ( parsed['hash'], parsed['backend'], parsed['key'], parsed['fps'] )
+        if window and window['length_known']:
+            named.add( ( subject, window['offset_seconds'] ) )
+        if len( parsed['key'] ) == betaconst.person_cache_key_len:
+            # The old hash was a shorter prefix and its %g rate could describe either run.
+            old_key = parsed['key'][:betaconst.legacy_person_cache_key_len]
+            old_rate = float( '%g' % parsed['fps'] )
+            old_subject = ( parsed['hash'], parsed['backend'], old_key, old_rate )
+            exact_rate_aliases.add( ( old_subject, suffix ) )
+            if window and window['length_known']:
+                named.add( ( old_subject, window['offset_seconds'] ) )
     kept = []
     for path, parsed in caches:
-        window = _slice_of( parsed['suffix'] ) if parsed['suffix'] else None
-        if ( window and window[1] is None
-                and ( parsed['hash'], parsed['backend'], parsed['key'], parsed['fps'], window[0] ) in named ):
+        suffix = parsed['suffix']
+        subject = ( parsed['hash'], parsed['backend'], parsed['key'], parsed['fps'] )
+        if ( subject, suffix ) in exact_rate_aliases:
+            continue
+        window = bu_cache.parse_preview_suffix( suffix )
+        if window and not window['length_known'] and ( subject, window['offset_seconds'] ) in named:
             continue
         kept.append( ( path, parsed ) )
     return kept
@@ -182,7 +183,8 @@ def analyse( caches, detector_backend, picture_sizes, min_prob, hash_to_path, fr
             warn( "%s: could not read its frame size, skipped"%( name, ) )
             continue
         raw_boxes, missing = bu_cache.load_cached_raw_boxes(
-            parsed['hash'], picture_sizes, parsed['fps'], min_prob, detector_backend, parsed['suffix'] )
+            parsed['hash'], picture_sizes, parsed['fps'], min_prob, detector_backend, parsed['suffix'],
+            require_exact_fps=len( parsed['key'] ) == betaconst.person_cache_key_len )
         if missing:
             warn( "%s%s: no %s detection cache at size(s) %s, skipped"%(
                 name, parsed['suffix'], detector_backend, missing ) )
@@ -206,6 +208,12 @@ def analyse( caches, detector_backend, picture_sizes, min_prob, hash_to_path, fr
 
 def percent( part, whole ):
     return 100.0 * part / whole if whole else 0.0
+
+
+def _evidence_breakdown( one, shared, outside ):
+    total = one + shared + outside
+    return "%7d: %.0f%% inside one outline, %.0f%% inside two or more, %.0f%% outside every outline"%(
+        total, percent( one, total ), percent( shared, total ), percent( outside, total ) )
 
 
 def report( results, top, settings ):
@@ -235,12 +243,10 @@ def report( results, top, settings ):
         lines.append( "  people tracked               %7d: %d male, %d female, %d mixed, %d with no evidence"%(
             tally['tracks'], tally['tracks_male'], tally['tracks_female'], tally['tracks_mixed'],
             tally['tracks_no_evidence'] ) )
-        for sex in ( 'male', 'female' ):
-            counts = [ tally['evidence_%s_%s'%( sex, where )] for where in ( 'one', 'shared', 'outside' ) ]
-            total = sum( counts )
-            lines.append( "  %-6s evidence detections   %7d: %.0f%% inside one outline, %.0f%% inside two or more, "
-                          "%.0f%% outside every outline"%(
-                sex, total, percent( counts[0], total ), percent( counts[1], total ), percent( counts[2], total ) ) )
+        lines.append( "  male   evidence detections   " + _evidence_breakdown(
+            tally['evidence_male_one'], tally['evidence_male_shared'], tally['evidence_male_outside'] ) )
+        lines.append( "  female evidence detections   " + _evidence_breakdown(
+            tally['evidence_female_one'], tally['evidence_female_shared'], tally['evidence_female_outside'] ) )
         lines.extend( readings( tally ) )
         ranked = sorted( group['videos'], key=lambda row: -row['unattributed_person_seconds'] )[ :top ]
         lines.append( "" )
@@ -282,7 +288,7 @@ def main( argv=None ):
     caches = person_caches( bu_cache.VID_HASH_DIR )
     detector_backend = bu_detector.selected_backend_name()
     picture_sizes = bu_cache.resolve_picture_sizes( None, detector_backend )
-    min_prob = getattr( betaconfig, 'global_min_prob', betaconst.global_min_prob )
+    min_prob = bu_detector.global_min_prob()
     print( "%d person cache(s) in %s; detections from %s at %s"%(
         len( caches ), bu_cache.VID_HASH_DIR, detector_backend, picture_sizes ) )
     hash_to_path = bu_cache.build_hash_to_video_path( { parsed['hash'] for _path, parsed in caches } ) if caches else {}

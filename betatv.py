@@ -67,6 +67,7 @@ import betautils_reverse as bu_reverse
 import betautils_run_record as bu_run_record
 import betautils_runlock as bu_runlock
 import betautils_signals as bu_signals
+import betautils_stickers as bu_stickers
 import betautils_track as bu_track
 import betautils_video as bu_video
 import betautils_version as bu_version
@@ -112,8 +113,8 @@ def _startup():
 
 def _resolve_active_encode_preset():
     """The x264 preset this run should use: preview's, or the real one."""
-    if getattr( betaconfig, 'preview_mode_enabled', False ):
-        return getattr( betaconfig, 'preview_encode_preset', 'ultrafast' )
+    if betaconfig.preview_mode_enabled:
+        return betaconfig.preview_encode_preset
     return getattr( betaconfig, 'encode_preset', 'fast' )
 
 
@@ -135,17 +136,18 @@ def _log_run_banner( logger ):
         bu_detector.get_picture_sizes( backend ),
         betaconfig.video_censor_fps,
         bu_detector.get_nn_batch_size( backend ),
-        getattr( betaconfig, 'global_min_prob', betaconst.global_min_prob ) ) )
+        bu_detector.global_min_prob() ) )
+    bu_config.log_suppression_rules( logger )
 
     if bu_reverse.enabled():
         reverse = bu_reverse.settings()
         logger.info( "REVERSE MODE: frame style %s while triggered (labels %s above min_prob %s, "
-                     "hold %ss, and wherever a censored box is on screen; fade %ss, empty frames %s); "
-                     "windows (uncensored) %s; censored with their own styles %s."%(
+                     "hold %ss, activating censor boxes %s, fade %ss, empty frames %s); "
+                     "windows (uncensored) %s, activating on visibility %s, censored with their own styles %s."%(
             reverse['frame_style'], sorted( bu_reverse.trigger_labels() ),
             reverse['trigger']['min_prob'], reverse['trigger']['hold_seconds'],
-            reverse['fade_seconds'], reverse['empty_frame'], bu_reverse.window_labels(),
-            bu_reverse.censor_labels() ) )
+            sorted( bu_reverse.activating_censor_labels() ), reverse['fade_seconds'], reverse['empty_frame'], bu_reverse.window_labels(),
+            sorted( bu_reverse.activating_window_labels() ), bu_reverse.censor_labels() ) )
         if bu_reverse.person_windows_enabled():
             logger.info( "REVERSE MODE: male bodies windowed from person masks (%s %s); male "
                          "evidence %s, female evidence %s, at min_prob %s"%(
@@ -157,16 +159,16 @@ def _log_run_banner( logger ):
                 'window' if bu_reverse.window_entry( label ) is not None else 'censored label',
                 label, bu_config.get_label_settings( label ) ) )
 
-    if getattr( betaconfig, 'preview_mode_enabled', False ):
-        preview_max_seconds = getattr( betaconfig, 'preview_max_seconds', 20 )
-        explicit_start = getattr( betaconfig, 'preview_start_seconds', None )
-        random_slice = getattr( betaconfig, 'preview_random_slice', False )
-        window = ( "a %.0fs slice"%(preview_max_seconds)
+    if betaconfig.preview_mode_enabled:
+        preview_max_seconds = betaconfig.preview_max_seconds
+        explicit_start = betaconfig.preview_start_seconds
+        random_slice = betaconfig.preview_random_slice
+        window = ( "a %ss slice"%(preview_max_seconds)
                    if ( explicit_start is not None or random_slice )
-                   else "the first %.0fs"%(preview_max_seconds) )
+                   else "the first %ss"%(preview_max_seconds) )
         logger.warning( "PREVIEW MODE: only %s of each video will be processed, at the '%s' "
                         "encode preset. Turn preview_mode_enabled off for real runs."%(
-            window, getattr( betaconfig, 'preview_encode_preset', 'ultrafast' ) ) )
+            window, betaconfig.preview_encode_preset ) )
 
 
 # ---------------------------------------------------------------------------
@@ -198,8 +200,8 @@ def _resolve_preview_slice( fname, source, preview_mode_enabled, preview_max_sec
         processed in full rather than clamped to a slice the user never
         asked for. Every other file in the run still gets its slice.
     """
-    explicit_start = getattr( betaconfig, 'preview_start_seconds', None )
-    random_slice = getattr( betaconfig, 'preview_random_slice', False )
+    explicit_start = betaconfig.preview_start_seconds
+    random_slice = betaconfig.preview_random_slice
     offset, unlimited = bu_video.resolve_preview_slice(
         source.vid_fps, source.num_frames, preview_mode_enabled,
         preview_max_seconds, explicit_start, random_slice )
@@ -209,24 +211,24 @@ def _resolve_preview_slice( fname, source, preview_mode_enabled, preview_max_sec
 
     duration = source.num_frames / source.vid_fps if source.vid_fps else 0.0
     if unlimited:
-        logger.warning( "preview_start_seconds=%.1fs is past the end of %s (%.1fs long) - "
+        logger.warning( "preview_start_seconds=%ss is past the end of %s (%ss long) - "
                         "processing the whole file instead of a slice."%(
             explicit_start, fname, duration ) )
     elif explicit_start is not None and offset != explicit_start:
-        logger.warning( "preview_start_seconds=%.1fs would leave less than the requested %.1fs "
-                        "on %s (%.1fs long) - using %.1fs so the full sample fits."%(
+        logger.warning( "preview_start_seconds=%ss would leave less than the requested %ss "
+                        "on %s (%ss long) - using %ss so the full sample fits."%(
             explicit_start, preview_max_seconds, fname, duration, offset ) )
     elif explicit_start is not None or random_slice:
         pin = ( "" if explicit_start is not None
-                else " [pin this slice with preview_start_seconds = %.2f]"%(offset) )
-        logger.info( "preview slice for %s: %.1fs starting at %.1fs of %.1fs%s"%(
+                else " [pin this slice with preview_start_seconds = %r]"%(offset) )
+        logger.info( "preview slice for %s: %ss starting at %ss of %ss%s"%(
             fname, preview_max_seconds, offset, duration, pin ) )
     return offset, unlimited
 
 
 def _build_paths( censored_folder, stem, file_hash, picture_sizes,
                   preview_mode_enabled, preview_offset_seconds, preview_seconds,
-                  duration_seconds, sample_fps=None, output_label='', catalog_profile=None ):
+                  duration_seconds, sample_fps=None, output_label='', declared_profile=None ):
     """
     Every path this file needs, from the one module that owns naming.
 
@@ -246,7 +248,7 @@ def _build_paths( censored_folder, stem, file_hash, picture_sizes,
     preview_suffix = bu_cache.preview_cache_suffix(
         preview_mode_enabled, preview_offset_seconds, preview_seconds, duration_seconds )
     detection_key = bu_cache.detection_key( fps=sample_fps )
-    censor_key = bu_cache.censor_key( catalog_profile=catalog_profile )
+    censor_key = bu_cache.video_censor_key( declared_profile )
     encode_key = bu_cache.encode_key( preview_mode_enabled )
     container = getattr( betaconfig, 'render_chunk_container', 'mkv' )
 
@@ -303,7 +305,7 @@ def detect_boxes_for_size( source, fname, size, session, file_hash, preview_suff
     """
     backend_name = bu_detector.selected_backend_name()
     sample_fps = sample_fps or betaconfig.video_censor_fps
-    global_min_prob = getattr( betaconfig, 'global_min_prob', betaconst.global_min_prob )
+    global_min_prob = bu_detector.global_min_prob()
     cache_path = bu_cache.box_hash_path_for(
         file_hash, size, sample_fps, global_min_prob,
         backend_name, preview_suffix )
@@ -338,11 +340,9 @@ def detect_boxes_for_size( source, fname, size, session, file_hash, preview_suff
     time_buffer = []
     last_checkpoint_sample = start_sample_index
 
-    total_samples = None
-    if source.vid_fps:
-        span_seconds = ( preview_max_seconds if preview_max_seconds is not None
-                         else source.num_frames / source.vid_fps - preview_offset_seconds )
-        total_samples = max( 1, int( span_seconds * sample_fps ) )
+    total_samples = bu_video.sample_progress_total(
+        source.vid_fps, sample_fps, preview_offset_seconds, source.num_frames,
+        preview_max_seconds, start_sample_index )
 
     def flush():
         """Run the model over whatever is buffered, and clear the buffer."""
@@ -373,6 +373,8 @@ def detect_boxes_for_size( source, fname, size, session, file_hash, preview_suff
                                   getattr( betaconfig, 'detection_prefetch_frames', 0 ) )
     try:
         with bu_log.ProgressReporter( "detect %d"%(size), total=total_samples ) as progress:
+            if start_sample_index:
+                progress.update( start_sample_index )
             for sample_index, timestamp, frame in frames:
                 bu_signals.check()
 
@@ -423,7 +425,7 @@ def detection_cache_state( file_hash, picture_sizes, sample_fps, preview_suffix 
     or 'fresh'. Only a fresh detection's time says how fast the model is.
     """
     backend_name = bu_detector.selected_backend_name()
-    global_min_prob = getattr( betaconfig, 'global_min_prob', betaconst.global_min_prob )
+    global_min_prob = bu_detector.global_min_prob()
     paths = [ bu_cache.box_hash_path_for( file_hash, size, sample_fps, global_min_prob, backend_name, preview_suffix )
               for size in picture_sizes ]
     if paths and all( os.path.exists( path ) for path in paths ):
@@ -511,6 +513,7 @@ def _report_declared_against_measured( fname, profile_name, profile_reason, samp
 # Per-file orchestration
 # ---------------------------------------------------------------------------
 
+@bu_stickers.snapshot_path_stickers
 def process_one_video( root, fname, censored_folder, file_index, total_files, session,
                        preview_mode_enabled, preview_max_seconds, active_encode_preset,
                        logger, output_label='', reporter=None ):
@@ -591,14 +594,11 @@ def process_one_video( root, fname, censored_folder, file_index, total_files, se
 
         picture_sizes = bu_detector.get_picture_sizes()
 
-        # A randomised preview slice is a request for a NEW sample. Its
-        # offset is written into the filename at one-decimal precision,
-        # so a fresh draw can land on an existing file's name; skipping
-        # it would report a slice that was never rendered.
+        # A randomised preview is an explicit request to render a fresh draw.
         random_preview_slice = (
             preview_mode_enabled
-            and getattr( betaconfig, 'preview_start_seconds', None ) is None
-            and getattr( betaconfig, 'preview_random_slice', False ) )
+            and betaconfig.preview_start_seconds is None
+            and betaconfig.preview_random_slice )
 
         def already_done( candidate_paths ):
             """
@@ -615,10 +615,10 @@ def process_one_video( root, fname, censored_folder, file_index, total_files, se
         source_path = os.path.join( root, fname )
         shot_cut_args = (
             source, file_hash, betaconfig.video_censor_fps,
-            getattr( betaconfig, 'shot_cut_threshold', 0.5 ),
+            betaconfig.shot_cut_threshold,
             preview_offset_seconds, effective_preview_seconds, preview_suffix )
         shot_cut_kwargs = {
-            'enabled': getattr( betaconfig, 'shot_cut_detection_enabled', True ),
+            'enabled': betaconfig.shot_cut_detection_enabled,
             'logger': logger,
         }
         scanned_seconds = bu_detector.scanned_window_seconds(
@@ -636,18 +636,16 @@ def process_one_video( root, fname, censored_folder, file_index, total_files, se
         # catalog the engine's own ladder decides, as it always has.
         declared = ( reporter.types.declared( source_path, file_hash ) if reporter.types is not None
                      else bu_detector.declared_profile_selection( source_path ) )
-        # What the catalog chose (a pin, a watched folder's rule) is keyed;
-        # what the config chose is keyed through the config.
-        catalog_profile = ( declared[0] if declared is not None and getattr( declared[1], 'from_catalog', False )
-                            else None )
+        # Path and folder choices can differ for identical copies even
+        # when both profiles sample at the same rate.
+        declared_profile = declared[0] if declared is not None else None
         paths = None
         if declared is not None or len( bu_detector.profile_sample_rates() ) == 1:
-            early_fps = ( bu_detector.get_profile_sample_fps( declared[0] )
-                          if declared is not None else None )
+            early_fps = bu_detector.get_profile_sample_fps( declared_profile )
             paths = _build_paths( censored_folder, stem, file_hash, picture_sizes,
                                   preview_mode_enabled, preview_offset_seconds,
                                   effective_preview_seconds, duration_seconds, early_fps,
-                                  output_label=output_label, catalog_profile=catalog_profile )
+                                  output_label=output_label, declared_profile=declared_profile )
             reporter.output_paths( paths )
             if already_done( paths ):
                 logger.info( "skipping %s (output already present and valid): %s"%(label, fname) )
@@ -701,7 +699,7 @@ def process_one_video( root, fname, censored_folder, file_index, total_files, se
             paths = _build_paths( censored_folder, stem, file_hash, picture_sizes,
                                   preview_mode_enabled, preview_offset_seconds,
                                   effective_preview_seconds, duration_seconds, sample_fps,
-                                  output_label=output_label, catalog_profile=catalog_profile )
+                                  output_label=output_label, declared_profile=declared_profile )
             reporter.output_paths( paths )
             if already_done( paths ):
                 logger.info( "skipping %s (output already present and valid): %s"%(label, fname) )
@@ -746,17 +744,13 @@ def process_one_video( root, fname, censored_folder, file_index, total_files, se
         if bu_reverse.enabled():
             trigger_times = bu_track.trigger_detection_times(
                 raw_boxes, source.width, source.height )
-            reverse = bu_reverse.render_plan_for_detections( trigger_times, sample_fps, boxes )
+            reverse = bu_reverse.render_plan_for_detections( trigger_times, sample_fps, boxes, stats=track_stats )
             triggered_seconds = reverse.timeline.triggered_seconds()
-            censored_spans = len( bu_reverse.censored_box_spans( boxes ) )
             track_stats['reverse_trigger_detections'] = len( trigger_times )
-            track_stats['reverse_censored_boxes'] = censored_spans
-            track_stats['reverse_trigger_intervals'] = len( reverse.timeline.intervals )
             track_stats['reverse_triggered_seconds'] = round( triggered_seconds, 2 )
-            logger.info( "reverse: trigger on for %.1fs in %d interval(s) from %d detection(s) and %d "
-                         "censored box(es)%s"%(
-                triggered_seconds, len( reverse.timeline.intervals ), len( trigger_times ),
-                censored_spans, ' (empty frames obscured too)' if reverse.timeline.always_on else '' ) )
+            logger.info( "reverse: %.1fs from %d trigger detection(s), %d censored box(es) and %d "
+                         "activating window(s)", triggered_seconds, len( trigger_times ),
+                         track_stats['reverse_censored_boxes'], track_stats['reverse_activating_windows'] )
             if person_pass is not None:
                 sample_times, people = person_pass.result()
                 reverse.window_masks = bu_person.window_masks_for_video(
@@ -801,6 +795,7 @@ def process_one_video( root, fname, censored_folder, file_index, total_files, se
             moved_to = move_completed_source( uncensored_path, logger )
             if moved_to is not None:
                 recorder.moved( run, moved_to )
+        bu_job.report_reverse_result( reporter, logger, fname, track_stats )
         return 'processed'
 
     except bu_signals.Interrupted:
@@ -981,7 +976,7 @@ def _stats_record( fname, paths, preview_mode_enabled, preview_offset_seconds,
         'file': fname,
         'output': os.path.basename( paths['final'] ),
         'preview_mode': preview_mode_enabled,
-        'preview_offset_seconds': round( preview_offset_seconds, 3 ) if preview_mode_enabled else None,
+        'preview_offset_seconds': preview_offset_seconds if preview_mode_enabled else None,
         'detection_seconds': round( detection_seconds, 3 ),
         'encode_seconds': round( encode_seconds, 3 ),
         'total_seconds': round( total_seconds, 3 ),
@@ -994,7 +989,7 @@ def _stats_record( fname, paths, preview_mode_enabled, preview_offset_seconds,
         'video_censor_fps': paths.get( 'sample_fps',
                                        getattr( betaconfig, 'video_censor_fps', None ) ),
         'nn_batch_size': bu_detector.get_nn_batch_size( backend_name ),
-        'global_min_prob': getattr( betaconfig, 'global_min_prob', betaconst.global_min_prob ),
+        'global_min_prob': bu_detector.global_min_prob(),
         'detection_key': paths['detection_key'],
         'censor_key': paths['censor_key'],
         'encode_key': paths['encode_key'],

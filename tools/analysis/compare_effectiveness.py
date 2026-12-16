@@ -147,7 +147,7 @@ def main():
     parser.add_argument( '--preview-start-seconds', type=float, required=True,
         help="must match the preview-start-seconds both caches were built with" )
     parser.add_argument( '--preview-seconds', type=float,
-        default=float( os.environ.get( 'PREVIEW_SECONDS', getattr( betaconfig, 'preview_max_seconds', 20.0 ) ) ),
+        default=float( os.environ.get( 'PREVIEW_SECONDS', betaconfig.preview_max_seconds ) ),
         help="must match the preview-seconds both caches were built with (default: "
              "$PREVIEW_SECONDS, else betaconfig.preview_max_seconds)" )
     parser.add_argument( '--sizes-a', type=int, nargs='+', required=True )
@@ -174,7 +174,7 @@ def main():
         print( "couldn't read frame dimensions from %s"%(video_path) )
         sys.exit(1)
 
-    global_min_prob = getattr( betaconfig, 'global_min_prob', betaconst.global_min_prob )
+    global_min_prob = bu_detector.global_min_prob()
     file_hash = bu_hash.md5_for_file( video_path, 16 )
     # The slice betatv.py actually ran for this file: a start past the end
     # is the whole file, and a start too late for the full length is moved

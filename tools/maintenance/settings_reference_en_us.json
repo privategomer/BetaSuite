@@ -8,7 +8,7 @@
     "censor_shape": "Sets the outline of the censored area for this label.",
     "censor_style": "Sets how a detected part is hidden, with optional weighted looks.",
     "check_updates_on_launch": "Controls whether an installed app checks for updates once when it opens.",
-    "class_suppression": "Drops a detection when a configured, overlapping label beats it by the rule's confidence margin.",
+    "class_suppression": "In Settings → Other → Advanced, add or remove rules for the detector. Choose the label to suppress, its suppressor, the minimum overlap, and either a confidence advantage or a score above each label's own cutoff. Use the cutoff links to edit the settings currently supplying those values. Either condition can require a unique match in both directions and apply to selected model variants. NudeNet 640m also drops Female face when both face scores exceed their cutoffs and the boxes uniquely match each other at the same instant. The default minimum overlap for this pair is 0.975 intersection over union.",
     "console_color": "Controls when terminal output uses color.",
     "console_level": "Sets the least important message shown in the terminal.",
     "console_palette": "Selects the palette used for colored terminal output.",
@@ -43,6 +43,7 @@
     "max_aspect_ratio": "Sets the highest width-to-height ratio a box can have before the geometry action applies.",
     "min_area_fraction": "Sets the smallest share of the frame a box can cover before the geometry action applies.",
     "min_aspect_ratio": "Sets the lowest width-to-height ratio a box can have before the geometry action applies.",
+    "min_prob": "Sets the cutoff a detection must exceed to start a track for this label.",
     "min_prob_continue": "Sets a lower confidence threshold for keeping an existing track alive.",
     "min_track_hits": "Sets the number of matching detections normally needed before the app shows a new track.",
     "model_path": "Sets the ONNX file used by the NudeNet detector.",
@@ -86,7 +87,8 @@
     "render_verify_frame_counts": "Checks that each finished render chunk contains the expected number of frames when enabled.",
     "render_worker_mb_per_megapixel": "Sets the memory budget per megapixel for each render worker.",
     "render_workers": "Sets the upper limit on the number of parallel render workers.",
-    "reverse_frame_style": "Sets the style used to obscure the frame behind reverse-mode windows and censored parts.",
+    "reverse_frame_style": "Sets the whole-picture look behind clear windows and individual censors in Reverse mode.",
+    "reverse_window_activation": "A visible clear window can activate the background even below the separate trigger confidence. Omitted or off keeps the window visible without activating it. A per-part trigger override takes precedence over this flag and the trigger list.",
     "reverse_window_style": "Sets how the original image shows through a reverse-mode window, including its feathered edge.",
     "shot_cut_burst_keep": "Selects which cut to keep when a burst is merged into one cut.",
     "shot_cut_burst_window": "Sets how close measured cuts must be to group into a burst.",
@@ -113,7 +115,6 @@
     "blur_edge_margin": "Turn it on if the blur border appears to shimmer as a tracked box changes size.",
     "blur_fast_approximation": "Enable it to process large blurs at reduced resolution when blur edge margin is off.",
     "cache_dir": "Choose a directory on a drive with room for detections and intermediate files, then restart the app.",
-    "candidate_floor": "At `0.18`, a candidate scoring 0.17 is discarded before overlap removal.",
     "catalog_scan_interval_seconds": "Set `600` to look for changes in watched folders every ten minutes.",
     "censor_overlap_strategy": "Set the blur entry to `'single-pass'` for a box-shaped look to avoid blurring overlap regions twice while leaving separate boxes alone.",
     "censor_scale_strategy": "Use `'image'` to keep blur or pixel strength relative to frame size as a subject moves closer to the camera.",
@@ -141,7 +142,7 @@
     "ffmpeg_retry_backoff_seconds": "Set `2` to use two seconds as the base delay before retrying.",
     "force_structure_profile": "Set `'scene'` to use that video type for every file in the run, overriding automatic and folder choices.",
     "geometry_action": "Use `'flag'` to record a shape or size violation while keeping the box.",
-    "global_min_prob": "At `0.1`, a score of 0.09 is discarded before per-label tracking can use it.",
+    "global_min_prob": "At `0.12`, a score of 0.12 is discarded and 0.13 reaches the label checks. Zero admits all positive scores.",
     "governor_battery_low_pct": "With a threshold of `20`, a machine on 15 percent charge can be limited to one render worker.",
     "governor_busy_cpu_pct": "At `50`, sustained CPU use above half of total capacity by other programs can lower the run's priority.",
     "governor_detection_pace_max": "Set `0.05` to let yielded time add up to 5 percent of detection time.",
@@ -161,7 +162,7 @@
     "max_aspect_ratio": "Set `4.0` to treat boxes more than four times as wide as they are tall as violations.",
     "min_area_fraction": "Set `0.001` to treat boxes smaller than one-tenth of one percent of the frame as violations.",
     "min_aspect_ratio": "Set `0.25` to treat boxes narrower than one-quarter of their height as violations.",
-    "min_prob": "At `0.4`, a score of 0.35 cannot start a track even if the detection survived the earlier detector floor.",
+    "min_prob": "At `0.4`, a score of 0.4 cannot start a track even if the detection survived the earlier detector floor.",
     "min_prob_continue": "With a start cutoff of `0.4` and a continuation cutoff of `0.2`, a score of 0.3 can extend an existing track.",
     "min_track_hits": "Use `2` to require a second matching detection in the usual case, with an earlier start if the confirm score is met.",
     "model_path": "Use an existing ONNX path such as `'../resources/model/custom.onnx'` to select a compatible custom NudeNet export.",
@@ -192,10 +193,10 @@
     "picture_sizes": "Use `[0]` to run at the selected detector model's native size.",
     "position_smoothing": "Try `0.5` instead of `0.8` when the box visibly jumps on small detection movements.",
     "preview_encode_preset": "Choose `'ultrafast'` for a quick check of how the censoring looks.",
-    "preview_max_seconds": "Set `30` for a source-install preview that honors the saved length. The desktop **Preview 20 s** button sets its own length.",
+    "preview_max_seconds": "Set `8.04` for a source-install preview that honors the saved length. The desktop **Preview 20 s** button sets its own length.",
     "preview_mode_enabled": "Enable it for a source-install run that should use preview mode by default. In the desktop Library, **Preview 20 s** and **Censor** each set the mode for their job.",
     "preview_random_slice": "Enable it with no explicit start to check a section other than the opening.",
-    "preview_start_seconds": "Set `5` to request a preview starting five seconds into the source, if the full slice still fits.",
+    "preview_start_seconds": "Set `30.04` to request a fractional start. The app uses an earlier start if needed to fit the length, or processes the whole video in preview mode if the requested start is at or past the end.",
     "profile_by_path_pattern": "Use `{'*compilation*': 'compilation'}` to select the compilation type for paths containing that word.",
     "profile_by_source_dir": "Map the source folder `'compilations'` to `'compilation'` so matching videos receive that type.",
     "profile_default": "Set `'scene'` to use the scene type on videos for which no other rule selects a type.",
@@ -217,13 +218,16 @@
     "render_worker_mb_per_megapixel": "Use `150` to budget about 1.2 GiB per worker for a 4K UHD video.",
     "render_workers": "Use `3` to allow up to three render workers, subject to memory and the number of chunks.",
     "reverse_censor_labels": "Use `['exposed_breast']` to censor that label over the frame style and any overlapping windows.",
-    "reverse_empty_frame": "Use `'obscure'` to apply the frame style even when there is no active trigger.",
+    "reverse_empty_frame": "Use `'obscure'` to keep the whole-picture effect on when there is no qualifying trigger. This includes pictures where BetaSuite detects parts that do not trigger the effect.",
     "reverse_enabled": "Enable it to blur the frame during a trigger and reveal configured windows such as faces.",
     "reverse_fade_seconds": "Use `0` to switch immediately when a trigger starts or ends.",
     "reverse_frame_style": "Use `{'type': 'blur', 'method': 'box', 'strength': 9, 'dim': 0.3}` for a blurred frame layer at 70 percent brightness.",
+    "reverse_inactive_censor": "Turn off Censor this part for a pixelated face. The saved pixel settings return when you select Censor this part again.",
+    "reverse_trigger_override": "Set `face_femme` to `False` to pixelate a censored face without triggering the whole-picture effect. Set it to `True` to activate the effect as well.",
     "reverse_trigger_hold_seconds": "Use `1.0` to keep the frame style active for a second after the last trigger detection.",
     "reverse_trigger_labels": "Use `['exposed_breast']` to turn on the frame style when that label qualifies.",
     "reverse_trigger_min_prob": "At `0.45`, a trigger detection scoring 0.40 is ignored.",
+    "reverse_window_activation": "Set this to `True` for a face window. A retained face scoring 0.22 can activate the background when its own cutoff is 0.18 and the trigger cutoff is 0.30.",
     "reverse_window_style": "Give a face window `{'type': 'show', 'feather': 0.2}` to soften the transition to the frame layer.",
     "shot_cut_burst_keep": "Use `'last'` to keep the last detected cut from a short burst of cuts.",
     "shot_cut_burst_max_span": "With `1.5`, a chain of close cuts spanning two seconds is kept as separate cuts.",
@@ -254,12 +258,16 @@
     "cache_dir": {
       "cost_note": "Switching to a folder without matching cached detections can require fresh ones. The setting applies after restart."
     },
+    "censor_overlap_strategy.<style_type>": {
+      "example_detail": "See [the overlap comparisons](../guides/scaling-overlap.md#compare-overlap-strategies)."
+    },
     "censor_scale_strategy": {
-      "example_detail": "See [the blur strength and frame dimming comparisons](../guides/mask-coverage.md#change-how-much-detail-shows-through)."
+      "example_detail": "See [feature, image and fixed scaling side by side](../guides/scaling-overlap.md#compare-style-scaling)."
     },
     "debug_mode": {
       "cost_condition": "the overlay switches on or off",
-      "effect": "Controls whether output shows labeled detection boxes and whether the run writes additional debug information."
+      "effect": "Controls the diagnostic overlay and additional debug output. The overlay uses the effective label settings for all detector classes.",
+      "example_detail": "A qualifying part outside the normal censor selection can have a labeled box in this mode. Changing its cutoff, padding or tracking can change the overlay. Older overlays are redrawn once. An overlay-only change can reuse matching raw detections."
     },
     "default_area_safety": {
       "effect": "Sets the default padding on both axes of a detection box.",
@@ -271,7 +279,7 @@
     },
     "default_censor_style": {
       "effect": "Sets the look used for censored parts that have no more specific look.",
-      "example_detail": "See [the blur strength and frame dimming comparisons](../guides/mask-coverage.md#change-how-much-detail-shows-through)."
+      "example_detail": "Blur and pixel strength must be a finite number greater than 0.\n\nSee [the blur strength and frame dimming comparisons](../guides/mask-coverage.md#change-how-much-detail-shows-through)."
     },
     "default_interpolation_enabled": {
       "example_detail": "See [the one-track and shot-cut examples](../guides/short-gaps.md#what-counts-as-a-gap)."
@@ -280,7 +288,11 @@
       "example_detail": "See [the one-track and shot-cut examples](../guides/short-gaps.md#what-counts-as-a-gap)."
     },
     "default_min_prob": {
-      "effect": "Sets the starting confidence cutoff for labels without a higher-priority cutoff."
+      "effect": "Sets the starting confidence cutoff for labels without a higher-priority cutoff.",
+      "example_detail": "Keep the value above the global detection floor. Detector, model-variant and active reverse overrides can supply more specific label cutoffs. Video-type profiles can tune tracking."
+    },
+    "default_min_prob_continue": {
+      "example_detail": "An enabled continuation cutoff must be above the detection floor and at or below the effective start cutoff. Use `None` to disable it."
     },
     "default_paired_style_max_age": {
       "example_detail": "See [when tracks share a look](../guides/matching-pairs.md#when-tracks-share-a-look)."
@@ -417,18 +429,23 @@
     "force_structure_profile": {
       "example_detail": "See [how Auto chooses a video type](../guides/video-types.md#how-auto-chooses)."
     },
+    "global_min_prob": {
+      "effect": "Keeps only raw scores strictly above this value for every label on both detector backends.",
+      "example_detail": "The later label cutoffs still apply. Remove any retired NudeNet `candidate_floor` entry and set the global value separately if needed. See [the configuration reference](../../CONFIG_REFERENCE.md#global_min_prob) for valid values and scope."
+    },
     "item_overrides.<label>.censor_shape": {
       "example_detail": "See [the shape and padding comparisons](../guides/mask-coverage.md#change-the-outline-or-add-room-at-the-edges)."
     },
     "item_overrides.<label>.censor_style": {
-      "example_detail": "In the [pixelation example](../guides/looks.md#compare-pixelation-strength), changing only strength keeps the face box in the same place. See [what regenerates when a look changes](../explanations/regeneration.md#when-betasuite-redraws-or-re-encodes).\n\nSee [the blur strength and frame dimming comparisons](../guides/mask-coverage.md#change-how-much-detail-shows-through)."
+      "example_detail": "Each blur or pixel look must use a finite strength greater than 0 when a strength is set.\n\nIn the [pixelation example](../guides/looks.md#compare-pixelation-strength), changing only strength keeps the face box in the same place. See [what regenerates when a look changes](../explanations/regeneration.md#when-betasuite-redraws-or-re-encodes).\n\nSee [the blur strength and frame dimming comparisons](../guides/mask-coverage.md#change-how-much-detail-shows-through)."
     },
     "items_to_censor": {
       "effect": "Selects which detected parts are censored in normal mode.",
       "example": "Select `['exposed_breast', 'exposed_vulva']` to censor those two labels in normal mode. First-use setup can save a selection even though the shipped list is empty."
     },
     "person_backend.<person_backend>.min_prob": {
-      "cost_note": "The app may also need to recompute the person outlines."
+      "cost_note": "New mask confidence can require fresh person outlines and a new render.",
+      "example_detail": "This controls the outline model's confidence. Reverse person evidence uses a separate cutoff for body-part detections inside the outline."
     },
     "person_backend.<person_backend>.model_path": {
       "cost_note": "The app may also need to recompute the person outlines.",
@@ -443,7 +460,7 @@
       "effect": "Selects the model family that outlines people for reverse-mode person windows."
     },
     "person_backend.yolo11_seg.nms_iou": {
-      "cost_note": "The app may also need to recompute the person outlines."
+      "cost_note": "A different overlap value can require fresh YOLO11-seg outlines and a new render."
     },
     "person_backend.yolo11_seg.picture_size": {
       "cost_note": "The app may also need to recompute the person outlines."
@@ -453,17 +470,17 @@
       "example_detail": "See [what regenerates for a preview](../guides/video-preview.md#what-regenerates)."
     },
     "preview_max_seconds": {
-      "example_detail": "See [how the desktop submits previews and full runs](../guides/video-preview.md)."
+      "example_detail": "Matching cached work uses the exact resolved start and length. Requests that start at the same place and both reach the end can share that window. See [how the desktop submits previews and full runs](../guides/video-preview.md)."
     },
     "preview_mode_enabled": {
       "cost_condition": "switching modes changes the effective encoder preset",
       "example_detail": "See [how the desktop submits previews and full runs](../guides/video-preview.md)."
     },
     "preview_random_slice": {
-      "example_detail": "See [how to preview a specific moment](../guides/video-preview.md#preview-a-specific-moment)."
+      "example_detail": "An explicit start wins. When a random start is used, copy the exact start in the run log to repeat it. See [how to preview a specific moment](../guides/video-preview.md#preview-a-specific-moment)."
     },
     "preview_start_seconds": {
-      "example_detail": "See [how to preview a specific moment](../guides/video-preview.md#preview-a-specific-moment)."
+      "example_detail": "Starts of 30.0 and 30.04 seconds identify different windows when both fit. See [how to preview a specific moment](../guides/video-preview.md#preview-a-specific-moment)."
     },
     "profile_by_path_pattern": {
       "example_detail": "See [how Auto chooses a video type](../guides/video-types.md#how-auto-chooses)."
@@ -476,39 +493,54 @@
       "cost_note": "An unfinished render may need new chunks if their boundaries change."
     },
     "render_motion_interpolation": {
-      "example_detail": "See [the position and size comparisons](../guides/smoothing.md)."
+      "example_detail": "See [the comparison between samples](../guides/smoothing.md#compare-smooth-motion-between-samples)."
+    },
+    "render_motion_size_window_seconds": {
+      "example_detail": "See [how size hold relates to smooth motion](../guides/smoothing.md#compare-smooth-motion-between-samples)."
     },
     "reverse.censor.labels": {
-      "effect": "Selects which labels remain censored while the reverse-mode frame style is active."
+      "effect": "Selects the parts to censor even when the background is clear."
+    },
+    "reverse.censor.overrides.<label>.censor_style": {
+      "example_detail": "Each blur or pixel look must use a finite strength greater than 0 when a strength is set."
     },
     "reverse.empty_frame": {
-      "effect": "Controls whether reverse mode obscures frames without an active trigger."
+      "effect": "Controls whether the whole-picture effect stays off or on when no trigger qualifies. Individual censors can still apply."
     },
     "reverse.enabled": {
-      "effect": "Applies a whole-frame censor during a trigger and reveals only the areas configured as windows."
+      "effect": "Applies the background effect when activated and reveals the areas configured as windows.",
+      "example_detail": "Use Trigger effect and Censor this part independently. Keep clear during the effect reveals an uncensored part. See [how to set up reverse mode](../guides/looks.md#show-selected-parts-through-an-obscured-frame)."
     },
     "reverse.fade_seconds": {
       "effect": "Sets how long reverse mode takes to fade the frame style in or out."
     },
+    "detector_backend.<backend>.class_suppression": {
+      "example_detail": "Read the current mapping before writing the whole setting through `config.set`. Keep the other target entries and any other rules for the same target. An empty list removes all rules for its target, including inherited ones. See [detector cutoffs and suppression](../explanations/precedence.md#detector-cutoffs-and-suppression)."
+    },
     "reverse.frame_style": {
-      "example_detail": "See [the blur strength and frame dimming comparisons](../guides/mask-coverage.md#change-how-much-detail-shows-through)."
+      "example_detail": "Blur and pixel Strength must be finite and greater than 0. With [Style scaling](censor_scale_strategy.md) set to `feature` (the default), 7 means 7% of the frame's shorter side. With `image`, 7 means 7 thousandths of the longer side. With `none`, 7 is unscaled.\n\n**Dim by (%)** displays a percentage and stores a fraction. Enter 30 to save 0.3 and remove 30% of the frame layer's brightness. Clear areas keep their original brightness.\n\nSee [the blur strength and frame dimming comparisons](../guides/mask-coverage.md#change-how-much-detail-shows-through)."
+    },
+    "reverse.person_windows.evidence_min_prob": {
+      "example_detail": "With the shipped cutoff of 0.40, a body-part score must reach 0.40 to count as evidence inside a person outline. This requirement is separate from window activation, explicit trigger confidence and the segmentation model's confidence."
     },
     "reverse.trigger.hold_seconds": {
-      "effect": "Sets how long the reverse-mode frame style stays active after the last trigger."
+      "effect": "Sets how long the video background stays obscured after a trigger detection or the end of a visible activating window."
     },
     "reverse.trigger.labels": {
-      "effect": "Selects the labels whose detections switch on the reverse-mode frame style."
+      "effect": "Selects which detections activate the background above the trigger confidence. Visible activating windows and censored boxes apply independently.",
+      "example_detail": "Every censored part follows the reverse censor selection. An explicit list needs at least one part. A per-part trigger override wins over this list and the box rules."
     },
     "reverse.windows.<label>.censor_shape": {
       "effect": "Sets the outline of the area that stays visible around this label in reverse mode.",
       "label": "Window shape"
     },
     "shot_cut_detection_enabled": {
-      "cost_note": "A new shot-cut scan may also be needed.",
+      "cost_note": "Turning scanning on can require a shot-cut scan. Turning it off skips that scan and its cached results.",
       "example_detail": "See [the one-track and shot-cut examples](../guides/short-gaps.md#what-counts-as-a-gap)."
     },
     "shot_cut_threshold": {
-      "cost_note": "A new shot-cut scan may also be needed."
+      "cost_note": "Changing the threshold can require a new shot-cut scan. Compatible raw part detections can still be reused.",
+      "example_detail": "The shipped value is 0.40. The scan uses the exact threshold, so 0.4004 and 0.40 have different cached scans. Zero is a valid threshold. Use the shot-cut detection switch to turn scanning off."
     },
     "type_default_shapes.<style_type>": {
       "example_detail": "See [the shape and padding comparisons](../guides/mask-coverage.md#change-the-outline-or-add-room-at-the-edges)."

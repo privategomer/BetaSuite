@@ -5,7 +5,7 @@
 // Files come in by the add buttons, a watched folder, or a drop on the
 // window.
 import { getCurrentWebview } from '@tauri-apps/api/webview';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { abortBenchmark, measureLibraryScroll } from '../benchmark';
 import { isEngineError, type EngineError } from '../engine/client';
 import { onEvent } from '../engine/events';
@@ -17,24 +17,36 @@ import { labelName } from '../i18n/labels';
 import { describeError, log } from '../log';
 import {
   addFiles, addFolder, listFolders, listItems, pickFiles, pickFolder, removeFolder, rescan, videoTypes,
-  type Filters, type Folder, type Item, type Kind, type OutputState, type Sort, type Status,
+  type Filters, type Folder, type Item, type Kind, type ListPage, type OutputState, type Sort, type Status,
 } from './api';
 import { ItemDrawer } from './ItemDrawer';
 import { LibraryOptions } from './LibraryOptions';
 import { formatBytes, lookName, MEDIA_EXTENSIONS, statusName, typeName, typeWhy } from './names';
+import type { LibraryPhotoSession } from './photos';
 import { QueuePanel } from './QueuePanel';
 import { RunBar } from './RunBar';
 import { Thumb } from './Thumb';
 
 const PAGE = 100;
+const MAX_PAGE = 500;
+const NO_ITEMS: readonly Item[] = [];
+const SCROLL_PANES = '.library-table-wrap, .library-side, .item-drawer';
 const STATUSES: readonly Status[] = [ 'new', 'queued', 'processing', 'done', 'failed' ];
 const OUTPUTS: readonly OutputState[] = [ 'present', 'missing', 'none' ];
 const SORTS: readonly Sort[] = [ 'name', 'added_at', 'size', 'status' ];
 const KINDS: readonly Kind[] = [ 'video', 'photo' ];
 
+export interface PlaybackOrigin {
+  readonly surface: 'drawer' | 'queue';
+  readonly control: HTMLButtonElement;
+}
+
 interface LibraryViewProps {
+  readonly active?: boolean;
+  readonly returnOrigin?: PlaybackOrigin | null;
   readonly refreshMs: number | null;
-  readonly onPlay: ( path: string ) => void;
+  readonly onPlay: ( path: string, origin: PlaybackOrigin ) => void;
+  readonly onViewPhoto?: ( session: LibraryPhotoSession, origin: PlaybackOrigin ) => void;
   readonly onHelp: OpenHelp;
 }
 
@@ -43,29 +55,26 @@ function dateText( seconds: number ): string {
     .format( new Date( seconds * 1000 ) );
 }
 
-function FoldersPanel( { onProblem }: { onProblem: ( error: EngineError ) => void } ) {
+function FoldersPanel( { onFailure, scanGeneration }: { onFailure: ( error: unknown ) => void; scanGeneration: number } ) {
   const [ folders, setFolders ] = useState<readonly Folder[]>( [] );
   const [ byFolder, setByFolder ] = useState( false );
   const [ generation, setGeneration ] = useState( 0 );
 
   useEffect( () => onEvent( 'catalog.changed', () => { setGeneration( ( value ) => value + 1 ); } ), [] );
   useEffect( () => {
-    listFolders().then( setFolders, ( error: unknown ) => { log.warn( `catalog.folders: ${describeError( error )}` ); } );
-  }, [ generation ] );
+    let live = true;
+    listFolders().then( values => { if ( live ) { setFolders( values ); } },
+      ( error: unknown ) => { log.warn( `catalog.folders: ${describeError( error )}` ); } );
+    return () => { live = false; };
+  }, [ generation, scanGeneration ] );
 
-  const fail = ( error: unknown ) => {
-    log.warn( `folder change failed: ${describeError( error )}` );
-    if ( isEngineError( error ) ) {
-      onProblem( error );
-    }
-  };
   const add = () => {
     pickFolder( t( 'library.folder_dialog' ) ).then( async ( path ) => {
       if ( path !== null ) {
         await addFolder( path, byFolder );
         setGeneration( ( value ) => value + 1 );
       }
-    } ).catch( fail );
+    } ).catch( onFailure );
   };
 
   return (
@@ -80,7 +89,7 @@ function FoldersPanel( { onProblem }: { onProblem: ( error: EngineError ) => voi
               {folder.type_from_folder && <span>{t( 'library.folder_types' )}</span>}
             </span>
             <button type="button" onClick={() => {
-              removeFolder( folder.folder ).then( () => { setGeneration( ( value ) => value + 1 ); }, fail );
+              removeFolder( folder.folder ).then( () => { setGeneration( ( value ) => value + 1 ); }, onFailure );
             }}>{t( 'library.folder_remove' )}</button>
           </li>
         ) )}
@@ -89,26 +98,27 @@ function FoldersPanel( { onProblem }: { onProblem: ( error: EngineError ) => voi
         <input type="checkbox" checked={byFolder} onChange={( event ) => { setByFolder( event.target.checked ); }} />
         <span>{t( 'library.folder_by_name' )}</span>
       </label>
-      <div className="folders-actions">
-        <button type="button" onClick={add}>{t( 'library.add_folder' )}</button>
-        <button type="button" onClick={() => { rescan().catch( fail ); }}>{t( 'library.rescan' )}</button>
-      </div>
+      <button type="button" onClick={add}>{t( 'library.add_folder' )}</button>
     </section>
   );
 }
 
-export function LibraryView( { onPlay, onHelp, refreshMs }: LibraryViewProps ) {
+export function LibraryView( { active = true, returnOrigin = null, onPlay, onViewPhoto, onHelp, refreshMs }: LibraryViewProps ) {
   const engine = useEngineStatus();
+  const root = useRef<HTMLElement>( null );
+  const scroll = useRef( new WeakMap<Element, { top: number; left: number }>() );
+  const drawerOrigin = useRef<HTMLButtonElement>( null );
   const table = useRef<HTMLDivElement>( null );
   const measuring = useRef( false );
-  const [ items, setItems ] = useState<readonly Item[]>( [] );
-  const [ total, setTotal ] = useState( 0 );
-  const [ pending, setPending ] = useState( 0 );
+  const [ listing, setListing ] = useState<{ query: object; page: ListPage } | null>( null );
+  const [ listError, setListError ] = useState<EngineError | null>( null );
   const [ shown, setShown ] = useState( PAGE );
   const [ sort, setSort ] = useState<Sort>( 'added_at' );
   const [ descending, setDescending ] = useState( true );
   const [ kind, setKind ] = useState<Kind | ''>( '' );
   const [ status, setStatus ] = useState<Status | ''>( '' );
+  const [ previews, setPreviews ] = useState( false );
+  const [ doneToday, setDoneToday ] = useState( false );
   const [ type, setType ] = useState( '' );
   const [ output, setOutput ] = useState<OutputState | ''>( '' );
   const [ label, setLabel ] = useState( '' );
@@ -120,13 +130,22 @@ export function LibraryView( { onPlay, onHelp, refreshMs }: LibraryViewProps ) {
   const [ problem, setProblem ] = useState<EngineError | null>( null );
   const [ notice, setNotice ] = useState<string | null>( null );
   const [ generation, setGeneration ] = useState( 0 );
+  const scanRequest = useRef<AbortController | null>( null );
+  const [ scan, setScan ] = useState<{
+    state: 'pending' | 'complete' | 'failed' | 'busy' | 'unconfirmed'; error?: EngineError;
+  } | null>( null );
+  const [ scanGeneration, setScanGeneration ] = useState( 0 );
   const [ versions, setVersions ] = useState<Readonly<Record<string, number>>>( {} );
   const ready = engine.state === 'ready';
+
+  useEffect( () => () => { scanRequest.current?.abort(); }, [] );
 
   const filter = useMemo( (): Filters => {
     const out: Filters = {};
     if ( kind !== '' ) { out.kind = [ kind ]; }
     if ( status !== '' ) { out.status = [ status ]; }
+    if ( previews ) { out.previews = true; }
+    if ( doneToday ) { out.done_today = true; }
     if ( type !== '' ) { out.type = [ type ]; }
     if ( output !== '' ) { out.output = [ output ]; }
     if ( label !== '' || look !== '' ) {
@@ -135,7 +154,82 @@ export function LibraryView( { onPlay, onHelp, refreshMs }: LibraryViewProps ) {
       if ( look !== '' ) { out.censored.looks = [ look ]; }
     }
     return out;
-  }, [ kind, status, type, output, label, look ] );
+  }, [ kind, status, type, output, label, look, previews, doneToday ] );
+  const query = useMemo( () => ( { filter, sort, descending } ), [ filter, sort, descending ] );
+  const page = ready && listing?.query === query ? listing.page : null;
+  const items = page?.items ?? NO_ITEMS;
+  const total = page?.total ?? 0;
+  const pending = page?.pending ?? 0;
+
+  const openItem = ( id: string, origin: HTMLButtonElement ) => {
+    drawerOrigin.current = origin;
+    setOpen( id );
+  };
+  const changeQuery = ( change: () => void ) => {
+    change();
+    setShown( PAGE );
+    setOpen( null );
+    setListError( null );
+    if ( table.current !== null ) { table.current.scrollTop = 0; }
+  };
+
+  // Hidden views can have their scroll offsets reset by the WebView.
+  useLayoutEffect( () => {
+    const section = root.current;
+    if ( section === null ) { return; }
+    if ( !active ) {
+      const focused = document.activeElement;
+      if ( focused instanceof HTMLElement && section.contains( focused ) ) { focused.blur(); }
+      return;
+    }
+    for ( const pane of [ section, ...section.querySelectorAll( SCROLL_PANES ) ] ) {
+      const saved = scroll.current.get( pane );
+      if ( saved !== undefined ) {
+        pane.scrollTop = saved.top;
+        pane.scrollLeft = saved.left;
+      }
+    }
+  }, [ active ] );
+
+  useLayoutEffect( () => {
+    if ( !active || returnOrigin?.surface !== 'queue' ) { return; }
+    const opener = returnOrigin.control;
+    const fallback = root.current?.querySelector<HTMLElement>( '#queue-title' );
+    ( opener.isConnected && !opener.disabled && opener.closest( 'details:not([open])' ) === null ? opener : fallback )
+      ?.focus( { preventScroll: true } );
+  }, [ active, returnOrigin ] );
+
+  const rememberScroll = () => {
+    const section = root.current;
+    if ( !active || section === null ) { return false; }
+    for ( const pane of [ section, ...section.querySelectorAll( SCROLL_PANES ) ] ) {
+      scroll.current.set( pane, { top: pane.scrollTop, left: pane.scrollLeft } );
+    }
+    return true;
+  };
+  const play = ( path: string, control: HTMLButtonElement, surface: PlaybackOrigin['surface'] ) => {
+    if ( rememberScroll() ) { onPlay( path, { control, surface } ); }
+  };
+
+  // The engine evaluates the local calendar date when it handles the query.
+  useEffect( () => {
+    if ( !active || !doneToday ) { return; }
+    let day = new Date().toDateString();
+    let timer: number;
+    const schedule = () => {
+      window.clearTimeout( timer );
+      const now = new Date();
+      if ( now.toDateString() !== day ) {
+        day = now.toDateString();
+        setGeneration( value => value + 1 );
+      }
+      const midnight = new Date( now.getFullYear(), now.getMonth(), now.getDate() + 1 );
+      timer = window.setTimeout( schedule, midnight.getTime() - now.getTime() );
+    };
+    schedule();
+    window.addEventListener( 'focus', schedule );
+    return () => { window.clearTimeout( timer ); window.removeEventListener( 'focus', schedule ); };
+  }, [ active, doneToday ] );
 
   // The catalog changed: list again soon, a few times a second at most.
   useEffect( () => {
@@ -160,36 +254,42 @@ export function LibraryView( { onPlay, onHelp, refreshMs }: LibraryViewProps ) {
   }, [] );
 
   useEffect( () => {
-    if ( !ready ) {
+    if ( !active || !ready ) {
       return;
     }
     videoTypes().then( setTypes, ( error: unknown ) => { log.warn( `video types: ${describeError( error )}` ); } );
-  }, [ ready ] );
+  }, [ active, ready ] );
 
   useEffect( () => {
-    if ( !ready ) {
+    if ( !active || !ready ) {
       return;
     }
     let live = true;
-    // The benchmark fills the same table through the catalog's allowed page sizes.
-    const listing = refreshMs === null
-      ? listItems( filter, sort, descending, 0, shown )
-      : Promise.all( [ listItems( filter, sort, descending, 0, 500 ), listItems( filter, sort, descending, 500, 500 ) ] )
-        .then( ( [ first, second ] ) => ( { ...first, items: [ ...first.items, ...second.items ] } ) );
-    listing.then( ( page ) => {
+    const limit = refreshMs === null ? shown : 1000;
+    const fetchPage = ( offset: number ) => (
+      listItems( query.filter, query.sort, query.descending, offset, Math.min( limit - offset, MAX_PAGE ) )
+    );
+    // Keep the ordinary single request and respect the server limit on deep pages.
+    const request = limit <= MAX_PAGE
+      ? fetchPage( 0 )
+      : Promise.all( [
+        fetchPage( 0 ),
+        Promise.all( Array.from( { length: Math.ceil( limit / MAX_PAGE ) - 1 }, ( _, i ) => fetchPage( ( i + 1 ) * MAX_PAGE ) ) ),
+      ] ).then( ( [ first, rest ] ) => ( { ...first, items: [ ...first.items, ...rest.flatMap( part => part.items ) ] } ) );
+    request.then( ( result ) => {
       if ( live ) {
-        setItems( page.items );
-        setTotal( page.total );
-        setPending( page.pending );
+        setListing( { query, page: result } );
+        setListError( null );
       }
     }, ( error: unknown ) => {
       log.warn( `catalog.list failed: ${describeError( error )}` );
-      if ( live && isEngineError( error ) ) {
-        setProblem( error );
+      if ( live ) {
+        setListing( null );
+        setListError( isEngineError( error ) ? error : { code: 'unknown', params: {} } );
       }
     } );
     return () => { live = false; };
-  }, [ ready, filter, sort, descending, shown, generation, refreshMs ] );
+  }, [ active, ready, query, shown, generation, refreshMs ] );
 
   useEffect( () => {
     if ( refreshMs === null || items.length !== 1000 || total !== 1000 || table.current === null || measuring.current ) {
@@ -225,18 +325,48 @@ export function LibraryView( { onPlay, onHelp, refreshMs }: LibraryViewProps ) {
 
   // Files and folders dropped on the window (Tauri's own drag-drop events).
   useEffect( () => {
+    if ( !active ) { return; }
+    let live = true;
     const off = getCurrentWebview().onDragDropEvent( ( event ) => {
-      if ( event.payload.type === 'drop' ) {
+      if ( live && event.payload.type === 'drop' ) {
         log.info( `${String( event.payload.paths.length )} path(s) dropped` );
         add( event.payload.paths );
       }
     } );
-    return () => { off.then( ( stop ) => { stop(); }, () => undefined ); };
-  }, [ add ] );
+    return () => { live = false; off.then( ( stop ) => { stop(); }, () => undefined ); };
+  }, [ active, add ] );
 
   const chooseFiles = () => {
     pickFiles( t( 'library.files_dialog' ), t( 'library.files_filter' ), MEDIA_EXTENSIONS ).then( add, ( error: unknown ) => {
       log.warn( `pick_files failed: ${describeError( error )}` );
+    } );
+  };
+
+  const folderChangeFailed = ( error: unknown ) => {
+    log.warn( `folder change failed: ${describeError( error )}` );
+    if ( isEngineError( error ) ) {
+      setProblem( error );
+    }
+  };
+  const scanFolders = () => {
+    if ( engine.state !== 'ready' || scanRequest.current !== null ) { return; }
+    const request = new AbortController();
+    scanRequest.current = request;
+    setProblem( null );
+    setScan( { state: 'pending' } );
+    rescan( engine.pid, request.signal ).then( state => {
+      if ( request.signal.aborted ) { return; }
+      scanRequest.current = null;
+      setScan( { state } );
+      if ( state !== 'busy' ) {
+        setGeneration( value => value + 1 );
+        setScanGeneration( value => value + 1 );
+      }
+    }, ( error: unknown ) => {
+      if ( request.signal.aborted ) { return; }
+      scanRequest.current = null;
+      log.warn( `catalog.rescan: ${describeError( error )}` );
+      setScan( { state: 'unconfirmed', error: isEngineError( error ) ? error : undefined } );
     } );
   };
 
@@ -259,37 +389,70 @@ export function LibraryView( { onPlay, onHelp, refreshMs }: LibraryViewProps ) {
     ...( look === '' ? [] : [ look ] ) ] ) ].sort(), [ items, look ] );
 
   return (
-    <section className={refreshMs === null ? 'view library' : 'view library library-measuring'} aria-labelledby="library-title">
+    <section ref={root} className="view library" aria-labelledby="library-title" hidden={!active} inert={!active}
+      onScrollCapture={event => {
+        const pane = event.target;
+        if ( active && pane instanceof Element ) {
+          scroll.current.set( pane, { top: pane.scrollTop, left: pane.scrollLeft } );
+        }
+      }}>
       <div className="library-head">
         <h2 id="library-title">{t( 'library.title' )}</h2>
         <div className="library-actions">
           <button type="button" className="primary" onClick={chooseFiles}>{t( 'library.add_files' )}</button>
+          <button type="button" aria-disabled={!ready || scan?.state === 'pending'} onClick={scanFolders}>{t( 'library.rescan' )}</button>
           <button type="button" aria-expanded={folders} onClick={() => { setFolders( !folders ); }}>{t( 'library.folders' )}</button>
         </div>
       </div>
-      <p className="library-hint">{t( 'library.drop_hint' )}</p>
+      {/* A separate status row shrinks the Queue scrollport even when empty. */}
+      <p className="library-hint">
+        {scan === null && t( 'library.drop_hint' )}
+        <span role="status">
+          {scan?.state === 'pending' && t( 'library.rescan.pending' )}
+          {scan?.state === 'complete' && t( 'library.rescan.complete' )}
+        </span>
+        {( scan?.state === 'failed' || scan?.state === 'busy' || scan?.state === 'unconfirmed' ) && <span className="run-problem" role="alert">
+          {scan.error === undefined ? null : <>{errorText( scan.error )}{' '}</>}
+          {scan.state === 'failed' && t( 'library.rescan.failed' )}
+          {scan.state === 'busy' && t( 'library.rescan.busy' )}
+          {scan.state === 'unconfirmed' && t( 'library.rescan.unconfirmed' )}
+        </span>}
+      </p>
       {notice !== null && <p role="status">{notice}</p>}
       {problem !== null && <p className="run-problem" role="alert">{errorText( problem )}</p>}
-      {folders && <FoldersPanel onProblem={setProblem} />}
+      {active && folders && <FoldersPanel onFailure={folderChangeFailed} scanGeneration={scanGeneration} />}
 
+      {listError !== null && <p className="run-problem" role="alert">{errorText( listError )}</p>}
+      <div className="library-quick-filters" role="group" aria-label={t( 'library.quick_filters' )}>
+        <button type="button" aria-pressed={previews} onClick={() => { changeQuery( () => { setPreviews( !previews ); } ); }}>
+          {t( 'library.previews' )}
+        </button>
+        <button type="button" aria-pressed={doneToday} onClick={() => { changeQuery( () => { setDoneToday( !doneToday ); } ); }}>
+          {t( 'library.done_today' )}
+        </button>
+        <button type="button" aria-pressed={status === 'failed'}
+          onClick={() => { changeQuery( () => { setStatus( status === 'failed' ? '' : 'failed' ); } ); }}>
+          {statusName( 'failed' )}
+        </button>
+      </div>
       <div className="library-filters" role="group" aria-label={t( 'library.filters' )}>
         <label>
           <span>{t( 'library.kind' )}</span>
-          <select value={kind} onChange={( event ) => { setKind( event.target.value as Kind | '' ); }}>
+          <select value={kind} onChange={( event ) => { changeQuery( () => { setKind( event.target.value as Kind | '' ); } ); }}>
             <option value="">{t( 'library.any' )}</option>
             {KINDS.map( ( value ) => <option key={value} value={value}>{t( msgKey( 'library.kinds.', value ) )}</option> )}
           </select>
         </label>
         <label>
           <span>{t( 'library.col.status' )}</span>
-          <select value={status} onChange={( event ) => { setStatus( event.target.value as Status | '' ); }}>
+          <select value={status} onChange={( event ) => { changeQuery( () => { setStatus( event.target.value as Status | '' ); } ); }}>
             <option value="">{t( 'library.any' )}</option>
             {STATUSES.map( ( value ) => <option key={value} value={value}>{statusName( value )}</option> )}
           </select>
         </label>
         <label>
           <span>{t( 'library.col.type' )}</span>
-          <select value={type} onChange={( event ) => { setType( event.target.value ); }}>
+          <select value={type} onChange={( event ) => { changeQuery( () => { setType( event.target.value ); } ); }}>
             <option value="">{t( 'library.any' )}</option>
             <option value="auto">{t( 'type.auto' )}</option>{/* catalog-ignore: the engine's filter token for no pinned type */}
             {types.map( ( value ) => <option key={value} value={value}>{typeName( value )}</option> )}
@@ -297,32 +460,32 @@ export function LibraryView( { onPlay, onHelp, refreshMs }: LibraryViewProps ) {
         </label>
         <label>
           <span>{t( 'library.col.results' )}</span>
-          <select value={output} onChange={( event ) => { setOutput( event.target.value as OutputState | '' ); }}>
+          <select value={output} onChange={( event ) => { changeQuery( () => { setOutput( event.target.value as OutputState | '' ); } ); }}>
             <option value="">{t( 'library.any' )}</option>
             {OUTPUTS.map( ( value ) => <option key={value} value={value}>{t( msgKey( 'library.output.', value ) )}</option> )}
           </select>
         </label>
         <label>
           <span>{t( 'library.filter_label' )}</span>
-          <select value={label} onChange={( event ) => { setLabel( event.target.value ); }}>
+          <select value={label} onChange={( event ) => { changeQuery( () => { setLabel( event.target.value ); } ); }}>
             <option value="">{t( 'library.any' )}</option>
             {labels.map( ( value ) => <option key={value} value={value}>{labelName( value )}</option> )}
           </select>
         </label>
         <label>
           <span>{t( 'library.filter_look' )}</span>
-          <select value={look} onChange={( event ) => { setLook( event.target.value ); }}>
+          <select value={look} onChange={( event ) => { changeQuery( () => { setLook( event.target.value ); } ); }}>
             <option value="">{t( 'library.any' )}</option>
             {looks.map( ( value ) => <option key={value} value={value}>{lookName( value )}</option> )}
           </select>
         </label>
         <label>
           <span>{t( 'library.sort' )}</span>
-          <select value={sort} onChange={( event ) => { setSort( event.target.value as Sort ); }}>
+          <select value={sort} onChange={( event ) => { changeQuery( () => { setSort( event.target.value as Sort ); } ); }}>
             {SORTS.map( ( value ) => <option key={value} value={value}>{t( msgKey( 'library.sort.', value ) )}</option> )}
           </select>
         </label>
-        <button type="button" aria-pressed={descending} onClick={() => { setDescending( !descending ); }}>
+        <button type="button" aria-pressed={descending} onClick={() => { changeQuery( () => { setDescending( !descending ); } ); }}>
           {descending ? t( 'library.descending' ) : t( 'library.ascending' )}
         </button>
       </div>
@@ -364,9 +527,13 @@ export function LibraryView( { onPlay, onHelp, refreshMs }: LibraryViewProps ) {
                       onChange={() => { toggle( item.item ); }}
                     />
                   </td>
-                  <td><Thumb item={item.item} name={item.name} version={versions[ item.item ] ?? 0} /></td>
+                  <td><Thumb item={item.item} name={item.name} version={versions[ item.item ] ?? 0} active={active} /></td>
                   <td>
-                    <button type="button" className="link" onClick={() => { setOpen( item.item ); }}>{item.name}</button>
+                    <button type="button" className="link" onClick={event => { openItem( item.item, event.currentTarget ); }}>{item.name}</button>
+                    {previews && <div>
+                      <button type="button" className="link" aria-label={t( 'library.view_item_previews', { name: item.name } )}
+                        onClick={event => { openItem( item.item, event.currentTarget ); }}>{t( 'library.view_previews' )}</button>
+                    </div>}
                     {item.kind === 'photo' && <span className="chip">{t( 'library.photo_badge' )}</span>}
                     {item.availability !== 'present' && (
                       <span className="item-why">{t( msgKey( 'availability.', item.availability ) )}</span>
@@ -398,19 +565,33 @@ export function LibraryView( { onPlay, onHelp, refreshMs }: LibraryViewProps ) {
               ) )}
             </tbody>
           </table>
-          {items.length === 0 && ready && <p className="queue-empty">{total === 0 && pending === 0 ? t( 'library.empty' ) : t( 'library.none_match' )}</p>}
+          {items.length === 0 && page !== null && <p className="queue-empty">
+            {Object.keys( filter ).length === 0 && pending === 0 ? t( 'library.empty' ) : t( 'library.none_match' )}
+          </p>}
           {pending > 0 && <p role="status">{t( 'library.pending', { count: pending } )}</p>}
           {items.length < total && (
             <button type="button" onClick={() => { setShown( shown + PAGE ); }}>{t( 'library.more', { count: total - items.length } )}</button>
           )}
         </div>
         <div className="library-side">
-          {chosen.size > 0 && <RunBar items={[ ...chosen ]} onSubmitted={() => { setChosen( new Set() ); }} />}
-          <QueuePanel onPlay={onPlay} />
-          <LibraryOptions onHelp={onHelp} />
+          {active && chosen.size > 0 && <RunBar items={[ ...chosen ]} onSubmitted={ids => {
+            setChosen( current => new Set( [ ...current ].filter( id => !ids.includes( id ) ) ) );
+          }} />}
+          <QueuePanel active={active} onPlay={( path, control ) => { play( path, control, 'queue' ); }} />
+          {active && <LibraryOptions onHelp={onHelp} />}
         </div>
       </div>
-      {open !== null && <ItemDrawer item={open} onPlay={onPlay} onClose={() => { setOpen( null ); }} />}
+      {open !== null && <ItemDrawer key={open} item={open} active={active}
+        returnFocus={returnOrigin?.surface === 'drawer' ? returnOrigin.control : null}
+        onPlay={( path, control ) => { play( path, control, 'drawer' ); }} onViewPhoto={( selection, control ) => {
+        if ( rememberScroll() ) {
+          onViewPhoto?.( { selection, items, total, fetchPage: offset => listItems( filter, sort, descending, offset, PAGE ) },
+            { control, surface: 'drawer' } );
+        }
+      }} onClose={() => {
+        setOpen( null );
+        drawerOrigin.current?.focus( { preventScroll: true } );
+      }} />}
     </section>
   );
 }

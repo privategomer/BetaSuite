@@ -13,7 +13,7 @@ where the reasoning lives.
 - [Where data lives: `BETASUITE_DATA_ROOT`](#where-data-lives-betasuite_data_root)
 - [Detector backend](#detector-backend)
 - [Detection sampling](#detection-sampling)
-- [Confidence and the three gates](#confidence-and-the-three-gates)
+- [Detection and label thresholds](#detection-and-label-thresholds)
 - [Geometry sanity filter](#geometry-sanity-filter)
 - [Class suppression](#class-suppression)
 - [Cross-size dedup](#cross-size-dedup)
@@ -75,14 +75,18 @@ clip-a1b2c3d4e5f6a7b8-320-9-d5418a7-c3bd954-e1638.mp4
                      sizes fps
 ```
 
-Three independent stages produce the output, so each gets its own key.
-Changing one invalidates exactly that stage:
+Three keys identify the inputs to raw detection, censoring and video encoding.
+A new result can reuse work from earlier stages when their inputs still match.
 
 | Key | Covers | Changing it means |
 |---|---|---|
-| `d<6>` **detection** | backend, model variant, detection size, sample fps, `global_min_prob`, the backend's own detection tunables | re-detect |
-| `c<6>` **censor** | every per-label setting, tracking, suppression, styles, overlap strategy, geometry filter, dedup, structure profiles, style dwell, shot-cut settings | re-render from the cached detections |
-| `e<4>` **encode** | codec, CRF, preset, container | re-encode only |
+| `d<6>` **detection** | backend, model variant, detection size, sample fps, `global_min_prob`, the backend's own detection tunables | find parts again and make a new result |
+| `c<6>` **censor** | effective label tuning, tracking, suppression, styles and sticker contents, overlap, geometry, dedup, structure profiles, shot settings and applicable person-mask identity | redraw the result using compatible detections |
+| `e<4>` **encode** | codec, CRF, preset, container | reuse compatible detections and draw and encode new video chunks as needed |
+
+[Shot scans](#shot-cut-detection) and [person masks](#person-segmentation)
+have their own caches. See [what the updated caches rebuild](docs/explanations/regeneration.md#what-the-updated-caches-rebuild)
+for the cost on the first relevant run after upgrading.
 
 `../output/cache/run_keys/<kind>-<key>.json` holds each key's full
 expansion, so a filename from months ago can be decoded back into the
@@ -135,11 +139,12 @@ changes rendered output, add it to `censor_identity()` and to that file.
 
 ## Local config: your own settings
 
-`betaconfig.py` is the shipped defaults. Do not edit it. Your own
-values (this computer's encoder, a terminal palette, a batch size) go in
-**`betaconfig_local.py`**, beside `betaconfig.py` in the repo folder.
-Git ignores it, a fresh clone has none (setup creates one holding only
-a header), and it holds only the settings you changed. The one rule:
+`betaconfig.py` is the shipped defaults. Put your own values in
+**`betaconfig_local.py`** in the [settings folder](#where-data-lives-betasuite_data_root).
+The desktop app and CLI read that same file by default.
+`python tools/setup/local_config.py show` prints the active filename.
+With [the opt-in 1.x layout](SETUP.md#use-the-1x-layout-in-place), the default
+local file sits beside `betaconfig.py` in the source checkout.
 
 > Copy a setting into `betaconfig_local.py` to change it. Delete the
 > line to go back to the default.
@@ -157,12 +162,11 @@ Precedence, lowest first:
 
     betaconfig.py  <  betaconfig_local.py  <  command-line flags
 
-**What it may set.** Any setting `betaconfig.py` has. A name it does not
-have is an error with the closest real name (`render_worker` gets "did
-you mean render_workers?"), since nothing would read it. That includes
-tuning settings: a local `min_prob` is allowed. The cost is that two
-people's runs can now differ for a reason outside git, so the
-difference is made visible instead of banned (see below).
+**What it may set.** Use a supported configuration key at the scope where
+it applies. An unknown top-level name is reported with a suggestion when
+available. For example, `render_worker` suggests `render_workers`. Use
+[the label threshold scopes](#detection-and-label-thresholds) when setting
+`min_prob` or `min_prob_continue`.
 
 **How a value merges.**
 
@@ -212,6 +216,15 @@ that does not parse is skipped and printed when anything imports
 `betaconfig`, and stops `betatv.py` at validation with the file's name
 and line. Importing never fails because of it, since every tool imports
 `betaconfig`, including the one that explains the problem.
+
+For a rejected override, correct the reported setting or remove it to use
+the next applicable value. A quoted number such as
+`global_min_prob = "0.12"` is a string. Use an unquoted finite number in
+the allowed range, such as `global_min_prob = 0.12`, then run
+`python tools/setup/local_config.py check`. For threshold conflicts,
+the CLI and desktop Settings show both values and the exact setting
+paths that supplied them, including inherited values. In All Settings,
+search for the reported path to find and repair a saved override.
 
 **Working with it.**
 
@@ -286,8 +299,7 @@ or, without opening the file:
 python tools/setup/local_config.py set "items_to_censor=['exposed_vulva', 'exposed_breast']"
 ```
 
-**A real one.** One user's whole file, as a template. Each line is a
-choice the shipped defaults leave to you; copy the ones you want.
+**Example.** Copy the choices you want to override.
 
 ```python
 # BetaSuite local config: your own settings, kept out of git.
@@ -300,7 +312,8 @@ items_to_censor = [ 'exposed_vulva', 'exposed_breast' ]
 
 reverse = {
     'windows': {
-        'face_femme': { 'width_area_safety': 1.0, 'height_area_safety': 1.0, 'censor_shape': 'ellipse',
+        'face_femme': { 'activates_background': True, 'width_area_safety': 1.0,
+                        'height_area_safety': 1.0, 'censor_shape': 'ellipse',
                         'censor_style': { 'type': 'show', 'feather': 0.3 } },
     },
     'person_windows': { 'enabled': True },
@@ -368,9 +381,9 @@ What each part does:
 | lines | effect |
 |---|---|
 | `console_palette`, `log_level` | taste: colors without red against green, and a log file that keeps debug lines |
-| `model_variant = '640m'` | the larger model (103 MB, a manual download, see SETUP.md). The dict merges, so the rest of `nudenet_v3`'s block stays as shipped |
-| `items_to_censor` | what gets a censor. Everything else detected is a suppression or promotion signal only |
-| `reverse` | reverse mode, when turned on (`--reverse on`, or `'enabled': True` here): only a woman's face and whole male bodies show through the obscured frame. Both dicts merge into the shipped block, so the frame style, trigger and fade stay as shipped |
+| `model_variant = '640m'` | selects the larger model. Install it in **Models** or follow the [source model setup](SETUP.md#6-models). Other NudeNet settings are inherited |
+| `items_to_censor` | selects parts to censor. Other detections can supply evidence for promotion, suppression, and reverse-mode decisions |
+| `reverse` | with reverse mode enabled, a visible Female face window can activate the background. Qualifying whole-person outlines are shown separately. The frame style, trigger settings and fade are inherited |
 | `item_overrides` | the shipped style mixes with sticker entries added. A `censor_style` list replaces the shipped one whole, so the list has every entry, not only the stickers. The sticker folders must hold your own `.png` files first |
 | the hardware section | written by setup and `tune_machine.sh`, so it fits one machine; measure yours rather than copying these |
 
@@ -450,9 +463,9 @@ Three variables move one kind each. Each must be an absolute path:
 - `BETASUITE_OUTPUT_DIR`: the folders runs write to
 
 `BETASUITE_DATA_ROOT` uses a 1.x tree instead: a folder holding
-`resources/` and `output/` laid out as 1.x had them, with
-`betaconfig_local.py` beside `betaconfig.py`. Every path is then exactly
-the 1.x one under that folder. It must be an absolute path to an
+`resources/` and `output/` laid out as 1.x had them. The model, media,
+cache and log paths resolve within that tree. The local config stays beside
+`betaconfig.py` unless overridden. The data root must be an absolute path to an
 existing folder, and it cannot be combined with the three variables
 above. A relative value, `~`, or a missing folder stops the run with an
 error naming the variable.
@@ -615,20 +628,6 @@ python3 tools/bench/betabench.py detect --batch-sizes 1 2 4 8
 > `-batch2`. Fixed, with a test that asserts both the invariance and
 > that the batching actually happens.
 
-### `candidate_floor` (nudenet_v3, per-backend)
-
-The per-anchor score an output has to reach to be considered for NMS at
-all.
-
-**The analogy.** A first-pass sift before the real sorting. Set too
-high, you throw away things the second pass would have kept; set too
-low, the second pass has to sort through a pile of gravel.
-
-**What you see.** Below about 0.15 you get noticeably more work per
-frame and more marginal detections reaching `global_min_prob`. Above
-about 0.35 you start losing genuine low-confidence detections that
-hysteresis could otherwise have rescued.
-
 ### `nms_iou` (nudenet_v3, per-backend)
 
 How much two boxes must overlap before non-maximum suppression drops the
@@ -642,7 +641,7 @@ lower-scoring one. 0.45 is NudeNet's own default.
 **`'agnostic'`**: the highest-scoring detection suppresses any
 overlapping box regardless of label. NudeNet's own upstream behaviour.
 
-**The analogy.** Two witnesses describing the same corner of a room.
+**Margin example.** Two witnesses describing the same corner of a room.
 Class-agnostic NMS says only one of them may speak. Per-class NMS lets
 both speak and leaves it to a later, better-informed judge, which is
 what `class_suppression` is, with per-pair thresholds and a confidence
@@ -768,50 +767,37 @@ MB. One batch ahead is the least that hides the decode.
 
 ### `global_min_prob`
 
-A hard floor applied to **every** raw detection, inside the adapter,
-before any per-label `min_prob` ever sees it. **0.12**.
+NudeNet 320n and 640m and the RetinaNet backend keep raw scores
+**strictly above** this value for every label. The shipped value is
+**0.12**. Set `global_min_prob` in `betaconfig_local.py` to a finite
+number from zero up to, but excluding, one. Zero keeps all positive
+scores. The floor governs extraction and admission, including NudeNet's
+score filtering in both NMS modes.
 
-**What you see.** Nothing below this can be censored, no matter what a
-label's own `min_prob` says. A per-label `min_prob` at or below this
-value can never reject anything, which validation treats as an error
-rather than letting it sit there as a silent no-op.
+To upgrade an old local file, remove the retired `candidate_floor` entry
+inside `detector_backend['nudenet_v3']`. The loader reports the file,
+line, key and value, ignores that entry, and keeps the neighboring
+overrides. Set a global value separately if you intend it to apply to
+every detector and label.
 
-Lowering it lets more marginal detections reach the per-label gates,
-more work, and more for those gates to filter. Raising it is a blunt
-instrument; prefer per-label `min_prob`.
+Lowering the floor admits more boxes for later decisions and can increase
+processing time. Keep it below the default starting cutoff and the
+effective label starting and enabled continuation thresholds. Validation
+checks the relevant variants and reverse scopes. Reverse trigger and
+person-evidence thresholds must be at least the floor. To adjust one
+label, change its `min_prob` in the intended scope.
 
-**This is a real floor, and it is easy to mistake for a per-label one.**
-If a label's `min_prob` already sits near `global_min_prob`, lowering
-that label's value further changes nothing, everything between the two
-was already discarded upstream. At `nudenet_v3/640m`, `exposed_breast`
-had a `min_prob` of 0.37 against a score distribution whose 1st
-percentile was 0.228: the label gate was doing essentially no work, and
-the only setting that could admit more detections was this one.
-
-`global_min_prob` is part of the **detection cache key**, so changing it
-invalidates every cached detection and forces a full re-detect. That is
-the honest cost of the change, and the reason to prefer per-label
-`min_prob` whenever the label gate is the one actually binding.
-
-> **Changed:** lowered from 0.20 to 0.12, to admit the low-score
-> detections behind "obvious content gets nothing at all". Watch the
-> false-positive rate after this change; if it rises more than the
-> recall gain is worth, raise it back toward 0.16 rather than putting
-> the per-label gates back up.
+The detection key includes the exact floor and, for NudeNet, the exact
+`nms_iou`. On upgrade both detectors detect and render again once.
+Old keys could group different cutoffs together. Previous outputs,
+history and cache files remain available.
 
 ---
 
-## Confidence and the three gates
-
-A detection passes through three separate confidence gates. Getting them
-confused is the most common source of "why is my `min_prob` doing
-nothing".
+## Detection and label thresholds
 
 ```
   raw model output
-        │
-        ▼
-  candidate_floor      ← per anchor, nudenet_v3 only, before NMS
         │
         ▼
   global_min_prob      ← every detection, every label, inside the adapter
@@ -826,6 +812,22 @@ nothing".
 ### `default_min_prob` and per-label `min_prob` (per-backend)
 
 The confidence a detection needs before it can start a censor track.
+Its score must exceed the threshold. Set the cutoff below `1` because
+even a score of `1` cannot exceed it. If a local setting contains `1`,
+lower it or reset it to inherit the cutoff. The default, backend and model
+variant supply `min_prob` and `min_prob_continue` independently, in that
+order. An active reverse window or censored label overrides only the
+keys it sets. Validation checks the resulting pair for every model
+variant, including labels with no shared look.
+
+The engine applies these confidence thresholds before profile tracking.
+The settings editor and generated reference omit both fields from
+video-type profiles. An old local profile that still sets either field
+gets a validation error at that path. Remove the entry and keep any
+supported profile settings, such as `track_max_gap`. To change admission
+for a label, use the detector's or model variant's `item_overrides`, or
+the applicable reverse window or censor override. That threshold then
+applies to the chosen scope across video types.
 
 **What you see.** Raising it removes marginal detections, fewer false
 positives, more missed frames. Lowering it does the reverse. This is the
@@ -867,7 +869,7 @@ one gate  ON  OFF   ON  OFF   ON   ON  OFF   ON        ← flicker
 two gates ON   ON   ON   ON   ON   ON   ON   ON        ← steady
 ```
 
-A detection below `min_prob` but at or above `min_prob_continue` may
+A detection at or below `min_prob` but above `min_prob_continue` may
 extend a track that already exists. It can never **start** one, so a
 low-confidence false positive still cannot appear out of nowhere.
 
@@ -875,8 +877,9 @@ low-confidence false positive still cannot appear out of nowhere.
 `min_prob`. Too close to `min_prob` and it does nothing; too close to
 `global_min_prob` and a track can coast on noise for a long time.
 `betabench hysteresis` proposes the midpoint. Validation rejects a value
-above `min_prob` (that inverts the mechanism) or at or below
-`global_min_prob` (nothing that low ever reaches it).
+above `min_prob` or at or below `global_min_prob`. The continuation
+threshold may equal the effective start threshold. Use `None` to
+disable continuation, including when a less specific scope enables it.
 
 ---
 
@@ -968,7 +971,7 @@ p99 × 1.25) on a 1080p frame:
 | torso misfire | 40.0% | dropped |
 
 And it is the common case, not an edge one: on a real 10-file run the
-largest detection of **every** censored label sat 2.0–4.1× above its own
+largest detection of **every** censored label sat 2.0× to 4.1× above its own
 suggested cap.
 
 | action | what happens |
@@ -1022,13 +1025,33 @@ separates a discriminating bound from a blunt one:
   action setting makes that a good bound
 
 On the current 10-file corpus every candidate lands in the second
-category (median 1.1–1.5× past the bound), which is why **no geometry
+category (median 1.1× to 1.5× past the bound), which is why **no geometry
 bounds are set in the shipped config.** The filter is now safe to enable;
 the data does not yet justify a bound.
 
 ---
 
 ## Class suppression
+
+In the desktop app, open **Settings → Other → Advanced → Label suppression**.
+You can also search for Label suppression in All settings. Choose the
+detector, then add a rule for the label to suppress. Set **Suppressed by**,
+the score condition and minimum overlap. For **Confidence advantage**,
+enter a margin. **Both above their cutoffs** shows the effective value for
+each label when the detector and variant are active and the draft is valid.
+Choose the link for a part, such as **Edit Covered breasts cutoff**, to jump
+to the setting supplying that value. A cutoff can affect which detections are
+suppressed even when no censor is applied directly to that part.
+Expand **Source** to see which overrides are in effect. See
+[cutoff precedence](docs/explanations/precedence.md#detector-cutoffs-and-suppression).
+
+Select **Require a unique match** to require exactly one eligible detection
+on each side of the pair. Leave all variants unchecked to apply the rule to
+every variant. **Remove** removes a rule, including a shipped rule.
+**Reset to default** restores the shipped rules for that detector. Review
+the draft and choose **Apply** to save it, or discard it to keep the saved
+behavior. Existing 640m face rules display their equivalent score condition,
+unique matching and variant. Editing those controls saves the expanded rule.
 
 ```python
 'class_suppression': {
@@ -1042,9 +1065,103 @@ Reads as: **`exposed_breast` is suppressed by `covered_breast` when a
 `covered_breast` detection at the same instant overlaps it by at least
 0.55 IoU AND outscores it by at least 0.10.**
 
-Both thresholds are required. A missing `margin` would fall back to 0.0,
-the loosest possible gate, not a neutral "off", so validation rejects
-a rule without one.
+Every rule names a different `suppressed_by` label and sets `min_iou`
+between 0 and 1 inclusive. Both detections must occur at the same instant.
+Equality at the overlap limit counts. Set one rule per directed pair.
+
+- `condition='margin'` (default) requires `margin` from 0 to 1 inclusive.
+  The suppressor's score minus the target's score must reach that value.
+  Zero allows ties
+- `condition='both_above_threshold'` requires each original score to exceed
+  that label's effective `min_prob`. Omit `margin` for this condition
+- `require_unique_match=True` requires each box to have exactly one eligible
+  partner for this rule. The default is false. All matches use the original
+  candidates, including labels you have chosen to leave visible
+- `variants` limits a rule to a nonempty list of distinct model variants
+  for this backend. Omit the list for all variants or for RetinaNet
+
+BetaSuite checks every model variant before saving. It rejects a loop
+when all its rules can match at once and remove every box in the loop.
+For example, the shipped NudeNet rule lets a covered breast detection
+scoring 0.90 suppress an overlapping exposed breast detection scoring
+0.60. A rule in the opposite direction using both cutoffs could then
+remove the covered detection too. A unique match still allows this
+when there is one box of each kind.
+
+Remove one of the listed rules or apply the opposing rules to different
+variants. Two zero margins can both match a tie. Two positive margins
+are safe together because each would require a different higher score.
+If you edit the local file by hand, repair any reported loop before running.
+
+Through `config.set`, write the entire
+`detector_backend.nudenet_v3.class_suppression` setting. Read it first with
+`config.get` and keep the other saved target entries and sibling rules.
+The example below shows just the entry to add or edit in that mapping.
+For a target that already has rules, retain its other rules in the list
+and replace any existing rule for the same pair. Use an empty list for a
+target to remove all its rules, including inherited ones. Omitting a target
+can drop its saved override and restore its shipped rule.
+
+```json
+{
+  "exposed_breast": [{
+    "suppressed_by": "covered_breast",
+    "condition": "both_above_threshold",
+    "min_iou": 0.5,
+    "require_unique_match": true,
+    "variants": ["320n"]
+  }]
+}
+```
+
+Set `detector_backend.nudenet_v3.item_overrides.exposed_breast.min_prob`
+and `detector_backend.nudenet_v3.item_overrides.covered_breast.min_prob`
+to 0.4. After restarting, check the saved rule with `config.get`. At 320n,
+one exposed box scoring 0.9 and one covered box scoring 0.6 at IoU 0.5
+leave the original covered box and score. Raising its cutoff to 0.6
+keeps both candidates at suppression. A second eligible partner on
+either side also keeps both. At 640m this rule has no effect.
+
+Variant overrides take precedence over backend cutoffs. Active reverse
+window or censor overrides apply last. Structure profiles affect tracking
+after admission. The raw detection floor stays independent at 0.12 by
+default. Run `python3 tools/analysis/dump_config.py` to check the active
+rules and cutoffs.
+
+NudeNet 640m has one additional rule under `face_femme`:
+
+```python
+{ 'suppressed_by': 'face_masc', 'condition': '640m_face_thresholds', 'min_iou': 0.975 }
+```
+
+This saved shorthand means `both_above_threshold` with
+`require_unique_match=True` and `variants=['640m']`. It accepts only
+the suppression label and overlap alongside the condition. At the same instant, both
+scores must strictly exceed their effective `min_prob` values (Female
+face 0.30, Male face 0.14 by default). Each box must have exactly one
+eligible counterpart with intersection over union at least `min_iou`.
+The pair keeps the original Male face score and box. Selecting only
+Female face leaves that pair uncensored. The surviving detection still
+has to qualify independently for a reverse trigger or a person window.
+Below the overlap cutoff, each detection stays eligible for its own
+label. This preserves Female face coverage when the boxes nearly match,
+including coverage between video samples. An explicit `min_iou` of
+0.95 still applies if configured.
+
+Set a different Male face cutoff in
+`detector_backend['nudenet_v3']['variants']['640m']['item_overrides']['face_masc']`.
+This changes rendering, including decisions that use an unselected face
+as evidence.
+
+**Seeded style compatibility.** Earlier 640m runs in both NMS modes
+skipped a random draw for a Male face scoring at or below 0.15. To keep
+the same sticker choices and weighted effects for unrelated labels,
+the renderer reconstructs those draw positions in a separate sequence.
+The archived 0.15 records how those runs consumed random numbers.
+It cannot change effective settings, discard detections or remove boxes
+from tracking or rendering. For example, a Male face scoring 0.145
+clears the shipped raw and label thresholds and keeps its original
+score and geometry even when its draw is absent from that sequence.
 
 Rules are **per-backend**, resolved as
 `detector_backend[<name>]['class_suppression']` →
@@ -1092,7 +1209,8 @@ stricter than the raw data alone would support.
 python3 tools/bench/betabench.py suppression
 ```
 
-reports the per-pair IoU and score-margin distributions and proposes
+retains rules with individual cutoffs, variant limits or unique matching.
+For ordinary margin rules it reports the per-pair distributions and proposes
 both thresholds: `min_iou` at the valley between the side-by-side and
 same-spot clusters, and `margin` as the median lead the suppressor holds
 on the same spot. A pair with no same-spot cluster gets no suggestion,
@@ -1332,6 +1450,12 @@ included. Nothing touches `betaconfig.py`.
 
 ## Class promotion
 
+Photos and videos combine all detection sizes for a frame, remove
+cross-size duplicates, then apply promotion, geometry limits, relevance
+and suppression in that order. An unselected part can supply evidence
+without being drawn. A photo must clear the label's starting threshold
+because it has no track to continue.
+
 Suppression's inverse. Suppression *drops* a detection when a competing
 label says it is something else; promotion *relabels* a detection when
 corroborating evidence says it is something more specific.
@@ -1456,6 +1580,10 @@ of "lacked evidence" with no visible change means the evidence gate is
 doing its job or is too tight; loosen `min_source_overlap` first. Lots
 of promotions over clothing means the evidence is too loose; raise the
 evidence `min_prob`.
+
+Omit `min_prob` on the promotion rule or any evidence entry to accept
+every surviving score for that check. An explicit value at or below
+`global_min_prob` has the same effect and produces a startup warning.
 
 **Two interactions worth knowing before tuning.**
 
@@ -1621,7 +1749,7 @@ land on two different tracks.
 ### `default_position_smoothing` (per-label: `position_smoothing`)
 
 How much of each new detection's raw position is used. **0.65**. Range
-0–1.
+0 to 1.
 
 **The analogy.** Steering. 1.0 is a direct linkage, every twitch of the
 detector reaches the wheels. 0.1 is heavy power steering: smooth, and
@@ -1661,14 +1789,14 @@ is being left behind.
 ### Position and size smoothing
 
 `position_smoothing` moves where the box **is**. `size_smoothing` moves
-how **big** it is. They are the same kind of number on the same 0–1
+how **big** it is. They are the same kind of number on the same 0 to 1
 scale, and for a long time they were the same number, which is what made
 censors flicker.
 
 #### `default_size_smoothing` (per-label: `size_smoothing`)
 
 How much of each new detection's raw width and height is used. **Defaults
-to `position_smoothing / 3`.** Range 0–1.
+to `position_smoothing / 3`.** Range 0 to 1.
 
 **The analogy.** A camera with image stabilisation. Panning to follow a
 person is what the stabiliser is *supposed* to pass through, that is
@@ -1832,7 +1960,7 @@ gap <= track_max_gap?
 
 A `track_max_gap` tighter than the label's `interpolation_max_gap` makes
 that interpolation tuning partly moot, which validation flags. Real
-footage showed 88–97% of track resets were gap-blocked rather than
+footage showed 88% to 97% of track resets were gap-blocked rather than
 distance-blocked, which is what motivated the auto-derivation.
 
 **What you see.** Too small: the censor jumps to a new position and
@@ -2020,6 +2148,8 @@ scoring 0.5 or more is drawn; one scoring 0.3 is still dropped. It can
 only add boxes to what `min_track_hits` keeps, never remove one. A
 provisional detection (between `min_prob_continue` and `min_prob`)
 never confirms a track. It has no effect where `min_track_hits` is 1.
+When `confirm_score` is at or below the label's start threshold, every
+new track qualifies immediately, even with a higher hit count.
 
 **How to pick.** auto_tune's `confirm_score` stage tries 0.5, 0.6 and
 0.7 against off and recommends the strictest (highest) value that
@@ -2069,8 +2199,17 @@ nothing.
 ### `shot_cut_detection_enabled` and `shot_cut_threshold`
 
 Finds hard cuts so tracking never smooths a box across a scene change.
-**Enabled**, threshold **0.5** (Bhattacharyya distance, 0–1; higher is
-less sensitive).
+Enabled by default, with a threshold of **0.40** on the Bhattacharyya
+distance scale from 0 to 1. Higher values are less sensitive. Zero is a
+valid threshold. Set `shot_cut_detection_enabled` to `False` to skip scanning.
+
+The scan cache identifies the exact threshold, cadence and scanned range.
+For example, 0.40 and 0.4004 use separate scans. Older rounded scan files
+remain on disk for explicit inspection. The next run that needs a scan
+under the new identity scans again. This cache is separate from raw part
+detection. If the new scan selects a different profile cadence, the run
+needs detections for that cadence. The shot settings are already included
+in the censor key.
 
 **What you see.** On quick-cut compilation footage, without this, a
 tracked box can glide from one person in one shot to an unrelated person
@@ -2157,8 +2296,9 @@ skipped completely, cache read included.
 
 **Zero cuts is a measurement.** A scan that finds no cuts reports one
 shot spanning the whole window: 0 cuts per minute, 0% of runtime in short
-shots, and the profile those select. Only a scan that never ran (scanning
-off) reports nothing. Until 1.3 both came back as "nothing", so a scanned
+shots, and the profile those select. If scanning is off or usable scan
+data is unavailable, the cut count is unknown. Until 1.3 both came back as
+"nothing", so a scanned
 file with no cuts logged `configured default (no shot-cut data)` and fell
 through to the default. 13 of 56 files took that path in one preview run.
 The outcome only matched because the default was `scene`, the profile zero
@@ -2345,19 +2485,22 @@ the measured 4.7% and 23.6%, with margin on both sides. Check where your
 own footage lands before moving it: the per-file `short_shot_fraction`
 is written to every stats record.
 
-**Profiles are the fourth override tier.** Per-label settings already
-resolve through three, and a profile layers on top of all of them:
+**Tracking overrides.** For tracking settings such as `min_track_hits`
+and `confirm_score`, later entries take precedence.
 
 ```
-betaconfig.item_overrides            (shared across backends)
+global tracking defaults
   └→ detector_backend[<b>]['item_overrides']
        └→ variant overrides
-            └→ profile overrides        ← highest precedence
+            └→ profile overrides
+                 └→ active reverse window or censor overrides
 ```
 
-A profile is a **partial** override. It states only the keys it changes;
-every other setting keeps whatever the three lower tiers resolved. A
-profile that mentions `track_max_gap` does not disturb `time_safety`.
+A profile changes only the keys it sets. A profile that mentions
+`track_max_gap` leaves `time_safety` alone. The engine checks
+`min_prob` and `min_prob_continue` before tracking, so validation
+rejects those keys in profiles. Set them on the backend, model
+variant or reverse label.
 
 **Configured at the model level, not per variant.** Two variants of one
 model differ in speed and accuracy, not in how they see footage
@@ -2525,14 +2668,14 @@ detection gaps had a cut inside them. Not track confirmation:
 `interpolation_max_gap`, so nothing bridged it. Measured rendered
 coverage holes for `exposed_vulva`, by hole length:
 
-| `interpolation_max_gap` | holes | 0.5–1.5s | 1.5–3s | >3s |
+| `interpolation_max_gap` | holes | 0.5 to 1.5 s | 1.5 to 3 s | >3s |
 |---|---|---|---|---|
 | **1.0 (was)** | **15** | **8** | 4 | 3 |
 | 2.0 | 7 | 1 | 3 | 3 |
 | 4.0 | 2 | 0 | 0 | 2 |
 | **8.0 (now)** | **0** | 0 | 0 | 0 |
 
-The 8 holes in the 0.5–1.5s band are exactly the reported symptom.
+The 8 holes in the 0.5 to 1.5 s band are exactly the reported symptom.
 
 **The tier trap.** The label-level `item_overrides` said 3.6s, so that
 looked like the value to raise. It was not the value in force. The
@@ -2540,12 +2683,10 @@ looked like the value to raise. It was not the value in force. The
 selects the scene profile, so 1.0 was the effective number all along.
 Raising the label tier would have changed nothing.
 
-> Four tiers resolve per-label settings, and a profile sits on top of all
-> of them. When a setting does not seem to do anything, check which tier
-> actually owns it before changing the one you found first. The engine
-> answers that directly: `config.get` with `labels: true` lists, for each
-> label and per-label key, every tier that sets it, which one is in
-> effect, why each other one is not, and each profile's value on top.
+> A profile can override detector settings for tracking fields such as
+> `interpolation_max_gap`. Use `config.get` with `labels: true` to see
+> each label's effective settings, the tiers that set them, and each
+> profile's overrides.
 
 **Why a large value is safe here.** `cut_between()` blocks matching
 across any recorded shot cut regardless of every gap and distance
@@ -2878,7 +3019,7 @@ flips through the whole folder like a flipbook.
 | Key | Meaning |
 |---|---|
 | `type` | `blur` / `pixel` / `bar` / `sticker` / `debug` |
-| `feather` | 0–1. Soft-edge width as a fraction of the shape's shorter side |
+| `feather` | 0 to 1. Soft-edge width as a fraction of the shape's shorter side |
 | `weight` | Relative pick probability within a list. Default 1 |
 | `shape` | Overrides the item's shape for this variant only |
 | `merge` | Overrides `censor_overlap_strategy` for this variant only |
@@ -3011,7 +3152,7 @@ gap widens with strength because the margin work scales with the kernel:
 | 210 | 60 | 13.624 ms | 1.349 ms | 10.1x |
 
 And the outputs are indistinguishable at those settings: mean absolute
-difference 0.05–0.50 levels, 99th percentile 1–2, **worst single pixel
+difference 0.05 to 0.50 levels, 99th percentile 1 to 2, **worst single pixel
 anywhere 3 out of 255**. So for blur on large boxes at high strength,
 `triple_box` is the default worth reaching for and `gaussian` is the
 reference implementation to check it against.
@@ -3022,19 +3163,19 @@ A fair question once `blur_fast_approximation` is on, since that already
 makes `gaussian` cheap. Three findings, measured rather than assumed:
 
 - **Against `gaussian`, visually yes, but it is the faster one.** At
-  matched kernels in the real range (k=11–149) the two differ by ≤3/255.
+  matched kernels in the real range (k = 11 to 149) the two differ by ≤3/255.
   Removing `triple_box` would not change how output looks; it would just
-  make it ~6x more expensive to produce.
-- **Against `box`, no.** Plain `box` differs from Gaussian by 0.6–2.2
+  make it ~6x more expensive to produce
+- **Against `box`, no.** Plain `box` differs from Gaussian by 0.6 to 2.2
   levels mean at the same kernel, a visibly flatter, boxier blur. It is
   the cheapest of the three and the right pick for small regions
-  (the vulva labels, boxes around 23–40px), which is what it is used for.
+  (the vulva labels, boxes around 23 to 40 px), which is what it is used for
 - **`triple_box` is the only strictly monotonic one.** Averaged over
-  eight fixtures across k=21–401, both `gaussian` and `box` show small
+  eight fixtures across k = 21 to 401, both `gaussian` and `box` show small
   non-monotonic steps (+2% to +16%) above k≈270, where residual detail is
-  already down at 0.02–0.05 and the wiggle is invisible. Not the
+  already down at 0.02 to 0.05 and the wiggle is invisible. Not the
   `stackBlur` failure mode (that reversed 11 → 72, a 6x rise in *visible*
-  detail), so this is a curiosity rather than a reason to prefer one.
+  detail), so this is a curiosity rather than a reason to prefer one
 
 So all three earn their place: `box` for small regions, `triple_box` as
 the working default for large ones, `gaussian` as the reference.
@@ -3213,15 +3354,18 @@ unchanged byte for byte.
 | Setting | Default | What it does |
 |---|---|---|
 | `reverse['enabled']` | `False` | the switch. `--reverse on/off` overrides it for one run |
-| `reverse['frame_style']` | blur `triple_box`, strength 7, `dim` 0.4 | one style dict: `blur` (`triple_box` or `box`), `pixel` (`mosaic`, `square`) or `bar`. Strength is a percent of the frame's shorter side, so 7 is about a 76 px kernel at 1080p. Optional `dim`, 0 (off) to 1 (black): the share of brightness taken off whatever the style drew |
-| `reverse['empty_frame']` | `'passthrough'` | `'passthrough'`: untriggered frames are left clear. `'obscure'`: every frame gets the frame style |
+| `reverse['frame_style']` | blur `triple_box`, strength 7, `dim` 0.4 | **Whole-picture effect** uses one style dictionary with `blur` (`triple_box` or `box`), `pixel` (`mosaic` or `square`) or `bar`. See the strength units below. **Dim by (%)** shows 0 to 100 and stores the corresponding fraction in `dim` |
+| `reverse['empty_frame']` | `'passthrough'` | **Frames with nothing found** controls the whole-picture effect where no trigger qualifies, even if parts were detected. `'passthrough'` leaves the effect off and `'obscure'` keeps it on. Individual censors still apply |
 | `reverse['fade_seconds']` | `0.25` | fade between clear and obscured. 0 is a hard switch |
-| `reverse['trigger']['labels']` | `None` | labels whose detections switch the frame style on. `None` means every censored label, so a window (a face) never triggers by itself |
+| `reverse['trigger']['labels']` | `None` | labels whose detections can activate the background above the trigger confidence. `None` follows censored labels and an explicit list must contain at least one label |
+| `reverse['trigger']['overrides'][label]` | omitted | `True` enables qualifying detections and retained censor or Show boxes. `False` disables both sources for this label. Remove the key to inherit the list and box rules |
 | `reverse['trigger']['min_prob']` | `0.30` | a detection triggers when its score is above this. At or above `global_min_prob`, since nothing below the floor is stored |
-| `reverse['trigger']['hold_seconds']` | `0.5` | how long the frame stays obscured after each trigger detection |
-| `reverse['censor']['labels']` | `None` | labels censored inside a triggered frame, each with its own style. `None` means `items_to_censor` |
+| `reverse['trigger']['hold_seconds']` | `0.5` | how long the frame stays obscured after each trigger detection or the end of an activating window |
+| `reverse['censor']['labels']` | `None` | labels censored even on a clear background, each with its own style. `None` means `items_to_censor` |
 | `reverse['censor']['overrides']` | `{}` | `{label: keys}` for reverse mode only: any `item_overrides` key, look keys included, e.g. a different style list while the frame is blurred |
+| `reverse['censor']['inactive'][label]` | omitted | a remembered override dictionary for an uncensored label. What to hide restores it on reactivation. Dormant values have no rendering or cache cost |
 | `reverse['windows']` | `{}`: none. Which labels show through is taste, so it is yours to set; the [example local config](#example-local-config) shows `face_femme` with area safety 1.0 (twice the detection's width and height), an ellipse and feather 0.3 | `{label: entry}`, never censored. An entry of `{}` inherits every tuning key |
+| `reverse['windows'][label]['activates_background']` | `False` when omitted | `True` activates the background whenever this Show window is visible, independently of the trigger list |
 | `reverse['person_windows']['enabled']` | `False` | whole male bodies left uncensored, from [person masks](#person-segmentation) |
 | `reverse['person_windows']['male_labels']` | `face_masc`, `exposed_chest` | detections that make a person male |
 | `reverse['person_windows']['female_labels']` | `face_femme`, `exposed_breast`, `exposed_vulva` | detections that count against it |
@@ -3230,13 +3374,28 @@ unchanged byte for byte.
 | `reverse['person_windows']['track_max_gap_seconds']` | `1.0` | how long a person can go undetected and still be the same track |
 | `reverse['person_windows']['shrink']` | `0.02` | fraction of the person's shorter side trimmed off the mask edge |
 
+Blur and pixel **Strength** use [Style scaling](#censor_scale_strategy).
+With the shipped `feature` strategy, the full frame is the box, so 7 scales
+to 7% of the frame's shorter side. With `image`, 7 scales to 7 thousandths
+of its longer side. With `none`, the renderer uses 7 unscaled. For a frame
+at 1920 × 1080, those inputs to the effect are 75.6, 13.44 and 7 respectively,
+before the blur method or pixel pattern applies its own sizing rules.
+**Dim by (%)** at 40 stores `dim: 0.4` and removes 40% of the brightness from
+the frame layer at full effect. Clear windows retain the original brightness.
+
+**Keep clear during the effect** creates a window. A new window normally
+triggers while visible. Turn off **Trigger effect** to keep that window clear
+while something else activates the effect. Saved windows and explicit trigger
+lists keep their existing behavior until edited. See the [desktop reverse
+guide](docs/guides/looks.md#show-selected-parts-through-an-obscured-frame).
+
 As shipped, reverse mode has no windows and censors `items_to_censor`,
 which is empty, so turning it on with nothing else set would change no
 frame, and `betatv.py` stops before detection saying so. Mirror what you
 choose for normal mode: set `items_to_censor`, then the windows.
 
 A label is a window or censored, never both (validation error). A window
-entry takes `censor_shape`, any backend-tunable key (`min_prob`,
+entry takes `activates_background`, `censor_shape`, any backend-tunable key (`min_prob`,
 `time_safety`, `width_area_safety`, tracking and smoothing keys), and a
 `censor_style` that can only be `{'type': 'show'}`, with optional
 `feather`, `shape`, `weight` and area safety keys (a weighted list of
@@ -3345,7 +3504,12 @@ so it goes with a blur or a mosaic, not instead of one.
 
 ### When the trigger fires
 
-Two sources, merged:
+Three sources can activate the background. Their overlapping intervals merge.
+A per-label trigger override takes precedence over all three. For example,
+set `reverse['trigger']['overrides'] = {'face_femme': False}` to censor
+a selected face without activating the background. Another label can still
+activate it. A clear window restores original pixels during the effect.
+Leaving a part unselected lets the effect cover it.
 
 - **Trigger detections**: detections of a trigger label scoring above
   `trigger['min_prob']`, read **after** cross-size dedup, promotion, the
@@ -3355,21 +3519,33 @@ Two sources, merged:
   exists because detection looks only every 1/fps seconds: the target
   can be on screen for up to one interval before the first detection
   that sees it. Consecutive samples always join into one interval
-- **Censored boxes**: wherever a censored label's box is on screen, the
-  frame is obscured too, over the box's own span. A box can be there
-  with no trigger detection (it scored between its own `min_prob` and
-  the trigger's, or tracking held it through a gap longer than
-  `hold_seconds`), and a censored object in a clear frame is what reverse
-  mode exists to prevent
+- **Activating windows** use the boxes retained for display. A window
+  with `activates_background=True` and `min_prob=0.18` can activate
+  at 0.22 even when the separate trigger cutoff is 0.30. Video uses the
+  visible span after tracking, including interpolation, then adds
+  `hold_seconds`. Rejected tracks contribute nothing through this rule.
+  With the flag off or absent, a label listed in `trigger.labels` can
+  still activate through its detection score
+- **Censored boxes** activate the background for their full retained span
+  unless the part's trigger override is off. This covers gaps longer than
+  `hold_seconds` and scores below the separate trigger cutoff
 
 The fade **looks ahead**: betatv renders offline, so the fade-in
 finishes by the start of the obscured interval and the fade-out starts
 after it ends. Fades only ever add obscuring outside an interval, never
 remove it inside one.
 
-betastare has no time axis: a still is obscured when any raw detection
-of a trigger label scores above the trigger's `min_prob`, or when any
-censored label has a box.
+BetaStare checks the same three sources at a single instant. A
+continuation-only detection needs an existing video track. Hold and
+fade apply only to video. Whole-person masks use their own evidence
+cutoff of 0.40 by default. Figure previews use
+authored boxes without person segmentation. Reverse tiles force the
+frame effect on to demonstrate the look.
+
+A completed reverse run reports zero qualifying trigger intervals when
+none of these sources activated. With `passthrough` the background stayed
+clear. With `obscure` it stayed obscured. Skipped files have no new
+measurement.
 
 ### Error economics
 
@@ -3480,6 +3656,13 @@ the config check refuses to start.
 | `model_variant` | `'nano'` | which size; `model_path` overrides the file. The picture size comes with it: 312, 384 or 432 pixels square for `nano`, `small`, `medium` |
 | `min_prob` | `0.35` | person score floor |
 | `batch_size` | `None` | frames per model call. `None` picks 4 when the model runs on a GPU and 1 on the processor, the faster choice on each (below) |
+
+Both mask adapters key their caches by the exact segmentation `min_prob`.
+YOLO11-seg also keys by exact `nms_iou`. The next relevant run after
+upgrading computes the masks again once and redraws results that use
+them. Existing files stay on disk. Mask confidence controls which
+outlines qualify. Reverse `evidence_min_prob` separately controls which
+part detections can vote inside a qualifying outline.
 
 RF-DETR-Seg has no `picture_size` and no `nms_iou`. The picture size is
 fixed in the `.onnx` file when it is exported (rfdetr exports no
@@ -3679,7 +3862,7 @@ A **lower** `strength` means **less** obscuring (smaller blocks). Real
 testing showed low values letting too much detail through.
 
 > The hex grid was rewritten from a per-cell mask-and-scan
-> loop into one analytic labelling pass: 21–175 ms per box per frame
+> loop into one analytic labelling pass: 21 to 175 ms per box per frame
 > down to about a millisecond. It is also a correct non-overlapping
 > tessellation now, where the old generator produced overlapping
 > hexagons that partially overwrote each other. The rendered pattern is
@@ -3708,18 +3891,27 @@ skin above or below the bar. Confirmed against real footage at
 `thickness: 0.3`. If bars start exposing skin during tuning, the thin
 end of the range is the first thing to check.
 
-`span_extend` (0–1) reaches past the tight two-box rectangle toward the
+`span_extend` (0 to 1) reaches past the tight two-box rectangle toward the
 frame edges when `merge: 'span'` is active. 0.0 is detection-to-detection;
 1.0 is edge to edge. Horizontal only.
 
 ### `type: 'sticker'`
 
-`dir` (globbed for `*.png`) and/or `images`. `scale` (default 1.0).
+`images` lists explicit files in selection order. `dir` adds matching
+`*.png` files in name order. `scale` defaults to 1.0. A look with both
+path settings cleared draws from the library stickers tagged for that
+label. The detector can reuse its work when the sticker source changes.
 
-PNGs with an alpha channel give a clean silhouette; without one the
-sticker is composited as an opaque rectangle. An empty or unreadable
-folder falls back to a plain black bar rather than failing the run, and
-logs once.
+Image transparency defines the silhouette. An opaque image is a rectangle.
+`shape` controls the fallback bar and clips the effect to the window in
+reverse mode. `feather` softens the transparent sticker edge, the fallback
+bar edge, and the reverse window edge. If no image is usable, rendering
+uses a black bar and logs a warning.
+
+Folder and image-list looks now identify the contents as well as the paths.
+Changing a file in place, changing the explicit order or changing the
+folder's PNG membership can require a new render. The render uses the same
+image snapshot that identified its result and chunks.
 
 OpenMoji and Twemoji both publish plain PNG emoji sets that drop
 straight in.
@@ -4159,39 +4351,41 @@ preview_start_seconds = None
 preview_random_slice = False
 ```
 
-Processes a slice of each video instead of the whole thing. A
-preview's detection, person and shot-cut caches and its output carry the
-slice in their names: `-preview+20.0s` for 20 seconds from the start,
-`-preview@600.0s+20.0s` from 600 seconds in, and `-preview+all` when the
-slice reaches the end of the file (a clip shorter than the window, or a
-start past its end), which every length shares. A repeat run with
-unchanged settings skips the output it already wrote, except a random
-slice, which always runs. A different start or length is a different
-name, so it is detected and rendered fresh: a longer preview never reads
-a shorter one's cache, which would leave everything past the shorter
-length undetected and uncensored.
+Preview mode uses a window of the video with its own output and cache
+identities. The exact resolved start and length distinguish result files,
+detections, person masks, shot scans and partial renders. For example,
+`-preview@30.04s+8.0s` and `-preview@30.0s+8.04s` identify different windows.
+The source frame rate still determines which frames are in each window.
 
-Names written before the length was part of them (`-preview`,
-`-preview@600.0s`) stay on disk and are never read by a run. The
-analysis tools still read them with `--include-preview`; where one video
-has several lengths at one start they read the longest, and a name
-without a length ranks below any with one. The tuning tools predict a
-run's names, so their `--preview-seconds` has to match the run's.
+When the window reaches the end, the suffix uses `+all` and retains any
+nonzero start. Requests with the same resolved start that both reach the
+end can reuse that window. A preview of a 15-second video from its
+beginning uses `-preview+all` for either a 20- or a 60-second request.
+Repeating a fixed window with matching settings can skip a completed,
+decodable result. A random preview requests a fresh render.
 
-**`preview_start_seconds`** pins where the slice starts. Use the **same
-value** across runs to keep comparing the same footage. The offset is
-applied as a direct seek, so nothing before it is decoded.
+Existing previews and caches stay on disk. New processing uses the exact
+resolved window. Older names can still be inspected by tools that support
+them. A name rounded by an earlier version supplies only its recorded
+precision, and a name such as `-preview@600.0s` supplies no recorded length.
+
+**`preview_start_seconds`** pins the requested start. Use a finite number
+at or above zero. **`preview_max_seconds`** takes a positive finite length
+in seconds. Both accept fractional values. Keep both settings fixed for
+repeat comparisons.
 
 Two edge cases, both handled per file because one setting is applied
 across a directory of differently-sized videos:
 
-- Start past the end of *this* video → that one file is processed **in
+- Start at or past the end of *this* video → that one file is processed **in
   full**, rather than clamped to a slice you never asked for.
 - Start too late to fit the full window → backed up to the latest start
   that fits, with a warning.
 
 **`preview_random_slice`** picks a random offset per file when
-`preview_start_seconds` is unset, and logs the offset so you can pin it.
+`preview_start_seconds` is unset and more than one start fits. The log
+gives the exact value to pin for a repeat. Without a fixed or uniquely
+determined start, the estimate leaves preview cache reuse unconfirmed.
 
 The shot-cut scan is bounded by the preview window. Previously a
 20-second preview of a two-hour file still paid for a two-hour
@@ -4321,10 +4515,16 @@ Only the first 10 and last 30 lines of each ffmpeg are kept.
 
 ### `debug_mode`
 
-`0` off, `1` draws labelled debug boxes for **every** class instead of
-censoring, `3` additionally saves debug output. Useful for eyeballing
-detection quality without touching `items_to_censor`. It is part of the
-censor cache key, so debug output never overwrites a real render.
+`0` turns debug mode off. `1` draws labeled diagnostic boxes in place of
+censor effects, and `3` also saves debug output. The overlay considers
+every detector class, including labels outside `items_to_censor`, using
+its effective thresholds, geometry, padding and applicable tracking
+settings. The labels and colors are diagnostic styles. Changing an
+effective setting for a label shown only in debug mode can change the
+diagnostic render key.
+
+Older diagnostic renders are drawn again once. Matching raw detections
+are reusable for an overlay-only change.
 
 With bit 1 set, render ffmpeg also runs at its normal log level
 instead of `-loglevel error`. That output goes to the log file at
@@ -4536,12 +4736,12 @@ describes the current configuration, it says so.
   roughly equal when they overlap (+0.022), so IoU is the primary gate.
 - **`exposed_chest` (`min_iou: 0.85`)**: the male-breast-equivalent
   label, detected alongside `exposed_breast` on androgynous bodies. 137
-  overlapping pairs, cleanly bimodal (28 near-zero vs 60 in the 0.9–1.0
+  overlapping pairs, cleanly bimodal (28 near-zero vs 60 in the 0.9 to 1.0
   bin); `min_iou` sits at the start of the high cluster. `exposed_chest`
   is not censored, so firing this leaves the spot fully uncensored, an
-  accepted trade.
-- **`covered_belly` has no rule**: only 2–4 same-instant pairs exist,
-  median IoU ~0.022. Not enough signal.
+  accepted trade
+- **`covered_belly` has no rule**: only 2 to 4 same-instant pairs exist,
+  median IoU ~0.022. Not enough signal
 - **No `exposed_anus` entry**: it is not in `items_to_censor` and exists
   purely as a suppression signal for the vulva rules, so a rule here
   would be a no-op.
@@ -4561,11 +4761,11 @@ describes the current configuration, it says so.
 - **`exposed_penis` (`min_iou: 0.70`)**: the "genuinely adjacent real
   objects" case, not same-spot misclassification. Measured IoU across
   400+ overlapping instances is not a single blob: a large low cluster
-  (0.0–0.2, ~46%, two real adjacent things) and a smaller high cluster
-  (0.8–1.0, ~20%, same spot, model confused), with a flatter middle.
+  (0.0 to 0.2, ~46%, two real adjacent things) and a smaller high cluster
+  (0.8 to 1.0, ~20%, same spot, model confused), with a flatter middle.
   0.70 sits at the start of the high cluster, deliberately sacrificing
   the ambiguous middle in exchange for very rarely suppressing real
-  penetrative content.
+  penetrative content
 - **`exposed_armpits` (`min_iou: 0.60`)**: n=15,533 same-instant
   overlapping pairs, median IoU 0.769, 71% clearing 0.20. A strong
   same-spot signal. Not censored, so firing leaves the spot uncensored,

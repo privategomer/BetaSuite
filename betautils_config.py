@@ -30,7 +30,8 @@ Orchestration for the main entry point, validate_config():
 Each error is a betautils_settings.Problem: its English text for the CLI
 and the log, plus a code and params for the engine protocol, which never
 sends sentences. A registry check's code says what was wrong
-(config.bad_type, config.out_of_range, config.bad_choice); every other
+(config.bad_type, config.out_of_range, config.bad_choice,
+config.invalid_strength); every other
 check's code is config.rule with a stable rule id ('area.what') given
 where the error is raised.
 
@@ -39,8 +40,11 @@ checks here read its field tables rather than keeping their own, so the
 app's sliders and menus and the CLI's validation cannot disagree.
 """
 
+import math
 import os
 import threading
+from collections import deque
+from fractions import Fraction
 
 import betaconfig
 import betaconst
@@ -110,6 +114,12 @@ def invalidate_config_caches():
         _parts_cache.clear()
 
 
+def _label_thresholds( override ):
+    """Admission happens before profiles can change tracking settings."""
+    return ( override.get( 'min_prob', betaconfig.default_min_prob ),
+             override.get( 'min_prob_continue', getattr( betaconfig, 'default_min_prob_continue', None ) ) )
+
+
 def get_label_settings( label, backend_name=None ):
     """
     Every render-time setting for one label, fully resolved.
@@ -127,11 +137,11 @@ def get_label_settings( label, backend_name=None ):
         have re-rendered all of it for no change.
     """
     override = bu_detector.get_item_overrides( label, backend_name )
+    start, stay = _label_thresholds( override )
     settings = {
         # confidence
-        'min_prob':           override.get( 'min_prob', betaconfig.default_min_prob ),
-        'min_prob_continue':  override.get( 'min_prob_continue',
-                                            getattr( betaconfig, 'default_min_prob_continue', None ) ),
+        'min_prob':           start,
+        'min_prob_continue':  stay,
         # geometry padding
         'width_area_safety':  override.get( 'width_area_safety', betaconfig.default_area_safety ),
         'height_area_safety': override.get( 'height_area_safety', betaconfig.default_area_safety ),
@@ -330,22 +340,38 @@ def label_view( label, backend_name=None ):
     return fields
 
 
+def selectable_labels( backend_name=None ):
+    """Labels this model can supply if selected, including viable promotion targets."""
+    name = backend_name or bu_detector.selected_backend_name()
+    supported = bu_detector.supported_labels( name )
+    return { label for label in bu_settings.label_names()
+             if _labels_have_model_inputs( [ label ], supported, name, [ label ] ) }
+
+
 def label_views( backend_name=None ):
     """
     Every label: whether this run renders it, whether it is a reverse
-    window, whether the selected backend can detect it at all, and
-    label_view. A label the backend cannot detect says why, as a code
+    window, whether the selected backend can supply it, and
+    label_view. A label the backend cannot supply says why, as a code
     with parameters ('unavailable').
     """
     name = backend_name or bu_detector.selected_backend_name()
     rendered = set( rendered_labels() )
-    supported = bu_detector.supported_labels( name )
+    supported = selectable_labels( name )
+    activating = bu_reverse.activating_window_labels()
+    detections = bu_reverse.trigger_labels() if bu_reverse.enabled() else set()
+    retained = activating | bu_reverse.activating_censor_labels()
     views = []
     for label in bu_settings.label_names():
         view = { 'label': label, 'rendered': label in rendered,
                  'window': bu_reverse.window_entry( label ) is not None,
                  'available': label in supported,
+                 'triggers_effect': label in detections or label in retained,
+                 'triggers_detection': label in detections,
+                 'triggers_retained': label in retained,
                  'fields': label_view( label, name ) }
+        if view['window']:
+            view['activates_background'] = label in activating
         if label not in supported:
             view['unavailable'] = { 'code': 'label.not_in_model', 'params': { 'backend': name } }
         views.append( view )
@@ -374,7 +400,10 @@ CENSOR_SOMETHING_HINT = bu_local.set_command( [ ( ( 'items_to_censor', ), list( 
 
 def nothing_to_render_reason():
     """
-    Why this run would leave every frame as it is, or None when it would not.
+    Why this run cannot censor anything, or None when it potentially can.
+
+    Photos and videos can both use a promoted label when the detector
+    supplies its source and the required evidence.
 
     betaconfig.py ships items_to_censor = [] and reverse mode with no
     windows, so a fresh install censors nothing until the user says what.
@@ -383,14 +412,77 @@ def nothing_to_render_reason():
     than a missing setting.
     """
     if bu_reverse.enabled():
-        if ( bu_reverse.rendered_labels() or bu_reverse.trigger_labels()
-                or bu_reverse.settings()['empty_frame'] == 'obscure' ):
-            return None
-        return ( "reverse mode is on with no windows, no censored labels and no trigger labels, "
-                 "and empty_frame is 'passthrough', so no frame would change" )
+        return _reverse_nothing_to_render_reason()
+    if normal_selection_cannot_render():
+        return "the selected detector cannot supply any selected part for the remaining media"
     if betaconfig.items_to_censor:
         return None
     return "items_to_censor is empty, so nothing would be censored"
+
+
+def _reverse_nothing_to_render_reason():
+    if bu_reverse.settings()['empty_frame'] == 'obscure':
+        return None
+    backend = bu_detector.selected_backend_name()
+    if backend not in bu_detector.registered_backend_names():
+        return None
+    supported = bu_detector.supported_labels( backend )
+    if supported and isinstance( betaconfig.debug_mode, int ) and betaconfig.debug_mode & 1:
+        return None
+
+    sources = bu_reverse.activation_labels() | set( bu_reverse.censor_labels() )
+    if _labels_have_model_inputs( sources, supported, backend, bu_reverse.rendered_labels() ):
+        return None
+    return ( "reverse mode uses empty_frame='passthrough', and the %s detector cannot supply "
+             "a trigger, an activating window or a censored box for the remaining media"%( backend, ) )
+
+
+def normal_selection_cannot_render():
+    """Whether the detector leaves a nonempty normal selection with no possible boxes."""
+    selected = betaconfig.items_to_censor
+    # ConfigStore also calls this for candidates that may fail validation.
+    if ( bu_reverse.enabled() or not isinstance( selected, list ) or not selected
+         or not all( isinstance( label, str ) for label in selected ) ):
+        return False
+    backend = bu_detector.selected_backend_name()
+    if backend not in bu_detector.registered_backend_names():
+        return False
+    supported = bu_detector.supported_labels( backend )
+    if isinstance( betaconfig.debug_mode, int ) and betaconfig.debug_mode & 1:
+        return False
+    return not _labels_have_model_inputs( selected, supported, backend, selected )
+
+
+def _labels_have_model_inputs( labels, supported, backend, rendered ):
+    if supported.intersection( labels ):
+        return True
+    # Promotion can turn a supported raw detection into a selected
+    # label absent from the model. It runs once on raw boxes. Type profiles
+    # can tune those boxes but cannot add labels or change the backend.
+    promotions = bu_detector.get_class_promotion( backend )
+    if not isinstance( promotions, dict ):
+        return True   # configuration validation reports the malformed ruleset
+    for label in labels:
+        rules = promotions.get( label, [] )
+        for rule in rules if isinstance( rules, list ) else [ rules ]:
+            if isinstance( rule, dict ) and rule.get( 'require_rendered_target' ) and label not in rendered:
+                continue
+            if _promotion_has_model_inputs( rule, supported ):
+                return True
+    return False
+
+
+def _promotion_has_model_inputs( rule, supported ):
+    source = rule.get( 'from' ) if isinstance( rule, dict ) else None
+    if not isinstance( source, str ) or source not in supported:
+        return False
+    requires = rule.get( 'requires' ) or []
+    if not isinstance( requires, list ):
+        return False
+    evidence = ( item.get( 'label' ) if isinstance( item, dict ) else None for item in requires )
+    possible = ( isinstance( label, str ) and label in supported for label in evidence )
+    combine = all if rule.get( 'requires_mode' ) == 'all' else any
+    return not requires or combine( possible )
 
 
 def exit_if_nothing_to_render( logger ):
@@ -398,10 +490,48 @@ def exit_if_nothing_to_render( logger ):
     reason = nothing_to_render_reason()
     if reason is None:
         return
-    logger.warning( "%s. Nothing was processed. Choose what to censor in betaconfig_local.py, for "
-                    "example: %s (CONFIG_REFERENCE.md, \"Example local config\")"%(
-                        reason, CENSOR_SOMETHING_HINT ) )
+    if bu_reverse.enabled():
+        logger.warning( "%s. Nothing was processed. In betaconfig_local.py, choose a detectable part "
+                        "in reverse.trigger.labels or reverse.censor.labels, enable activates_background "
+                        "on a detectable window, or set reverse.empty_frame "
+                        "to 'obscure'.", reason )
+    else:
+        logger.warning( "%s. Nothing was processed. Choose what to censor in betaconfig_local.py, for "
+                        "example: %s (CONFIG_REFERENCE.md, \"Example local config\")"%(
+                            reason, CENSOR_SOMETHING_HINT ) )
     raise SystemExit( 0 )
+
+
+def face_threshold_rule( rules ):
+    """Only the historical face pair needs a parallel style sequence on 640m."""
+    entries = rules.get( 'face_femme', [] ) if isinstance( rules, dict ) else []
+    for rule in entries if isinstance( entries, list ) else [ entries ]:
+        if isinstance( rule, dict ) and rule.get( 'suppressed_by' ) == 'face_masc':
+            resolved = bu_detector.suppression_rule( rule )
+            if resolved['condition'] == bu_settings.BOTH_ABOVE_THRESHOLD and resolved['require_unique_match']:
+                return rule
+    return None
+
+
+def suppression_thresholds( rules, backend_name=None, variant_name=None ):
+    """Both scores matter even when neither label renders, as in a reverse trigger."""
+    labels = set()
+    for label, entries in rules.items():
+        for rule in entries if isinstance( entries, list ) else [ entries ]:
+            if ( bu_detector.suppression_rule( rule )['condition'] == bu_settings.BOTH_ABOVE_THRESHOLD
+                    and isinstance( rule.get( 'suppressed_by' ), str ) ):
+                labels.update( ( label, rule['suppressed_by'] ) )
+    return { label: _label_thresholds( bu_detector.get_item_overrides( label, backend_name, variant_name ) )[0]
+             for label in sorted( labels ) }
+
+
+def log_suppression_rules( logger ):
+    """Record effective decisions once per run, outside the per-image path."""
+    rules = bu_detector.get_class_suppression()
+    resolved = { label: [ bu_detector.suppression_rule( rule )
+                          for rule in ( entries if isinstance( entries, list ) else [ entries ] ) ]
+                 for label, entries in rules.items() }
+    logger.info( "class_suppression=%s, strict min_prob=%s"%( resolved, suppression_thresholds( rules ) ) )
 
 
 def get_parts_to_blur( backend_name=None ):
@@ -412,9 +542,8 @@ def get_parts_to_blur( backend_name=None ):
     reverse mode's windows), resolved against that label's
     item_overrides with betaconfig's defaults filling in the rest.
 
-    When betaconfig.debug_mode's bit 0 is set, every known class also
-    gets a synthetic 'debug' entry, so detection quality can be eyeballed
-    as labelled boxes without touching items_to_censor.
+    When betaconfig.debug_mode's bit 0 is set, resolve every known class
+    and replace its look with a labelled box in the class colour.
 
     Memoised per backend. Call invalidate_config_caches() after mutating
     betaconfig.
@@ -433,37 +562,15 @@ def get_parts_to_blur( backend_name=None ):
     if cached is not None:
         return cached
 
-    parts_to_blur = {}
-    for item in rendered_labels():
-        parts_to_blur[item] = get_label_settings( item, backend_name )
-
     if betaconfig.debug_mode & 1:
-        # Debug mode draws every class as a labelled box in its own colour,
-        # replacing any real look, so detections can be eyeballed. Each
-        # class gets its own dict: the entries must never alias.
-        for item, colour in betaconst.classes.items():
-            parts_to_blur[item] = {
-                'min_prob': 0.5,
-                'min_prob_continue': None,
-                'width_area_safety': 0,
-                'height_area_safety': 0,
-                'time_safety': 0.4,
-                'censor_style': { 'type': 'debug', 'color': colour },
-                'censor_shape': 'box',
-                'position_smoothing': betaconfig.default_position_smoothing,
-                'interpolation_enabled': False,
-                'interpolation_max_gap': betaconfig.default_interpolation_max_gap,
-                'track_max_gap': None,
-                'match_distance_multiplier': 1.0,
-                'min_track_hits': 1,
-                'paired_style': False,
-                'paired_style_max_distance': betaconfig.default_paired_style_max_distance,
-                'paired_style_tiebreak_margin': betaconfig.default_paired_style_tiebreak_margin,
-                'min_area_fraction': None,
-                'max_area_fraction': None,
-                'min_aspect_ratio': None,
-                'max_aspect_ratio': None,
-            }
+        parts_to_blur = {}
+        for label, colour in betaconst.classes.items():
+            settings = get_label_settings( label, backend_name )
+            settings['censor_style'] = { 'type': 'debug', 'color': colour }
+            settings['censor_shape'] = 'box'
+            parts_to_blur[label] = settings
+    else:
+        parts_to_blur = { label: get_label_settings( label, backend_name ) for label in rendered_labels() }
 
     if not any( bu_stickers.has_resolved_library( settings['censor_style'] )
                 for settings in parts_to_blur.values() ):
@@ -604,8 +711,8 @@ def _check_censor_style( style, where, errors ):
 # --- Reverse mode -------------------------------------------------------------
 
 REVERSE_KEYS = frozenset( bu_reverse.DEFAULTS )
-REVERSE_TRIGGER_KEYS = frozenset( bu_reverse.DEFAULTS['trigger'] )
-REVERSE_CENSOR_KEYS = frozenset( bu_reverse.DEFAULTS['censor'] )
+REVERSE_TRIGGER_KEYS = frozenset( bu_reverse.DEFAULTS['trigger'] ) | { 'overrides' }
+REVERSE_CENSOR_KEYS = frozenset( bu_reverse.DEFAULTS['censor'] ) | { 'inactive' }
 REVERSE_PERSON_WINDOW_KEYS = frozenset( bu_reverse.DEFAULTS['person_windows'] )
 REVERSE_FRAME_STYLE_TYPES = frozenset( bu_settings.FRAME_STYLE_TYPES )
 # Measured with betabench reverse on a 12-thread laptop (3840x2160,
@@ -675,20 +782,26 @@ def _check_reverse_trigger( trigger, valid_classes, errors ):
     if unknown:
         errors.append( bu_settings.rule( 'reverse_trigger.unknown_keys', "%s has unrecognized key(s) %s (valid: %s)"%(
             where, sorted( unknown ), sorted( REVERSE_TRIGGER_KEYS ) ) ) )
+    choices = trigger.get( 'overrides', {} )
+    if not isinstance( choices, dict ):
+        errors.append( bu_settings.rule( 'reverse_trigger.not_a_mapping',
+            f"{where}['overrides'] must map labels to True or False, got {choices!r}" ) )
+    else:
+        for label in choices:
+            if label not in valid_classes:
+                errors.append( bu_settings.rule( 'reverse_trigger.unknown_keys',
+                    f"{where}['overrides'][{label!r}] = {choices[label]!r} needs a known label from {sorted( valid_classes )}" ) )
     labels = trigger.get( 'labels' )
     if isinstance( labels, ( list, tuple ) ) and not labels:
         errors.append( bu_settings.rule( 'reverse_trigger.empty_list', "%s['labels'] must be None (every censored label) or a non-empty list of "
                        "class names, got %r"%( where, labels ) ) )
-    if 'min_prob' in trigger:
-        min_prob = trigger['min_prob']
-        global_min_prob = getattr( betaconfig, 'global_min_prob', betaconst.global_min_prob )
-        if ( not isinstance( min_prob, ( int, float ) ) or isinstance( min_prob, bool )
-                or not ( 0 <= min_prob < 1 ) ):
-            pass   # the registry reports it
-        elif isinstance( global_min_prob, ( int, float ) ) and min_prob < global_min_prob:
-            errors.append( bu_settings.rule( 'reverse_trigger.below_floor', "%s['min_prob'] (%r) is below global_min_prob (%r). Detections under the "
-                           "floor are never stored, so the trigger would silently use the floor; set "
-                           "it at or above global_min_prob"%( where, min_prob, global_min_prob ) ) )
+    if 'min_prob' in trigger or bu_reverse.enabled():
+        min_prob = ( trigger['min_prob'] if 'min_prob' in trigger
+                     else bu_reverse.settings()['trigger']['min_prob'] )
+        floor = bu_detector.global_min_prob()
+        if _is_cutoff( min_prob ) and _is_cutoff( floor ) and min_prob < floor:
+            errors.append( bu_settings.threshold_rule( 'reverse_trigger.below_floor', _AT_LEAST_FLOOR,
+                'reverse.trigger.min_prob', min_prob, 'global_min_prob', floor ) )
 
 
 def _check_reverse_censor( censor, windows, valid_classes, errors ):
@@ -713,17 +826,25 @@ def _check_reverse_censor( censor, windows, valid_classes, errors ):
                            "from reverse['windows'] or from the censored labels%s"%(
                                'label' if len( both ) == 1 else 'labels', both,
                                " (None means items_to_censor)" if censor.get( 'labels' ) is None else '' ) ) )
-    overrides = censor.get( 'overrides', {} )
+    for key in ( 'overrides', 'inactive' ):
+        _check_censor_entries( censor.get( key, {} ), key, labels, valid_classes, errors )
+
+
+def _check_censor_entries( overrides, key, labels, valid_classes, errors ):
+    where = f"reverse['censor']['{key}']"
+    inactive = key == 'inactive'
     if not isinstance( overrides, dict ):
-        errors.append( bu_settings.rule( 'reverse_censor.not_a_mapping', "%s['overrides'] must be a dict of {label: settings}, got %r"%( where, overrides ) ) )
+        errors.append( bu_settings.rule( 'reverse_censor.not_a_mapping', "%s must be a dict of {label: settings}, got %r"%( where, overrides ) ) )
         return
     allowed = bu_detector.ITEM_OVERRIDE_BACKEND_TUNABLE_KEYS | bu_reverse.LOOK_KEYS
     for label, entry in overrides.items():
-        entry_where = "%s['overrides']['%s']"%( where, label )
-        if label not in labels:
+        entry_where = f"{where}[{label!r}]"
+        if inactive and ( label not in valid_classes or label in labels ):
+            errors.append( bu_settings.rule( 'reverse_censor.invalid_inactive',
+                f"{entry_where} needs a known uncensored label from {sorted( set( valid_classes ) - set( labels ) )}" ) )
+        if not inactive and label not in labels:
             errors.append( bu_settings.rule( 'reverse_censor.override_not_censored', "%s: '%s' is not a censored label, so this override would never apply "
                            "(censored: %s)"%( entry_where, label, sorted( labels ) ) ) )
-            continue
         if not isinstance( entry, dict ):
             errors.append( bu_settings.rule( 'reverse_censor.not_a_mapping', "%s must be a dict, got %r"%( entry_where, entry ) ) )
             continue
@@ -733,6 +854,13 @@ def _check_reverse_censor( censor, windows, valid_classes, errors ):
                            "the backend-tunable keys %s)"%(
                                entry_where, sorted( unknown ),
                                sorted( bu_detector.ITEM_OVERRIDE_BACKEND_TUNABLE_KEYS ) ) ) )
+        # Inactive entries are one structured setting. Reuse the live
+        # leaf constraints without ever applying the entry to a render.
+        if inactive:
+            for field in sorted( set( entry ) & allowed ):
+                spec = bu_settings.find( ( 'reverse', 'censor', 'overrides', label, field ) )
+                errors.extend( bu_settings.check_value( f"{entry_where}[{field!r}]", entry[field], spec,
+                                                        f'reverse.censor.inactive.{label}' ) )
         _check_item_override_values( { key: value for key, value in entry.items() if key in allowed },
                                      entry_where, errors )
 
@@ -752,7 +880,7 @@ def _check_reverse_person_windows( person_windows, valid_classes, errors ):
         if key not in person_windows:
             label_sets[key] = set( labels )
             continue
-        if not isinstance( labels, ( list, tuple ) ):
+        if not isinstance( labels, ( list, tuple ) ) or not all( isinstance( item, str ) for item in labels ):
             continue   # the registry reports it
         if not labels:
             errors.append( bu_settings.rule( 'person_windows.empty_list', "%s['%s'] must be a non-empty list of class names, got %r"%( where, key, labels ) ) )
@@ -761,13 +889,13 @@ def _check_reverse_person_windows( person_windows, valid_classes, errors ):
     both = label_sets.get( 'male_labels', set() ) & label_sets.get( 'female_labels', set() )
     if both:
         errors.append( bu_settings.rule( 'person_windows.male_and_female', "%s: %s can't be male and female evidence at once"%( where, sorted( both ) ) ) )
-    # key: (low, low allowed, high, high allowed); None = no bound
-    global_min_prob = getattr( betaconfig, 'global_min_prob', betaconst.global_min_prob )
-    floor = person_windows.get( 'evidence_min_prob' )
-    if ( isinstance( floor, ( int, float ) ) and isinstance( global_min_prob, ( int, float ) )
-            and floor < global_min_prob ):
-        errors.append( bu_settings.rule( 'person_windows.below_floor', "%s['evidence_min_prob'] (%r) is below global_min_prob (%r): detections under the "
-                       "floor are never stored"%( where, floor, global_min_prob ) ) )
+    if 'evidence_min_prob' in person_windows or bu_reverse.person_windows_enabled():
+        evidence = ( person_windows['evidence_min_prob'] if 'evidence_min_prob' in person_windows
+                     else bu_reverse.settings()['person_windows']['evidence_min_prob'] )
+        floor = bu_detector.global_min_prob()
+        if _is_cutoff( evidence ) and _is_cutoff( floor ) and evidence < floor:
+            errors.append( bu_settings.threshold_rule( 'person_windows.below_floor', _AT_LEAST_FLOOR,
+                'reverse.person_windows.evidence_min_prob', evidence, 'global_min_prob', floor ) )
 
 
 def _validate_person_backend( errors ):
@@ -818,7 +946,7 @@ def _check_reverse_windows( windows, valid_classes, errors ):
     if not isinstance( windows, dict ):
         errors.append( bu_settings.rule( 'reverse_windows.not_a_mapping', "%s must be a dict of {label: window settings}, got %r"%( where_base, windows ) ) )
         return
-    allowed = bu_detector.ITEM_OVERRIDE_BACKEND_TUNABLE_KEYS | bu_reverse.LOOK_KEYS
+    allowed = bu_detector.ITEM_OVERRIDE_BACKEND_TUNABLE_KEYS | bu_reverse.LOOK_KEYS | { 'activates_background' }
     for label, entry in windows.items():
         where = "%s['%s']"%( where_base, label )
         if label not in valid_classes:
@@ -830,12 +958,13 @@ def _check_reverse_windows( windows, valid_classes, errors ):
         unknown = set( entry ) - allowed
         if unknown:
             errors.append( bu_settings.rule( 'reverse_windows.unknown_keys', "%s has unrecognized key(s) %s (valid: censor_style (show only), "
-                           "censor_shape and the backend-tunable keys %s)"%(
+                           "censor_shape, activates_background and the backend-tunable keys %s)"%(
                                where, sorted( unknown ),
                                sorted( bu_detector.ITEM_OVERRIDE_BACKEND_TUNABLE_KEYS ) ) ) )
         if 'censor_style' in entry:
             _check_window_style( entry['censor_style'], "%s['censor_style']"%( where, ), errors )
-        tuning = { key: value for key, value in entry.items() if key not in bu_reverse.LOOK_KEYS }
+        tuning = { key: value for key, value in entry.items()
+                   if key in bu_detector.ITEM_OVERRIDE_BACKEND_TUNABLE_KEYS }
         if 'censor_shape' in entry:
             tuning['censor_shape'] = entry['censor_shape']
         _check_item_override_values( tuning, where, errors )
@@ -859,8 +988,8 @@ def _validate_reverse( errors, valid_classes ):
             sorted( unknown ), sorted( REVERSE_KEYS ) ) ) )
     if 'frame_style' in block:
         _check_reverse_frame_style( block['frame_style'], errors )
-    if 'trigger' in block:
-        _check_reverse_trigger( block['trigger'], valid_classes, errors )
+    if 'trigger' in block or bu_reverse.enabled():
+        _check_reverse_trigger( block.get( 'trigger', {} ), valid_classes, errors )
     if 'windows' in block:
         _check_reverse_windows( block['windows'], valid_classes, errors )
     if 'censor' in block:
@@ -873,9 +1002,10 @@ def _warn_reverse( warnings ):
     """Reverse mode set up so that it reveals or does nothing."""
     if not bu_reverse.enabled():
         return
-    if not bu_reverse.trigger_labels():
-        warnings.append( "reverse mode is on but nothing can trigger it (no censored labels and "
-                         "trigger labels None): every frame passes through clear" )
+    if ( not bu_reverse.activation_labels() and not bu_reverse.censor_labels()
+            and bu_reverse.settings()['empty_frame'] == 'passthrough' ):
+        warnings.append( "reverse mode is on but nothing can trigger it (no activating windows, "
+                         "censored labels or trigger labels): every frame passes through clear" )
     if not bu_reverse.window_labels():
         warnings.append( "reverse mode is on with no windows: a triggered frame is obscured "
                          "everywhere but its censored labels" )
@@ -903,34 +1033,125 @@ def _validate_items_to_censor( errors, valid_classes ):
         errors.append( bu_settings.rule( 'items_to_censor.missing', "items_to_censor is not defined" ) )
 
 
-def _validate_class_suppression( errors, valid_classes ):
-    """
-    Check every registered backend's resolved class_suppression ruleset
-    (see betautils_detector.get_class_suppression) - not just the
-    currently selected backend's, so a typo in an unselected backend's
-    ruleset is still caught before it's ever relied on (e.g. switching
-    betaconfig.detector_backend['selected'] later shouldn't be the first
-    time a bad rule there is noticed) - same reasoning and structure as
-    _validate_nn_batch_size above. For each backend: every key is a real
-    class, every rule (single dict or list of dicts) has a valid
-    'suppressed_by' pointing at a real class with no duplicate
-    suppressors, and both 'margin' and 'min_iou' are present and are
-    numbers.
+def _validate_suppression_condition( errors, where, rule, backend, label, variants ):
+    condition = rule.get( 'condition', bu_settings.DEFAULT_SUPPRESSION_CONDITION )
+    if condition == bu_settings.FACE_THRESHOLD_CONDITION:
+        if ( backend != 'nudenet_v3' or label != 'face_femme' or rule.get( 'suppressed_by' ) != 'face_masc'
+                or { 'margin', 'variants', 'require_unique_match' }.intersection( rule ) ):
+            errors.append( bu_settings.rule( 'class_suppression.invalid_condition',
+                "%s['condition'] = %r requires nudenet_v3 face_femme suppressed by face_masc with "
+                "only min_iou. Use both_above_threshold for custom matching, got %r"%( where, condition, rule ) ) )
+    elif condition == bu_settings.BOTH_ABOVE_THRESHOLD and 'margin' in rule:
+        errors.append( bu_settings.rule( 'class_suppression.threshold_margin',
+            "%s['margin'] = %r conflicts with condition=%r. Remove margin or use condition='margin'."%(
+                where, rule['margin'], condition ) ) )
+    elif condition == bu_settings.DEFAULT_SUPPRESSION_CONDITION and 'margin' not in rule:
+        errors.append( bu_settings.rule( 'class_suppression.missing_margin',
+            "%s is missing required key 'margin' for condition=%r. Use 0 to allow ties or a value up to 1."%(
+                where, condition ) ) )
+    if 'variants' in rule:
+        selected = rule['variants']
+        if ( not isinstance( selected, list ) or not selected or any( item not in variants for item in selected )
+                or len( selected ) != len( set( selected ) ) ):
+            errors.append( bu_settings.rule( 'class_suppression.invalid_variants',
+                "%s['variants'] = %r must be a nonempty list of distinct choices from %s, "
+                "or omit variants to cover the backend."%( where, selected, variants ) ) )
 
-    margin is REQUIRED, not optional: apply_class_suppression (betatv.py)
-    treats a missing margin as 0.0, the loosest possible gate (fires
-    whenever the suppressing label's score is even just >= the
-    suppressed label's) - not a neutral "no margin check" default. A
-    rule author who omits margin is silently getting the loosest
-    setting, not skipping a step, so this is caught here rather than
-    left to that implicit behavior. If real data genuinely supports
-    margin=0.0 for a pair (see derive_suppression_rules.py's
-    propose_margin for when that's the honest answer, e.g. the
-    suppressing label rarely being more confident), write it explicitly
-    - that's a real, reviewed value, not the same thing as leaving the
-    key out.
+
+def _suppression_margin_ceiling( score, margin ):
+    """Highest target score allowed by tracking's rounded subtraction."""
+    if margin == 0:
+        return score
+    if score < margin:
+        return 0.0
+
+    ceiling = score - margin
+    if score - ceiling < margin:
+        return math.nextafter( ceiling, 0.0 )
+    higher = math.nextafter( ceiling, math.inf )
+    if score - higher < margin:
+        return ceiling
+    if score - math.nextafter( higher, math.inf ) < margin:
+        return higher
+
+    # Near cancellation the rounded match can span many target floats.
+    # Solve at the exact midpoint between margin and its predecessor,
+    # then use the forward subtraction to settle a rounding tie.
+    midpoint = ( Fraction( margin ) + Fraction( math.nextafter( margin, 0.0 ) ) ) / 2
+    ceiling = float( Fraction( score ) - midpoint )
+    if score - ceiling < margin:
+        ceiling = math.nextafter( ceiling, 0.0 )
+    return ceiling
+
+
+def _suppression_cycle( edges, thresholds, floor ):
+    """Find a loop that could remove every box at one instant.
+
+    One coincident box per label satisfies every overlap and uniqueness gate.
+    Follow suppressor to target, keeping the highest score still possible.
+    A margin can only lower that ceiling. A threshold match lets the target
+    score 1 again. So every feasible loop can start at 1, either just after
+    a threshold match or anywhere in an all-tie loop.
     """
-    known_rule_keys = { 'suppressed_by', 'margin', 'min_iou' }
+    for start in sorted( edges ):
+        best = {}
+        pending = deque( [ ( start, 1.0, {} ) ] )
+        while pending:
+            label, score, trail = pending.popleft()
+            if label in trail:
+                # Raising the first box's score preserves its outgoing match.
+                if score >= trail[label][0]:
+                    labels = list( trail )
+                    return tuple( trail[key][1] for key in labels[labels.index( label ):] )
+                continue
+            if score <= best.get( label, floor ):
+                continue
+            best[label] = score
+            for target, margin, path in edges.get( label, () ):
+                if margin is None:
+                    if score <= thresholds[label]:
+                        continue
+                    ceiling = 1.0
+                else:
+                    ceiling = _suppression_margin_ceiling( score, margin )
+                if ceiling > floor:
+                    pending.append( ( target, ceiling, { **trail, label: ( score, path ) } ) )
+    return ()
+
+
+def _validate_suppression_cycles( errors, backend, rules, variants, entries ):
+    floor = getattr( betaconfig, 'global_min_prob', None )
+    if not _is_cutoff( floor ):
+        return
+    conflicts = {}
+    for variant in variants or [ None ]:
+        edges = {}
+        for path, ( target, rule ) in sorted( entries.items() ):
+            resolved = bu_detector.suppression_rule_for_variant( rule, variant )
+            if resolved is None:
+                continue
+            edges.setdefault( resolved['suppressed_by'], [] ).append( ( target, resolved.get( 'margin' ), path ) )
+        thresholds = suppression_thresholds( rules, backend, variant )
+        if not all( _is_cutoff( value ) for value in thresholds.values() ):
+            continue  # The registry reports invalid cutoffs.
+        cycle = _suppression_cycle( edges, thresholds, floor )
+        if cycle:
+            conflicts.setdefault( cycle, [] ).append( variant )
+
+    for cycle, affected in conflicts.items():
+        values = { path: entries[path][1] for path in cycle }
+        scope = [ name for name in affected if name is not None ]
+        models = f"{backend} {scope}" if scope else backend
+        errors.append( bu_settings.Problem(
+            f"Conflicting suppression rules for {models} can remove every detection "
+            f"in the loop {values}. Remove one rule to break the loop.",
+            'config.suppression_conflict', path=f'detector_backend.{backend}.class_suppression',
+            variants=scope, cycle=values ) )
+
+
+def _validate_class_suppression( errors, valid_classes ):
+    """Validate all configured rules, including conditions inactive on the current model."""
+    known_rule_keys = set( bu_settings.RULE_FIELDS['suppression'] )
 
     if getattr( betaconfig, 'class_suppression', None ) is not None:
         errors.append( bu_settings.rule( 'class_suppression.removed_setting', "betaconfig.class_suppression is no longer read - label "
@@ -939,13 +1160,22 @@ def _validate_class_suppression( errors, valid_classes ):
             "it. Leaving it here would silently do nothing." ) )
 
     for backend_name in bu_detector.registered_backend_names():
-        class_suppression = bu_detector.get_class_suppression( backend_name )
+        class_suppression = bu_detector.get_class_suppression( backend_name, include_inactive=True )
+        if not isinstance( class_suppression, dict ):
+            errors.append( bu_settings.rule( 'class_suppression.not_a_mapping',
+                "detector_backend[%r]['class_suppression'] must be a dict, got %r"%(
+                    backend_name, class_suppression ) ) )
+            continue
+        supported = valid_classes.intersection( selectable_labels( backend_name ) )
+        variants = bu_detector.variant_names( backend_name )
+        entries = {}
+        before = len( errors )
         for label, rules in class_suppression.items():
             is_list = isinstance( rules, list )
             where_base = "detector_backend[%r]['class_suppression']['%s']"%(backend_name, label)
-            if label not in valid_classes:
-                errors.append( bu_settings.rule( 'class_suppression.unknown_label', "%s: '%s' is not a known class (valid: %s)"%(
-                        "detector_backend[%r]['class_suppression']"%(backend_name), label, sorted(valid_classes)) ) )
+            if label not in supported:
+                errors.append( bu_settings.rule( 'class_suppression.unknown_label',
+                    "%s is not supported (valid: %s)"%( where_base, sorted( supported ) ) ) )
 
             rule_list = rules if is_list else [ rules ]
             seen_suppressors = []
@@ -956,36 +1186,35 @@ def _validate_class_suppression( errors, valid_classes ):
                     continue
                 unknown_keys = set(rule.keys()) - known_rule_keys
                 if unknown_keys:
-                    errors.append( bu_settings.rule( 'class_suppression.unknown_keys', "%s has unrecognized key(s) %s, likely a typo (valid keys: %s)"%(where, sorted(unknown_keys), sorted(known_rule_keys)) ) )
+                    errors.append( bu_settings.rule( 'class_suppression.unknown_keys',
+                        "%s has unrecognized key(s) %s, likely a typo (valid keys: %s)"%(
+                            where, sorted( unknown_keys, key=str ), sorted( known_rule_keys ) ) ) )
                 if 'suppressed_by' not in rule:
                     errors.append( bu_settings.rule( 'class_suppression.missing_suppressed_by', "%s is missing required key 'suppressed_by'"%(where) ) )
-                elif rule['suppressed_by'] not in valid_classes:
-                    errors.append( bu_settings.rule( 'class_suppression.unknown_label', "%s['suppressed_by'] = '%s' is not a known class (valid: %s)"%(where, rule['suppressed_by'], sorted(valid_classes)) ) )
+                elif not isinstance( rule['suppressed_by'], str ) or rule['suppressed_by'] not in supported - { label }:
+                    errors.append( bu_settings.rule( 'class_suppression.unknown_label',
+                        "%s['suppressed_by'] = %r must be a different supported label (valid: %s)"%(
+                            where, rule['suppressed_by'], sorted( supported - { label } ) ) ) )
                 else:
                     if rule['suppressed_by'] in seen_suppressors:
-                        errors.append( bu_settings.rule( 'class_suppression.duplicate_suppressor', "%s has more than one rule with suppressed_by='%s' - only one will ever match, merge them"%(where_base, rule['suppressed_by']) ) )
+                        errors.append( bu_settings.rule( 'class_suppression.duplicate_suppressor',
+                            "%s has more than one rule with suppressed_by=%r, merge them into one"%(
+                                where_base, rule['suppressed_by'] ) ) )
                     seen_suppressors.append( rule['suppressed_by'] )
-                if 'margin' not in rule:
-                    errors.append( bu_settings.rule( 'class_suppression.missing_margin', "%s is missing required key 'margin' - a missing margin silently defaults to "
-                        "0.0 (the loosest possible gate) in apply_class_suppression, not a neutral 'off' value, "
-                        "so it must be set explicitly (see derive_suppression_rules.py's propose_margin if you "
-                        "need to derive one from real data)"%(where) ) )
-                if isinstance( rule.get( 'margin' ), (int, float) ) and rule['margin'] < 0:
-                    # apply_class_suppression's check is 'other[score] - raw[score] >= margin' - a
-                    # negative margin lets the suppressing label be LESS confident than the label
-                    # it's overriding and still win, inverting the entire "require better evidence
-                    # to override a real detection" premise the margin gate exists for. No known
-                    # legitimate use case - always an error,
-                    # unlike margin=0.0, which is only a warning (see _validate_class_suppression_zero_margin).
-                    errors.append( bu_settings.rule( 'class_suppression.negative_margin', "%s['margin'] = %r is negative - the suppressing label would be allowed to be "
-                        "LESS confident than the label it's overriding and still suppress it, which defeats the "
-                        "point of the margin gate. Use 0.0 if you genuinely want IoU alone to gate this rule "
-                        "(that's a warning, not an error), never a negative number."%(where, rule['margin']) ) )
+                _validate_suppression_condition( errors, where, rule, backend_name, label, variants )
+                margin_is_negative = isinstance( rule.get( 'margin' ), (int, float) ) and rule['margin'] < 0
+                if margin_is_negative:
+                    errors.append( bu_settings.rule( 'class_suppression.negative_margin',
+                        "%s['margin'] = %r is negative. Use 0 to allow a tie or a positive value up to 1."%(
+                            where, rule['margin'] ) ) )
                 if 'min_iou' not in rule:
                     errors.append( bu_settings.rule( 'class_suppression.missing_min_iou', "%s is missing required key 'min_iou'"%(where) ) )
-                margin_is_negative = isinstance( rule.get( 'margin' ), (int, float) ) and rule['margin'] < 0
-                _check_fields( rule, bu_settings.RULE_FIELDS['suppression'], where, errors,
-                               skip=( 'suppressed_by', ) + ( ( 'margin', ) if margin_is_negative else () ) )
+                skip = ( 'suppressed_by', 'variants' ) + ( ( 'margin', ) if margin_is_negative else () )
+                _check_fields( rule, bu_settings.RULE_FIELDS['suppression'], where, errors, skip=skip )
+                entries[bu_settings.located( where )] = ( label, rule )
+
+        if len( errors ) == before:
+            _validate_suppression_cycles( errors, backend_name, class_suppression, variants, entries )
 
         where = "detector_backend[%r]['class_suppression_refused']"%( backend_name, )
         refused = bu_detector.resolve_backend_setting(
@@ -1097,9 +1326,20 @@ def _validate_class_promotion( errors, valid_classes ):
                                                req_where, ) ) )
 
 
-def _warn_promotion_evidence_also_suppresses( warnings ):
+def _warn_promotion_threshold( block, where, warnings ):
+    """Omitting a gate deliberately accepts any surviving raw detection."""
+    value = block.get( 'min_prob' )
+    # The registry diagnoses a missing floor before processing can start.
+    floor = getattr( betaconfig, 'global_min_prob', None )
+    if _is_probability( value ) and _is_probability( floor ) and value <= floor:
+        warnings.append( "%s['min_prob'] (%r) accepts every score above global_min_prob (%r). "
+                         "Omit min_prob to accept any surviving detection or set it above "
+                         "global_min_prob to filter scores."%( where, value, floor ) )
+
+
+def _warn_promotion_rules( warnings ):
     """
-    Flag a promotion whose evidence label also suppresses its target.
+    Flag redundant score gates and evidence that also suppresses the target.
 
     Promotion runs before suppression, so a box promoted to T because
     label E overlaps it then meets T's suppression rules - and if one of
@@ -1117,13 +1357,21 @@ def _warn_promotion_evidence_also_suppresses( warnings ):
         for target, rules in bu_detector.get_class_promotion( backend_name ).items():
             target_rules = suppression.get( target ) or []
             target_rules = [ target_rules ] if isinstance( target_rules, dict ) else target_rules
-            suppressors = { rule.get( 'suppressed_by' ) for rule in target_rules
-                            if isinstance( rule, dict ) }
-            for rule in ( [ rules ] if isinstance( rules, dict ) else rules ):
+            suppressors = { rule['suppressed_by'] for rule in target_rules
+                            if isinstance( rule.get( 'suppressed_by' ), str ) }
+            base = "detector_backend[%r]['class_promotion'][%r]"%( backend_name, target )
+            for index, rule in enumerate( rules if isinstance( rules, list ) else [ rules ] ):
                 if not isinstance( rule, dict ):
                     continue
-                for requirement in rule.get( 'requires' ) or []:
-                    label = requirement.get( 'label' ) if isinstance( requirement, dict ) else None
+                where = "%s[%d]"%( base, index ) if isinstance( rules, list ) else base
+                _warn_promotion_threshold( rule, where, warnings )
+                if not isinstance( rule.get( 'requires' ), list ):
+                    continue
+                for req_index, requirement in enumerate( rule['requires'] ):
+                    if not isinstance( requirement, dict ):
+                        continue
+                    _warn_promotion_threshold( requirement, "%s['requires'][%d]"%( where, req_index ), warnings )
+                    label = requirement.get( 'label' )
                     if label in suppressors:
                         warnings.append(
                             "detector_backend[%r]: promotion %s<-%s uses %r as evidence, but %r "
@@ -1196,6 +1444,13 @@ def _validate_profiles( errors ):
                 if unknown:
                     errors.append( bu_settings.rule( 'profiles.unknown_keys', "%s['item_overrides'][%r] has unrecognized key(s) %s"%(
                         where, label, sorted( unknown ) ) ) )
+                # prepare_tracking_inputs admits boxes before smooth_boxes sees the profile.
+                for key in ( 'min_prob', 'min_prob_continue' ):
+                    if key in overrides:
+                        errors.append( bu_settings.rule( 'profiles.unused_threshold',
+                            "%s['item_overrides'][%r][%r] (%r) has no effect. The label gates run "
+                            "before profile tracking. Remove this key and set it on the backend, "
+                            "model variant or reverse label instead."%( where, label, key, overrides[key] ) ) )
 
     # Path rules must name real variants too, for the same reason.
     mapping = getattr( betaconfig, 'profile_by_path_pattern', None )
@@ -1346,6 +1601,39 @@ def _warn_unsafe_suppression_rules( warnings ):
                                          backend_name, pair, reason ) )
 
 
+def _warn_track_confirmation( warnings ):
+    """A low confirmation score can intentionally waive the hit count for every track."""
+    import betautils_track as bu_track
+
+    backend = bu_detector.selected_backend_name()
+    profiles = _mapping( bu_detector.get_profiles( backend ).get( 'variants' ) )
+    forced = getattr( betaconfig, 'force_structure_profile', None )
+    candidates = ( forced, ) if isinstance( forced, str ) and forced in profiles else ( None, *profiles )
+    for label in rendered_labels():
+        resolved, sources = bu_detector.get_item_override_sources( label, backend )
+        start, _stay = _label_thresholds( resolved )
+        if not _is_probability( start ):
+            continue
+        for profile in candidates:
+            # Reuse tracking's profile and reverse precedence. Frame timing does
+            # not affect confirmation.
+            tracking = bu_track._LabelSettings( label, backend, frame_step=1, profile_name=profile )
+            score = tracking.confirm_score
+            if tracking.min_track_hits == 1 or not _is_probability( score ) or score > start:
+                continue
+            path = sources.get( 'confirm_score', 'default_confirm_score' )
+            overrides = bu_detector.get_profile_item_overrides( profile, label, backend )
+            if 'confirm_score' in overrides and not path.startswith( 'reverse.' ):
+                path = 'detector_backend.%s.profiles.variants.%s.item_overrides.%s.confirm_score'%(
+                    backend, profile, label )
+            message = ( "%s (%r) is at or below %s (%r). Every new %s track meets confirm_score. "
+                        "Set it above min_prob to rescue only higher scores, or use None to "
+                        "require min_track_hits."%(
+                            path, score, sources.get( 'min_prob', 'default_min_prob' ), start, label ) )
+            if message not in warnings:
+                warnings.append( message )
+
+
 def _collect_validation_warnings():
     """
     Non-fatal checks: things worth flagging but not worth aborting a
@@ -1359,10 +1647,22 @@ def _collect_validation_warnings():
     warnings = []
     valid_classes = _valid_class_names()
     _validate_class_suppression_zero_margin( warnings, valid_classes )
-    _warn_promotion_evidence_also_suppresses( warnings )
+    _warn_promotion_rules( warnings )
+    # Building track settings assumes well-typed values. Let the registry
+    # report malformed input without hiding failures on valid settings.
+    try:
+        _warn_track_confirmation( warnings )
+    except ( TypeError, ValueError, OverflowError, AttributeError ):
+        problems = []
+        _validate_registry( problems )
+        if not problems:
+            raise
     _warn_unsafe_suppression_rules( warnings )
     _warn_reverse( warnings )
-    _warn_empty_sticker_library( warnings )
+    # A malformed selection has its own type error. Resolving its labels
+    # here would abort the CLI before it can print that error.
+    if isinstance( getattr( betaconfig, 'items_to_censor', None ), ( list, tuple ) ):
+        _warn_empty_sticker_library( warnings )
     _warn_local_config( warnings )
     return warnings
 
@@ -1400,23 +1700,6 @@ def _check_item_override_values( override, where, errors ):
         label_interp_max_gap = override.get( 'interpolation_max_gap', betaconfig.default_interpolation_max_gap )
         if isinstance( label_interp_max_gap, (int, float) ) and track_max_gap < label_interp_max_gap:
             errors.append( bu_settings.rule( 'label.track_gap_below_interpolation_gap', "%s['track_max_gap'] (%r) is less than this label's interpolation_max_gap (%r) - interpolation_max_gap will never get the chance to matter for gaps between track_max_gap and interpolation_max_gap, since the track hard-resets before interpolation is ever considered. This may be intentional, but if not, raise track_max_gap to at least interpolation_max_gap."%(where, track_max_gap, label_interp_max_gap) ) )
-
-    # --- score hysteresis ---
-    min_prob_continue = override.get( 'min_prob_continue' )
-    if isinstance( min_prob_continue, (int, float) ) and not isinstance( min_prob_continue, bool ) \
-            and 0 < min_prob_continue < 1:
-        label_min_prob = override.get( 'min_prob', betaconfig.default_min_prob )
-        if isinstance( label_min_prob, (int, float) ) and min_prob_continue > label_min_prob:
-            errors.append( bu_settings.rule( 'label.hysteresis_inverted', "%s['min_prob_continue'] (%r) is ABOVE this label's min_prob (%r), which "
-                "inverts hysteresis: the bar to keep tracking something would be higher than the bar "
-                "to start. min_prob_continue is the lower, 'stay' threshold - set it below min_prob "
-                "(or to None to disable hysteresis)."%(where, min_prob_continue, label_min_prob) ) )
-        global_min_prob = getattr( betaconfig, 'global_min_prob', betaconst.global_min_prob )
-        if isinstance( global_min_prob, (int, float) ) and min_prob_continue <= global_min_prob:
-            errors.append( bu_settings.rule( 'label.hysteresis_below_floor', "%s['min_prob_continue'] (%r) is at or below global_min_prob (%r) - nothing "
-                "that low ever reaches it, so hysteresis would extend no further than the global floor "
-                "already does. Raise it, or lower global_min_prob."%(
-                    where, min_prob_continue, global_min_prob ) ) )
 
     # --- geometry sanity filter ---
     min_area = override.get( 'min_area_fraction' )
@@ -1532,7 +1815,11 @@ def _check_resolved_item_override( label, resolved, where, errors ):
     """
     if bu_reverse.window_entry( label ) is not None:
         resolved = { key: value for key, value in resolved.items() if key != 'censor_style' }
-    _check_item_override_values( resolved, where, errors )
+    resolved_errors = []
+    _check_item_override_values( resolved, where, resolved_errors )
+    # These looks are checked at their source. Avoid naming an inherited
+    # strength as if it were configured separately under each detector.
+    errors.extend( error for error in resolved_errors if error.code != 'config.invalid_strength' )
 
 
 def _validate_backend_item_overrides( errors, valid_classes ):
@@ -1820,6 +2107,8 @@ def _warn_local_config( warnings ):
                      bu_local.encoder_scale_warning( loaded ) ]:
         if warning:
             warnings.append( warning )
+    if loaded is not None:
+        warnings.extend( loaded.retired )
     warnings.extend( bu_local.new_key_warnings( loaded ) )
 
 
@@ -1867,40 +2156,65 @@ def _validate_nn_batch_size( errors ):
             "silently do nothing." ) )
 
 
+def _is_probability( value ):
+    return isinstance( value, ( int, float ) ) and not isinstance( value, bool ) and 0 <= value <= 1
+
+
+def _is_cutoff( value ):
+    # The registry reports bad types and values outside the cutoff range.
+    return _is_probability( value ) and value < 1
+
+
+_ABOVE_FLOOR = ( '{path} ({received!r}) is at or below {comparison_path} ({comparison_value!r}). '
+                 'Raise {path} above {comparison_path}.' )
+_AT_LEAST_FLOOR = ( '{path} ({received!r}) is below {comparison_path} ({comparison_value!r}). '
+                    'Set {path} at or above {comparison_path}.' )
+
+
+def _check_label_thresholds( resolved, sources, floor, errors ):
+    """Check each pair after inheritance, reporting the two actual source paths."""
+    start, stay = _label_thresholds( resolved )
+    start_path = sources.get( 'min_prob', 'default_min_prob' )
+    if 'min_prob' in sources and _is_cutoff( start ) and start <= floor:
+        errors.append( bu_settings.threshold_rule( 'min_prob.label_below_floor', _ABOVE_FLOOR,
+            start_path, start, 'global_min_prob', floor ) )
+
+    if not _is_cutoff( stay ) or stay == 0:
+        return  # Disabled or reported by the registry.
+    stay_path = sources.get( 'min_prob_continue', 'default_min_prob_continue' )
+    if _is_cutoff( start ) and stay > start:
+        errors.append( bu_settings.threshold_rule( 'label.hysteresis_inverted',
+            '{path} ({received!r}) exceeds {comparison_path} ({comparison_value!r}), which inverts hysteresis. '
+            'Set {path} above global_min_prob and at or below {comparison_path}, or use None to disable it.',
+            stay_path, stay, start_path, start ) )
+    if stay <= floor:
+        errors.append( bu_settings.threshold_rule( 'label.hysteresis_below_floor',
+            '{path} ({received!r}) is at or below {comparison_path} ({comparison_value!r}). '
+            'Set {path} above {comparison_path} and at or below its effective start threshold, '
+            'or use None to disable it.', stay_path, stay, 'global_min_prob', floor ) )
+
+
 def _validate_min_prob_floor_consistency( errors ):
-    """
-    Check global_min_prob is a valid probability, and that neither
-    default_min_prob nor any item_overrides min_prob sits at or below
-    it - either would be a silent no-op rather than a deliberately
-    permissive setting, since global_min_prob is applied to every raw
-    detection BEFORE default_min_prob/item_overrides min_prob ever see
-    it (applied inside each detector adapter - see betautils_detector.py).
-    That's exactly
-    the bug exposed_vulva's min_prob had (0.10, sitting below the
-    then-hardcoded 0.30 floor) before global_min_prob was made
-    configurable - caught here so a run doesn't get tuned/kicked off
-    against a min_prob that was never actually going to do anything.
-    """
-    global_min_prob = getattr( betaconfig, 'global_min_prob', betaconst.global_min_prob )
-    if not isinstance( global_min_prob, (int, float) ) or not (0 <= global_min_prob < 1):
-        return   # the registry reports it
+    """A variant without its own block can be the only reader of a backend threshold."""
+    floor = bu_detector.global_min_prob()
+    if not _is_cutoff( floor ):
+        return  # The registry reports it.
 
-    default_min_prob = getattr( betaconfig, 'default_min_prob', None )
-    if isinstance( default_min_prob, (int, float) ) and default_min_prob <= global_min_prob:
-        errors.append( bu_settings.rule( 'min_prob.default_below_floor', "default_min_prob (%r) is at or below global_min_prob (%r) - it can never reject anything, since nothing that low ever survives to be checked against it. Raise default_min_prob above global_min_prob, or lower global_min_prob."%(default_min_prob, global_min_prob) ) )
+    default = getattr( betaconfig, 'default_min_prob', None )
+    if _is_cutoff( default ) and default <= floor:
+        errors.append( bu_settings.threshold_rule( 'min_prob.default_below_floor', _ABOVE_FLOOR,
+            'default_min_prob', default, 'global_min_prob', floor ) )
 
-    # min_prob is backend-tunable (see bu_detector.ITEM_OVERRIDE_BACKEND_
-    # TUNABLE_KEYS), so check every registered backend's RESOLVED value
-    # per label, not just the shared item_overrides block - a backend
-    # override could set a min_prob below the floor even if the shared
-    # block's value for that label is fine, and vice versa.
-    for backend_name in bu_detector.registered_backend_names():
-        for label in set( getattr( betaconfig, 'item_overrides', {} ).keys() ):
-            resolved = bu_detector.get_item_overrides( label, backend_name )
-            if 'min_prob' in resolved:
-                label_min_prob = resolved['min_prob']
-                if isinstance( label_min_prob, (int, float) ) and label_min_prob <= global_min_prob:
-                    errors.append( bu_settings.rule( 'min_prob.label_below_floor', "detector_backend[%r]'s resolved item_overrides['%s']['min_prob'] (%r) is at or below global_min_prob (%r) - it can never reject anything for this label under this backend, since nothing that low ever survives to be checked against it. Raise it above global_min_prob, or lower global_min_prob."%(backend_name, label, label_min_prob, global_min_prob) ) )
+    # Shared looks need not include a detected, promoted or reverse-only label.
+    # Several variants can inherit the same bad setting. Report each conflict once.
+    problems = []
+    for backend in bu_detector.registered_backend_names():
+        labels = sorted( selectable_labels( backend ) )
+        for variant in bu_detector.variant_names( backend ) or [ None ]:
+            for label in labels:
+                resolved, sources = bu_detector.get_item_override_sources( label, backend, variant )
+                _check_label_thresholds( resolved, sources, floor, problems )
+    errors.extend( dict.fromkeys( problems ) )
 
 
 def _validate_detector_backend( errors ):
@@ -1912,7 +2226,7 @@ def _validate_detector_backend( errors ):
     module defines an optional validate_backend_config(config, errors)
     hook, also calls it with that backend's own block from
     detector_backend - this is how a model-specific setting (e.g.
-    nudenet_v3's candidate_floor/nms_iou) gets validated without this
+    nudenet_v3's nms_iou) gets validated without this
     generic function needing to know anything about any one adapter's
     own config keys.
     """
@@ -1921,6 +2235,10 @@ def _validate_detector_backend( errors ):
         errors.append( bu_settings.rule( 'detector_backend.not_a_mapping', "detector_backend must be a dict, got %r"%(backend_setting,) ) )
         return
 
+    retired = bu_local.current_value( vars( betaconfig ), bu_local.RETIRED_FLOOR )
+    if retired is not bu_local.MISSING:
+        errors.append( bu_settings.rule( 'local_config.line_not_applied', bu_local.retired_floor_message( retired ),
+                                         path='.'.join( bu_local.RETIRED_FLOOR ) ) )
     known_names = set( bu_detector.registered_backend_names() )
     unknown_sections = set( backend_setting.keys() ) - known_names - { 'selected', 'defaults' }
     if unknown_sections:
@@ -1951,6 +2269,10 @@ def _validate_registry( errors ):
     list) is checked by its own checker below, which reads the
     registry's field tables.
     """
+    if not hasattr( betaconfig, 'global_min_prob' ):
+        errors.append( bu_settings.Problem( str( bu_settings.missing_processor_tuning( 'global_min_prob' ) ),
+                                           'config.bad_type', path='global_min_prob', expected='number',
+                                           received='<unset>' ) )
     for path, value, entry in bu_settings.concrete_leaves( vars( betaconfig ) ):
         if entry is None or len( entry.path ) != len( path ):
             continue
@@ -2048,8 +2370,11 @@ def validate_config():
     # The run-start line that says which of this person's own settings
     # are in effect, so a result that differs from someone else's has
     # its reason in the log.
+    errors = _collect_validation_errors()
+    invalid_roots = { bu_settings.located( error.params['path'] ).split( '.' )[0]
+                      for error in errors if error.code == 'config.bad_type' }
     if bu_local.LOADED is not None:
-        logger.info( bu_local.LOADED.describe() )
+        logger.info( bu_local.LOADED.describe( invalid_roots ) )
 
     warnings = _collect_validation_warnings()
     if warnings:
@@ -2057,7 +2382,6 @@ def validate_config():
         for warn in warnings:
             logger.warning( "  - %s"%(warn) )
 
-    errors = _collect_validation_errors()
     if errors:
         logger.error( "betaconfig.py failed validation, fix the following and re-run:" )
         for err in errors:

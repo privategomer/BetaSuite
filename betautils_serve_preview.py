@@ -99,7 +99,9 @@ def _entry( entry, index ):
 
 
 def _render_all( entries ):
+    import betautils_detector as bu_detector
     import betautils_preview as bu_preview
+    supported = bu_detector.supported_labels()
     out = []
     for art, image_path, boxes, labels, seed, mode, frame in entries:
         if art is not None:
@@ -114,7 +116,9 @@ def _render_all( entries ):
         except bu_preview.BadImage:
             raise bu_proto.ProtocolError( 'preview.bad_image', {} )
         height, width = image.shape[:2]
-        raw = bu_preview.raw_detections( boxes, width, height )
+        # Authored boxes stand in for detector output. Keep the complete
+        # hit map for the UI, but never invent unavailable evidence.
+        raw = bu_preview.raw_detections( [ box for box in boxes if box['label'] in supported ], width, height )
         chosen = bu_preview.default_labels() if labels is None else labels
         result = bu_preview.preview( image, raw, chosen, seed, mode=mode, frame=frame )
         # The boxes as given, before any padding: where each label is on
@@ -125,16 +129,7 @@ def _render_all( entries ):
     return out
 
 
-REVERSE_ON = { ( 'reverse', 'enabled' ): True }
-REVERSE_OFF = { ( 'reverse', 'enabled' ): False }
-
-
-def _reverse_on( overrides ):
-    """Whether the settings these overrides give have reverse mode on."""
-    import betautils_reverse as bu_reverse
-    if ( 'reverse', 'enabled' ) in overrides:
-        return overrides[( 'reverse', 'enabled' )] is True
-    return bu_reverse.enabled()
+REVERSE_ENABLED = ( 'reverse', 'enabled' )
 
 
 def _resets( data ):
@@ -150,22 +145,55 @@ def _resets( data ):
     return paths
 
 
-def _render_in( current, overrides, removals, entries ):
-    """Draw entries under the live settings with overrides and removals, refused as a run would refuse them."""
-    if not overrides and not removals:
+def _render_live( overrides, entries ):
+    import betautils_config as bu_config
+    import betautils_config_store as bu_store
+    # The live config already includes the saved settings and may also have
+    # temporary changes that the store's baseline and local file miss.
+    with bu_store.overrides_applied( overrides ):
+        errors = [ error for error in bu_config._collect_validation_errors()
+                   if error.code == 'config.invalid_strength' ]
+        if errors:
+            raise bu_serve_config._invalid( errors )
         return _render_all( entries )
+
+
+def _draw( entries, overrides, removals ):
     import betautils_local as bu_local
+    import betautils_preview as bu_preview
+
+    current = bu_serve_config.store()
+    loaded = bu_local.LOADED
+    # One snapshot keeps normal and reverse previews on the same settings
+    # even when another process saves a change while they are being drawn.
     text = current.text()
     if removals and text:
         try:
             text = bu_local.edit_text( text, {}, removals )
         except ValueError:
             raise bu_proto.ProtocolError( 'config.local_unparsable', {} )
-    # Checked first, so nothing is drawn from a config a run would refuse.
-    checked = current.evaluate( text, overrides )
-    if not checked.ok:
-        raise bu_serve_config._invalid( checked.errors )
-    return current.evaluate( text, overrides, extra=lambda _config: _render_all( entries ) ).extra
+
+    drawn = {}
+    for mode in bu_preview.MODES:
+        chosen = [ ( index, entry ) for index, entry in enumerate( entries ) if entry[5] == mode ]
+        if not chosen:
+            continue
+        batch = [ entry for _index, entry in chosen ]
+        # Each entry's mode wins over a saved or proposed reverse.enabled.
+        forced_mode = { REVERSE_ENABLED: mode == bu_preview.REVERSE }
+        checked = current.evaluate( text, { **overrides, **forced_mode } )
+        if not checked.ok:
+            raise bu_serve_config._invalid( checked.errors )
+        # Plain normal previews can honor temporary live settings only while
+        # the saved layer still matches what the live module last loaded.
+        if ( mode == bu_preview.NORMAL and not overrides and not removals
+                and checked.loaded.applied == ( loaded.applied if loaded is not None else {} ) ):
+            results = _render_live( forced_mode, batch )
+        else:
+            with current.evaluation_applied( checked ):
+                results = _render_all( batch )
+        drawn.update( zip( ( index for index, _entry in chosen ), results ) )
+    return { 'previews': [ drawn[index] for index in range( len( entries ) ) ] }
 
 
 def preview_look( server, data ):
@@ -177,28 +205,12 @@ def preview_look( server, data ):
     entries = [ _entry( entry, index ) for index, entry in enumerate( previews ) ]
     overrides = bu_serve_config._overrides( data )
     removals = _resets( data )
-    jobs = getattr( server, 'jobs', None )
-    busy = jobs.busy_job() if jobs is not None else None
-    if busy is not None:
-        raise bu_proto.ProtocolError( 'config.busy', { 'job': busy } )
-    import betautils_preview as bu_preview
-    # A normal entry is drawn as normal mode renders it, with reverse mode
-    # off whatever the settings say (its windows are not looks a normal
-    # render can draw); a reverse entry with it on. Each set is drawn under
-    # its own settings, then put back in the order asked.
-    normal_extra = REVERSE_OFF if _reverse_on( overrides ) else {}
-    current = bu_serve_config.store() if overrides or removals or normal_extra \
-        or any( entry[5] == bu_preview.REVERSE for entry in entries ) else None
-    drawn = {}
-    for mode, extra in ( ( bu_preview.NORMAL, normal_extra ), ( bu_preview.REVERSE, REVERSE_ON ) ):
-        chosen = [ ( index, entry ) for index, entry in enumerate( entries ) if entry[5] == mode ]
-        if not chosen:
-            continue
-        settings = dict( overrides )
-        settings.update( extra )
-        results = _render_in( current, settings, removals, [ entry for _index, entry in chosen ] )
-        drawn.update( zip( ( index for index, _entry in chosen ), results ) )
-    return { 'previews': [ drawn[index] for index in range( len( entries ) ) ] }
+    with bu_serve_config.config_access( server ):
+        jobs = getattr( server, 'jobs', None )
+        busy = jobs.busy_job() if jobs is not None else None
+        if busy is not None:
+            raise bu_proto.ProtocolError( 'config.busy', { 'job': busy } )
+        return _draw( entries, overrides, removals )
 
 
 HANDLERS = {

@@ -4,12 +4,15 @@
 // since clearing them means redoing work; outputs, models, the catalog,
 // logs and stats are listed only.
 import { useCallback, useEffect, useState } from 'react';
-import { engineRequest, isEngineError } from '../engine/client';
+import { isEngineError } from '../engine/client';
 import { setupStatus } from '../firstrun/api';
 import { useEngineStatus } from '../engine/status';
 import { errorText } from '../i18n/errors';
 import { msgKey, t } from '../i18n/format';
 import { describeError, log } from '../log';
+import { onSettingsWritten } from '../settings/api';
+import { DraftBar } from '../settings/DraftBar';
+import { useSettings } from '../settings/useSettings';
 import { cleanStorage, storageUsage, type Category, type StorageUsage } from './api';
 import { ClearHistory, type Cleared } from './ClearHistory';
 import { categoryName, kindName, policyText, sizeText } from './text';
@@ -57,20 +60,16 @@ function Row( { category, busy, onClean, note }: RowProps ) {
 }
 
 function CacheFolder( { usage, onChanged }: { usage: StorageUsage; onChanged: () => void } ) {
-  const [ folder, setFolder ] = useState( '' );
-  const [ notice, setNotice ] = useState<Notice>( null );
-  const save = ( value: string | null ) => {
-    const request = value === null
-      ? engineRequest( 'config.reset', { paths: [ 'cache_dir' ] } )
-      : engineRequest( 'config.set', { values: { cache_dir: value } } );
-    request.then(
-      () => { setNotice( { tone: 'ok', text: t( 'storage.cache.saved' ) } ); onChanged(); },
-      ( error: unknown ) => {
-        log.error( `cache_dir change failed: ${describeError( error )}` );
-        setNotice( { tone: 'problem', text: isEngineError( error ) ? errorText( error ) : t( 'storage.request_failed' ) } );
-      },
-    );
-  };
+  const { draft } = useSettings();
+  const [ saved, setSaved ] = useState( false );
+  const [ raw, setRaw ] = useState( '' );
+  const folder = draft.count === 0 ? '' : raw;
+  useEffect( () => onSettingsWritten( paths => {
+    if ( paths.includes( 'cache_dir' ) ) {
+      setSaved( true );
+      onChanged();
+    }
+  } ), [ onChanged ] );
   return (
     <section className="perf-section" aria-labelledby="storage-cache">
       <h3 id="storage-cache">{t( 'storage.cache.title' )}</h3>
@@ -79,18 +78,28 @@ function CacheFolder( { usage, onChanged }: { usage: StorageUsage; onChanged: ()
         <div className="storage-cache">
           <label>
             {t( 'storage.cache.label' )}
-            <input type="text" value={folder} onChange={( event ) => { setFolder( event.target.value ); }} />
+            <input type="text" value={folder} disabled={draft.locked} onChange={( event ) => {
+              const path = event.target.value;
+              setSaved( false );
+              setRaw( path );
+              if ( path === '' ) { draft.cancel( 'cache_dir' ); }
+              else {
+                if ( path.trim() === '' ) { draft.incomplete( 'cache_dir', path ); }
+                else { draft.edit( 'cache_dir', { set: path.trim() } ); }
+              }
+            }} />
           </label>
-          <button type="button" className="primary" disabled={folder.trim() === ''} onClick={() => { save( folder.trim() ); }}>
+          <button type="button" className="primary" disabled={!draft.canApply || folder.trim() === ''} onClick={() => { void draft.apply(); }}>
             {t( 'storage.cache.move' )}
           </button>
           {usage.cache_source === 'setting' && (
-            <button type="button" onClick={() => { save( null ); }}>{t( 'storage.cache.default' )}</button>
+            <button type="button" disabled={draft.locked} onClick={() => { setSaved( false ); setRaw( '' ); draft.edit( 'cache_dir', { reset: true } ); }}>{t( 'storage.cache.default' )}</button>
           )}
         </div>
       )}
       <p className="model-note">{t( 'storage.cache.restart' )}</p>
-      {notice !== null && <p className={`models-result ${notice.tone}`} role={notice.tone === 'problem' ? 'alert' : 'status'}>{notice.text}</p>}
+      {saved && <p className="models-result ok" role="status">{t( 'storage.cache.saved' )}</p>}
+      <DraftBar draft={draft} />
     </section>
   );
 }

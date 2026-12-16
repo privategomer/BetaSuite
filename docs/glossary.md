@@ -21,7 +21,9 @@ tracking, or shape settings before the effect is drawn.
 ## Confidence
 
 The detector's score for a proposed label and region. A cutoff controls which
-scores the engine accepts. See [Minimum confidence](settings/default_min_prob.md).
+scores the engine accepts. The [detection floor](settings/global_min_prob.md)
+filters raw scores for every label. [Minimum confidence](settings/default_min_prob.md)
+sets the later cutoff for a label that has no more specific value.
 
 ## Detector
 
@@ -63,8 +65,11 @@ multiple results and show whether each is present or has been deleted.
 
 ## Reverse mode
 
-A mode that obscures the frame while a trigger part is visible and can reveal
-chosen parts through windows. See [how to set up reverse mode](guides/looks.md#show-selected-parts-through-an-obscured-frame).
+**Reverse mode** can apply a whole-picture effect and reveal chosen parts
+through windows. **Trigger effect** lets a part activate the effect through
+detections, tracked censors or clear windows. **Censor this part** applies its
+own look independently. **Frames with nothing found** controls what happens
+without activation. See [how to set up reverse mode](guides/looks.md#show-selected-parts-through-an-obscured-frame).
 
 ## Source
 

@@ -980,6 +980,14 @@ class TestReverseRun( BetaTvHarness ):
                             "the censored label keeps its own style, not the frame style" )
         self.assertLess( mean_diff( after, *self.OUTSIDE ), 4.0, "the trigger lets go" )
 
+    def test_independent_box_keeps_its_look_on_the_original_background( self ):
+        betaconfig.reverse['trigger']['overrides'] = { 'exposed_breast': False }
+        bu_config.invalidate_config_caches()
+        rendered, mean_diff = self.render()
+        self.assertLess( mean_diff( 15, *self.OUTSIDE ), 4.0 )
+        rows, cols = self.CENSORED
+        self.assertGreater( float( rendered[15][rows, cols].mean() ), 240.0 )
+
     def test_a_censored_box_obscures_its_frames_with_no_trigger_detection( self ):
         betaconfig.reverse['trigger']['min_prob'] = 0.99   # above every score the stub reports
         bu_config.invalidate_config_caches()

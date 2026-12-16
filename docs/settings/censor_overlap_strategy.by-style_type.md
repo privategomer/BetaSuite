@@ -8,6 +8,8 @@ Controls whether same-label, same-style rectangular boxes are drawn separately, 
 
 **Example.** Set the blur entry to `'single-pass'` for a box-shaped look to avoid blurring overlap regions twice while leaving separate boxes alone.
 
+See [the overlap comparisons](../guides/scaling-overlap.md#compare-overlap-strategies).
+
 Configuration key: `censor_overlap_strategy.<style_type>`
 
 - Type: Choice

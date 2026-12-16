@@ -8,7 +8,7 @@
 // Every step resumes: a start after a kill or a closed window comes back
 // here and continues at the first step not done.
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { restartEngine, type EngineError } from '../engine/client';
+import { isEngineError, restartEngine, type EngineError } from '../engine/client';
 import { useEngineStatus } from '../engine/status';
 import { FirstRunHide, type FirstRunAnswer } from '../hide/WhatToHide';
 import { errorText } from '../i18n/errors';
@@ -21,11 +21,12 @@ import { installThenUse, markQueued, useModelEvents } from '../models/store';
 import { uiReady } from '../shell';
 import {
   onSetupProgress, onSetupResult, setupCancel, setupFinish, setupProbe, setupStart, setupStatus, STEPS,
-  type PackageSet, type Probe, type SetupStatus, type StepName,
+  type PackageSet, type Probe, type SetupResult, type SetupStatus, type StepName,
 } from './api';
 
 type Phase =
   | { readonly name: 'loading' }
+  | { readonly name: 'status-failed'; readonly error: EngineError }
   | { readonly name: 'welcome'; readonly resumed: boolean; readonly stopped: boolean }
   | { readonly name: 'installing' }
   | { readonly name: 'failed'; readonly error: EngineError }
@@ -42,6 +43,12 @@ interface Bytes {
 }
 
 const NO_ERROR: EngineError = { code: 'unknown', params: {} };
+
+function commandError( error: unknown ): EngineError {
+  // Some platform exceptions carry a code too. Only IPC errors have protocol parameters.
+  return typeof error === 'object' && error !== null && 'params' in error
+    && typeof error.params === 'object' && error.params !== null && isEngineError( error ) ? error : NO_ERROR;
+}
 
 // Seconds since startedAt (a Date.now() value), ticking once a second.
 function useElapsed( startedAt: number | null ): number {
@@ -61,28 +68,26 @@ function useElapsed( startedAt: number | null ): number {
 // ---------------------------------------------------------------------------
 
 interface ChoiceProps {
-  readonly status: SetupStatus;
+  readonly previous: PackageSet | null;
   readonly resumed: boolean;
   readonly stopped: boolean;
   readonly onStart: ( set: PackageSet ) => void;
 }
 
-function Choice( { status, resumed, stopped, onStart }: ChoiceProps ) {
+function Choice( { previous, resumed, stopped, onStart }: ChoiceProps ) {
   const [ probe, setProbe ] = useState<Probe | null>( null );
   const [ probeFailed, setProbeFailed ] = useState( false );
-  const [ set, setSet ] = useState<PackageSet | null>( status.package_set );
+  const [ selection, setSelection ] = useState<PackageSet | null>( previous );
   useEffect( () => {
+    let live = true;
     setupProbe().then(
-      ( found ) => {
-        setProbe( found );
-        setSet( ( current ) => current ?? found.recommended );
-      },
+      ( found ) => { if ( live ) { setProbe( found ); } },
       ( error: unknown ) => {
         log.error( `setup_probe failed: ${describeError( error )}` );
-        setProbeFailed( true );
-        setSet( ( current ) => current ?? 'cpu' );
+        if ( live ) { setProbeFailed( true ); }
       },
     );
+    return () => { live = false; };
   }, [] );
 
   if ( probe === null && !probeFailed ) {
@@ -92,6 +97,9 @@ function Choice( { status, resumed, stopped, onStart }: ChoiceProps ) {
     return <p className="firstrun-error" role="alert">{t( 'firstrun.hardware.unsupported', { platform: probe.platform } )}</p>;
   }
   const gpu = probe?.gpu ?? null;
+  const gpuEnabled = gpu?.supported === true;
+  const requested = selection ?? probe?.recommended ?? 'cpu';
+  const set = gpuEnabled ? requested : 'cpu';
   const pin = ( which: PackageSet ) => probe?.packages?.[ which ] ?? null;
   const detail = ( which: PackageSet ) => {
     const sizes = pin( which );
@@ -99,10 +107,11 @@ function Choice( { status, resumed, stopped, onStart }: ChoiceProps ) {
       download: formatBytes( sizes.download_bytes ), disk: formatBytes( sizes.disk_bytes ),
     } );
   };
-  const gpuNote = gpu === null ? t( 'firstrun.hardware.no_gpu' )
-    : gpu.supported ? t( 'firstrun.hardware.gpu_found', { name: gpu.name } )
-      : t( 'firstrun.hardware.gpu_old_driver', { name: gpu.name, driver: gpu.driver } );
-  const chosen = set === null ? null : pin( set );
+  const gpuNote = probeFailed ? t( 'firstrun.hardware.probe_failed' )
+    : gpu === null ? t( 'firstrun.hardware.no_gpu' )
+      : gpu.supported ? t( 'firstrun.hardware.gpu_found', { name: gpu.name } )
+        : t( 'firstrun.hardware.gpu_old_driver', { name: gpu.name, driver: gpu.driver } );
+  const chosen = pin( set );
   const free = probe === null ? null : Math.min(
     probe.free_bytes.runtime ?? Number.POSITIVE_INFINITY, probe.free_bytes.cache ?? Number.POSITIVE_INFINITY );
   const short = chosen !== null && free !== null && Number.isFinite( free ) && free < chosen.disk_bytes
@@ -110,7 +119,7 @@ function Choice( { status, resumed, stopped, onStart }: ChoiceProps ) {
   const option = ( which: PackageSet, enabled: boolean ) => (
     <label className={`firstrun-option${set === which ? ' selected' : ''}`}>
       <input type="radio" name="package-set" value={which} checked={set === which} disabled={!enabled}
-        onChange={() => { setSet( which ); }} />
+        onChange={() => { setSelection( which ); }} />
       <span className="firstrun-option-text">
         <strong>{t( msgKey( 'firstrun.hardware.option.', which ) )}</strong>
         {probe?.recommended === which && <span className="badge recommended">{t( 'firstrun.hardware.recommended' )}</span>}
@@ -127,7 +136,7 @@ function Choice( { status, resumed, stopped, onStart }: ChoiceProps ) {
       <p>{gpuNote}</p>
       <fieldset className="firstrun-options">
         <legend className="visually-hidden">{t( 'firstrun.hardware.legend' )}</legend>
-        {option( 'gpu', gpu?.supported === true )}
+        {option( 'gpu', gpuEnabled )}
         {option( 'cpu', true )}
       </fieldset>
       {short !== null && (
@@ -135,7 +144,12 @@ function Choice( { status, resumed, stopped, onStart }: ChoiceProps ) {
           {t( 'firstrun.hardware.space_low', { free: formatBytes( short.free ), needed: formatBytes( short.needed ) } )}
         </p>
       )}
-      <button type="button" className="primary" disabled={set === null} onClick={() => { if ( set !== null ) { onStart( set ); } }}>
+      <button type="button" className="primary" onClick={() => {
+        if ( requested !== set ) {
+          log.info( `first run: using ${set} instead of ${requested}, ${probeFailed ? 'hardware check failed' : 'no supported GPU'}` );
+        }
+        onStart( set );
+      }}>
         {resumed || stopped ? t( 'firstrun.hardware.continue' ) : t( 'firstrun.hardware.start' )}
       </button>
     </section>
@@ -191,28 +205,27 @@ function Steps( { states, bytes, elapsed, onCancel, cancelling }: StepsProps ) {
 
 interface FailedProps {
   readonly error: EngineError;
-  readonly set: PackageSet | null;
   readonly logFolder: string | null;
-  readonly onRetry: ( set: PackageSet ) => void;
+  readonly showDetails: boolean;
+  readonly onRetry?: () => void;
+  readonly onUseCpu?: () => void;
   readonly onBack: () => void;
 }
 
-function Failed( { error, set, logFolder, onRetry, onBack }: FailedProps ) {
-  const step = error.params[ 'step' ];
-  const details = JSON.stringify( { code: error.code, params: error.params } );
+function Failed( { error, logFolder, showDetails, onRetry, onUseCpu, onBack }: FailedProps ) {
   return (
     <section className="firstrun-failed" aria-labelledby="firstrun-failed-title">
       <h2 id="firstrun-failed-title">{t( 'firstrun.failed.title' )}</h2>
       <p role="alert">{errorText( error )}</p>
       <p>{t( 'firstrun.failed.code', { code: error.code } )}</p>
-      <pre className="firstrun-details">{details}</pre>
+      {showDetails && <pre className="firstrun-details">{JSON.stringify( { code: error.code, params: error.params } )}</pre>}
       {logFolder !== null && <p className="firstrun-note">{t( 'firstrun.failed.log', { folder: logFolder } )}</p>}
       <div className="firstrun-actions">
-        {set !== null && (
-          <button type="button" className="primary" onClick={() => { onRetry( set ); }}>{t( 'firstrun.failed.retry' )}</button>
+        {onRetry !== undefined && (
+          <button type="button" className="primary" onClick={onRetry}>{t( 'firstrun.failed.retry' )}</button>
         )}
-        {set === 'gpu' && step === 'packages' && (
-          <button type="button" onClick={() => { onRetry( 'cpu' ); }}>{t( 'firstrun.failed.use_cpu' )}</button>
+        {onUseCpu !== undefined && (
+          <button type="button" onClick={onUseCpu}>{t( 'firstrun.failed.use_cpu' )}</button>
         )}
         <button type="button" onClick={onBack}>{t( 'firstrun.failed.back' )}</button>
       </div>
@@ -229,6 +242,7 @@ type ModelState =
   // No model of this kind is configured (a person model set to a custom file).
   | { readonly state: 'none' }
   | { readonly state: 'working'; readonly id: string | null }
+  | { readonly state: 'unconfirmed'; readonly id: string }
   | { readonly state: 'ready'; readonly id: string }
   | { readonly state: 'failed'; readonly id: string | null; readonly error: EngineError };
 
@@ -286,7 +300,7 @@ function useFirstModel( engineReady: boolean, keep: boolean ): { model: ModelSta
       await installModel( id );
     } ).catch( ( error: unknown ) => {
       log.error( `first run: model step failed: ${describeError( error )}` );
-      fail( null, typeof error === 'object' && error !== null && 'code' in error ? error as EngineError : NO_ERROR );
+      fail( null, commandError( error ) );
     } );
     return () => { session.live = false; };
   }, [ engineReady, keep, attempt ] );
@@ -301,7 +315,7 @@ function useFirstModel( engineReady: boolean, keep: boolean ): { model: ModelSta
 // the first run, after the detector, so reverse mode works offline once
 // setup is done; the engine's own fetch before a job stays a fallback for
 // a model chosen or removed later.
-function usePersonModel( start: boolean ): { person: ModelState; retry: () => void } {
+function usePersonModel( start: boolean ): { person: ModelState; retry: () => void; recheck: () => void } {
   const events = useModelEvents();
   const [ person, setPerson ] = useState<ModelState>( { state: 'idle' } );
   const [ attempt, setAttempt ] = useState( 0 );
@@ -332,40 +346,56 @@ function usePersonModel( start: boolean ): { person: ModelState; retry: () => vo
     } ).catch( ( error: unknown ) => {
       log.error( `first run: person model step failed: ${describeError( error )}` );
       if ( live() ) {
-        setPerson( { state: 'failed', id: null, error: typeof error === 'object' && error !== null && 'code' in error ? error as EngineError : NO_ERROR } );
+        setPerson( ( current ) => current.state === 'ready' || current.state === 'unconfirmed'
+          ? current : { state: 'failed', id: null, error: commandError( error ) } );
       }
     } );
     return () => { session.live = false; };
   }, [ start, attempt ] );
-  // A finished download shows as a state change; read the list again then.
+  // The worker can still report downloading just after the installed event.
+  // Confirm the file with a status read, and let the user repeat just that read.
   const workingId = person.state === 'working' ? person.id : null;
+  const checkId = start && workingId !== null && !events.active.has( workingId ) && !events.failures.has( workingId )
+    ? workingId : null;
   useEffect( () => {
-    if ( workingId === null || events.active.has( workingId ) ) {
+    if ( checkId === null ) {
       return undefined;
     }
     const session = { live: true };
-    listModels().then( ( list ) => {
-      const row = list.models.find( ( candidate ) => candidate.id === workingId );
-      if ( session.live && row?.state === 'installed' ) {
-        setPerson( { state: 'ready', id: workingId } );
-      }
-    } ).catch( ( error: unknown ) => { log.warn( `first run: models.list failed: ${describeError( error )}` ); } );
+    const confirm = ( installed: boolean ) => {
+      if ( session.live ) { setPerson( { state: installed ? 'ready' : 'unconfirmed', id: checkId } ); }
+    };
+    listModels().then(
+      ( list ) => {
+        const row = list.models.find( ( candidate ) => candidate.id === checkId );
+        log.debug( `first run: person model confirmation for ${checkId}: ${row?.state ?? 'unknown'}` );
+        confirm( row?.state === 'installed' );
+      },
+      ( error: unknown ) => {
+        log.warn( `first run: models.list confirmation failed: ${describeError( error )}` );
+        confirm( false );
+      },
+    );
     return () => { session.live = false; };
-  }, [ workingId, events ] );
+  }, [ checkId ] );
   const retry = useCallback( () => {
     setPerson( { state: 'idle' } );
     setAttempt( ( count ) => count + 1 );
   }, [] );
-  return { person, retry };
+  const recheck = () => {
+    setPerson( ( current ) => current.state === 'unconfirmed' ? { state: 'working', id: current.id } : current );
+  };
+  return { person, retry, recheck };
 }
 
 interface ModelLineProps {
   readonly model: ModelState;
   readonly kind: 'detector' | 'person';
   readonly onRetry: () => void;
+  readonly onRecheck?: () => void;
 }
 
-function ModelLine( { model, kind, onRetry }: ModelLineProps ) {
+function ModelLine( { model, kind, onRetry, onRecheck }: ModelLineProps ) {
   const events = useModelEvents();
   if ( model.state === 'none' ) {
     return null;
@@ -383,10 +413,17 @@ function ModelLine( { model, kind, onRetry }: ModelLineProps ) {
           </span>
           <button type="button" onClick={onRetry}>{t( 'firstrun.model.retry' )}</button>
         </>
+      ) : model.state === 'unconfirmed' ? (
+        <>
+          <span className="firstrun-error">{t( 'firstrun.person.unconfirmed' )}</span>
+          <button type="button" onClick={onRecheck}>{t( 'firstrun.person.recheck' )}</button>
+        </>
       ) : model.state === 'ready' ? (
         <span>{person ? t( 'firstrun.person.ready', { name: modelName( model.id ) } ) : t( 'firstrun.model.ready', { name: modelName( model.id ) } )}</span>
       ) : id === null ? (
         <span>{person ? t( 'firstrun.person.waiting' ) : t( 'firstrun.model.checking' )}</span>
+      ) : person && !events.active.has( id ) ? (
+        <span>{t( 'firstrun.person.checking' )}</span>
       ) : (
         <>
           <span>{person ? t( 'firstrun.person.installing', { name: modelName( id ) } ) : t( 'firstrun.model.installing', { name: modelName( id ) } )}</span>
@@ -406,6 +443,14 @@ function ModelLine( { model, kind, onRetry }: ModelLineProps ) {
 // The whole first run
 // ---------------------------------------------------------------------------
 
+function resultPhase( event: SetupResult ): Phase {
+  if ( event.ok ) {
+    return { name: 'engine' };
+  }
+  return 'stopped' in event ? { name: 'welcome', resumed: true, stopped: true }
+    : { name: 'failed', error: event.error };
+}
+
 export function FirstRun( { onDone }: { onDone: () => void } ) {
   const [ phase, setPhase ] = useState<Phase>( { name: 'loading' } );
   const [ status, setStatus ] = useState<SetupStatus | null>( null );
@@ -416,12 +461,14 @@ export function FirstRun( { onDone }: { onDone: () => void } ) {
   const [ hide, setHide ] = useState<FirstRunAnswer | null>( null );
   const [ finishError, setFinishError ] = useState<EngineError | null>( null );
   const finishing = useRef( false );
+  const latestSetupResult = useRef<SetupResult | null>( null );
+  const lookupStatus = phase.name === 'loading';
   const engine = useEngineStatus();
   const engineReady = phase.name === 'engine' && engine.state === 'ready';
   // A first run redone after an update keeps every setting and asks nothing.
   const keep = status?.completed_before === true;
   const { model, retry } = useFirstModel( engineReady, keep );
-  const { person, retry: retryPerson } = usePersonModel( model.state === 'ready' || model.state === 'none' );
+  const { person, retry: retryPerson, recheck } = usePersonModel( engineReady && ( model.state === 'ready' || model.state === 'none' ) );
   const answer: FirstRunAnswer | null = keep ? 'kept' : hide;
   const [ startedAt, setStartedAt ] = useState<number | null>( null );
   const elapsed = useElapsed( phase.name === 'installing' ? startedAt : null );
@@ -435,11 +482,19 @@ export function FirstRun( { onDone }: { onDone: () => void } ) {
   // Where this start picks up: after a kill or a closed window, at the
   // first thing not done.
   useEffect( () => {
+    if ( !lookupStatus ) {
+      return undefined;
+    }
+    let live = true;
     setupStatus().then( ( found ) => {
+      if ( !live ) { return; }
       log.info( `first run: venv ready ${String( found.venv_ready )}, set ${found.package_set ?? 'none'}, running ${String( found.running )}` );
       setStatus( found );
       setSet( found.package_set );
-      if ( found.running ) {
+      // A runner can finish while its status snapshot is in flight.
+      if ( latestSetupResult.current !== null ) {
+        setPhase( resultPhase( latestSetupResult.current ) );
+      } else if ( found.running ) {
         setStartedAt( Date.now() );
         setPhase( { name: 'installing' } );
       } else if ( found.venv_ready ) {
@@ -449,9 +504,10 @@ export function FirstRun( { onDone }: { onDone: () => void } ) {
       }
     }, ( error: unknown ) => {
       log.error( `setup_status failed: ${describeError( error )}` );
-      setPhase( { name: 'failed', error: NO_ERROR } );
+      if ( live ) { setPhase( { name: 'status-failed', error: commandError( error ) } ); }
     } );
-  }, [] );
+    return () => { live = false; };
+  }, [ lookupStatus ] );
 
   useEffect( () => {
     const progress = onSetupProgress( ( event ) => {
@@ -466,16 +522,14 @@ export function FirstRun( { onDone }: { onDone: () => void } ) {
       }
     } );
     const result = onSetupResult( ( event ) => {
+      latestSetupResult.current = event;
       setCancelling( false );
       if ( event.ok ) {
         log.info( 'first run: setup steps done; starting the engine' );
-        setPhase( { name: 'engine' } );
-      } else if ( 'stopped' in event ) {
-        setPhase( { name: 'welcome', resumed: true, stopped: true } );
-      } else {
+      } else if ( 'error' in event ) {
         log.warn( `first run: setup failed with ${event.error.code}` );
-        setPhase( { name: 'failed', error: event.error } );
       }
+      setPhase( ( current ) => current.name === 'installing' ? resultPhase( event ) : current );
     } );
     return () => {
       for ( const unlisten of [ progress, result ] ) {
@@ -486,6 +540,7 @@ export function FirstRun( { onDone }: { onDone: () => void } ) {
 
   const start = ( chosen: PackageSet ) => {
     log.info( `first run: starting setup with the ${chosen} package set` );
+    latestSetupResult.current = null;
     setSet( chosen );
     setStates( new Map() );
     setBytes( null );
@@ -493,7 +548,7 @@ export function FirstRun( { onDone }: { onDone: () => void } ) {
     setPhase( { name: 'installing' } );
     setupStart( chosen ).catch( ( error: unknown ) => {
       log.error( `setup_start failed: ${describeError( error )}` );
-      setPhase( { name: 'failed', error: typeof error === 'object' && error !== null && 'code' in error ? error as EngineError : NO_ERROR } );
+      setPhase( ( current ) => current.name === 'installing' ? { name: 'failed', error: commandError( error ) } : current );
     } );
   };
   const cancel = () => {
@@ -502,13 +557,14 @@ export function FirstRun( { onDone }: { onDone: () => void } ) {
   };
 
   // Both answers in: the model and what to hide. Then the cache goes.
-  useEffect( () => {
+  const finish = useCallback( () => {
     const personDone = person.state === 'ready' || person.state === 'none';
     const modelDone = model.state === 'ready' || model.state === 'none';
-    if ( answer === null || !modelDone || !personDone || finishing.current ) {
+    if ( !engineReady || answer === null || !modelDone || !personDone || finishing.current ) {
       return;
     }
     finishing.current = true;
+    setFinishError( null );
     setupFinish( model.state === 'ready' ? model.id : 'custom', answer ).then(
       ( freed ) => {
         log.info( `first run finished; ${String( freed )} bytes of downloads deleted` );
@@ -517,11 +573,15 @@ export function FirstRun( { onDone }: { onDone: () => void } ) {
       ( error: unknown ) => {
         log.error( `setup_finish failed: ${describeError( error )}` );
         finishing.current = false;
-        setFinishError( typeof error === 'object' && error !== null && 'code' in error ? error as EngineError : NO_ERROR );
+        setFinishError( commandError( error ) );
       },
     );
-  }, [ answer, model, person ] );
+  }, [ engineReady, answer, model, person ] );
+  useEffect( () => {
+    if ( finishError === null ) { finish(); }
+  }, [ finish, finishError ] );
   const onHide = useCallback( ( answer: FirstRunAnswer ) => { setHide( answer ); }, [] );
+  const readStatus = () => { setPhase( { name: 'loading' } ); };
 
   let body;
   switch ( phase.name ) {
@@ -529,7 +589,7 @@ export function FirstRun( { onDone }: { onDone: () => void } ) {
       body = <p className="settings-wait" role="status">{t( 'firstrun.loading' )}</p>;
       break;
     case 'welcome':
-      body = status === null ? null : (
+      body = (
         <>
           {!phase.resumed && (
             <section className="firstrun-welcome" aria-labelledby="firstrun-welcome-title">
@@ -537,16 +597,21 @@ export function FirstRun( { onDone }: { onDone: () => void } ) {
               <p>{keep ? t( 'firstrun.welcome.update' ) : t( 'firstrun.welcome.text' )}</p>
             </section>
           )}
-          <Choice status={{ ...status, package_set: set }} resumed={phase.resumed} stopped={phase.stopped} onStart={start} />
+          <Choice previous={set} resumed={phase.resumed} stopped={phase.stopped} onStart={start} />
         </>
       );
+      break;
+    case 'status-failed':
+      body = <Failed error={phase.error} logFolder={null} showDetails={false} onRetry={readStatus} onBack={readStatus} />;
       break;
     case 'installing':
       body = <Steps states={states} bytes={bytes} elapsed={elapsed} onCancel={cancel} cancelling={cancelling} />;
       break;
     case 'failed':
       body = (
-        <Failed error={phase.error} set={set} logFolder={status?.log_folder ?? null} onRetry={start}
+        <Failed error={phase.error} logFolder={status?.log_folder ?? null} showDetails
+          onRetry={set === null ? undefined : () => { start( set ); }}
+          onUseCpu={set === 'gpu' && phase.error.params[ 'step' ] === 'packages' ? () => { start( 'cpu' ); } : undefined}
           onBack={() => { setPhase( { name: 'welcome', resumed: true, stopped: false } ); }} />
       );
       break;
@@ -565,19 +630,23 @@ export function FirstRun( { onDone }: { onDone: () => void } ) {
         body = <p className="settings-wait" role="status">{t( 'firstrun.engine.waiting' )}</p>;
       } else if ( answer === null ) {
         body = (
-          <>
+          <FirstRunHide onDone={onHide}>
             <ModelLine model={model} kind="detector" onRetry={retry} />
-            <ModelLine model={person} kind="person" onRetry={retryPerson} />
-            <FirstRunHide onDone={onHide} />
-          </>
+            <ModelLine model={person} kind="person" onRetry={retryPerson} onRecheck={recheck} />
+          </FirstRunHide>
         );
       } else {
         body = (
           <section className="firstrun-finishing" aria-labelledby="firstrun-finishing-title">
             <h2 id="firstrun-finishing-title">{t( 'firstrun.finishing.title' )}</h2>
             <ModelLine model={model} kind="detector" onRetry={retry} />
-            <ModelLine model={person} kind="person" onRetry={retryPerson} />
-            {finishError !== null && <p className="firstrun-error" role="alert">{errorText( finishError )}</p>}
+            <ModelLine model={person} kind="person" onRetry={retryPerson} onRecheck={recheck} />
+            {finishError !== null && (
+              <>
+                <p className="firstrun-error" role="alert">{errorText( finishError )}</p>
+                <button type="button" className="primary" onClick={finish}>{t( 'firstrun.failed.retry' )}</button>
+              </>
+            )}
           </section>
         );
       }
@@ -600,7 +669,8 @@ export function FirstRun( { onDone }: { onDone: () => void } ) {
       <header className="app-header">
         <h1>{t( 'firstrun.title' )}</h1>
       </header>
-      <main className="app-main firstrun-main">{body}</main>
+      {/* eslint-disable-next-line jsx-a11y-x/no-noninteractive-tabindex -- WebKit needs a tab stop for keyboard scrolling */}
+      <main className="app-main firstrun-setup" tabIndex={0}>{body}</main>
     </div>
   );
 }

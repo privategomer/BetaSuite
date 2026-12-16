@@ -1,61 +1,106 @@
-// A screen's settings: its simple ones in the open, the rest behind
-// "More options". The host screen decides where this sits and how it
-// looks around it; the fold only lists rows, each nested under the
-// setting it requires. A screen with no simple settings (Other) lists
-// everything with no fold. A host that shows some of the screen's settings
-// its own way leaves them out (omit), and can put the rest behind the fold.
-import { useId, useState } from 'react';
+// Screen settings organized by topic, with the registry’s advanced rows in folds.
+import { useContext, useId, useState } from 'react';
 import type { OpenHelp } from '../help/location';
-import { t } from '../i18n/format';
+import { msgKey, t } from '../i18n/format';
 import { nestByParent, type Row, type Screen } from './model';
 import { SettingRow } from './SettingRow';
-import type { Loaded } from './useSettings';
+import { SettingLink } from './settingLink';
+import type { Editing } from './draft';
 
 interface SettingsFoldProps {
   readonly screen: Screen;
-  readonly data: Loaded;
+  readonly data: Editing;
   readonly onHelp: OpenHelp;
-  readonly onChanged: () => void;
   // Paths the host screen shows itself.
   readonly omit?: readonly string[];
   // Every remaining setting behind "More options", simple or not.
   readonly folded?: boolean;
 }
 
-export function SettingRows( { rows, data, onHelp, onChanged }: { rows: readonly Row[] } & Omit<SettingsFoldProps, 'screen'> ) {
+export function SettingRows( { rows, data, onHelp }: { rows: readonly Row[] } & Omit<SettingsFoldProps, 'screen'> ) {
   return (
     <>
       {nestByParent( rows ).map( ( { row, depth } ) => (
         <div key={row.entry.path} className="setting-nest" data-depth={Math.min( depth, 3 )}>
-          <SettingRow row={row} data={data} onHelp={onHelp} onChanged={onChanged} />
+          <SettingRow row={row} data={data} onHelp={onHelp} />
         </div>
       ) )}
     </>
   );
 }
 
-export function SettingsFold( { screen, data, onHelp, onChanged, omit = [], folded = false }: SettingsFoldProps ) {
-  const [ open, setOpen ] = useState( false );
+function groupOf( { entry }: Row ): string {
+  const { path, screen } = entry;
+  switch ( screen ) {
+    case 'run':
+      if ( path.startsWith( 'preview_' ) ) { return 'preview'; }
+      if ( path === 'force_structure_profile' ) { return 'video_types'; }
+      return /^(encode_|ffmpeg_|enable_betasuite_watermark)/u.test( path ) ? 'encoding' : 'sampling';
+    case 'library':
+      return path.startsWith( 'profile_' ) ? 'video_types' : 'media';
+    case 'resources':
+      return /^(cache_dir|storage_)/u.test( path ) ? 'storage' : 'compute';
+    case 'other':
+      if ( /^(app_icon|tray_|check_updates_)/u.test( path ) ) { return 'appearance'; }
+      if ( /^(log_|logging_|console_|debug_|stats_)/u.test( path ) ) { return 'logging'; }
+      if ( path.includes( '.profiles.' ) || path === 'default_profile_enabled' ) { return 'video_types'; }
+      if ( /^(detector_backend|global_min_prob|cross_size_dedup|default_(?:min_prob|.*area_fraction|.*aspect_ratio|geometry_action))/u.test( path ) ) { return 'detection'; }
+      return 'tracking';
+    default:
+      return '';
+  }
+}
+
+function SettingsGroup( { name, rows, data, onHelp, folded }: {
+  readonly name: string;
+  readonly rows: readonly Row[];
+} & Omit<SettingsFoldProps, 'screen'> ) {
+  const destination = useContext( SettingLink )?.destination;
   const panelId = useId();
-  const rows = data.rows.filter( ( row ) => row.entry.screen === screen && !omit.includes( row.entry.path ) );
   const simple = folded ? [] : rows.filter( ( row ) => row.entry.level === 'simple' );
   const advanced = folded ? rows : rows.filter( ( row ) => row.entry.level === 'advanced' );
-  if ( simple.length === 0 && !folded ) {
-    return <SettingRows rows={rows} data={data} onHelp={onHelp} onChanged={onChanged} />;
-  }
+  const linked = destination != null && advanced.some( row => row.entry.path === destination.row.entry.path );
+  const [ fold, setFold ] = useState( { open: linked, destination } );
+  const open = fold.open || ( linked && fold.destination !== destination );
+  if ( fold.destination !== destination ) { setFold( { open, destination } ); }
+  const title = name === '' ? null : t( msgKey( 'settings.group.', name ) );
   return (
-    <div className="settings-fold">
-      <SettingRows rows={simple} data={data} onHelp={onHelp} onChanged={onChanged} />
+    <section className="settings-fold" aria-labelledby={title === null ? undefined : `${panelId}-title`}>
+      {title !== null && <h3 id={`${panelId}-title`}>{title}</h3>}
+      <SettingRows rows={simple} data={data} onHelp={onHelp} />
       {advanced.length > 0 && (
         <>
-          <button type="button" className="fold-toggle" aria-expanded={open} aria-controls={panelId} onClick={() => { setOpen( !open ); }}>
-            {open ? t( 'settings.fold.fewer' ) : t( 'settings.fold.more', { count: advanced.length } )}
+          <button type="button" className="fold-toggle" aria-expanded={open} aria-controls={panelId} onClick={() => { setFold( { open: !open, destination } ); }}>
+            {open ? t( 'settings.fold.advanced_open', { count: advanced.length } ) : t( 'settings.fold.advanced_closed', { count: advanced.length } )}
           </button>
           <div id={panelId} className="fold-panel" hidden={!open}>
-            {open && <SettingRows rows={advanced} data={data} onHelp={onHelp} onChanged={onChanged} />}
+            {open && <SettingRows rows={advanced} data={data} onHelp={onHelp} />}
           </div>
         </>
       )}
-    </div>
+    </section>
+  );
+}
+
+export function SettingsFold( { screen, data, onHelp, omit = [], folded = false }: SettingsFoldProps ) {
+  const groups = new Map<string, Row[]>();
+  for ( const row of data.rows ) {
+    if ( row.entry.screen === screen && !omit.includes( row.entry.path ) ) {
+      const name = folded ? '' : groupOf( row );
+      const group = groups.get( name );
+      if ( group === undefined ) {
+        groups.set( name, [ row ] );
+      } else {
+        group.push( row );
+      }
+    }
+  }
+  return (
+    <>
+      {screen === 'other' && <p className="settings-intro">{t( 'settings.other_intro' )}</p>}
+      {[ ...groups ].map( ( [ name, rows ] ) => (
+        <SettingsGroup key={name} name={name} rows={rows} data={data} onHelp={onHelp} folded={folded} />
+      ) )}
+    </>
   );
 }

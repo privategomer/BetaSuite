@@ -366,8 +366,7 @@ class TestConfigurationDiscovery( unittest.TestCase ):
     def _write_cache( self, file_hash, backend, size, key, variant=None,
                       fps=None, min_prob=None ):
         fps = betaconfig.video_censor_fps if fps is None else fps
-        min_prob = ( getattr( betaconfig, 'global_min_prob', 0.2 )
-                     if min_prob is None else min_prob )
+        min_prob = betaconfig.global_min_prob if min_prob is None else min_prob
         stem = bu_cache.cache_name_stem( backend, size, fps, min_prob )
         path = os.path.join( self._cache, '%s%s%s.gz'%(file_hash, stem, key) )
         with self._gzip.open( path, 'wt', encoding='UTF-8' ) as fout:
@@ -398,7 +397,7 @@ class TestConfigurationDiscovery( unittest.TestCase ):
     def test_a_cache_with_no_manifest_still_discovers( self ):
         stem = bu_cache.cache_name_stem(
             'nudenet_v3', 320, betaconfig.video_censor_fps,
-            getattr( betaconfig, 'global_min_prob', 0.2 ) )
+            betaconfig.global_min_prob )
         path = os.path.join( self._cache, 'bbbb%sorphan.gz'%(stem) )
         with self._gzip.open( path, 'wt', encoding='UTF-8' ) as fout:
             self._json.dump( [], fout )
@@ -412,7 +411,7 @@ class TestConfigurationDiscovery( unittest.TestCase ):
         self._write_cache( 'aaaa', 'nudenet_v3', 320, '320aaa', '320n' )
         stem = bu_cache.cache_name_stem(
             'nudenet_v3', 320, betaconfig.video_censor_fps,
-            getattr( betaconfig, 'global_min_prob', 0.2 ) )
+            betaconfig.global_min_prob )
         path = os.path.join( self._cache, 'cccc%s320aaa-preview.gz'%(stem) )
         with self._gzip.open( path, 'wt', encoding='UTF-8' ) as fout:
             self._json.dump( [], fout )

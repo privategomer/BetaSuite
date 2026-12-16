@@ -2,7 +2,7 @@
 //! saving a result under a name the person picks, opening a library video
 //! for playback, and reading a scrub strip the engine made.
 //!
-//! The shell opens every dialog, so the page holds no file-system
+//! The shell opens every file picker, so the page holds no file-system
 //! permission of its own. The strip reader hands over only what the
 //! engine could have written: a canonical path in a `strips` folder whose
 //! name is 32 lowercase hex digits and `.jpg` (betautils_catalog_strip).
@@ -15,8 +15,12 @@ use tauri::ipc::Response;
 use tauri::{AppHandle, Manager};
 use tauri_plugin_dialog::{DialogExt, FileDialogBuilder};
 
-use crate::engine::ErrorCode;
+use crate::engine::{Engine, ErrorCode};
 use crate::video::{self, PlayableVideo};
+
+mod copy;
+mod results;
+mod reveal;
 
 /// The engine's cache folder for strips (betautils_catalog_strip.FOLDER_NAME).
 const STRIP_FOLDER: &str = "strips";
@@ -162,77 +166,76 @@ pub async fn pick_folder(app: AppHandle, title: String) -> Result<Option<String>
     Ok(picked)
 }
 
-/// Copies source to target through a temporary file beside the target, so
-/// an interrupted copy never leaves a partial file under the chosen name.
-pub fn copy_into_place(source: &Path, target: &Path) -> std::io::Result<u64> {
-    let folder = target.parent().unwrap_or_else(|| Path::new("."));
-    let name = target
-        .file_name()
-        .map(|name| name.to_string_lossy().into_owned())
-        .unwrap_or_default();
-    let temporary = folder.join(format!(".{name}.{}.part", std::process::id()));
-    let copied = std::fs::copy(source, &temporary).and_then(|bytes| {
-        std::fs::rename(&temporary, target)?;
-        Ok(bytes)
-    });
-    if copied.is_err() {
-        let _ = std::fs::remove_file(&temporary);
-    }
-    copied
+#[tauri::command]
+pub async fn show_result(app: AppHandle, item: String, source: String) -> Result<(), ErrorCode> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let engine = app.state::<Engine>();
+        results::Selection {
+            item: &item,
+            source: Path::new(&source),
+            request: &|name, data| engine.request(name, data),
+        }
+        .show(reveal::show)
+    })
+    .await
+    .map_err(|_| ErrorCode::new("ui.files.reveal_failed", json!({})))?
 }
 
-/// Save as: the native save dialog, then a copy of the result under the
-/// chosen name. The result's own keyed name stays where it is, as the
-/// cache identity. None when cancelled.
+/// Only this picker can authorize a destination or an overwrite.
+/// A warning can answer for this one attempt only.
 #[tauri::command]
 pub async fn save_as(
     app: AppHandle,
+    item: String,
     source: String,
     title: String,
     default_name: String,
+    warning: tauri::ipc::Channel<serde_json::Value>,
 ) -> Result<Option<String>, ErrorCode> {
-    let source = PathBuf::from(source);
-    if !source.is_file() {
-        log::warn!("save as: {} is not a file", source.display());
-        return Err(ErrorCode::new("ui.video.not_found", json!({})));
-    }
-    let (sender, receiver) = mpsc::channel();
-    let dialog = parented(
-        &app,
-        app.dialog()
-            .file()
-            .set_title(title)
-            .set_file_name(default_name),
-    );
-    dialog.save_file(move |picked| {
-        let _ = sender.send(picked);
-    });
-    let Some(target) = answer(receiver)
-        .await?
-        .and_then(|path| path.into_path().ok())
-    else {
-        log::debug!("save as cancelled");
-        return Ok(None);
-    };
-    let to = target.clone();
-    let copied = tauri::async_runtime::spawn_blocking(move || copy_into_place(&source, &to)).await;
-    match copied {
-        Ok(Ok(bytes)) => {
-            log::info!("saved a result as {} ({bytes} bytes)", target.display());
-            Ok(Some(target.to_string_lossy().into_owned()))
-        }
-        Ok(Err(error)) => {
-            log::warn!("save as {} failed: {error}", target.display());
-            Err(ErrorCode::new(
-                "ui.files.save_failed",
-                json!({ "os_error": error.to_string() }),
-            ))
-        }
-        Err(_) => Err(ErrorCode::new(
-            "ui.files.save_failed",
-            json!({ "os_error": "" }),
-        )),
-    }
+    use std::sync::atomic::{AtomicU64, Ordering};
+    use std::time::Duration;
+    use tauri::Listener;
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    tauri::async_runtime::spawn_blocking(move || {
+        let engine = app.state::<Engine>();
+        let selected = results::Selection {
+            item: &item,
+            source: Path::new(&source),
+            request: &|name, data| engine.request(name, data),
+        };
+        selected.save(
+            || {
+                let dialog = parented(
+                    &app,
+                    app.dialog()
+                        .file()
+                        .set_title(&title)
+                        .set_file_name(default_name),
+                );
+                dialog
+                    .blocking_save_file()
+                    .map(|picked| picked.into_path().map_err(copy::failed))
+                    .transpose()
+            },
+            |chosen, watch| {
+                let reply = format!("copy-decision-{}", NEXT.fetch_add(1, Ordering::Relaxed));
+                let (sender, receiver) = mpsc::channel();
+                let listener = app.once(reply.clone(), move |event| {
+                    let _ = sender.send(event.payload() == "true");
+                });
+                // A closed or unresponsive page cannot leave a worker and
+                // an open result waiting indefinitely for permission.
+                let decision = warning
+                    .send(json!({"path": chosen, "watch": watch, "reply": reply}))
+                    .ok()
+                    .and_then(|()| receiver.recv_timeout(Duration::from_secs(300)).ok());
+                app.unlisten(listener);
+                decision.ok_or_else(copy::changed)
+            },
+        )
+    })
+    .await
+    .map_err(copy::failed)?
 }
 
 /// Opens a library video (a result or a source the engine listed) for the
@@ -246,6 +249,12 @@ pub fn open_video(app: AppHandle, path: String) -> Result<PlayableVideo, ErrorCo
 mod tests {
     use super::*;
     use std::fs;
+
+    fn copy_into_place(source: &Path, chosen: &Path) -> Result<u64, ErrorCode> {
+        let mut file = fs::File::open(source).unwrap();
+        let destination = copy::Destination::inspect(chosen)?;
+        copy::copy_into_place(&mut file, &destination, chosen, || Ok(()))
+    }
 
     const NAME: &str = "0123456789abcdef0123456789abcdef.jpg";
 
@@ -285,6 +294,23 @@ mod tests {
         let missing = dir.join(STRIP_FOLDER).join(NAME.replace('0', "1"));
         assert!(checked_strip(&missing).is_none());
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn copy_preserves_existing_stage_and_rejects_source_aliases() {
+        let dir = folder("collision");
+        let source = dir.join("keyed result.mp4");
+        let target = dir.join("copy.mp4");
+        let prior = dir.join(format!(".copy.mp4.{}.part", std::process::id()));
+        fs::write(&source, b"result").unwrap();
+        fs::write(&prior, b"prior").unwrap();
+        copy_into_place(&source, &target).unwrap();
+        assert_eq!(fs::read(&prior).unwrap(), b"prior");
+        assert!(copy_into_place(&source, &source).is_err());
+        let alias = dir.join("alias.mp4");
+        fs::hard_link(&source, &alias).unwrap();
+        assert!(copy_into_place(&source, &alias).is_err());
+        fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

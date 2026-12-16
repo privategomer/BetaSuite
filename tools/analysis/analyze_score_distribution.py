@@ -138,10 +138,10 @@ def print_histogram( values, bucket_width=0.05, bar_width=50 ):
         print( "    %.2f-%.2f: %5d %s"%(blo, bhi, count, bar) )
 
 
-def fraction_below( values, threshold ):
+def fraction_rejected( values, threshold ):
     if not values:
         return None
-    return sum( 1 for v in values if v < threshold ) / len( values )
+    return sum( 1 for v in values if v <= threshold ) / len( values )
 
 
 def print_report_for_backend( backend_name, scores_by_label, labels_filter, thresholds_by_backend_label, bucket_width=0.05 ):
@@ -174,11 +174,10 @@ def print_report_for_backend( backend_name, scores_by_label, labels_filter, thre
 
         current_min_prob = thresholds_by_backend_label.get( backend_name, {} ).get( label )
         if current_min_prob is not None:
-            frac = fraction_below( scores, current_min_prob )
+            frac = fraction_rejected( scores, current_min_prob )
             print( "    fraction of cached detections that would be rejected by this backend's CURRENT min_prob "
-                   "(%.3f): %.1f%% (informational only - most of this cache was already filtered at detection "
-                   "time by whatever min_prob was active when it was produced, so this undercounts true rejection "
-                   "rate; it's a floor, not the real fraction)"%(current_min_prob, frac*100 if frac is not None else 0.0) )
+                   "(%.3f): %.1f%% (cached scores only, after candidate and global filtering)"%(
+                       current_min_prob, frac*100 if frac is not None else 0.0 ) )
 
         for other_backend, other_label_thresholds in sorted( thresholds_by_backend_label.items() ):
             if other_backend == backend_name:
@@ -186,11 +185,11 @@ def print_report_for_backend( backend_name, scores_by_label, labels_filter, thre
             other_threshold = other_label_thresholds.get( label )
             if other_threshold is None:
                 continue
-            frac = fraction_below( scores, other_threshold )
+            frac = fraction_rejected( scores, other_threshold )
             if frac is None:
                 continue
             print( "    if this backend used %s's current min_prob for this label (%.3f): %.1f%% of this "
-                   "backend's cached detections would fall below it"%(other_backend, other_threshold, frac*100) )
+                   "backend's cached detections would be rejected"%(other_backend, other_threshold, frac*100) )
         print()
 
 
@@ -217,13 +216,14 @@ def main():
     # heading "nudenet_v3" produces percentiles that belong to neither,
     # and those percentiles are exactly what min_prob gets derived from.
     scores_by_configuration_label = {}
-    backend_of_configuration = {}
+    model_of_configuration = {}
     file_count = 0
     for directory in ( VID_HASH_DIR, PIC_HASH_DIR ):
         for name, boxes in load_cache_dir( directory, args.include_preview ):
             file_count += 1
             configuration = bu_cache.configuration_label_of_cache_filename( name )
-            backend_of_configuration[configuration] = backend_of_cache_filename( name )
+            model_of_configuration[configuration] = (
+                backend_of_cache_filename( name ), bu_cache.configuration_variant_of_cache_filename( name ) )
             scores = scores_by_configuration_label.setdefault( configuration, {} )
             for b in boxes:
                 label = b['class_id']
@@ -247,13 +247,13 @@ def main():
     # cache, so each section can show "what would happen at another
     # configuration's current threshold" as a concrete comparison point
     # rather than an abstract percentile. Resolved against the
-    # configuration's BACKEND, since min_prob is a per-backend override.
+    # model recorded in the cache, even when a different variant is active.
     compare_thresholds = {}
     for configuration in configurations_found:
-        backend = backend_of_configuration[configuration]
+        backend, variant = model_of_configuration[configuration]
         compare_thresholds[configuration] = {}
         for label in scores_by_configuration_label[configuration].keys():
-            mp = bu_detector.get_item_overrides( label, backend ).get( 'min_prob' )
+            mp = bu_detector.get_item_overrides( label, backend, variant ).get( 'min_prob' )
             if mp is not None:
                 compare_thresholds[configuration][label] = mp
 

@@ -15,31 +15,82 @@ the [quick start](quick-start.md).
 | `python betatv.py --version` | Show the version of the code in use |
 | `python tools/lib/where.py` | List the current settings, cache, media, and log locations |
 | `python tools/lib/where.py inputs outputs` | Show where to put sources and find results |
-| `python tools/setup/local_config.py` | Show settings and where their values came from |
+| `python tools/setup/local_config.py show` | Show settings and where their values came from |
 | `python tools/setup/verify_env.py` | Check the source installation |
 
-If the list of parts to hide is empty, the CLI asks on first use in an
-interactive terminal. To set the list ahead of a run, use the
-[local configuration tool](../CONFIG_REFERENCE.md#local-config-your-own-settings).
-Output names include [cache keys](../CONFIG_REFERENCE.md#the-three-cache-keys).
+## Find input, result and settings files
+
+The source and desktop tools use per-kind OS folders by default. To find the
+specific video, photo, model and log directories, pass their names to the
+same path tool that the setup scripts use.
+
+```bash
+python tools/lib/where.py resources/uncensored_vids output/censored_vids
+python tools/lib/where.py resources/uncensored_pics output/censored_pics
+python tools/lib/where.py resources/model output/logs
+```
+
+The tool prints one absolute path per argument. `local_config.py show`
+prints the active settings filename, including overrides. If you have an
+older library, see [copying a 1.x installation](../SETUP.md#copy-a-betasuite-1x-installation)
+or [using a 1.x tree in place](../SETUP.md#use-the-1x-layout-in-place).
+
+## Choose what to hide on first use
+
+On first use with no saved selection, an interactive terminal prompts for
+parts to hide. In normal mode, **Default** or **Skip** saves exposed breasts
+and vulvas. **None** saves an explicitly empty list. The desktop and CLI use
+the same saved choices. An unattended run that needs a selection prints the
+command to save one and exits before processing. To choose parts ahead of
+time, use the [local configuration tool](../CONFIG_REFERENCE.md#local-config-your-own-settings).
+Use this command to save the same selection as **Default**.
+
+```bash
+python tools/setup/local_config.py set "items_to_censor=['exposed_breast', 'exposed_vulva']"
+```
+
+Photos and videos use the same per-frame detection and rendering decisions
+for equivalent input and settings. Video adds tracking and other time-based
+effects. Output names include [cache keys](../CONFIG_REFERENCE.md#the-three-cache-keys).
 A Ctrl+C stops at a safe point so a repeat run can reuse completed work.
 A second Ctrl+C exits immediately.
 
 ## Overrides
 
 CLI flags apply to that invocation. See [precedence](explanations/precedence.md)
-for how they interact with saved settings. For example, run a repeatable
-ten-second preview starting two minutes into a video:
+for how they interact with saved settings. On a video long enough for the
+whole slice, this command runs a repeatable 8.04-second preview starting
+at 30.04 seconds:
 
 ```bash
-python betatv.py --preview on --preview-seconds 10 --preview-start-seconds 120
+python betatv.py --preview on --preview-seconds 8.04 --preview-start-seconds 30.04
 ```
+
+Both flags accept fractional seconds. Preview work uses the resolved
+start and length after accounting for the source's duration. Keep both
+values fixed to compare the same window. Use `--preview off` for a full
+video run, including when preview mode is enabled in the saved settings.
 
 Add `--backend` and `--variant` to select an installed model for a run.
 `BETASUITE_DETECTOR_BACKEND_OVERRIDE` and `BETASUITE_DETECTOR_VARIANT_OVERRIDE`
 take precedence over their matching flags. Photos share the backend flags but
 have no video preview slice. See the [settings reference](settings/README.md)
 for other overrides and their effects.
+
+## Correct a local override
+
+Use `python tools/setup/local_config.py show` to see where values came
+from and `python tools/setup/local_config.py check` to validate the local
+file. If validation reports a type, range or scope error, correct the
+value at the named path or remove your override to inherit the next
+applicable value.
+
+Remove a retired NudeNet `candidate_floor` entry. Use
+[`global_min_prob`](../CONFIG_REFERENCE.md#global_min_prob) for an
+intentional floor change across all models. Remove `min_prob` and
+`min_prob_continue` from video-type profiles. Set label thresholds at
+the [detector, variant or reverse scope](../CONFIG_REFERENCE.md#detection-and-label-thresholds)
+where you want them to apply.
 
 ## Measure, tune, and verify
 

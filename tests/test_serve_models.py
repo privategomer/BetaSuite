@@ -52,11 +52,117 @@ def _final( model_id ):
 
 class TestInstaller( unittest.TestCase ):
 
-    def make( self, install ):
+    def make( self, install, send_event=None ):
         self.events = _Events()
-        installer = bu_serve_models.Installer( self.events, mock.Mock(), install=install )
+        installer = bu_serve_models.Installer( send_event or self.events, mock.Mock(), install=install,
+                                               clock=lambda: 0 )
         self.addCleanup( installer.stop )
         return installer
+
+    def test_pending_queued_event_does_not_block_commands_or_start_download( self ):
+        publishing = threading.Event()
+        worker_waiting = threading.Event()
+        release = threading.Event()
+        returned = threading.Event()
+        calls = []
+        results = []
+
+        def send( name, data ):
+            if data.get( 'state' ) == 'queued' and not publishing.is_set():
+                publishing.set()
+                with installer._cond:
+                    installer._cond.notify_all()
+                release.wait()
+            self.events( name, data )
+
+        def install( model_id, progress, should_stop ):
+            calls.append( model_id )
+
+        installer = self.make( install, send )
+        wait = installer._cond.wait
+
+        def observe_wait( timeout=None ):
+            if threading.current_thread() is installer._thread and publishing.is_set():
+                worker_waiting.set()
+            return wait( timeout )
+
+        def add():
+            results.append( installer.add( 'a' ) )
+            returned.set()
+
+        command = threading.Thread( target=add, daemon=True )
+        with mock.patch.object( installer._cond, 'wait', side_effect=observe_wait ):
+            command.start()
+            try:
+                self.assertTrue( publishing.wait( 5 ) )
+                self.assertTrue( returned.wait( 5 ), 'install blocked on event delivery' )
+                self.assertTrue( worker_waiting.wait( 5 ), 'worker advanced during queued publication' )
+                self.assertEqual( results, [ True ] )
+                self.assertEqual( installer.state_of( 'a' ), 'queued' )
+                self.assertEqual( calls, [] )
+                self.assertFalse( installer.add( 'a' ) )
+                self.assertTrue( installer.cancel( 'a' ) )
+                self.assertIsNone( installer.state_of( 'a' ) )
+                self.assertFalse( installer.cancel( 'a' ) )
+                self.assertTrue( installer.add( 'a' ) )
+                self.assertFalse( installer.add( 'a' ) )
+            finally:
+                release.set()
+                command.join( 5 )
+        self.events.wait_for( lambda items: ( 'models.state', { 'id': 'a', 'state': 'installed' } ) in items )
+        self.assertEqual( self.events.states( 'a' ), [ 'queued', 'stopped', 'queued', 'downloading', 'installed' ] )
+        self.assertEqual( calls, [ 'a' ] )
+
+    def test_terminal_event_already_exposes_disk_state_and_accepts_retry( self ):
+        model_id = 'rf-detr-seg-nano'
+        for outcome, state, disk_state in (
+            ( None, 'installed', 'installed' ),
+            ( bu_models.Stopped(), 'stopped', 'partial' ),
+            ( bu_models.ModelError( 'model.download_failed', model=model_id, reason='network' ),
+              'failed', 'partial' ),
+            ( RuntimeError( 'unexpected' ), 'failed', 'partial' ),
+        ):
+            with self.subTest( outcome=type( outcome ).__name__ ):
+                server = _Server()
+                calls = []
+                observed = []
+                inspected = threading.Event()
+
+                def install( model_id, progress, should_stop ):
+                    calls.append( should_stop() )
+                    if len( calls ) == 1 and outcome is not None:
+                        raise outcome
+
+                def send( name, data ):
+                    if data.get( 'state' ) == 'downloading' and not calls and isinstance( outcome, bu_models.Stopped ):
+                        observed.append( bu_serve_models.models_cancel( server, { 'id': model_id } )['cancelled'] )
+                    if data.get( 'state' ) == state and not inspected.is_set():
+                        rows = bu_serve_models.models_list( server, {} )['models']
+                        observed.append( next( row['state'] for row in rows if row['id'] == model_id ) )
+                        observed.append( server.models.busy_ids() )
+                        observed.append( bu_serve_models.models_cancel( server, { 'id': model_id } )['cancelled'] )
+                        observed.append( bu_serve_models.models_install( server, { 'id': model_id } )['queued'] )
+                        observed.append( bu_serve_models.models_install( server, { 'id': model_id } )['queued'] )
+                        inspected.set()
+                    server.events( name, data )
+
+                with mock.patch.object( bu_models, 'status', return_value={ 'state': disk_state, 'bytes': 5 } ), \
+                     mock.patch.object( bu_serve_models, '_hardware', return_value={ 'cuda_usable': False } ), \
+                     mock.patch.object( bu_models, 'in_use', return_value={ 'detector': None, 'person': None,
+                                                                            'custom': {} } ):
+                    server.models = bu_serve_models.Installer( send, mock.Mock(), install=install )
+                    try:
+                        self.assertTrue( bu_serve_models.models_install( server, { 'id': model_id } )['queued'] )
+                        self.assertTrue( inspected.wait( 5 ) )
+                        stopped = isinstance( outcome, bu_models.Stopped )
+                        self.assertEqual( observed, ( [ True ] if stopped else [] ) +
+                                          [ disk_state, [], False, True, False ] )
+                        server.events.wait_for( lambda items: len( items ) >= 6 )
+                        self.assertEqual( server.events.states( model_id ),
+                                          [ 'queued', 'downloading', state, 'queued', 'downloading', 'installed' ] )
+                        self.assertEqual( calls, [ stopped, False ] )
+                    finally:
+                        server.models.stop()
 
     def test_install_reports_queued_downloading_progress_installed( self ):
         def install( model_id, progress, should_stop ):
@@ -75,11 +181,13 @@ class TestInstaller( unittest.TestCase ):
         self.__class__.sample_events = list( self.events.items )
 
     def test_one_at_a_time_in_order_and_no_duplicates( self ):
+        started = threading.Event()
         release = threading.Event()
         running = []
 
         def install( model_id, progress, should_stop ):
             running.append( model_id )
+            started.set()
             release.wait( 5 )
 
         installer = self.make( install )
@@ -87,7 +195,8 @@ class TestInstaller( unittest.TestCase ):
         installer.add( 'b' )
         self.assertFalse( installer.add( 'a' ) )
         self.assertFalse( installer.add( 'b' ) )
-        self.events.wait_for( lambda items: running == [ 'a' ] )
+        self.assertTrue( started.wait( 5 ) )
+        self.assertEqual( running, [ 'a' ] )
         self.assertEqual( installer.state_of( 'a' ), 'downloading' )
         self.assertEqual( installer.state_of( 'b' ), 'queued' )
         release.set()
@@ -112,11 +221,20 @@ class TestInstaller( unittest.TestCase ):
         self.assertIsNone( installer.state_of( 'a' ) )
 
     def test_cancel_takes_a_queued_install_off( self ):
+        started = threading.Event()
         release = threading.Event()
-        installer = self.make( lambda model_id, progress, should_stop: release.wait( 5 ) )
+
+        def install( model_id, progress, should_stop ):
+            started.set()
+            release.wait( 5 )
+
+        installer = self.make( install )
+        self.addCleanup( release.set )
         installer.add( 'a' )
+        self.assertTrue( started.wait( 5 ) )
         installer.add( 'b' )
         self.assertTrue( installer.cancel( 'b' ) )
+        self.events.wait_for( _final( 'b' ) )
         self.assertEqual( self.events.states( 'b' ), [ 'queued', 'stopped' ] )
         self.assertFalse( installer.cancel( 'nothing' ) )
         release.set()
@@ -162,6 +280,44 @@ class TestInstaller( unittest.TestCase ):
         started.wait( 5 )
         installer.stop()
         self.assertFalse( installer._thread.is_alive() )
+
+    def test_stop_from_event_callback_clears_queue_and_stops_current( self ):
+        results = []
+
+        def install( model_id, progress, should_stop ):
+            results.append( ( model_id, should_stop() ) )
+            raise bu_models.Stopped()
+
+        def send( name, data ):
+            if data.get( 'state' ) == 'downloading' and data['id'] == 'a':
+                results.append( installer.add( 'b' ) )
+                installer.stop()
+                results.append( installer.busy_ids() )
+                results.append( installer.add( 'c' ) )
+            self.events( name, data )
+
+        installer = self.make( install, send )
+        self.assertTrue( installer.add( 'a' ) )
+        self.events.wait_for( _final( 'a' ) )
+        installer.stop()
+        self.assertEqual( results, [ True, [ 'a' ], False, ( 'a', True ) ] )
+        self.assertEqual( self.events.states( 'a' ), [ 'queued', 'downloading', 'stopped' ] )
+        self.assertFalse( installer._thread.is_alive() )
+        self.assertFalse( installer._publisher.is_alive() )
+
+    def test_event_send_error_releases_worker( self ):
+        def send( name, data ):
+            if data.get( 'state' ) == 'downloading':
+                raise OSError( 'output failed' )
+            self.events( name, data )
+
+        installer = self.make( lambda model_id, progress, should_stop: None, send )
+        self.assertTrue( installer.add( 'a' ) )
+        self.assertTrue( installer.add( 'b' ) )
+        self.events.wait_for( _final( 'b' ) )
+        self.assertEqual( self.events.states( 'a' ), [ 'queued', 'installed' ] )
+        self.assertEqual( self.events.states( 'b' ), [ 'queued', 'installed' ] )
+        self.assertEqual( installer._logger.error.call_count, 2 )
 
 
 class _Server:
@@ -250,6 +406,31 @@ class TestCommands( unittest.TestCase ):
         remove.assert_called_once_with( 'nudenet-640m' )
         self.assertEqual( self.server.events.states( 'nudenet-640m' ), [ 'removed' ] )
 
+    def test_remove_event_follows_terminal_install_event( self ):
+        model_id = 'nudenet-640m'
+        publishing = threading.Event()
+        release = threading.Event()
+
+        def send( name, data ):
+            if data.get( 'state' ) == 'installed':
+                publishing.set()
+                release.wait()
+            self.server.send_event( name, data )
+
+        self.server.models = bu_serve_models.Installer( send, self.server._logger,
+                                                        install=lambda model_id, **kw: None )
+        try:
+            self.assertTrue( bu_serve_models.models_install( self.server, { 'id': model_id } )['queued'] )
+            self.assertTrue( publishing.wait( 5 ) )
+            with mock.patch.object( bu_models, 'remove' ) as remove:
+                self.assertEqual( bu_serve_models.models_remove( self.server, { 'id': model_id } ), { 'id': model_id } )
+                remove.assert_called_once_with( model_id )
+            self.assertEqual( self.server.events.states( model_id ), [ 'queued', 'downloading' ] )
+        finally:
+            release.set()
+        self.server.events.wait_for( lambda items: len( items ) >= 4 )
+        self.assertEqual( self.server.events.states( model_id ), [ 'queued', 'downloading', 'installed', 'removed' ] )
+
     def test_import_checks_the_path( self ):
         for data in ( {}, { 'path': 5 }, { 'path': '/no/such/file.onnx' } ):
             with self.assertRaises( bu_proto.ProtocolError ) as caught:
@@ -313,7 +494,7 @@ class TestUse( unittest.TestCase ):
         with self.assertRaises( bu_proto.ProtocolError ) as caught:
             bu_serve_models.models_use( self.server, { 'id': 'nudenet-640m', 'gpu': 'yes' } )
         self.assertEqual( caught.exception.code, 'command.bad_params' )
-        self.server.jobs = mock.Mock( **{ 'busy_job.return_value': 'j1' } )
+        self.server.jobs = mock.Mock( _cond=threading.Condition(), **{ 'busy_job.return_value': 'j1' } )
         with self.assertRaises( bu_proto.ProtocolError ) as caught:
             bu_serve_models.models_use( self.server, { 'id': 'nudenet-640m' } )
         self.assertEqual( caught.exception.code, 'config.busy' )

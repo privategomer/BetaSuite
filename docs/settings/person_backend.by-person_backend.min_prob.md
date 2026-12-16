@@ -4,9 +4,11 @@
 
 People found below this score are ignored.
 
-**Regeneration cost.** Re-render affected media using saved body-part detections when reverse mode and its person windows are on and the person backend in the path is the selected one. The app may also need to recompute the person outlines.
+**Regeneration cost.** Re-render affected media using saved body-part detections when reverse mode and its person windows are on and the person backend in the path is the selected one. New mask confidence can require fresh person outlines and a new render.
 
 **Example.** At `0.4`, an outline with a score of 0.36 does not qualify.
+
+This controls the outline model's confidence. Reverse person evidence uses a separate cutoff for body-part detections inside the outline.
 
 Configuration key: `person_backend.<person_backend>.min_prob`
 

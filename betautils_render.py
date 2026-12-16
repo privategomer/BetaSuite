@@ -13,11 +13,10 @@ The render is the slowest stage on a long video, so its shape matters:
               frame count matches. A restart then trusts "does this
               chunk exist" and picks up from the first missing one.
 
-  PARALLEL    Chunks are independent by construction: each reconstructs
-              its own live/pending box state, seeks its own start, and
-              runs its own ffmpeg. The only thing they ever shared was
-              the caller's single VideoCapture, so giving each worker
-              its own capture is all it takes to run them concurrently.
+  PARALLEL    Each worker reconstructs its own live/pending box state,
+              has exclusive use of a decoder and runs its own ffmpeg.
+              Where seeking is unreliable, workers pass forward-only
+              decoders on to later chunks.
               cv2 decoding, numpy compositing and ffmpeg encoding all
               release the GIL, so threads are the right primitive here -
               no pickling of box lists, and one shared sticker and
@@ -169,9 +168,8 @@ def _chunk_frames_for_parallelism( chunk_frames, span_frames, vid_fps,
     and 7.1% of the whole run's wall clock, spent single-threading work
     the machine had cores for.
 
-    Chunks are independent by construction (each seeks its own start and
-    runs its own ffmpeg), so splitting further is free apart from one
-    extra concat entry and one more ffmpeg startup each.
+    Each split adds a concat entry and an ffmpeg startup. On irregular
+    streams a new worker must also decode up to its first chunk.
 
     min_chunk_seconds keeps that from going silly on a very short clip:
     below it, per-chunk ffmpeg startup and the concat would start to cost
@@ -674,12 +672,11 @@ def boxes_for_chunk( boxes, chunk_start_time ):
 
     A censored region with a long time_safety or interpolation tail can
     span a chunk boundary, so a chunk cannot assume it starts with
-    nothing live. This reconstructs the state the single continuous pass
-    used to build incrementally.
+    nothing live. Both ends of a box's interval are inclusive here.
 
     Args:
         boxes: Every box for the video, sorted by 'start' ascending.
-        chunk_start_time: The chunk's first frame, in seconds.
+        chunk_start_time: The frame time to partition at, in seconds.
 
     Returns:
         A (live, pending) pair. Neither list is mutated by the renderer;
@@ -691,7 +688,7 @@ def boxes_for_chunk( boxes, chunk_start_time ):
     for box in boxes:
         if box['start'] > chunk_start_time:
             pending.append( box )
-        elif box['end'] > chunk_start_time:
+        elif box['end'] >= chunk_start_time:
             live.append( box )
     return live, pending
 
@@ -896,12 +893,31 @@ def _run_ffmpeg( command ):
     Run an ffmpeg command that needs no stdin to completion.
 
     Returns:
-        ( returncode, FfmpegStderr ) with the stderr fully drained.
+        ( returncode, FfmpegStderr, first video packet count or None ).
     """
-    process = subprocess.Popen( command, stdin=subprocess.DEVNULL, stderr=subprocess.PIPE )
-    captured_stderr = FfmpegStderr( process.stderr )
-    process.wait()
-    return process.returncode, captured_stderr.finish()
+    with subprocess.Popen( command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                           stderr=subprocess.PIPE ) as process:
+        captured_stderr = FfmpegStderr( process.stderr )
+        frames = final_count = None
+        try:
+            # Mux progress arrives periodically. Only the final record
+            # is authoritative, even if the process exits successfully.
+            for line in process.stdout:
+                bu_signals.check()
+                key, _, value = line.strip().partition( b'=' )
+                if key == b'frame' and value.isdigit():
+                    frames = int( value )
+                elif key == b'progress':
+                    if value == b'end':
+                        final_count = frames
+                    frames = None
+            process.wait()
+        finally:
+            if process.poll() is None:
+                process.kill()
+                process.wait()
+            captured_stderr.finish()
+        return process.returncode, captured_stderr, final_count
 
 
 # x264 preset names mapped onto NVENC's p1 (fastest) to p7 (best), so a
@@ -1121,14 +1137,92 @@ def chunk_failure_reason( returncode, frames_written, write_error, captured_stde
     return None
 
 
+class _RenderDecoders:
+    """One exclusive cursor per active worker, including out-of-order starts.
+
+    Take the nearest idle predecessor. Each forward cursor traverses
+    the source at most once in a successful run, regardless of chunk
+    count. A failed attempt discards its cursor and can replay the prefix.
+    """
+
+    def __init__( self, workers, seek ):
+        self.idle = [ ( 0, None ) ] * workers
+        self.seek = seek
+        self.lock = threading.Lock()
+
+    def take( self, start ):
+        with self.lock:
+            index = max( range( len( self.idle ) ),
+                         key=lambda i: self.idle[i][0] if self.idle[i][0] <= start else -1 )
+            position, capture = self.idle.pop( index )
+        if position > start:
+            capture.release()
+            return 0, None
+        return position, capture
+
+    def put( self, position, capture ):
+        with self.lock:
+            self.idle.append( ( position, capture ) )
+
+    def close( self ):
+        for _, capture in self.idle:
+            if capture is not None:
+                capture.release()
+
+
+def _grab_at_time( capture, start, fps ):
+    # POS_FRAMES echoes the request even after a wrong seek. Verify
+    # the actual presentation time after decoding instead.
+    try:
+        return ( capture.set( cv2.CAP_PROP_POS_FRAMES, start ) and capture.grab()
+                 and abs( capture.get( cv2.CAP_PROP_POS_MSEC ) - start * 1000 / fps ) <= 0.001 )
+    except cv2.error:
+        return False
+
+
+def _position_capture( source, plan, decoder_threads, decoders, logger ):
+    """Return an exclusive capture and whether its first frame is already grabbed."""
+    start = plan.start_frame
+    position, capture = decoders.take( start ) if decoders else ( 0, None )
+    try:
+        bu_signals.check()
+        if plan.index and position < start and decoders and decoders.seek:
+            if capture is None:
+                capture = source.open_capture( decoder_threads )
+            if _grab_at_time( capture, start, source.vid_fps ):
+                bu_signals.check()
+                return capture, True
+            decoders.seek = False
+            logger.warning( "render: could not verify seek to frame %d, replaying from origin"%start )
+            capture.release()
+            capture = None
+        if capture is None:
+            # A preview is one chunk. Its original seek defines the
+            # window, just as it does for detection and sampling resume.
+            capture = source.open_capture( decoder_threads )
+            position = start if plan.index == 0 else 0
+            if capture.set( cv2.CAP_PROP_POS_FRAMES, position ) is False:
+                raise RenderError( "Could not seek to the render window origin" )
+        for index in range( position, start ):
+            bu_signals.check()
+            grabbed = capture.grab()
+            bu_signals.check()
+            if not grabbed:
+                raise RenderError( "Decoder stopped at frame %d before chunk start %d"%(index, start) )
+        return capture, False
+    except BaseException:
+        if capture is not None:
+            capture.release()
+        raise
+
+
 def render_one_chunk( plan, source, boxes, preset, encoder_threads, max_retries,
                       retry_backoff, progress, logger, motion_timelines=None, reverse=None,
-                      decoder_threads=None ):
+                      decoder_threads=None, decoders=None ):
     """
     Render one chunk to its own file, retrying on failure.
 
-    Opens its own VideoCapture, so it is safe to run concurrently with
-    other chunks of the same video.
+    Uses one VideoCapture exclusively until the last read.
 
     Args:
         plan: The ChunkPlan to render.
@@ -1148,6 +1242,8 @@ def render_one_chunk( plan, source, boxes, preset, encoder_threads, max_retries,
             video, or None for normal mode. Read-only, shared.
         decoder_threads: This chunk's decoder thread count, or None for
             OpenCV's own (decode_threads()).
+        decoders: The render's cursor pool. Standalone calls replay
+            from the window origin.
 
     Returns:
         The number of frames written.
@@ -1157,8 +1253,11 @@ def render_one_chunk( plan, source, boxes, preset, encoder_threads, max_retries,
             in a position where short means a decode failure.
     """
     tmp_path = bu_cache.temp_sibling( plan.path )
-    chunk_start_time = plan.start_frame / source.vid_fps
-    base_live, base_pending = boxes_for_chunk( boxes, chunk_start_time )
+    # Seed from the previous source frame so the loop expires old boxes
+    # before admitting newly reached starts, even for windows that fit
+    # entirely between frames. Use frame zero when there is no predecessor.
+    seed_time = max( 0, plan.start_frame - 1 ) / source.vid_fps
+    base_live, base_pending = boxes_for_chunk( boxes, seed_time )
     ( motion_enabled, motion_max_span, motion_collapse_growth,
       motion_size_window ) = _motion_settings( source )
     # Outside the retry loop and outside the frame loop. Measured 35ms over
@@ -1176,14 +1275,14 @@ def render_one_chunk( plan, source, boxes, preset, encoder_threads, max_retries,
                 plan.index, attempt, max_retries, last_error ) )
             time.sleep( retry_backoff )
 
-        capture = source.open_capture( decoder_threads )
+        capture = None
         process = None
         captured_stderr = None
         command = None
         frames_written = 0
         write_error = None
         try:
-            capture.set( cv2.CAP_PROP_POS_FRAMES, plan.start_frame )
+            capture, grabbed = _position_capture( source, plan, decoder_threads, decoders, logger )
             command = _chunk_encode_command(
                 tmp_path, source.width, source.height, source.vid_fps, preset, encoder_threads )
             logger.trace( "render chunk %d command: %s"%(plan.index, ' '.join( command )) )
@@ -1198,7 +1297,11 @@ def render_one_chunk( plan, source, boxes, preset, encoder_threads, max_retries,
 
             while frame_index < plan.end_frame:
                 bu_signals.check()
-                retrieved, frame = capture.read()
+                if grabbed:
+                    retrieved, frame = capture.retrieve()
+                    grabbed = False
+                else:
+                    retrieved, frame = capture.read()
                 if not retrieved or frame is None:
                     break
                 current_time = frame_index / source.vid_fps
@@ -1241,7 +1344,6 @@ def render_one_chunk( plan, source, boxes, preset, encoder_threads, max_retries,
             # Never retried, and never reported as a chunk failure: the
             # user asked to stop, and the already-promoted chunks are
             # what the next run resumes from.
-            capture.release()
             if process is not None:
                 try:
                     process.stdin.close()
@@ -1253,7 +1355,13 @@ def render_one_chunk( plan, source, boxes, preset, encoder_threads, max_retries,
         except Exception as err:
             write_error = err
         finally:
-            capture.release()
+            if decoders and capture is not None and frames_written == plan.expected_frames:
+                decoders.put( plan.end_frame, capture )
+            else:
+                if capture is not None:
+                    capture.release()
+                if decoders:
+                    decoders.put( 0, None )
             if process is not None:
                 try:
                     process.stdin.close()
@@ -1357,7 +1465,7 @@ def concat_chunks( plans, intermediate_path, max_retries, retry_backoff, logger 
         if attempt > 0:
             logger.warning( "chunk concat: retry %d/%d after %s"%(attempt, max_retries, last_error) )
             time.sleep( retry_backoff )
-        returncode, captured_stderr = _run_ffmpeg( command )
+        returncode, captured_stderr, _ = _run_ffmpeg( command )
         _log_ffmpeg_stderr( logger, "chunk concat attempt %d"%( attempt + 1, ),
                             returncode, captured_stderr )
         if returncode != 0:
@@ -1390,13 +1498,66 @@ def _remove_quietly( path ):
 # Audio mux
 # ---------------------------------------------------------------------------
 
+def _mux_command( intermediate, original, tmp_path, audio_args, offset, duration ):
+    command = _ffmpeg_base_command() + [ '-progress', 'pipe:1', '-i', intermediate ]
+    if audio_args:
+        if offset > 0:
+            command += [ '-ss', '%.6f'%offset ]
+        if duration is not None:
+            command += [ '-t', duration ]
+        command += [ '-i', original ]
+
+    # Matroska usually has no frame count. FFmpeg reports progress for
+    # its first video output, so count every rendered packet by copying
+    # to a null sink in the same pass, independent of the MP4 cut-off.
+    video = [ '-map', '0:v:0', '-c:v', 'copy' ]
+    command += video + [ '-f', 'null', '-' ] + video
+    if audio_args:
+        command += [ '-map', '1:a:0' ] + audio_args
+        if duration is None:
+            command += [ '-shortest' ]
+        elif offset > 0 and 'copy' in audio_args:
+            # Seeking may return only pre-roll. Drop packets ending
+            # before the slice, but keep one straddling its start.
+            command += [ '-bsf:a', "noise=drop='lte(pts+duration,0)'" ]
+    return command + [ tmp_path ]
+
+
+def _mux_attempt( intermediate, original, tmp_path, audio_args, offset, logger, label ):
+    """Return an error unless the MP4 indexes the entire stream copy."""
+    duration = None
+    while True:
+        bu_signals.check()
+        command = _mux_command( intermediate, original, tmp_path, audio_args, offset, duration )
+        logger.trace( "final mux command: %s"%(' '.join( command )) )
+        returncode, stderr, rendered = _run_ffmpeg( command )
+        _log_ffmpeg_stderr( logger, label, returncode, stderr )
+        bu_signals.check()
+        if returncode != 0:
+            return describe_ffmpeg_failure( returncode, stderr )
+        if not rendered:
+            return "could not verify the rendered video packet count"
+        actual = bu_video.probe_stream_info( tmp_path ).get( 'nb_frames' )
+        if actual == str( rendered ):
+            return None
+        error = "final video has %s frames, expected %d"%(actual or 'unknown', rendered)
+        if not audio_args or duration is not None:
+            return error
+
+        # Preserve the existing packet boundary when -shortest works.
+        # A short soundtrack can end that mux early. Limit only the
+        # audio input on recovery, keeping the same codec and seek.
+        duration = bu_video.probe_stream_info( intermediate, container_duration=True ).get( 'duration' )
+        if not duration or duration == 'N/A':
+            return error + ", rendered duration unavailable"
+        logger.warning( "%s, limiting audio to the rendered %s seconds"%(error, duration) )
+
+
 def mux_audio( intermediate_path, original_path, final_path, max_retries,
                retry_backoff, logger, preview_offset_seconds=0.0 ):
     """
-    Add the source file's audio to the rendered video, without re-encoding.
-
-    The video is already H.264 at the configured CRF and preset, so this
-    is a pure container operation.
+    Add the source file's audio without re-encoding the rendered video.
+    Keep the intermediate until the MP4 contains every video packet.
 
     Tries `-c:a copy` first. If the source's audio codec cannot live in
     an MP4 (Vorbis or Opus in a Matroska source, say), ffmpeg fails and
@@ -1438,39 +1599,21 @@ def mux_audio( intermediate_path, original_path, final_path, max_retries,
 
     last_error = None
     for strategy_name, audio_args in audio_strategies:
-        if has_audio:
-            # -ss BEFORE -i on the audio source: an input seek, so
-            # ffmpeg starts decoding at that point and the first audio
-            # sample it emits lines up with the first rendered frame.
-            # An output seek (-ss after -i) would instead decode from
-            # zero and discard, which is both slower and leaves the
-            # timestamps offset.
-            audio_seek = ( [ '-ss', '%.6f'%(preview_offset_seconds,) ]
-                           if preview_offset_seconds > 0 else [] )
-            command = _ffmpeg_base_command() + [
-                '-i', intermediate_path ] + audio_seek + [ '-i', original_path,
-                '-map', '0:v:0', '-map', '1:a:0',
-                '-c:v', 'copy' ] + audio_args + [ '-shortest', tmp_path ]
-        else:
-            command = _ffmpeg_base_command() + [
-                '-i', intermediate_path, '-c:v', 'copy', tmp_path ]
-
         for attempt in range( 1 + max( 0, max_retries ) ):
             if attempt > 0:
                 logger.warning( "final mux (%s): retry %d/%d after %s"%(
                     strategy_name, attempt, max_retries, last_error ) )
-                time.sleep( retry_backoff )
-            logger.trace( "final mux command: %s"%(' '.join( command )) )
-            returncode, captured_stderr = _run_ffmpeg( command )
-            _log_ffmpeg_stderr( logger, "final mux (%s) attempt %d"%( strategy_name, attempt + 1 ),
-                                returncode, captured_stderr )
-            if returncode != 0:
-                last_error = describe_ffmpeg_failure( returncode, captured_stderr )
-                continue
-            if not bu_video.probe_video_ok( tmp_path ):
-                last_error = "final output failed the container sanity check"
-                continue
-            os.replace( tmp_path, final_path )
+                bu_signals.wait( retry_backoff )
+            try:
+                label = "final mux (%s) attempt %d"%( strategy_name, attempt + 1 )
+                last_error = _mux_attempt( intermediate_path, original_path, tmp_path, audio_args,
+                                           preview_offset_seconds, logger, label )
+                bu_signals.check()
+                if last_error:
+                    continue
+                os.replace( tmp_path, final_path )
+            finally:
+                _remove_quietly( tmp_path )
             _remove_quietly( intermediate_path )
             if strategy_name == 'aac':
                 logger.warning( "source audio could not be copied into MP4 and was re-encoded to AAC "
@@ -1530,17 +1673,18 @@ def run_chunks( plans, render_plan, worker_count, logger=None, runtime=None, wan
                 break
             try:
                 bu_signals.check()
-            except bu_signals.Interrupted as err:
+                thread = threading.Thread( target=run, args=( index, plan ), name='betarender-%d'%( index, ),
+                                           daemon=True )
+                thread.start()
+            except BaseException:
                 gate.release()
-                stops.append( err )
-                break
-            thread = threading.Thread( target=run, args=( index, plan ), name='betarender-%d'%( index, ),
-                                       daemon=True )
+                raise
             threads.append( thread )
-            thread.start()
+    finally:
+        # Even if a later worker cannot start, return every borrowed
+        # decoder before render_video closes the pool.
         for thread in threads:
             thread.join()
-    finally:
         runtime.render_ended()
     if stops:
         raise stops[0]
@@ -1630,17 +1774,26 @@ def render_video( source, boxes, intermediate_path, final_path, preset,
                     return render_one_chunk( plan, source, boxes, preset, encoder_threads,
                                              max_retries, retry_backoff, progress, logger,
                                              motion_timelines=shared_timelines, reverse=reverse,
-                                             decoder_threads=decoder_threads )
+                                             decoder_threads=decoder_threads, decoders=decoders )
                 except Exception as err:
                     with failures_lock:
                         failures.append( err )
                     return 0
 
             by_cpu = resolve_worker_count( max( 1, len( outstanding ) ) )
-            results = run_chunks( outstanding, render_plan, worker_count, logger,
-                                  wanted=by_cpu if by_cpu > worker_count else None,
-                                  available_mb=( round( memory_available / 2**20 )
-                                                 if memory_available is not None else None ) )
+            # A single continuous pass needs no packet inspection.
+            seek = ( ( worker_count > 1 or reused > 0 )
+                     and bu_video.has_regular_frame_times( source ) )
+            logger.debug( "render: %s"%( "regular packet times, verifying chunk seeks" if seek else
+                                         "decoding forward from the render window origin" ) )
+            decoders = _RenderDecoders( worker_count, seek )
+            try:
+                results = run_chunks( outstanding, render_plan, worker_count, logger,
+                                      wanted=by_cpu if by_cpu > worker_count else None,
+                                      available_mb=( round( memory_available / 2**20 )
+                                                     if memory_available is not None else None ) )
+            finally:
+                decoders.close()
             frames_written = sum( results )
             progress.finish( "%d chunk(s)"%(len( outstanding )) )
 

@@ -29,7 +29,6 @@ The shape-mask cache and the sticker cache are both safe to share.
 
 import collections
 import functools
-import glob
 import math
 import os
 import random
@@ -40,7 +39,7 @@ import numpy as np
 
 import betaconfig
 import betautils_config as bu_config
-import betautils_paths as bu_paths
+import betautils_stickers as bu_stickers
 
 
 # Largest blur kernel, as a fraction of the region's shorter side, that
@@ -120,10 +119,10 @@ def resolve_censor_style( style_config, rng=None ):
     Returns:
         One concrete style dict.
     """
-    if isinstance( style_config, dict ):
-        return style_config
-    weights = [ one_style.get( 'weight', 1 ) for one_style in style_config ]
-    return ( rng or random ).choices( style_config, weights=weights, k=1 )[0]
+    if not isinstance( style_config, dict ):
+        weights = [ one_style.get( 'weight', 1 ) for one_style in style_config ]
+        style_config = ( rng or random ).choices( style_config, weights=weights, k=1 )[0]
+    return bu_stickers.with_path_stickers( style_config )
 
 
 def resolve_censor_shape( resolved_style, item_default_shape ):
@@ -889,62 +888,40 @@ _sticker_cache_lock = threading.Lock()
 
 
 def _sticker_source( style ):
-    """What a sticker style draws from, as a hashable key: its library files, folder or image list."""
+    """The tagged-library cache key or the resolved path-based snapshot."""
     if style.get( 'library' ) is not None:
         return ( 'library', ) + tuple( digest for digest, _ in style['library'] )
-    return style.get( 'dir' ) or tuple( style.get( 'images', [] ) )
+    return bu_stickers.path_stickers( style )
 
 
-def _load_stickers( style ):
-    """
-    Load and cache every usable sticker PNG a style points at.
-
-    Thread-safe: parallel render workers share one cache, and loading
-    the same folder twice concurrently would otherwise duplicate the
-    decode work and the warning.
-
-    Args:
-        style: The resolved style dict. Reads 'library' (stored file
-            names in the sticker library, betautils_stickers), or 'dir'
-            (globbed for '*.png') and/or 'images' (an explicit path list).
-
-    Returns:
-        A list of HxWx4 BGRA arrays, one per image that loaded. Images
-        with no alpha channel are given a fully opaque one. Empty when
-        nothing loaded; sticker_image falls back to a bar in that case.
-    """
-    cache_key = _sticker_source( style )
+def _load_stickers( style, source=None ):
+    """Return usable BGRA images from the path snapshot or shared library cache."""
+    if source is None:
+        source = _sticker_source( style )
+    if isinstance( source, bu_stickers.PathStickers ):
+        return source.images
     with _sticker_cache_lock:
-        if cache_key in _sticker_cache:
-            return _sticker_cache[cache_key]
+        if source in _sticker_cache:
+            return _sticker_cache[source]
 
-        # Resolved here only: the configured strings are part of the
-        # censor key, which must not change with where the data lives.
-        candidate_paths = [ bu_paths.resolve( path ) for path in style.get( 'images', [] ) ]
-        if style.get( 'library' ) is not None:
-            import betautils_stickers as bu_stickers
-            folder = bu_stickers.default_folder()
-            candidate_paths = [ os.path.join( folder, name ) for _, name in style['library'] ]
-        elif style.get( 'dir' ):
-            candidate_paths += sorted( glob.glob( os.path.join( bu_paths.resolve( style['dir'] ), '*.png' ) ) )
-
+        folder = bu_stickers.default_folder()
         loaded_images = []
-        for path in candidate_paths:
+        for _, name in style['library']:
+            path = os.path.join( folder, name )
             img = cv2.imread( path, cv2.IMREAD_UNCHANGED )
             if img is None:
                 bu_config.warn_once( "sticker image not found or unreadable: %s"%(path) )
                 continue
-            if style.get( 'library' ) is not None:
-                if img.ndim == 2:
-                    img = cv2.cvtColor( img, cv2.COLOR_GRAY2BGRA )
-                if img.dtype == np.uint16:
-                    img = ( img >> 8 ).astype( np.uint8 )
+            if img.ndim == 2:
+                img = cv2.cvtColor( img, cv2.COLOR_GRAY2BGRA )
+            if img.dtype == np.uint16:
+                img = ( img >> 8 ).astype( np.uint8 )
             if img.shape[2] == 3:
                 opaque_alpha = np.full( img.shape[:2], 255, dtype=np.uint8 )
                 img = np.dstack( [ img, opaque_alpha ] )
             loaded_images.append( img )
 
-        _sticker_cache[cache_key] = loaded_images
+        _sticker_cache[source] = loaded_images
         if not loaded_images:
             bu_config.warn_once(
                 "sticker style configured with no usable images (dir=%r, images=%r, library=%r) - "
@@ -1046,7 +1023,8 @@ def sticker_image( image, x, y, w, h, style, shape='box', feather=0, sticker_see
     Returns:
         image.
     """
-    stickers = _load_stickers( style )
+    source = _sticker_source( style )
+    stickers = _load_stickers( style, source )
     if not stickers:
         return bar_image( image, x, y, w, h, { 'color': ( 0, 0, 0 ) }, shape, feather )
 
@@ -1071,8 +1049,9 @@ def sticker_image( image, x, y, w, h, style, shape='box', feather=0, sticker_see
         return image
 
     crop = ( src_x0, src_y0, composite_w, composite_h )
-    key = ( _sticker_source( style ), sticker_index,
-            target_w, target_h, crop, feather )
+    if isinstance( source, bu_stickers.PathStickers ):
+        source = ( 'path', source.hashes[sticker_index] )
+    key = ( source, sticker_index, target_w, target_h, crop, feather )
     premultiplied, inverse_alpha = _processed_sticker( sticker, key, target_w, target_h, crop,
                                                        feather )
 

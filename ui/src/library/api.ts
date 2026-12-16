@@ -1,8 +1,10 @@
 // The catalog.* and job.* commands the library and the player use, typed,
 // and the shell commands that go with them. Shapes are the engine's
 // (protocol/v1/commands/*.schema.json); errors arrive as EngineError codes.
-import { invoke } from '@tauri-apps/api/core';
-import { engineRequest } from '../engine/client';
+import { Channel, invoke } from '@tauri-apps/api/core';
+import { emit } from '@tauri-apps/api/event';
+import { engineRequest, onEngineEvent } from '../engine/client';
+import { followEngineStatus } from '../engine/status';
 import type { PlayableVideo } from '../shell';
 
 export type Status = 'new' | 'queued' | 'processing' | 'done' | 'failed';
@@ -63,6 +65,7 @@ export interface ItemDetail extends Item {
   readonly locations: readonly { readonly path: string; readonly folder: number | null; readonly availability: Availability }[];
   readonly output_files: readonly OutputFile[];
   readonly history: readonly Run[];
+  readonly preview_files?: readonly { readonly path: string; readonly ended_at: number }[];
 }
 
 export interface Filters {
@@ -75,6 +78,8 @@ export interface Filters {
   folder?: number;
   pinned?: boolean;
   duplicates?: boolean;
+  previews?: boolean;
+  done_today?: boolean;
 }
 
 export interface ListPage {
@@ -116,8 +121,47 @@ export async function removeFolder( folder: number ): Promise<void> {
   await engineRequest( 'catalog.remove_folder', { folder } );
 }
 
-export async function rescan(): Promise<void> {
-  await engineRequest( 'catalog.rescan' );
+const RESCAN_WAIT_MS = 5 * 60 * 1000;
+
+export async function rescan( pid: number, signal: AbortSignal ): Promise<'complete' | 'failed' | 'busy'> {
+  // getRandomValues is available on desktop WebView schemes without randomUUID.
+  const scan_id = Array.from( crypto.getRandomValues( new Uint32Array( 4 ) ),
+    word => word.toString( 16 ).padStart( 8, '0' ) ).join( '' );
+  let finish!: ( ok: boolean ) => void;
+  const finished = new Promise<boolean>( resolve => { finish = resolve; } );
+  let interrupt!: ( error: unknown ) => void;
+  const interrupted = new Promise<never>( ( _resolve, reject ) => { interrupt = reject; } );
+  const abort = () => { interrupt( signal.reason ); };
+  const timer = window.setTimeout( () => { interrupt( new Error( 'Catalog rescan confirmation timed out' ) ); }, RESCAN_WAIT_MS );
+  // Register before sending so even a pass that finishes before its reply is heard.
+  const listen = onEngineEvent( ( { name, data } ) => {
+    if ( name === 'catalog.rescan_finished' && data.scan_id === scan_id && typeof data.ok === 'boolean' ) {
+      finish( data.ok );
+    }
+  } );
+  const offStatus = followEngineStatus( status => {
+    if ( status.state !== 'ready' || status.pid !== pid ) {
+      interrupt( { code: 'ui.engine.exited', params: {} } );
+    }
+  } );
+  signal.addEventListener( 'abort', abort, { once: true } );
+  try {
+    if ( signal.aborted ) { abort(); }
+    await Promise.race( [ interrupted, listen ] );
+    const reply = await Promise.race( [ interrupted, engineRequest( 'catalog.rescan', { scan_id } ) ] ) as {
+      scan_id?: string; accepted?: boolean;
+    } | null | undefined;
+    if ( reply?.scan_id !== scan_id || typeof reply.accepted !== 'boolean' ) {
+      throw new Error( 'Catalog rescan acknowledgement did not match the request' );
+    }
+    if ( !reply.accepted ) { return 'busy'; }
+    return await Promise.race( [ interrupted, finished ] ) ? 'complete' : 'failed';
+  } finally {
+    window.clearTimeout( timer );
+    offStatus();
+    signal.removeEventListener( 'abort', abort );
+    void listen.then( off => { off(); }, () => undefined );
+  }
 }
 
 // The video types (structure profiles) the selected detector backend has,
@@ -229,8 +273,20 @@ export async function submitJob( files: readonly string[], preview: boolean ): P
   return await engineRequest( 'job.submit', { files, overrides: runOverrides( preview ) } ) as { job: string; position: number };
 }
 
-export async function listJobs(): Promise<readonly JobRow[]> {
-  return ( await engineRequest( 'job.list' ) as { jobs: JobRow[] } ).jobs;
+export interface QueueState {
+  readonly paused: boolean;
+  readonly cancelling: boolean;
+}
+
+export const QUEUE_COMMANDS = [ 'job.pause_all', 'job.resume_all', 'job.cancel_all' ] as const;
+export type QueueCommand = typeof QUEUE_COMMANDS[number];
+
+export async function listJobs(): Promise<{ jobs: readonly JobRow[]; queue?: QueueState }> {
+  return await engineRequest( 'job.list' ) as { jobs: readonly JobRow[]; queue?: QueueState };
+}
+
+export async function queueCommand( name: QueueCommand ): Promise<void> {
+  await engineRequest( name );
 }
 
 export async function jobCommand( name: 'job.pause' | 'job.resume' | 'job.cancel', job: string ): Promise<void> {
@@ -264,8 +320,23 @@ export function pickFolder( title: string ): Promise<string | null> {
   return invoke( 'pick_folder', { title } );
 }
 
-export function saveAs( source: string, title: string, defaultName: string ): Promise<string | null> {
-  return invoke( 'save_as', { source, title, defaultName } );
+export function showResult( item: string, source: string ): Promise<void> {
+  return invoke( 'show_result', { item, source } );
+}
+
+export interface CopyWarning {
+  readonly path: string;
+  readonly watch: 'watched' | 'uncertain';
+  readonly reply: string;
+}
+
+export function answerCopy( warning: CopyWarning, accepted: boolean ): Promise<void> {
+  return emit( warning.reply, accepted );
+}
+
+export function saveAs( item: string, source: string, title: string, defaultName: string,
+  confirm: ( warning: CopyWarning ) => void ): Promise<string | null> {
+  return invoke( 'save_as', { item, source, title, defaultName, warning: new Channel<CopyWarning>( confirm ) } );
 }
 
 export function openVideo( path: string ): Promise<PlayableVideo> {

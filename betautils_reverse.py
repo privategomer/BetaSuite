@@ -10,30 +10,26 @@ trigger is live, except two kinds of region:
     normal-mode look (a breast's mosaic/hex list stays its own instead
     of becoming the frame style), with optional reverse-only overrides
 
-The trigger is on wherever a trigger detection holds it, and wherever a
-censored label's box is on screen, so a censored object never sits in a
-clear frame.
-
-Analogy: normal mode spot-paints the few patches you want gone. Reverse
-mode spray-paints the whole wall, with masking tape over what you want
-to keep (windows) and the patches that need their own paint job painted
-separately (censored labels); the trigger decides when the spray can
-comes out at all.
+Activation comes from qualifying detections and retained boxes. A
+per-label choice overrides both sources without changing which regions
+get their own look. A visible activating window adds the configured hold.
 
 This module owns the settings and the time axis only. The compositor
 lives in betautils_censor (censor_img_reverse) beside every other
 renderer, and the per-label resolution of a window's settings lives in
 betautils_detector.get_item_overrides, the one place every label's
-settings are resolved. This module imports nothing from the project but
-betaconfig, so any of those can import it without a cycle.
+settings are resolved. This module depends on betaconfig and the
+settings registry, which are independent of the processing stages.
 
 The design, its error economics and the phase 0 cost measurements are in
 CONFIG_REFERENCE.md -> "Reverse mode".
 """
 
 import bisect
+from copy import deepcopy
 
 import betaconfig
+import betautils_settings as bu_settings
 
 
 # Keys that decide how a region LOOKS. A window never inherits these from
@@ -48,35 +44,15 @@ SHOW_STYLE = { 'type': 'show' }
 
 EMPTY_FRAME_POLICIES = ( 'passthrough', 'obscure' )
 
-DEFAULTS = {
-    'enabled': False,
-    'frame_style': { 'type': 'blur', 'method': 'triple_box', 'strength': 7, 'dim': 0.4 },
-    'empty_frame': 'passthrough',
-    'fade_seconds': 0.25,
-    'trigger': {
-        'labels': None,
-        'min_prob': 0.30,
-        'hold_seconds': 0.5,
-    },
-    'censor': {
-        'labels': None,
-        'overrides': {},
-    },
-    'windows': {},
-    'person_windows': {
-        'enabled': False,
-        'male_labels': [ 'face_masc', 'exposed_chest' ],
-        'female_labels': [ 'face_femme', 'exposed_breast', 'exposed_vulva' ],
-        'evidence_min_prob': 0.40,
-        'track_iou': 0.30,
-        'track_max_gap_seconds': 1.0,
-        'shrink': 0.02,
-    },
-}
-
 # The nested blocks settings() fills key by key, so a config that sets
 # one key keeps the defaults of the rest.
 _NESTED = ( 'trigger', 'censor', 'person_windows' )
+_REQUIRED_FLOORS = { 'trigger': 'min_prob', 'person_windows': 'evidence_min_prob' }
+_MISSING = object()
+_DEFAULTS = bu_settings.processor_defaults( 'reverse' )
+for _name, _key in _REQUIRED_FLOORS.items():
+    _DEFAULTS.setdefault( _name, {} ).setdefault( _key, _MISSING )
+DEFAULTS = deepcopy( _DEFAULTS )  # Used by config validation.
 
 
 def raw_block():
@@ -89,18 +65,25 @@ def settings():
     """
     The reverse block with every default filled in.
 
-    A fresh dict on every call; mutating it changes nothing. 'trigger'
-    and 'censor' are filled key by key, so a config that sets only the
-    trigger's min_prob keeps the default hold.
+    Nested blocks are filled key by key, so setting only the trigger's
+    min_prob keeps the default hold. Copy fallback values to keep the
+    shipped defaults isolated from callers.
     """
     block = raw_block()
-    resolved = { key: block.get( key, default ) for key, default in DEFAULTS.items()
+    resolved = { key: block[key] if key in block else deepcopy( default ) for key, default in _DEFAULTS.items()
                  if key not in _NESTED }
     for name in _NESTED:
         nested = block.get( name )
         nested = nested if isinstance( nested, dict ) else {}
-        resolved[name] = { key: nested.get( key, default )
-                           for key, default in DEFAULTS[name].items() }
+        values = {}
+        for key, default in _DEFAULTS[name].items():
+            if key in nested:
+                values[key] = nested[key]
+            elif default is _MISSING:
+                raise bu_settings.missing_processor_tuning( f'reverse.{name}.{key}' )
+            else:
+                values[key] = deepcopy( default )
+        resolved[name] = values
     windows = resolved.get( 'windows' )
     resolved['windows'] = dict( windows ) if isinstance( windows, dict ) else {}
     overrides = resolved['censor'].get( 'overrides' )
@@ -110,7 +93,7 @@ def settings():
 
 def enabled():
     """Whether reverse mode is on for this run."""
-    return bool( raw_block().get( 'enabled', False ) )
+    return bool( raw_block().get( 'enabled', _DEFAULTS['enabled'] ) )
 
 
 def person_windows_enabled():
@@ -142,7 +125,7 @@ def window_entry( label ):
 
 def censor_labels():
     """
-    The labels censored inside a triggered frame, sorted, or [] when
+    The labels censored independently of frame activation, sorted, or [] when
     reverse mode is off. censor['labels'] None means items_to_censor.
     """
     if not enabled():
@@ -170,18 +153,46 @@ def rendered_labels():
     return sorted( set( window_labels() ) | set( censor_labels() ) )
 
 
-def trigger_labels():
-    """
-    The labels whose detections switch the frame style on.
+def _trigger_overrides():
+    trigger = raw_block().get( 'trigger' )
+    choices = trigger.get( 'overrides' ) if isinstance( trigger, dict ) else None
+    return choices if isinstance( choices, dict ) else {}
 
-    labels: None means every censored label: the frame is obscured when
-    something reverse mode censors is detected, not when a window (a
-    face) is.
-    """
+
+def _listed_labels():
     configured = settings()['trigger']['labels']
-    if configured is None:
-        return set( censor_labels() )
-    return set( configured )
+    return set( censor_labels() if configured is None else configured )
+
+
+def trigger_labels():
+    """Qualifying detections can trigger even if tracking rejects the box."""
+    labels = _listed_labels()
+    for label, on in _trigger_overrides().items():
+        if on:
+            labels.add( label )
+        else:
+            labels.discard( label )
+    return labels
+
+
+def activating_censor_labels():
+    """Legacy censors hold the effect over their span even outside the detection list."""
+    choices = _trigger_overrides()
+    return { label for label in censor_labels() if choices.get( label, True ) }
+
+
+def activating_window_labels():
+    """Legacy windows require explicit opt-in to activate through visibility."""
+    if not enabled():
+        return set()
+    choices = _trigger_overrides()
+    return { label for label, entry in settings()['windows'].items()
+             if isinstance( entry, dict ) and choices.get( label, entry.get( 'activates_background' ) ) is True }
+
+
+def activation_labels():
+    """All potential activation sources, before detector and profile eligibility."""
+    return trigger_labels() | activating_censor_labels() | activating_window_labels()
 
 
 def is_show_style( style ):
@@ -234,16 +245,8 @@ def trigger_intervals( detection_times, lead_seconds, hold_seconds ):
 
 
 def censored_box_spans( boxes ):
-    """
-    (start, end) of every render box of a censored label.
-
-    The trigger also holds on over each of these: a censored box can be
-    on screen where no trigger detection is (it scored between its own
-    min_prob and the trigger's, or tracking held it through a gap longer
-    than the trigger's hold), and a censored object in a clear frame is
-    exactly what reverse mode exists to prevent.
-    """
-    labels = set( censor_labels() )
+    """Retained triggering censors bridge detection gaps, even beyond the hold."""
+    labels = activating_censor_labels()
     return [ ( box['start'], box['end'] ) for box in boxes if box.get( 'label' ) in labels ]
 
 
@@ -304,8 +307,7 @@ def timeline_for_detections( detection_times, sample_fps, box_spans=() ):
             trigger (labels and min_prob already applied).
         sample_fps: The rate those detections were sampled at; sets the
             lead before each one.
-        box_spans: (start, end) of every censored render box
-            (censored_box_spans), held on as they are, no lead or hold.
+        box_spans: Fully resolved spans from retained render boxes.
     """
     resolved = settings()
     lead = 1.0 / sample_fps if sample_fps else 0.0
@@ -341,31 +343,48 @@ class ReverseRender:
         return self.window_masks.mask_at( time_seconds, frame_w, frame_h )
 
 
-def render_plan_for_detections( detection_times, sample_fps, boxes=() ):
+def _activating_windows( boxes ):
+    """Only retained Show boxes can activate a window, including through a track gap."""
+    labels = activating_window_labels()
+    if not labels:
+        return []
+    return [ box for box in boxes if box.get( 'label' ) in labels and is_show_style( box.get( 'censor_style' ) ) ]
+
+
+def render_plan_for_detections( detection_times, sample_fps, boxes=(), *, stats=None ):
     """
     A ReverseRender for one video, from its trigger detection times and
-    its render boxes (whose censored ones hold the trigger on too).
+    its final render boxes. A Show window may continue through a gap
+    or be dropped with its track. Start the hold at its visible end.
     """
-    return ReverseRender( timeline_for_detections( detection_times, sample_fps,
-                                                   censored_box_spans( boxes ) ),
-                          settings()['frame_style'] )
+    resolved = settings()
+    hold = resolved['trigger']['hold_seconds']
+    spans = censored_box_spans( boxes )
+    windows = _activating_windows( boxes )
+    if stats is not None:
+        stats['reverse_censored_boxes'] = len( spans )
+        stats['reverse_activating_windows'] = len( windows )
+    spans.extend( ( box['start'], box['end'] + hold ) for box in windows )
+    timeline = timeline_for_detections( detection_times, sample_fps, spans )
+    if stats is not None:
+        stats['reverse_trigger_intervals'] = len( timeline.intervals )
+    return ReverseRender( timeline, resolved['frame_style'] )
 
 
-def frame_alpha_for_still( raw_boxes, boxes=() ):
-    """
-    The frame style's opacity for a still image (betastare): on when any
-    raw detection of a trigger label scores above the trigger's
-    min_prob, or when any censored label has a box to render. No time
-    axis, so no hold, no lead and no fade.
-    """
-    if settings()['empty_frame'] == 'obscure':
-        return 1.0
-    if censored_box_spans( boxes ):
-        return 1.0
+def qualifying_triggers( candidates ):
+    """The trigger has its own strict floor, independent of visible boxes and person votes."""
     labels = trigger_labels()
     min_prob = settings()['trigger']['min_prob']
-    triggered = any( raw['class_id'] in labels and raw['score'] > min_prob for raw in raw_boxes )
-    return 1.0 if triggered else 0.0
+    return ( raw for raw in candidates if raw['class_id'] in labels and raw['score'] > min_prob )
+
+
+def frame_alpha_for_still( candidates, boxes=(), *, stats=None ):
+    """A photo has one instant. Measure it before applying the empty-frame policy."""
+    triggered = bool( censored_box_spans( boxes ) or _activating_windows( boxes )
+                      or any( qualifying_triggers( candidates ) ) )
+    if stats is not None:
+        stats['reverse_trigger_intervals'] = int( triggered )
+    return 1.0 if triggered or settings()['empty_frame'] == 'obscure' else 0.0
 
 
 def identity():
@@ -377,8 +396,21 @@ def identity():
     if not enabled():
         return None
     resolved = settings()
-    resolved['trigger'] = dict( resolved['trigger'] )
-    resolved['trigger']['resolved_labels'] = sorted( trigger_labels() )
-    resolved['censor'] = dict( resolved['censor'] )
+    # Encode the effective sources in the legacy shape. Always-on frames
+    # still measure activation, but a change to the override cannot affect pixels.
+    passthrough = resolved['empty_frame'] == 'passthrough'
+    active = activating_window_labels() if passthrough else set()
+    for label, entry in resolved['windows'].items():
+        if isinstance( entry, dict ):
+            window = dict( entry )
+            window.pop( 'activates_background', None )
+            if label in active:
+                window['activates_background'] = True
+            resolved['windows'][label] = window
+    resolved['trigger']['resolved_labels'] = sorted( trigger_labels() if passthrough else _listed_labels() )
     resolved['censor']['resolved_labels'] = censor_labels()
+    if passthrough:
+        independent = set( censor_labels() ) - activating_censor_labels()
+        if independent:
+            resolved['censor']['independent'] = sorted( independent )
     return resolved

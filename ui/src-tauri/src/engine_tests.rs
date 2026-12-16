@@ -177,10 +177,14 @@ fn hello_reaches_ready_with_the_engines_version_and_limit() {
             version,
             protocol,
             pid,
+            commands,
         } => {
             assert!(!version.is_empty());
             assert_eq!(protocol, 1);
             assert!(pid > 0);
+            for name in ["job.pause_all", "job.resume_all", "job.cancel_all"] {
+                assert!(commands.iter().any(|command| command == name), "{name}");
+            }
         }
         other => panic!("expected ready, got {other:?}"),
     }

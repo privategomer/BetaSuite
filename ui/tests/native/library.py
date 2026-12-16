@@ -51,6 +51,32 @@ class Input:
         xtest.XTestFakeButtonEvent.argtypes = [c.c_void_p, c.c_uint, c.c_int, c.c_ulong]
         self.x11, self.xtest = x11, xtest
 
+    def resize(self, title, width, height):
+        window_id = c.c_ulong
+        root = self.x11.XDefaultRootWindow(self.display)
+        root_id, parent, children, count = window_id(), window_id(), c.POINTER(window_id)(), c.c_uint()
+        self.x11.XQueryTree.argtypes = [c.c_void_p, window_id, c.POINTER(window_id), c.POINTER(window_id),
+                                       c.POINTER(c.POINTER(window_id)), c.POINTER(c.c_uint)]
+        self.x11.XFetchName.argtypes = [c.c_void_p, window_id, c.POINTER(c.c_char_p)]
+        self.x11.XResizeWindow.argtypes = [c.c_void_p, window_id, c.c_uint, c.c_uint]
+        self.x11.XFree.argtypes = [c.c_void_p]
+        require(self.x11.XQueryTree(self.display, root, c.byref(root_id), c.byref(parent),
+                                    c.byref(children), c.byref(count)), 'could not list X windows')
+        try:
+            for window in children[:count.value]:
+                name = c.c_char_p()
+                if self.x11.XFetchName(self.display, window, c.byref(name)):
+                    try:
+                        if name.value == title.encode():
+                            self.x11.XResizeWindow(self.display, window, width, height)
+                            self.x11.XSync(self.display, 0)
+                            return
+                    finally:
+                        self.x11.XFree(name)
+        finally:
+            self.x11.XFree(children)
+        raise RuntimeError(f'no X window named {title!r}')
+
     def close(self):
         self.x11.XCloseDisplay(self.display)
 
@@ -318,6 +344,40 @@ def play(ui, label, path, *, scrub=False):
     ui.click(CATALOG['nav.library'])
 
 
+def rescan(ui):
+    before = messages()
+    ui.click(CATALOG['library.rescan'])
+    position, request = wait(ui.app, 'rescan command', lambda: next((
+        (position, msg) for position, msg in enumerate(messages()[len(before):], start=len(before))
+        if msg['kind'] == 'cmd' and msg['name'] == 'catalog.rescan'), None))
+    scan_id = request['data'].get('scan_id')
+    require(isinstance(scan_id, str) and re.fullmatch(r'[0-9a-f]{32}', scan_id),
+            f'invalid rescan scan_id: {scan_id!r}')
+    require(not any(msg['kind'] == 'cmd' and msg['name'] == 'catalog.rescan'
+                    and msg['data'].get('scan_id') == scan_id for msg in before),
+            f'reused rescan scan_id: {scan_id}')
+
+    # The engine can finish before it acknowledges scheduling. Search for
+    # both messages from the command onward, fencing off earlier transcript entries.
+    response = wait(ui.app, f'rescan acknowledgement for {scan_id}', lambda: next((
+        msg for msg in messages()[position + 1:] if msg['kind'] == 'result'
+        and msg['name'] == 'catalog.rescan' and msg['id'] == request['id']), None))
+    require(response.get('ok') is True, f'rescan request failed: {response}')
+    require(response['data'].get('scan_id') == scan_id and response['data'].get('accepted') is True,
+            f'rescan request {scan_id} was not acknowledged as accepted: {response}')
+    finished = wait(ui.app, f'rescan completion for {scan_id}', lambda: next((
+        msg['data'] for msg in messages()[position + 1:] if msg['kind'] == 'event'
+        and msg['name'] == 'catalog.rescan_finished' and msg['data'].get('scan_id') == scan_id), None))
+    require(finished.get('ok') is True, f'rescan did not succeed: {finished}')
+
+    success = CATALOG['library.rescan.complete']
+    wait(ui.app, f'visible rescan status {success!r}', lambda: ui.find(
+        lambda node: node.get_role() == Atspi.Role.STATUS_BAR and any(
+            part.get_name() == success or ('Text' in part.get_interfaces()
+                                          and Atspi.Text.get_text(part, 0, -1) == success)
+            for part in nodes(node))))
+
+
 def exercise(ui, binary, child):
     cwd = Path.cwd()
     sources = {name: (cwd / 'input' / name).read_bytes() for name in ('full.mp4', 'waiting.mp4', 'slice.mp4')}
@@ -332,10 +392,10 @@ def exercise(ui, binary, child):
     ui.click(CATALOG['library.add_folder'])
     ui.choose_path(CATALOG['library.folder_dialog'], watch)
     ui.wire('catalog.add_folder')
-    (cwd / 'input/slice.mp4').rename(watch / 'slice.mp4')
-    ui.click(CATALOG['library.rescan'])
-    ui.named('slice.mp4', Atspi.Role.PUSH_BUTTON)
     ui.click(CATALOG['library.folders'])
+    (cwd / 'input/slice.mp4').rename(watch / 'slice.mp4')
+    rescan(ui)
+    ui.named('slice.mp4', Atspi.Role.PUSH_BUTTON)
     check_thumbnail(ui, cwd / 'input/full.mp4')
 
     full = submit(ui, 'full.mp4')
@@ -412,8 +472,64 @@ def exercise(ui, binary, child):
     ui.choose_path(CATALOG['library.save_title'], saved, save=True)
     wait(ui.app, 'Save as to complete', lambda: saved.exists() and saved.read_bytes() == output.read_bytes())
     play(ui, CATALOG['library.play'], output, scrub=True)
+    ui.click(CATALOG['library.close_details'])
     ui.click('3 finished jobs', None)
     play(ui, CATALOG['queue.play_label'].format(name=slice_output.name), slice_output)
+
+    index = len(messages())
+    ui.click(CATALOG['library.done_today'], None)
+    ui.wire('catalog.list', lambda data: data['filter'] == {'done_today': True}, since=index, kind='cmd')
+    ui.wire('catalog.list', lambda data: [row['name'] for row in data['items']] == ['full.mp4'], since=index)
+    ui.click(CATALOG['library.done_today'], None)
+    index = len(messages())
+    ui.click(CATALOG['status.failed'], None)
+    ui.wire('catalog.list', lambda data: data['filter'] == {'status': ['failed']}, since=index, kind='cmd')
+    ui.wire('catalog.list', lambda data: data['total'] == 0, since=index)
+    wait(ui.app, 'full result filtered out', lambda: not ui.find(
+        lambda node: node.get_name() == 'full.mp4' and node.get_role() == Atspi.Role.PUSH_BUTTON))
+    ui.click(CATALOG['status.failed'], None)
+
+    def filter_position():
+        descending = ui.named(CATALOG['library.descending']).get_extents(Atspi.CoordType.SCREEN)
+        quick = ui.named(CATALOG['library.done_today']).get_extents(Atspi.CoordType.SCREEN)
+        return descending.y - quick.y
+
+    wide_position = filter_position()
+    title = CATALOG['app.window_title']
+    ui.pointer.resize(title, 720, 680)
+    frame = wait(ui.app, 'narrow Library window', lambda: ui.find(
+        lambda node: node.get_role() == Atspi.Role.FRAME
+        and node.get_extents(Atspi.CoordType.SCREEN).width == 720))
+    window = frame.get_extents(Atspi.CoordType.SCREEN)
+    for key in ('library.add_files', 'library.rescan', 'library.folders', 'library.previews',
+                'library.done_today', 'status.failed', 'library.descending'):
+        bounds = ui.named(CATALOG[key]).get_extents(Atspi.CoordType.SCREEN)
+        require(window.x <= bounds.x and bounds.x + bounds.width <= window.x + window.width,
+                f'clipped Library control {key}')
+    require(filter_position() > wide_position + 20, 'Library filters did not wrap at the narrow width')
+
+    (watch / 'slice.mp4').rename(cwd / 'offline-slice.mp4')
+    rescan(ui)
+    index = len(messages())
+    ui.click(CATALOG['library.previews'], None)
+    ui.wire('catalog.list', lambda data: data['filter'] == {'previews': True}, since=index, kind='cmd')
+    ui.wire('catalog.list', lambda data: len(data['items']) == 1
+            and data['items'][0]['name'] == 'slice.mp4'
+            and data['items'][0]['availability'] != 'present'
+            and data['items'][0]['outputs'] == 0, since=index)
+    ui.click(CATALOG['library.view_item_previews'].format(name='slice.mp4'))
+    ui.wire('catalog.get', lambda data: data.get('preview_files')
+            and data['preview_files'][0]['path'] == str(slice_output), since=index)
+    wait(ui.app, 'preview-only result message', lambda: ui.find(
+        lambda node: 'Text' in node.get_interfaces()
+        and CATALOG['library.no_full_result'] in Atspi.Text.get_text(node, 0, -1)))
+    preview_button = CATALOG['library.play_preview'].format(number=1)
+    play(ui, preview_button, slice_output)
+    ui.named(preview_button)
+    ui.click(CATALOG['library.close_details'])
+    ui.click(CATALOG['library.previews'], None)
+    ui.pointer.resize(title, 1280, 800)
+    ui.named('full.mp4')
 
     (cwd / 'release-full.mp4').unlink()
     held = submit(ui, 'full.mp4')

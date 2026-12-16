@@ -29,14 +29,44 @@ track value. When the effective size setting is unset, it follows one third
 of **Position smoothing**. Set size explicitly to hold it fixed while
 comparing position values.
 
-![Two line charts over five samples. Position smoothing at 0.35 reduces the jumps in horizontal position and ends at 119 pixels while the unsmoothed line reaches 141. Size smoothing at 0.3 keeps width between 42 and 46 pixels while the unsmoothed width ranges from 40 to 56.](../images/video/smoothing.svg)
+## Compare position jitter and size pulsing
 
-The position example holds width at 50 px. With **Position smoothing** at
-0.35, the mask moves less between samples and lags on the final jump. The
-size example keeps the input center fixed and changes only **Size smoothing**.
-Its width range shrinks from 16 px to 4 px. Both smoothing settings apply
-within a track. For a disappearing mask, see [short gaps](short-gaps.md).
+Start with the effective values for the clip. For a controlled comparison
+use 1 on both axes, then lower only the axis you want to steady. Both rows
+in each example show the same five inputs, sampled 100 ms apart.
 
-Smoothing changes re-render affected video using compatible saved
-detections. The separate [Smooth motion](../settings/render_motion_interpolation.md)
-control draws movement between eligible samples on output frames.
+![Two rows of five renders. With position smoothing at 0.35, the dark mask moves less horizontally than at 1.0. Its width stays constant.](../images/advanced/jitter.png)
+
+Try **Position smoothing** at 0.35 with size held at 1.0. The mask moves
+18 px in total instead of 63 px and stays 60 px wide. On the last jump its
+center reaches 73 px instead of 90 px. Raise the value again if the lag
+exposes an edge during fast movement.
+
+![Two rows of five renders. At size smoothing 0.30 the mask grows and shrinks less than at 1.0. The left edge stays fixed.](../images/advanced/pulsing.png)
+
+Try **Size smoothing** at 0.30 with position held at 1.0. In the example
+the width ranges from 46 to 54 px, compared with 46 to 66 px at 1.0.
+A lower value can take longer to cover a part moving toward the camera.
+Size smoothing steadies the mask's extent. On tracked video,
+[Feature scaling](scaling-overlap.md#compare-style-scaling) uses a stable
+track reference size for pixel or blur strength.
+
+## Compare smooth motion between samples
+
+[Smooth motion](../settings/render_motion_interpolation.md) is on by
+default. At eligible points it moves the mask on the frames between
+detection samples. It works on the sample positions after tracking and
+smoothing.
+
+![Six frames with Smooth motion off above and on below. Both rows start and end at the same positions, but the bottom mask advances on each of the four frames between samples.](../images/advanced/smoothing.png)
+
+This comparison uses samples 100 ms apart. With Smooth motion off the
+mask holds its initial position across the four shown intermediate frames.
+With it on, those frames show four different positions. The endpoints
+stay the same.
+
+With Smooth motion enabled, [Size hold](../settings/render_motion_size_window_seconds.md)
+can keep the larger nearby size when samples overlap. Start at the shipped
+0.25 s and compare fast movement before increasing it. For a disappearing
+mask, see [short gaps](short-gaps.md). These changes re-render affected
+video using compatible saved detections.

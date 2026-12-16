@@ -2,16 +2,16 @@
 
 # Minimum confidence
 
-Detections of this body part below this score are ignored.
+Sets the cutoff a detection must exceed to start a track for this label.
 
-**Regeneration cost.** Re-render affected media using saved body-part detections when the backend in the path is the selected one and the label in the path is censored (or a reverse-mode window).
+**Regeneration cost.** Re-render affected media using saved body-part detections when the backend in the path is the selected one and the label is drawn or its score cutoff participates in suppression.
 
-**Example.** At `0.4`, a score of 0.35 cannot start a track even if the detection survived the earlier detector floor.
+**Example.** At `0.4`, a score of 0.4 cannot start a track even if the detection survived the earlier detector floor.
 
 Configuration key: `detector_backend.<backend>.item_overrides.<label>.min_prob`
 
 - Type: Number
-- Range: at least 0 and at most 1
+- Range: at least 0 and below 1
 - Scope: Per label within a detector backend
 - Settings tier: Advanced
 - Global fallback: [`default_min_prob`](default_min_prob.md)

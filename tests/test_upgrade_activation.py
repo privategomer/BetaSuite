@@ -15,7 +15,7 @@ from unittest.mock import Mock, patch
 
 import betaengine
 import betautils_catalog_store as catalog
-from betautils_config_store import ConfigStore
+from betautils_config_store import ConfigStore, moved
 import betautils_models as models
 import betautils_paths as paths
 import betautils_protocol as protocol
@@ -122,23 +122,55 @@ class ActivationTest(unittest.TestCase):
             self.assertEqual((path.read_bytes(), path.stat().st_mtime_ns), values)
 
     def test_regeneration_uses_effective_cache_keys_and_keeps_outputs(self):
+        self.enterContext(config_harness.shipped())
         self.seed_catalog(6)
         store = ConfigStore()
         text = self.settings.read_text(encoding='utf-8')
+        target_keys = store.evaluate(text).keys
         cases = (
-            ('', 'neither'),
-            ('encode_crf = 29\n', 'reencode'),
-            ('enable_betasuite_watermark = True\nencode_crf = 29\n', 'rerender'),
-            ('global_min_prob = 0.19\nenable_betasuite_watermark = True\n', 'redetect'),
+            ('', [], 'neither'),
+            ('encode_crf = 29\n', ['encode'], 'reencode'),
+            ('enable_betasuite_watermark = True\nencode_crf = 29\n', ['censor', 'encode'], 'rerender'),
+            ('global_min_prob = 0.11\nenable_betasuite_watermark = True\n', ['detection', 'censor'], 'redetect'),
         )
-        for old_settings, expected in cases:
+        for old_settings, changed_keys, expected in cases:
             with self.subTest(expected=expected):
-                old_keys = store.evaluate(text + old_settings).keys
-                state.write(self.directory, {**self.record, 'keys_before': old_keys})
+                prior = store.evaluate(text + old_settings)
+                self.assertEqual(prior.errors, [])
+                self.assertEqual(set(prior.keys), {'detection', 'censor', 'encode'})
+                for key in prior.keys.values():
+                    self.assertIsInstance(key, str)
+                    self.assertTrue(key)
+                self.assertEqual(moved(prior.keys, target_keys), changed_keys)
+                state.write(self.directory, {**self.record, 'keys_before': prior.keys})
                 self.assertEqual(self.activate()['regeneration'], expected)
                 self.assertEqual(state.read(self.directory)['regeneration'], expected)
                 self.assertEqual(self.activate()['regeneration'], expected)
                 self.assertEqual(self.output.read_bytes(), b'rendered')
+
+    def test_prior_settings_reject_a_floor_above_an_effective_label_cutoff(self):
+        self.enterContext(config_harness.shipped())
+        text = self.settings.read_text(encoding='utf-8')
+        prior = ConfigStore().evaluate(text + 'global_min_prob = 0.19\nenable_betasuite_watermark = True\n')
+        self.assertIn({
+            'code': 'config.rule',
+            'params': {
+                'path': 'detector_backend.nudenet_v3.variants.640m.item_overrides.face_masc.min_prob',
+                'rule': 'min_prob.label_below_floor',
+                'received': 0.14,
+                'comparison_path': 'global_min_prob',
+                'comparison_value': 0.19,
+            },
+        }, [error.as_error() for error in prior.errors])
+
+    def test_regeneration_is_unknown_when_recovery_has_no_prior_keys(self):
+        self.seed_catalog(6)
+        state.write(self.directory, {**self.record, 'keys_before': None})
+        self.assertEqual(self.activate()['regeneration'], 'unknown')
+        self.assertEqual(state.read(self.directory)['regeneration'], 'unknown')
+        self.assertEqual(self.activate()['regeneration'], 'unknown')
+        self.runtime_check.assert_called_once_with('cpu', self.logger)
+        self.assertEqual(self.output.read_bytes(), b'rendered')
 
     def test_schema_at_target_keeps_sticker_metadata_and_gpu_selection(self):
         self.seed_catalog(6)

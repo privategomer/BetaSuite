@@ -339,8 +339,8 @@ def main():
     logger.info( "blur strength sweep" )
     logger.info( "output directory: %s"%( run_dir, ) )
     logger.info( "log file:         %s"%( betaconfig.log_path, ) )
-    logger.info( "preview slice:    %.1fs starting at %.1fs"%(
-        getattr( betaconfig, 'preview_max_seconds', 20 ),
+    logger.info( "preview slice:    %ss starting at %ss"%(
+        betaconfig.preview_max_seconds,
         betaconfig.preview_start_seconds ) )
     logger.info( "labels pinned:    %s"%( ', '.join( labels ) if labels else '(none)' ) )
     if not videos:
@@ -359,7 +359,7 @@ def main():
             return 0
 
     session = None
-    encode_preset = getattr( betaconfig, 'preview_encode_preset', 'ultrafast' )
+    encode_preset = betaconfig.preview_encode_preset
 
     for smoothing in smoothings:
       for method in methods:
@@ -399,7 +399,7 @@ def main():
                     outcome = betatv.process_one_video(
                         root, fname, censored_folder,
                         index, len( videos ), session,
-                        True, getattr( betaconfig, 'preview_max_seconds', 20 ),
+                        True, betaconfig.preview_max_seconds,
                         encode_preset, logger,
                         output_label=_variant_label( method, strength, smoothing ) )
                     row['outcome'] = outcome
@@ -431,7 +431,7 @@ def main():
             # A preview configuration groups every slice; this reads one
             # slice per video, at the configured rate as before.
             videos, _rates = bu_cache.videos_across_sample_rates(
-                config, getattr( betaconfig, 'global_min_prob', betaconst.global_min_prob ),
+                config, bu_detector.global_min_prob(),
                 rates=[ getattr( betaconfig, 'video_censor_fps', 9 ) ] )
             raw_boxes = []
             for paths in videos.values():

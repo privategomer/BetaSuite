@@ -36,6 +36,7 @@ EVENTS
 """
 
 import collections
+import contextlib
 import os
 import shutil
 
@@ -44,6 +45,7 @@ import betaconfig
 import betautils_cache_paths as bu_cache
 import betautils_hash as bu_hash
 import betautils_log as bu_log
+import betautils_reverse as bu_reverse
 import betautils_signals as bu_signals
 
 QUEUED = 'queued'
@@ -112,11 +114,16 @@ class Job:
         self.code = None
         self.params = {}
         self.current = None        # the FileReporter of the file in progress or paused
+        self.pause_requested = False
+        self.resume_requested = False
 
     def counts_data( self ):
         data = { 'total': len( self.files ) }
         data.update( self.counts )
         return data
+
+    def remaining_paths( self ):
+        return [ entry.path for entry in self.files[self.next_index:] ]
 
 
 def can_change( current, wanted ):
@@ -176,6 +183,23 @@ class NullReporter:
 NULL_REPORTER = NullReporter()
 
 
+def report_reverse_result( reporter, logger, fname, stats ):
+    """Publish only measurements from a successfully completed reverse render."""
+    count = stats.get( 'reverse_trigger_intervals' )
+    if count is None:
+        return
+    policy = bu_reverse.settings()['empty_frame']
+    if reporter is not NULL_REPORTER:
+        reporter.reverse = { 'trigger_intervals': count, 'empty_frame': policy }
+    if count == 0:
+        effect = ( "The reverse.empty_frame setting (obscure) kept the whole-picture effect on."
+                   if policy == 'obscure'
+                   else "The whole-picture effect stayed off. Individual censors still apply." )
+        logger.info( "reverse: 0 qualifying trigger intervals for %s. %s", fname, effect )
+    else:
+        logger.info( "reverse: %d qualifying trigger interval(s) for %s", count, fname )
+
+
 class FileReporter( NullReporter ):
     """One file of a job: turns what the pipeline reports into events."""
 
@@ -187,6 +211,7 @@ class FileReporter( NullReporter ):
         self.types = types
         self.stage = 'prepare'
         self.paths = None
+        self.reverse = None
 
     def decision( self, code, **params ):
         if self._emit is not None:
@@ -251,6 +276,7 @@ class Runner:
     Args:
         logger: The shared logger.
         emit: emit( name, data ) for events, or None.
+        state_lock: Optional lock shared with the queue's command handlers.
         pipeline: The module with the per-file pipeline (betatv). Looked
             up at call time, so a patched function is the one that runs.
         load_session: Callable returning the detector session; default
@@ -264,12 +290,13 @@ class Runner:
     """
 
     def __init__( self, logger, emit=None, pipeline=None, load_session=None, recorder=None, types=None,
-                  governor=None ):
+                  governor=None, state_lock=None ):
         if pipeline is None:
             import betatv as pipeline
         self.logger = logger
         self.pipeline = pipeline
         self._emit = emit
+        self._state_lock = state_lock if state_lock is not None else contextlib.nullcontext()
         self._load_session = load_session
         self.recorder = recorder
         self.types = types
@@ -283,16 +310,17 @@ class Runner:
 
     def set_state( self, job, state, code=None, params=None ):
         """Change the job's state and report it. Raises BadTransition."""
-        if not can_change( job.state, state ):
-            raise BadTransition( job.state, state )
-        job.state = state
-        job.code = code
-        job.params = dict( params or {} )
-        data = { 'job': job.id, 'state': state, 'counts': job.counts_data() }
-        if code is not None:
-            data['code'] = code
-            data['params'] = job.params
-        self.send( 'job.state', data )
+        with self._state_lock:
+            if not can_change( job.state, state ):
+                raise BadTransition( job.state, state )
+            job.state = state
+            job.code = code
+            job.params = dict( params or {} )
+            data = { 'job': job.id, 'state': state, 'counts': job.counts_data() }
+            if code is not None:
+                data['code'] = code
+                data['params'] = job.params
+            self.send( 'job.state', data )
 
     def stop( self, job, code, params=None, file_index=None ):
         """End a job as 'stopped' with a code: a job.error, then the state."""
@@ -311,9 +339,12 @@ class Runner:
 
     # --- running ---
 
-    def run( self, job ):
+    def run( self, job, *, settings=None ):
         """
         Run a job from its next file until it ends or is paused.
+
+        settings: Optional context installing the already validated settings,
+            including job overrides. The CLI uses its existing live config.
 
         Returns:
             The job's state: completed, paused, cancelled or stopped.
@@ -327,11 +358,12 @@ class Runner:
         """
         self.set_state( job, RUNNING )
         try:
-            if job.overrides:
+            if settings is None and job.overrides:
                 import betautils_config_store as bu_store
-                with bu_store.overrides_applied( job.overrides ):
-                    self._governed_files( job )
-            else:
+                settings = bu_store.overrides_applied( job.overrides )
+            # Restore settings before publishing a pause or final state.
+            # The queue can apply other changes as soon as that state arrives.
+            with settings if settings is not None else contextlib.nullcontext():
                 self._governed_files( job )
         except JobStopped as stop:
             self.stop( job, stop.code, stop.params,
@@ -412,8 +444,8 @@ class Runner:
         logger = self.logger
         pipeline._log_run_banner( logger )
 
-        preview_mode_enabled = getattr( betaconfig, 'preview_mode_enabled', False )
-        preview_max_seconds = getattr( betaconfig, 'preview_max_seconds', 20 )
+        preview_mode_enabled = betaconfig.preview_mode_enabled
+        preview_max_seconds = betaconfig.preview_max_seconds
         active_encode_preset = pipeline._resolve_active_encode_preset()
 
         run_marker = bu_log.RunMarker(
@@ -472,6 +504,8 @@ class Runner:
                 # skip before that (not a video, unreadable) names none.
                 if outcome in ( 'processed', 'skipped' ) and reporter.paths:
                     data['output'] = reporter.paths['final']
+                if outcome == 'processed' and reporter.reverse is not None:
+                    data['reverse'] = reporter.reverse
                 self.send( 'job.file', data )
                 job.next_index = index + 1
                 job.current = None

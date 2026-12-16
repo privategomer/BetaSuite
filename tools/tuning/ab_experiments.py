@@ -169,16 +169,13 @@ def proposed_rules( configured, suggestions, refused=(), additions=True, min_win
             pair = '%s<-%s'%( label, rule['suppressed_by'] )
             configured_pairs.add( pair )
             row = by_pair.get( pair )
-            if row is None:
+            if row is None or not bu_detector.supports_margin_proposal( rule ):
                 proposed.setdefault( label, [] ).append( dict( rule ) )
                 continue
             if row.get( 'suggested_min_iou' ) is None:
                 continue
-            proposed.setdefault( label, [] ).append( {
-                'suppressed_by': rule['suppressed_by'],
-                'margin': row['suggested_margin'],
-                'min_iou': row['suggested_min_iou'],
-            } )
+            proposed.setdefault( label, [] ).append(
+                dict( rule, margin=row['suggested_margin'], min_iou=row['suggested_min_iou'] ) )
     if additions:
         for row in suggestions:
             pair = row['pair']
@@ -312,7 +309,7 @@ class SuppressionExperiment( Experiment ):
     chosen_file = 'chosen_rules.json'
 
     def current( self, backend_name ):
-        return copy.deepcopy( bu_detector.get_class_suppression( backend_name ) or {} )
+        return copy.deepcopy( bu_detector.get_class_suppression( backend_name, include_inactive=True ) or {} )
 
     def propose( self, args, logger, config, betabench ):
         import argparse

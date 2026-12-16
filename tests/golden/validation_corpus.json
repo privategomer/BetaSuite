@@ -504,21 +504,6 @@
   "named": false,
   "raises": null
  },
- "detector_backend.nudenet_v3.candidate_floor = 'x'": {
-  "fires": true,
-  "named": true,
-  "raises": null
- },
- "detector_backend.nudenet_v3.candidate_floor = -1": {
-  "fires": true,
-  "named": true,
-  "raises": null
- },
- "detector_backend.nudenet_v3.candidate_floor = 1000000000": {
-  "fires": true,
-  "named": true,
-  "raises": null
- },
  "detector_backend.nudenet_v3.class_promotion.exposed_vulva.0.from = 'zz_not_a_choice'": {
   "fires": true,
   "named": true,

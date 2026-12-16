@@ -51,26 +51,42 @@ EXAMPLE_PARAMS = {
     'command.unknown':              { 'name': 'no.such' },
     'command.bad_params':           { 'field': 'protocol', 'reason': 'type' },
     'engine.internal':              { 'exception_type': 'KeyError' },
-    'config.bad_type':              { 'path': 'encode_crf', 'expected': 'int' },
-    'config.out_of_range':          { 'path': 'encode_crf', 'minimum': 0, 'maximum': 51,
+    'config.bad_type':              { 'path': 'encode_crf', 'expected': 'int', 'received': 'False' },
+    'config.out_of_range':          { 'path': 'encode_crf', 'received': '52', 'minimum': 0, 'maximum': 51,
                                       'min_open': False, 'max_open': False, 'odd': False },
+    'config.invalid_strength':      { 'path': 'default_censor_style.strength', 'received': 'inf' },
+    'config.suppression_conflict':  {
+        'path': 'detector_backend.nudenet_v3.class_suppression', 'variants': [ '320n' ],
+        'cycle': {
+            'detector_backend.nudenet_v3.class_suppression.exposed_breast.0':
+                { 'suppressed_by': 'covered_breast', 'margin': 0, 'min_iou': 0.5 },
+            'detector_backend.nudenet_v3.class_suppression.covered_breast.0':
+                { 'suppressed_by': 'exposed_breast', 'margin': 0, 'min_iou': 0.5, 'variants': [ '320n' ] },
+        },
+    },
     'config.bad_choice':            { 'path': 'render_chunk_container', 'choices': [ 'mkv', 'mp4' ] },
     'config.rule':                  { 'rule': 'label.hysteresis_inverted',
-                                      'path': 'detector_backend.nudenet_v3.item_overrides.exposed_breast' },
+                                      'path': 'default_min_prob_continue', 'received': 0.2,
+                                      'comparison_path': 'default_min_prob', 'comparison_value': 0.14 },
     'config.invalid':               { 'problems': [ { 'code': 'config.bad_type',
-                                                      'params': { 'path': 'encode_crf', 'expected': 'int' } } ] },
+                                                      'params': { 'path': 'encode_crf', 'expected': 'int', 'received': 'False' } } ] },
+    'config.retired_setting':       { 'path': 'detector_backend.nudenet_v3.candidate_floor',
+                                      'received': '0.17', 'replacement': 'global_min_prob' },
     'config.unknown_key':           { 'path': 'render_worker', 'suggestion': 'render_workers' },
     'config.not_settable':          { 'path': 'item_overrides.exposed_breast.censor_style.0',
                                       'setting': 'item_overrides.exposed_breast.censor_style' },
     'config.local_off':             {},
     'config.local_unparsable':      {},
     'config.local_unwritable':      { 'reason': 'EACCES' },
+    'config.local_changed':         {},
     'run.locked':                   { 'program': 'betatv', 'pid': 4242, 'started_at': 1000000000.5 },
     'config.busy':                  { 'job': '3f2a' },
     'job.unknown':                  { 'job': '3f2a' },
     'job.bad_state':                { 'job': '3f2a', 'state': 'completed' },
     'job.no_such_file':             { 'index': 2 },
     'job.nothing_to_render':        {},
+    'job.restart_pending':          {},
+    'job.restart_timeout':          {},
     'preview.unknown_art':          { 'style': 'flat', 'item': 'tile.exposed_vulva.female' },
     'preview.bad_image':            {},
     'engine.stopping':              {},
@@ -143,6 +159,21 @@ class TestErrorRegistry( unittest.TestCase ):
         self.assertEqual( set( EXAMPLE_PARAMS ), set( bu_proto.ERRORS ) )
         for code, params in EXAMPLE_PARAMS.items():
             bu_proto.error( code, **params )
+
+    def test_rule_params_depend_on_the_rule_id( self ):
+        params = EXAMPLE_PARAMS['config.rule']
+        for rule in bu_proto.THRESHOLD_RULES:
+            accepted = dict( params, rule=rule )
+            self.assertEqual( accepted, bu_proto.error( 'config.rule', **accepted )['params'] )
+            for name in bu_proto.THRESHOLD_RULE_PARAMS:
+                bad = { key: value for key, value in accepted.items() if key != name }
+                with self.subTest( rule=rule, missing=name ), self.assertRaises( ValueError ):
+                    bu_proto.error( 'config.rule', **bad )
+        ordinary = { 'rule': 'backend.size_negative', 'path': '' }
+        self.assertEqual( ordinary, bu_proto.error( 'config.rule', **ordinary )['params'] )
+        for name in bu_proto.THRESHOLD_RULE_PARAMS:
+            with self.subTest( extra=name ), self.assertRaises( ValueError ):
+                bu_proto.error( 'config.rule', **ordinary, **{ name: params[name] } )
 
 
 class _RecordingStream( io.BytesIO ):
@@ -493,9 +524,65 @@ class TestSchemas( unittest.TestCase ):
             with self.subTest( code=code ):
                 self.assertEqual( definition['properties']['code'], { 'const': code } )
                 params = definition['properties']['params']
-                self.assertEqual( set( params['required'] ), set( bu_proto.ERRORS[code] ) )
-                self.assertEqual( set( params['properties'] ), set( bu_proto.ERRORS[code] ) )
+                required = set( bu_proto.ERRORS[code] )
+                self.assertEqual( set( params['required'] ), required )
+                if code == 'config.rule':
+                    self.assertEqual( set( params['if']['properties']['rule']['enum'] ), bu_proto.THRESHOLD_RULES )
+                    self.assertEqual( set( params['else']['propertyNames']['enum'] ), required )
+                    self.assertEqual( set( params['then']['required'] ), set( bu_proto.THRESHOLD_RULE_PARAMS ) )
+                    required |= set( bu_proto.THRESHOLD_RULE_PARAMS )
+                self.assertEqual( set( params['properties'] ), required )
                 self.assertIs( params['additionalProperties'], False )
+
+    def test_threshold_operands_are_exact_in_results_nested_errors_and_saved_settings( self ):
+        accepted = EXAMPLE_PARAMS['config.rule']
+        ordinary = { 'rule': 'backend.size_negative', 'path': '' }
+        missing = [ { key: value for key, value in accepted.items() if key != name }
+                    for name in bu_proto.THRESHOLD_RULE_PARAMS ]
+        bad = missing + [
+            dict( accepted, extra=True ), dict( accepted, received=False ), dict( accepted, received='0.2' ),
+            dict( accepted, received=-0.01 ), dict( accepted, comparison_value=True ),
+            dict( accepted, comparison_value=1 ), dict( accepted, comparison_path='private/file.py' ),
+            dict( accepted, path='' ),
+            *( dict( ordinary, **{ key: accepted[key] } ) for key in bu_proto.THRESHOLD_RULE_PARAMS ),
+        ]
+        for params in [ accepted, dict( accepted, comparison_value=0 ), ordinary, *bad ]:
+            problem = { 'code': 'config.rule', 'params': params }
+            row = { 'path': accepted['path'], 'value': 0.2, 'source': 'local', 'changed': True,
+                    'layers': [], 'problems': [ problem ] }
+            for failure in ( problem, { 'code': 'config.invalid', 'params': { 'problems': [ problem ] } } ):
+                message = bu_proto.error_result( 'a1', 'config.set', failure )
+                with self.subTest( failure=failure ):
+                    if params in bad:
+                        with self.assertRaises( schemas.jsonschema.ValidationError ):
+                            schemas.validate_message( message )
+                    else:
+                        schemas.validate_message( message )
+            with self.subTest( params=params ):
+                if params in bad:
+                    with self.assertRaises( schemas.jsonschema.ValidationError ):
+                        schemas.validate_command_result( 'config.get', { 'settings': [ row ] } )
+                else:
+                    schemas.validate_command_result( 'config.get', { 'settings': [ row ] } )
+
+    def test_rejected_values_are_required_in_direct_and_nested_errors( self ):
+        for code in ( 'config.bad_type', 'config.out_of_range' ):
+            params = EXAMPLE_PARAMS[code]
+            missing = dict( params )
+            del missing['received']
+            for bad in ( missing, dict( params, extra=True ) ):
+                with self.subTest( code=code, bad=bad ), self.assertRaises( ValueError ):
+                    bu_proto.error( code, **bad )
+            for bad in ( missing, dict( params, extra=True ), dict( params, received=False ),
+                         dict( params, received='' ), dict( params, received='x' * 41 ) ):
+                problem = { 'code': code, 'params': bad }
+                for failure in ( problem, { 'code': 'config.invalid', 'params': { 'problems': [ problem ] } } ):
+                    with self.subTest( failure=failure ), self.assertRaises( schemas.jsonschema.ValidationError ):
+                        schemas.validate_message( bu_proto.error_result( 'a1', 'config.set', failure ) )
+                row = { 'path': 'encode_crf', 'value': False, 'source': 'local', 'changed': True,
+                        'layers': [], 'problems': [ problem ] }
+                with self.subTest( row=row ), self.assertRaises( schemas.jsonschema.ValidationError ):
+                    schemas.validate_command_result( 'config.get', { 'settings': [ row ] } )
 
     def test_every_error_validates_as_a_result_and_as_a_rejection( self ):
         for code, params in EXAMPLE_PARAMS.items():

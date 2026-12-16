@@ -22,12 +22,50 @@ a few seconds are one sample), so they stand in only until the first
 real run gives the history its own.
 """
 
+import json
+import marshal
+import math
 import os
 import shutil
+import signal
+import subprocess
+import sys
 import tempfile
 import time
 
 PROBE_SECONDS = 3.0
+PROBE_TIMEOUT_SECONDS = 60
+PROBE_POLL_SECONDS = 0.1
+
+
+def fingerprint():
+    """Settings that distinguish probe measurements within one engine lifetime."""
+    import betaconfig
+    import betautils_cache_paths as bu_cache
+    import betautils_detector as bu_detector
+    import betautils_models as bu_models
+    import betautils_paths as bu_paths
+
+    path = bu_models.detector_path_in_use()
+    model_stat = None
+    if path:
+        try:
+            stat = os.stat( bu_paths.resolve( path ) )
+            model_stat = ( stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns )
+        except OSError:
+            pass
+    encode = bu_cache.encode_identity()
+    del encode['preset']  # Already in the timing identity and replaced by Busy preview overrides.
+    return {
+        'model_path': path,
+        'model_stat': model_stat,
+        'detector': bu_detector.get_detection_identity(),
+        'min_prob': bu_detector.global_min_prob(),
+        'cuda_device_id': getattr( betaconfig, 'cuda_device_id', 0 ),
+        'encode': encode,
+        'render_workers': getattr( betaconfig, 'render_workers', 0 ),
+        'render_decode_threads': getattr( betaconfig, 'render_decode_threads', None ),
+    }
 
 
 def slice_for( duration, seconds=PROBE_SECONDS ):
@@ -95,13 +133,13 @@ def render_rate( source, preset, offset, length, logger, clock=time.perf_counter
         shutil.rmtree( folder, ignore_errors=True )
     if not pixels or not long_frames:
         return None
-    if long_time > short_time:
+    if long_frames > short_frames and long_time > short_time:
         return ( long_frames - short_frames ) * pixels / ( long_time - short_time )
     # The two did not differ the right way (a noisy machine): the long one alone.
     return long_frames * pixels / long_time if long_time > 0 else None
 
 
-def probe( path, file_hash, session, ctx, logger ):
+def probe( path, file_hash, session, ctx, logger, *, needed=( 'detect', 'render' ) ):
     """
     { detect, render } rates measured on path, with the settings context
     job.estimate uses (betautils_serve_estimate.context). Either is None
@@ -115,11 +153,150 @@ def probe( path, file_hash, session, ctx, logger ):
         offset, length = slice_for( duration )
         if length <= 0:
             return { 'detect': None, 'render': None }
-        backend = ctx['backend']
-        detect = detect_rate( source, session, ctx['sizes'], ctx['sample_fps'],
-                              max( 1, bu_detector.get_nn_batch_size( backend ) ), offset, length,
-                              bu_detector.get_detector( backend ) )
-        render = render_rate( source, ctx['identity']['preset'], offset, length, logger )
+        detect = render = None
+        identity = ctx['identity']
+        if 'detect' in needed:
+            detect = detect_rate( source, session, identity['sizes'], ctx['sample_fps'],
+                                  max( 1, identity['nn_batch_size'] ), offset, length,
+                                  bu_detector.get_detector( identity['backend'] ) )
+        if 'render' in needed:
+            render = render_rate( source, identity['preset'], offset, length, logger )
         return { 'detect': detect, 'render': render }
     finally:
         source.release()
+
+
+def measure_in_child( path, digest, ctx, settings, needed, logger, cancel ):
+    """Measure in a child so applying settings and loading a model cannot affect the server."""
+    if cancel.is_set():
+        return {}
+    command = [ sys.executable, '-B' ]
+    if sys.flags.ignore_environment:
+        command.append( '-E' )
+    command.append( os.path.abspath( __file__ ) )
+    measurement = { key: ctx[key] for key in ( 'identity', 'probe_fingerprint', 'sample_fps' ) }
+    try:
+        with tempfile.TemporaryDirectory( prefix='betasuite-estimate-' ) as scratch, \
+                tempfile.TemporaryFile( dir=scratch ) as request:
+            # A file handle is also cancellable if the child never reaches its first read.
+            marshal.dump( ( path, digest, measurement, settings, tuple( needed ), scratch ), request )
+            request.seek( 0 )
+            with subprocess.Popen(
+                    command, stdin=request, env=dict( os.environ, BETASUITE_LOCAL_CONFIG='none' ),
+                    stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, start_new_session=os.name != 'nt',
+                    creationflags=getattr( subprocess, 'CREATE_NO_WINDOW', 0 ),
+            ) as child:
+                raw = _read_child( child, cancel )
+                if raw is None:
+                    return {}
+                if child.returncode:
+                    logger.warning( 'estimate probe worker exited with status %d', child.returncode )
+                    return {}
+                return _parse_rates( raw, needed )
+    except ( OSError, subprocess.SubprocessError, ValueError, TypeError, OverflowError ) as error:
+        # Exceptions and child output can contain the source path or configuration.
+        logger.warning( 'estimate probe worker unavailable (%s)', type( error ).__name__ )
+        return {}
+
+
+def _read_child( child, cancel ):
+    deadline = time.monotonic() + PROBE_TIMEOUT_SECONDS
+    try:
+        while not cancel.is_set():
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise subprocess.TimeoutExpired( child.args, PROBE_TIMEOUT_SECONDS )
+            try:
+                return child.communicate( timeout=min( remaining, PROBE_POLL_SECONDS ) )[0]
+            except subprocess.TimeoutExpired:
+                continue
+        return None
+    finally:
+        if child.returncode is None:
+            _stop_child( child )
+
+
+def _stop_child( child ):
+    """Stop the worker and any encoder or decoder it started before cleaning scratch."""
+    if os.name == 'nt':
+        try:
+            subprocess.run( [ 'taskkill', '/T', '/F', '/PID', str( child.pid ) ],
+                            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                            timeout=2, creationflags=getattr( subprocess, 'CREATE_NO_WINDOW', 0 ) )
+        except ( OSError, subprocess.SubprocessError ):
+            pass
+        child.kill()
+    else:
+        try:
+            os.killpg( child.pid, signal.SIGKILL )
+        except ProcessLookupError:
+            pass
+    child.wait()
+
+
+def _parse_rates( raw, needed ):
+    import betautils_protocol as bu_proto
+
+    rates = json.loads( raw, parse_constant=bu_proto._reject_constant )
+    if not isinstance( rates, dict ) or rates.keys() != { 'detect', 'render' }:
+        raise ValueError( 'invalid probe reply' )
+    usable = {}
+    for name, value in rates.items():
+        if value is None:
+            continue
+        if ( name not in needed or type( value ) not in ( int, float )
+                or not math.isfinite( value ) or value <= 0 ):
+            raise ValueError( 'invalid probe rate' )
+        usable[name] = value
+    return usable
+
+
+def _checked_session( ctx ):
+    import betautils_catalog_index as bu_index
+    import betautils_detector as bu_detector
+    import betautils_hash as bu_hash
+    import betautils_paths as bu_paths
+
+    expected = ctx['probe_fingerprint']
+    model = expected['model_path']
+    if not model:
+        raise RuntimeError( 'no weights configured for the estimate probe' )
+    path = bu_paths.resolve( model )
+    before = bu_index.Stat.of( os.stat( path ) )
+    if bu_hash.sha256_for_file( path, use_memo=False ) != expected['detector'].get( 'model_sha256' ):
+        raise RuntimeError( 'weights differ from the estimate settings' )
+    session = bu_detector.get_detector( ctx['identity']['backend'] ).get_session()
+    if before != bu_index.Stat.of( os.stat( path ) ):
+        raise RuntimeError( 'weights changed while loading the estimate session' )
+    if ( 'CUDAExecutionProvider' in session.get_providers() ) != ctx['identity']['gpu']:
+        raise RuntimeError( 'the estimate session is using a different execution provider' )
+    return session
+
+
+def _worker( path, digest, ctx, settings, needed, scratch ):
+    import betaconfig
+    import betaconst
+    import betautils_config_store as bu_store
+    import betautils_estimate as bu_estimate
+    import betautils_log as bu_log
+
+    bu_store.ConfigStore._restore( vars( betaconfig ), settings )
+    if bu_estimate.identity() != ctx['identity'] or fingerprint() != ctx['probe_fingerprint']:
+        raise RuntimeError( 'effective probe settings differ from the estimate settings' )
+    # Any render or decode fallback belongs to this measurement alone.
+    tempfile.tempdir = scratch
+    betaconst.transcode_cache_dir = scratch
+    betaconfig.logging_enabled = False
+    session = _checked_session( ctx ) if 'detect' in needed else None
+    # Decode fallbacks are isolated in this child's scratch space, so an
+    # unindexed source never needs a full file hash just to measure a slice.
+    return probe( path, digest or 'estimate', session, ctx, bu_log.get_logger(), needed=needed )
+
+
+if __name__ == '__main__':
+    from betautils_serve import isolate_stdio
+
+    request_stream, reply_stream, _ = isolate_stdio()
+    with request_stream, reply_stream:
+        rates = _worker( *marshal.load( request_stream ) )
+        reply_stream.write( json.dumps( rates, allow_nan=False ).encode( 'utf-8' ) )

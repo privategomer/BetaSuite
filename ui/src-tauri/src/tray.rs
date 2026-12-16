@@ -143,7 +143,7 @@ fn on_menu(app: &AppHandle, id: &str) {
         Action::Quit => {
             log::info!("tray: quit asked");
             bring_back(app, "quit");
-            crate::confirm_close(app);
+            // Quit follows the title bar, including pending settings and jobs.
             if let Some(window) = app.get_webview_window("main") {
                 if let Err(error) = window.close() {
                     log::warn!("cannot close the window: {error}");

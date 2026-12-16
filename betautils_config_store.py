@@ -32,6 +32,10 @@ CACHE_KEYS = bu_settings.CACHE_KEYS
 MISSING = bu_local.MISSING
 
 
+class ConfigChanged( RuntimeError ):
+    """The saved config changed while an edit was being checked."""
+
+
 def _get( values, path ):
     """The value at a path in a { setting name: value } dict, or MISSING."""
     node = values.get( path[0], MISSING )
@@ -58,7 +62,9 @@ class Evaluation( object ):
         values: { setting name: value } with the text and overrides applied.
         local_values: the same with the text only.
         extra: what the extra callable returned, if one was given.
-        keys: { 'detection', 'censor', 'encode': key } for that config.
+        labels: the resolved label views, if requested and valid.
+        keys: { 'detection', 'censor', 'encode': key } for that config,
+            or {} if the effective settings failed validation.
     """
 
     def __init__( self, loaded, errors, values, keys ):
@@ -157,12 +163,16 @@ def overrides_applied( overrides ):
         return
     namespace = vars( betaconfig )
     saved = { name: copy.deepcopy( namespace[name] ) for name in bu_local.known_names( namespace ) }
+    loaded = bu_local.LOADED
     try:
+        bu_local.LOADED = copy.copy( loaded ) if loaded is not None else bu_local.LocalConfig( None )
+        bu_local.LOADED.run_paths = bu_local.LOADED.run_paths.union( overrides )
         apply_overrides( namespace, overrides )
         bu_config.invalidate_config_caches()
         yield
     finally:
         ConfigStore._restore( namespace, saved )
+        bu_local.LOADED = loaded
 
 
 class ConfigStore( object ):
@@ -223,7 +233,15 @@ class ConfigStore( object ):
             self._restore( namespace, saved )
             bu_local.LOADED = saved_loaded
 
-    def evaluate( self, text, overrides=None, extra=None ):
+    @contextlib.contextmanager
+    def evaluation_applied( self, evaluation ):
+        """Use a checked configuration without reopening the local file."""
+        with self._live() as namespace:
+            self._restore( namespace, evaluation.values )
+            bu_local.LOADED = evaluation.loaded
+            yield
+
+    def evaluate( self, text, overrides=None, extra=None, include_labels=False ):
         """
         What betatv.py would make of this local config text.
 
@@ -233,10 +251,12 @@ class ConfigStore( object ):
             extra: Optional callable( betaconfig ) run after the overrides,
                 such as applying betatv.py's flags; its return value is
                 kept as Evaluation.extra.
+            include_labels: Resolve label views after successful validation.
 
         Returns:
-            An Evaluation. Only errors betaconfig.py alone does not
-            already have count.
+            An Evaluation. Reports errors the baseline does not already
+            have, plus any invalid blur or pixel strength in the effective
+            config, even when it comes from the baseline.
         """
         with self._live() as namespace:
             self._restore( namespace, self.base )
@@ -252,6 +272,8 @@ class ConfigStore( object ):
                 os.remove( candidate )
             name = os.path.basename( self.path ) if self.path else bu_local.FILE_NAME
             loaded.path = self.path
+            loaded.run_paths = set( overrides or {} )
+            loaded.retired = [ warning.replace( os.path.basename( candidate ), name ) for warning in loaded.retired ]
             loaded.problems = [ bu_settings.rule( 'local_config.line_not_applied',
                                                   problem.replace( os.path.basename( candidate ), name ),
                                                   path='' )
@@ -262,20 +284,27 @@ class ConfigStore( object ):
             extra_result = extra( betaconfig ) if extra is not None else None
             bu_config.invalidate_config_caches()
             bu_local.LOADED = loaded
+            validation_errors = bu_config._collect_validation_errors()
             errors = list( loaded.problems ) + [
-                error for error in bu_config._collect_validation_errors()
-                if error not in baseline and error not in loaded.problems ]
+                error for error in validation_errors
+                if ( error not in baseline or error.code == 'config.invalid_strength' )
+                and error not in loaded.problems ]
             values = { setting: copy.deepcopy( namespace[setting] )
                        for setting in bu_local.known_names( namespace ) }
-            keys = current_keys()
+            # Identity builders assume valid settings. Even an inherited
+            # error can make hashing fail before a saved value can be repaired.
+            keys = {} if validation_errors else current_keys()
+            labels = bu_config.label_views() if include_labels and not errors else None
         evaluation = Evaluation( loaded, errors, values, keys )
         evaluation.local_values = local_values
         evaluation.extra = extra_result
+        evaluation.labels = labels
         return evaluation
 
     # --- the config.* commands -------------------------------------------------
 
-    def edit( self, updates=None, removals=None, comment=None, section=None, dry_run=False ):
+    def edit( self, updates=None, removals=None, comment=None, section=None, dry_run=False, include_labels=False,
+              saved_text=None, *, check_candidate=None ):
         """
         Set or remove local settings, if the result would pass validation.
 
@@ -283,6 +312,9 @@ class ConfigStore( object ):
             updates: { path tuple: value }.
             removals: [ path tuple ].
             dry_run: Check and report, write nothing.
+            include_labels: Resolve labels for the edited configuration.
+            saved_text: A snapshot of the file for an isolated dry run.
+            check_candidate: Check the exact validated text before committing it.
 
         Returns:
             ( Evaluation, moved cache keys, written ). Nothing is written
@@ -293,25 +325,48 @@ class ConfigStore( object ):
         Raises:
             ValueError: the file does not parse, so it cannot be edited safely.
         """
+        if saved_text is not None and not dry_run:
+            raise ValueError( 'A saved text snapshot can only be used for a dry run' )
         # From the file as it is now, not the engine's memory of it: the
         # tool or an editor may have changed it since.
-        current = self.evaluate( self.text() )
+        if saved_text is None:
+            saved_text = self.text()
+        current = self.evaluate( saved_text )
         before = current.keys
-        text = self.text() or bu_local.template_text()
-        if removals and not updates and not self.text():
+        text = saved_text or bu_local.template_text()
+        if removals and not updates and not saved_text:
             # Removing from a file that is not there changes nothing. With
             # updates too (models.use sets a model and clears a hand-set
             # path in one edit), the updates still go into a new file.
-            new_text = self.text()
+            new_text = saved_text
         else:
             new_text = bu_local.edit_text( text, updates or {}, removals or [], comment, section )
-        evaluation = self.evaluate( new_text )
+        evaluation = self.evaluate( new_text, include_labels=include_labels )
+        if evaluation.loaded.problems and updates:
+            # Nonfinite numbers have no repr that the local literal parser
+            # can read. Check the input before formatting too, so an
+            # invalid strength reports the value and the specific look.
+            unformatted = self.evaluate( text, updates )
+            evaluation.errors.extend( error for error in unformatted.errors
+                                      if error.code == 'config.invalid_strength'
+                                      and error not in evaluation.errors )
+        if updates and bu_local.RETIRED_FLOOR in updates:
+            # Recovered pending edits can predate the current protocol checks.
+            message = bu_local.retired_floor_message( updates[bu_local.RETIRED_FLOOR] )
+            evaluation.errors.append( bu_settings.rule( 'local_config.line_not_applied', message,
+                                                        path='.'.join( bu_local.RETIRED_FLOOR ) ) )
         evaluation.before_values = current.values
         changes = moved( before, evaluation.keys )
         written = False
-        if evaluation.ok and not dry_run and new_text != self.text():
-            self.write( new_text )
-            written = True
+        if evaluation.ok and not dry_run:
+            if check_candidate is not None:
+                check_candidate( new_text )
+            on_disk = self.text()
+            if check_candidate is not None and on_disk != saved_text:
+                raise ConfigChanged()
+            if new_text != on_disk:
+                self.write( new_text )
+                written = True
         return evaluation, changes, written
 
     def sources( self, overrides=None ):

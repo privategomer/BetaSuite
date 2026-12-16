@@ -4,10 +4,10 @@
 // it was pressed at, and asks what the mark is about: a label, or "not
 // sure". The marks already made on this result are listed under it;
 // choosing one seeks there, and each can be removed. Marks stay in the
-// library catalog on this computer. The player keys it by path, so a new
+// library catalog on this computer. The panel is keyed by path, so a new
 // file starts it afresh. A photo has no timeline: its marks carry no time,
 // and nothing pauses or seeks.
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { isEngineError } from '../engine/client';
 import { errorText } from '../i18n/errors';
 import { t } from '../i18n/format';
@@ -31,8 +31,11 @@ interface Asking {
   readonly time: number | null;
 }
 
-function failure( reason: unknown ): string {
-  return isEngineError( reason ) ? errorText( reason ) : t( 'feedback.error' );
+function engineFailure( reason: unknown ): string | undefined {
+  // Platform errors can also carry a code, so check for protocol parameters first.
+  return typeof reason === 'object' && reason !== null && 'params' in reason
+    && typeof reason.params === 'object' && reason.params !== null && isEngineError( reason )
+    ? errorText( reason ) : undefined;
 }
 
 function markText( mark: Mark ): string {
@@ -47,14 +50,24 @@ function byTime( a: Mark, b: Mark ): number {
   return ( a.time ?? 0 ) - ( b.time ?? 0 ) || a.id - b.id;
 }
 
-export function FeedbackPanel( { path, now, pause, seek }: FeedbackPanelProps ) {
+export function FeedbackPanel( props: FeedbackPanelProps ) {
+  return <FeedbackForPath key={props.path} {...props} />;
+}
+
+function FeedbackForPath( { path, now, pause, seek }: FeedbackPanelProps ) {
   const [ marks, setMarks ] = useState<Marks | null>( null );
   const [ asking, setAsking ] = useState<Asking | null>( null );
   const [ busy, setBusy ] = useState( false );
   const [ error, setError ] = useState<string | null>( null );
   const [ saved, setSaved ] = useState<string | null>( null );
+  const mounted = useRef( false );
   const firstChoice = useRef<HTMLButtonElement>( null );
   const opener = useRef<HTMLButtonElement | null>( null );
+
+  useLayoutEffect( () => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, [] );
 
   useEffect( () => {
     let live = true;
@@ -63,14 +76,17 @@ export function FeedbackPanel( { path, now, pause, seek }: FeedbackPanelProps ) 
         setMarks( found );
       }
     }, ( reason: unknown ) => {
-      // No buttons then: feedback is never in the way of playing.
       log.warn( `feedback.list failed: ${describeError( reason )}` );
+      if ( live ) {
+        setError( engineFailure( reason ) ?? t( 'feedback.list_error' ) );
+      }
     } );
     return () => { live = false; };
   }, [ path ] );
 
   // While the picker is open: focus its first choice; Escape closes it.
   const isAsking = asking !== null;
+  const actionsDisabled = isAsking || busy;
   useEffect( () => {
     if ( !isAsking ) {
       return;
@@ -80,18 +96,33 @@ export function FeedbackPanel( { path, now, pause, seek }: FeedbackPanelProps ) 
       if ( event.key === 'Escape' ) {
         event.preventDefault();
         setAsking( null );
-        opener.current?.focus();
       }
     };
     window.addEventListener( 'keydown', onKey );
     return () => { window.removeEventListener( 'keydown', onKey ); };
   }, [ isAsking ] );
 
-  if ( marks === null || marks.result === null ) {
+  useLayoutEffect( () => {
+    // Wait for React to re-enable the opener, including after an in-flight save.
+    if ( !actionsDisabled ) {
+      const button = opener.current;
+      opener.current = null;
+      button?.focus();
+    }
+  }, [ actionsDisabled ] );
+
+  const alert = error === null ? null : <p className="feedback-error" role="alert">{error}</p>;
+  if ( marks === null ) {
+    return alert;
+  }
+  if ( marks.result === null ) {
     return null;
   }
 
   const still = marks.result.kind === 'photo';
+  const collator = new Intl.Collator( document.documentElement.lang || undefined );
+  const labels = marks.labels.map( id => ( { id, name: labelName( id ) } ) )
+    .sort( ( a, b ) => collator.compare( a.name, b.name ) );
 
   const ask = ( verdict: Verdict, button: HTMLButtonElement ) => {
     const time = still ? null : now();
@@ -106,7 +137,6 @@ export function FeedbackPanel( { path, now, pause, seek }: FeedbackPanelProps ) 
 
   const close = () => {
     setAsking( null );
-    opener.current?.focus();
   };
 
   const choose = ( label: string | null ) => {
@@ -114,39 +144,57 @@ export function FeedbackPanel( { path, now, pause, seek }: FeedbackPanelProps ) 
       return;
     }
     setBusy( true );
+    setError( null );
     addMark( path, asking.time, asking.verdict, label ).then( ( mark ) => {
       log.info( `feedback: ${mark.verdict} at ${mark.time === null ? 'a photo' : `${mark.time.toFixed( 3 )} s`} (${mark.label ?? 'no label'})` );
-      setMarks( { ...marks, records: [ ...marks.records, mark ].sort( byTime ) } );
-      setSaved( mark.time === null ? t( 'feedback.saved_still' ) : t( 'feedback.saved', { time: clock( mark.time ) } ) );
-      close();
+      if ( mounted.current ) {
+        setMarks( { ...marks, records: [ ...marks.records, mark ].sort( byTime ) } );
+        setSaved( mark.time === null ? t( 'feedback.saved_still' ) : t( 'feedback.saved', { time: clock( mark.time ) } ) );
+        close();
+      }
     }, ( reason: unknown ) => {
       log.warn( `feedback.add failed: ${describeError( reason )}` );
-      setError( failure( reason ) );
-    } ).finally( () => { setBusy( false ); } );
+      if ( mounted.current ) {
+        setError( engineFailure( reason ) ?? t( 'feedback.error' ) );
+      }
+    } ).finally( () => {
+      if ( mounted.current ) {
+        setBusy( false );
+      }
+    } );
   };
 
   const remove = ( mark: Mark ) => {
     setBusy( true );
+    setError( null );
     setSaved( null );
     removeMark( mark.id ).then( () => {
-      setMarks( { ...marks, records: marks.records.filter( ( other ) => other.id !== mark.id ) } );
+      if ( mounted.current ) {
+        setMarks( { ...marks, records: marks.records.filter( ( other ) => other.id !== mark.id ) } );
+      }
     }, ( reason: unknown ) => {
       log.warn( `feedback.remove failed: ${describeError( reason )}` );
-      setError( failure( reason ) );
-    } ).finally( () => { setBusy( false ); } );
+      if ( mounted.current ) {
+        setError( engineFailure( reason ) ?? t( 'feedback.remove_error' ) );
+      }
+    } ).finally( () => {
+      if ( mounted.current ) {
+        setBusy( false );
+      }
+    } );
   };
 
   return (
     <div className="feedback" role="group" aria-label={t( 'feedback.group' )}>
       <div className="feedback-actions">
-        <button type="button" disabled={busy || asking !== null}
+        <button type="button" disabled={actionsDisabled}
           onClick={( event ) => { ask( 'missed', event.currentTarget ); }}>{t( 'feedback.missed' )}</button>
-        <button type="button" disabled={busy || asking !== null}
+        <button type="button" disabled={actionsDisabled}
           onClick={( event ) => { ask( 'too_much', event.currentTarget ); }}>{t( 'feedback.too_much' )}</button>
         <span className="feedback-note">{t( 'feedback.note' )}</span>
         <span className="feedback-saved" role="status">{saved}</span>
       </div>
-      {error !== null && <p className="feedback-error" role="alert">{error}</p>}
+      {alert}
       {asking !== null && (
         <fieldset className="feedback-ask">
           <legend>
@@ -155,11 +203,14 @@ export function FeedbackPanel( { path, now, pause, seek }: FeedbackPanelProps ) 
               : t( 'feedback.ask', { verdict: asking.verdict, time: clock( asking.time ) } )}
           </legend>
           <div className="feedback-labels">
-            {marks.labels.map( ( label, index ) => (
-              <button key={label} type="button" disabled={busy} ref={index === 0 ? firstChoice : undefined}
-                onClick={() => { choose( label ); }}>{labelName( label )}</button>
+            {labels.map( ( label, index ) => (
+              <button key={label.id} type="button" disabled={busy} ref={index === 0 ? firstChoice : undefined}
+                onClick={() => { choose( label.id ); }}>{label.name}</button>
             ) )}
-            <button type="button" disabled={busy} onClick={() => { choose( null ); }}>{t( 'feedback.not_sure' )}</button>
+            <button type="button" disabled={busy} ref={labels.length === 0 ? firstChoice : undefined}
+              onClick={() => { choose( null ); }}>{t( 'feedback.not_sure' )}</button>
+          </div>
+          <div className="feedback-footer">
             <button type="button" className="feedback-cancel" disabled={busy} onClick={close}>{t( 'feedback.cancel' )}</button>
           </div>
         </fieldset>

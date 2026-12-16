@@ -26,6 +26,7 @@ import unittest
 from unittest import mock
 
 import betaconfig
+import betautils_local as bu_local
 import betautils_protocol as bu_proto
 import betautils_runlock as bu_runlock
 import betautils_serve as bu_serve
@@ -33,6 +34,7 @@ import betautils_serve_config as bu_serve_config
 import betautils_serve_job as bu_serve_job
 import betautils_signals as bu_signals
 
+from tests import config_harness as harness
 from tests import protocol_schemas as schemas
 
 WAIT = 10
@@ -652,6 +654,229 @@ class TestEstimate( _QueueTest ):
         self.assertFalse( self.server.jobs.busy )
 
 
+class TestQueueControls( _QueueTest ):
+
+    def hold_file( self, name ):
+        """Keep a file inside the pipeline until the test releases it."""
+        entered, release = threading.Event(), threading.Event()
+        real = self.pipeline.process_one_video
+
+        def held( root, fname, *args, **kwargs ):
+            if fname == name:
+                entered.set()
+                if not release.wait( WAIT ):
+                    raise AssertionError( "test did not release the file" )
+            return real( root, fname, *args, **kwargs )
+
+        self.pipeline.process_one_video = held
+        self.addCleanup( release.set )
+        return entered, release
+
+    def queue_events( self ):
+        return [ event['data'] for event in self.wire.events( 'job.queue_state' ) ]
+
+    def test_an_idle_pause_holds_new_submissions_until_resume_all( self ):
+        held = { 'paused': True, 'cancelling': False }
+        open_queue = { 'paused': False, 'cancelling': False }
+        self.assertEqual( self.ok( 'job.pause_all' ), held )
+        self.assertEqual( self.ok( 'job.pause_all' ), held )
+        checked = threading.Event()
+        queue = self.server.jobs
+        next_job = queue._next_locked
+
+        def observe_dispatch():
+            job = next_job()
+            if queue._waiting or job is not None:
+                checked.set()
+            return job
+
+        with mock.patch.object( queue, '_next_locked', observe_dispatch ):
+            first = self.submit( 'a.mp4' )
+            second = self.submit( 'b.mp4' )
+            self.assertTrue( checked.wait( WAIT ) )
+            with queue._cond:
+                self.assertIsNone( queue.active )
+            self.assertEqual( self.ok( 'job.list' )['queue'], held )
+            self.assertEqual( self.ok( 'job.resume_all' ), open_queue )
+            self.wait_state( first, 'completed' )
+            self.wait_state( second, 'completed' )
+        self.assertEqual( self.ok( 'job.resume_all' ), open_queue )
+        self.assertEqual( self.pipeline.started, [ 'a.mp4', 'b.mp4' ] )
+        self.assertEqual( self.queue_events(), [ held, open_queue ] )
+        for name in ( 'job.pause_all', 'job.resume_all', 'job.cancel_all' ):
+            self.refused( name, { 'job': first }, 'command.bad_params' )
+
+    def test_resume_all_before_the_safe_point_resumes_the_same_job_first( self ):
+        entered, release = self.hold_file( 'a.mp4' )
+        first = self.submit( 'a.mp4' )
+        self.assertTrue( entered.wait( WAIT ) )
+        second = self.submit( 'b.mp4' )
+        self.ok( 'job.pause_all' )
+        self.assertEqual( self.ok( 'job.resume_all' ), { 'paused': False, 'cancelling': False } )
+        release.set()
+        self.wait_state( second, 'completed' )
+        self.assertEqual( self.pipeline.started, [ 'a.mp4', 'a.mp4', 'b.mp4' ] )
+        self.assertEqual( [ s for s in self.story( first ) if s.startswith( 'state:' ) ],
+                          [ 'state:queued', 'state:running', 'state:paused', 'state:running', 'state:completed' ] )
+
+    def test_resume_all_catches_an_individual_pause_before_it_is_published( self ):
+        entered, release = self.hold_file( 'a.mp4' )
+        pausing, finish_pause = threading.Event(), threading.Event()
+        self.addCleanup( finish_pause.set )
+        runner = self.server.jobs.runner
+        set_state = runner.set_state
+
+        def hold_pause( job, state, *args ):
+            if state == 'paused':
+                pausing.set()
+                if not finish_pause.wait( WAIT ):
+                    raise AssertionError( "test did not release the pause transition" )
+            return set_state( job, state, *args )
+
+        with mock.patch.object( runner, 'set_state', hold_pause ):
+            job = self.submit( 'a.mp4' )
+            self.assertTrue( entered.wait( WAIT ) )
+            self.ok( 'job.pause', { 'job': job } )
+            release.set()
+            self.assertTrue( pausing.wait( WAIT ) )
+            self.ok( 'job.resume_all' )
+            finish_pause.set()
+            self.wait_state( job, 'completed' )
+        self.assertEqual( self.pipeline.started, [ 'a.mp4', 'a.mp4' ] )
+
+    def test_resume_all_on_a_running_queue_does_not_override_a_later_job_pause( self ):
+        entered, release = self.hold_file( 'a.mp4' )
+        job = self.submit( 'a.mp4' )
+        self.assertTrue( entered.wait( WAIT ) )
+        self.ok( 'job.resume_all' )
+        self.assertFalse( getattr( self.server.jobs.jobs[job], 'resume_requested', False ) )
+        self.ok( 'job.pause', { 'job': job } )
+        release.set()
+        self.wait_state( job, 'paused' )
+        self.ok( 'job.resume_all' )
+        self.wait_state( job, 'completed' )
+
+    def test_cancel_all_waits_for_the_active_job_and_allows_later_submissions( self ):
+        entered, release = self.hold_file( 'a.mp4' )
+        first = self.submit( 'a.mp4' )
+        self.assertTrue( entered.wait( WAIT ) )
+        second = self.submit( 'b.mp4' )
+        pending = { 'paused': False, 'cancelling': True }
+        idle = { 'paused': False, 'cancelling': False }
+        self.assertEqual( self.ok( 'job.cancel_all' ), pending )
+        self.assertEqual( self.ok( 'job.cancel_all' ), pending )
+        self.wait_state( second, 'cancelled' )
+        third = self.submit( 'c.mp4' )
+        self.assertEqual( self.ok( 'job.list' )['queue'], pending )
+        release.set()
+        self.wait_state( first, 'cancelled' )
+        self.wait_state( third, 'completed' )
+        self.assertEqual( self.pipeline.started, [ 'a.mp4', 'c.mp4' ] )
+        self.assertEqual( self.queue_events(), [ pending, idle ] )
+
+    def test_cancel_all_wins_after_the_runner_consumes_pause( self ):
+        entered, release = self.hold_file( 'a.mp4' )
+        pausing, finish_pause = threading.Event(), threading.Event()
+        self.addCleanup( finish_pause.set )
+        runner = self.server.jobs.runner
+        set_state = runner.set_state
+
+        def hold_pause( job, state, *args ):
+            if state == 'paused':
+                pausing.set()
+                if not finish_pause.wait( WAIT ):
+                    raise AssertionError( "test did not release the pause transition" )
+            return set_state( job, state, *args )
+
+        with mock.patch.object( runner, 'set_state', hold_pause ):
+            first = self.submit( 'a.mp4' )
+            self.assertTrue( entered.wait( WAIT ) )
+            self.ok( 'job.pause_all' )
+            release.set()
+            self.assertTrue( pausing.wait( WAIT ) )
+            self.assertTrue( self.ok( 'job.cancel_all' )['cancelling'] )
+            self.ok( 'job.resume_all' )
+            second = self.submit( 'b.mp4' )
+            finish_pause.set()
+            self.wait_state( first, 'cancelled' )
+            self.wait_state( second, 'completed' )
+        self.assertEqual( self.pipeline.started, [ 'a.mp4', 'b.mp4' ] )
+
+    def test_cancel_all_during_a_claimed_resume_uses_the_workers_safe_point( self ):
+        entered, release = self.hold_file( 'a.mp4' )
+        claimed, start_resume = threading.Event(), threading.Event()
+        self.addCleanup( start_resume.set )
+        runner = self.server.jobs.runner
+        real = runner.run
+
+        def hold_resume( job, **kwargs ):
+            if job.state == 'paused':
+                claimed.set()
+                if not start_resume.wait( WAIT ):
+                    raise AssertionError( "test did not release the resumed job" )
+            return real( job, **kwargs )
+
+        with mock.patch.object( runner, 'run', hold_resume ):
+            job = self.submit( 'a.mp4' )
+            self.assertTrue( entered.wait( WAIT ) )
+            self.ok( 'job.pause_all' )
+            release.set()
+            self.wait_state( job, 'paused' )
+            self.ok( 'job.resume_all' )
+            self.assertTrue( claimed.wait( WAIT ) )
+            self.assertTrue( self.ok( 'job.cancel_all' )['cancelling'] )
+            start_resume.set()
+            self.wait_state( job, 'cancelled' )
+        self.assertEqual( self.pipeline.started, [ 'a.mp4' ] )
+
+    def test_cancel_all_after_pause_keeps_completed_outputs_and_detection_checkpoints( self ):
+        from pathlib import Path
+        import betautils_cache_paths as bu_cache
+
+        checkpoint = Path( self.tmp, 'checkpoint' )
+        completed = Path( self.tmp, 'completed.mp4' )
+        partial = Path( bu_cache.temp_sibling( str( completed ) ) )
+        entered, release = threading.Event(), threading.Event()
+        self.addCleanup( release.set )
+
+        def staged( _root, fname, *_args, reporter ):
+            if fname == 'a.mp4':
+                completed.write_bytes( b'completed output' )
+                return 'processed'
+            reporter.output_paths( { 'final': str( completed ) } )
+            checkpoint.write_bytes( b'checkpoint' )
+            partial.write_bytes( b'partial render' )
+            entered.set()
+            if not release.wait( WAIT ):
+                raise AssertionError( "test did not release the file" )
+            bu_signals.check()
+            return 'processed'
+
+        self.pipeline.process_one_video = staged
+        job = self.submit( 'a.mp4', 'b.mp4' )
+        self.assertTrue( entered.wait( WAIT ) )
+        self.ok( 'job.pause_all' )
+        release.set()
+        self.wait_state( job, 'paused' )
+        self.assertTrue( partial.is_file() )
+        self.assertTrue( self.ok( 'job.cancel_all' )['paused'] )
+        self.assertEqual( self.wait_state( job, 'cancelled' )['counts']['processed'], 1 )
+        self.assertFalse( partial.exists() )
+        self.assertEqual( completed.read_bytes(), b'completed output' )
+        self.assertEqual( checkpoint.read_bytes(), b'checkpoint' )
+
+    def test_submission_cancelled_during_reply_announcement_never_runs( self ):
+        queue = self.server.jobs
+        callbacks = []
+        submitter = types.SimpleNamespace( after_reply=callbacks.append )
+        answer = queue.submit( submitter, { 'files': [ self.files['a.mp4'] ] } )
+        self.ok( 'job.cancel_all' )
+        self.assertEqual( self.story( answer['job'] ), [] )
+        callbacks[0]()
+        self.assertEqual( self.story( answer['job'] ), [ 'state:cancelled' ] )
+        self.assertEqual( self.pipeline.started, [] )
+
+
 class TestRaces( _QueueTest ):
     """Windows the independent review found, each held open by the test."""
 
@@ -660,11 +885,11 @@ class TestRaces( _QueueTest ):
         release = threading.Event()
         real = bu_serve_job.start_checks
 
-        def slow_checks( overrides ):
+        def slow_checks( overrides, files ):
             if threading.current_thread().name == 'job-worker':
                 checking.set()
                 release.wait( WAIT )
-            return real( overrides )
+            return real( overrides, files )
 
         with mock.patch.object( bu_serve_job, 'start_checks', slow_checks ):
             job = self.submit( 'a.mp4' )
@@ -682,8 +907,8 @@ class TestRaces( _QueueTest ):
         self.pipeline.auto = False
         real_run = self.server.jobs.runner.run
 
-        def cancel_after_pausing( running_job ):
-            state = real_run( running_job )
+        def cancel_after_pausing( running_job, **kwargs ):
+            state = real_run( running_job, **kwargs )
             if state == 'paused':
                 # The cancel arrives after the runner took the pause, before
                 # the worker looked again: the job is paused, the request
@@ -838,8 +1063,8 @@ class TestRunLock( _QueueTest ):
         real_run = self.server.jobs.runner.run
         later = []
 
-        def submit_in_the_gap( job ):
-            state = real_run( job )
+        def submit_in_the_gap( job, **kwargs ):
+            state = real_run( job, **kwargs )
             if not later:
                 later.append( self.submit( 'b.mp4' ) )
             return state
@@ -882,12 +1107,13 @@ class TestRunLock( _QueueTest ):
 class TestSettingsWhileBusy( _QueueTest ):
 
     def setUp( self ):
+        # Register restoration before queue setup so cleanup joins the worker first.
+        self.enterContext( harness.preserved() )
+        self.enterContext( mock.patch.object( bu_serve_config, '_STORE', None ) )
         super().setUp()
         self.local = os.path.join( self.tmp, 'betaconfig_local.py' )
-        bu_serve_config.reset_store_for_tests()
         import betautils_config_store as bu_store
         bu_serve_config._STORE = bu_store.ConfigStore( path=self.local )
-        self.addCleanup( bu_serve_config.reset_store_for_tests )
         self.pipeline.auto = False
 
     def test_set_and_reset_are_refused_and_write_nothing_then_accepted( self ):
@@ -937,6 +1163,41 @@ class TestSettingsWhileBusy( _QueueTest ):
         self.pipeline.auto = True
         for _ in range( 5 ):
             self.pipeline.release.release()
+
+
+class TestSettingsFixtureCleanup( unittest.TestCase ):
+
+    def test_restores_preexisting_settings_after_stopping_the_worker( self ):
+        self.enterContext( harness.preserved() )
+        self.enterContext( mock.patch.object( bu_serve_config, '_STORE', mock.sentinel.previous_store ) )
+        saved_loaded = bu_local.LocalConfig( 'previous.py' )
+        for teardown_fails in ( False, True ):
+            with self.subTest( teardown_fails=teardown_fails ):
+                betaconfig.encode_crf = 24
+                bu_local.LOADED = saved_loaded
+                saved_settings = harness.snapshot()
+                fixture = TestSettingsWhileBusy( 'test_set_is_accepted_as_soon_as_the_last_job_reports_completed' )
+                stopped_with = []
+                stop = fixture._stop
+
+                def record_stop():
+                    stop()
+                    stopped_with.append( ( getattr( bu_serve_config._STORE, 'path', None ),
+                                           betaconfig.encode_crf, getattr( bu_local.LOADED, 'path', None ) ) )
+
+                with mock.patch.object( fixture, '_stop', side_effect=record_stop ), \
+                     mock.patch.object( fixture, 'tearDown',
+                                        side_effect=RuntimeError( 'teardown failed' ) if teardown_fails else None ):
+                    result = fixture.run()
+
+                self.assertEqual( result.failures, [] )
+                self.assertEqual( len( result.errors ), int( teardown_fails ), result.errors )
+                if teardown_fails:
+                    self.assertIn( 'RuntimeError: teardown failed', result.errors[0][1] )
+                self.assertEqual( stopped_with, [ ( fixture.local, 20, fixture.local ) ] )
+                self.assertEqual( harness.snapshot(), saved_settings )
+                self.assertIs( bu_local.LOADED, saved_loaded )
+                self.assertIs( bu_serve_config._STORE, mock.sentinel.previous_store )
 
 
 class TestEvents( unittest.TestCase ):
@@ -1009,7 +1270,8 @@ class TestRegistration( unittest.TestCase ):
     def test_hello_lists_the_job_commands_and_events( self ):
         server = bu_serve.Server( io.BytesIO(), io.BytesIO(), logging.getLogger( 'test_serve_job' ) )
         result = bu_serve._hello( server, { 'protocol': [ 1 ] } )
-        for name in ( 'job.submit', 'job.pause', 'job.resume', 'job.cancel', 'job.list', 'job.move' ):
+        for name in ( 'job.submit', 'job.pause', 'job.resume', 'job.cancel', 'job.list', 'job.move',
+                      'job.pause_all', 'job.resume_all', 'job.cancel_all' ):
             self.assertIn( name, result['commands'] )
         self.assertEqual( set( bu_serve_job.EVENTS ) - set( result['events'] ), set() )
 

@@ -2,11 +2,13 @@
 
 # Trigger parts
 
-Selects the labels whose detections switch on the reverse-mode frame style.
+Selects which detections activate the background above the trigger confidence. Visible activating windows and censored boxes apply independently.
 
 **Regeneration cost.** Re-render affected media using saved body-part detections when reverse mode is on.
 
 **Example.** Use `['exposed_breast']` to turn on the frame style when that label qualifies.
+
+Every censored part follows the reverse censor selection. An explicit list needs at least one part. A per-part trigger override wins over this list and the box rules.
 
 Configuration key: `reverse.trigger.labels`
 

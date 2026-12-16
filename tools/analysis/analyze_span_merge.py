@@ -135,7 +135,7 @@ def main():
         help="picture_sizes the detection caches were built with. Default: resolved for the SELECTED backend (betautils_detector.get_picture_sizes), which is what a real run actually used - not the shared betaconfig.picture_sizes, which a backend with its own or native sizes never uses." )
     parser.add_argument( '--video-censor-fps', type=float, default=float( betaconfig.video_censor_fps ) )
     parser.add_argument( '--preview-start-seconds', type=float, required=True )
-    parser.add_argument( '--preview-seconds', type=float, default=float( os.environ.get( 'PREVIEW_SECONDS', getattr( betaconfig, 'preview_max_seconds', 20.0 ) ) ) )
+    parser.add_argument( '--preview-seconds', type=float, default=float( os.environ.get( 'PREVIEW_SECONDS', betaconfig.preview_max_seconds ) ) )
     parser.add_argument( '--labels', nargs='+', default=None, help="restrict to these labels (default: every label with a 'span'-configured style)" )
     args = parser.parse_args()
 
@@ -167,7 +167,7 @@ def main():
         print( "couldn't read frame dimensions/fps from %s"%(video_path) )
         sys.exit(1)
 
-    global_min_prob = getattr( betaconfig, 'global_min_prob', betaconst.global_min_prob )
+    global_min_prob = bu_detector.global_min_prob()
     preview_offset_seconds, preview_window_unlimited = bu_video.resolve_preview_slice(
         vid_fps, num_frames_total, True, args.preview_seconds, args.preview_start_seconds )
     cache_suffix = bu_video.preview_suffix_for_slice(
