@@ -5,7 +5,7 @@ BetaSuite releases follow [semantic versioning](https://semver.org/).
 ## Unreleased
 ### Added
 
-- Label suppression can compare both scores to their effective cutoffs, require a unique match in each direction and apply to selected model variants. Existing margin and 640m face rules keep their behavior and cache keys. Changes to active decisions regenerate renders using saved detections
+- Add and edit label suppression rules in Advanced settings. Rules can compare both scores to their effective cutoffs, require a unique match in each direction and apply to selected model variants. The editor shows effective cutoffs and links to the settings that supply them. Existing margin and 640m face rules keep their behavior and cache keys. Changes to active decisions regenerate renders using saved detections
 
 - Reverse mode supports per-part triggers independently of censoring. A part can activate the background, keep its own censor, do both or do neither. **What to hide** explains the current whole-picture effect and provides separate **Trigger effect** and **Censor this part** checkboxes. Uncensored parts can stay clear during the effect. Custom censor looks survive Apply and restart. Existing selections retain their behavior and cache keys. Effective changes reuse detections and regenerate affected renders
 

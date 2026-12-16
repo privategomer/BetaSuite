@@ -2,7 +2,7 @@
 
 # Label suppression
 
-Drops a detection when a different label overlaps it at the same instant and meets the score rule. Use a minimum score difference or require both scores to exceed their individual cutoffs. Either rule can require a unique match in both directions and apply to selected model variants. NudeNet 640m also drops Female face when both face scores exceed their cutoffs and the boxes uniquely match each other at the same instant. The default minimum overlap for this pair is 0.975 intersection over union.
+In Settings → Other → Advanced, add or remove rules for the detector. Choose the label to suppress, its suppressor, the minimum overlap, and either a confidence advantage or a score above each label's own cutoff. Use the cutoff links to edit the settings currently supplying those values. Either condition can require a unique match in both directions and apply to selected model variants. NudeNet 640m also drops Female face when both face scores exceed their cutoffs and the boxes uniquely match each other at the same instant. The default minimum overlap for this pair is 0.975 intersection over union.
 
 **Regeneration cost.** Re-render affected media using saved body-part detections when the backend in the path is the selected one.
 

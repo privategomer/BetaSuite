@@ -676,6 +676,13 @@ button.link {
   inline-size: 7rem;
 }
 
+.rule-cutoffs {
+  display: grid;
+  gap: 0.5rem;
+  flex-basis: 100%;
+  overflow-wrap: anywhere;
+}
+
 .rule-group,
 .rule-requirements {
   margin: 0;

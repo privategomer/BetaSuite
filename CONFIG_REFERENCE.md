@@ -1031,6 +1031,23 @@ the data does not yet justify a bound.
 
 ## Class suppression
 
+In the desktop app, open **Settings → Other → Advanced → Label suppression**.
+You can also search for Label suppression in All settings. Choose the
+detector, then add a rule for the label to suppress. Set **Suppressed by**,
+the score condition and minimum overlap. For **Confidence advantage**,
+enter a margin. For **Both above their cutoffs**, the rule shows each
+effective cutoff for the selected detector and variant. Use **Edit cutoff**
+beside a label to jump to the setting supplying its value. The source
+details show where the cutoff came from, including active reverse overrides.
+
+Select **Require a unique match** to require exactly one eligible detection
+on each side of the pair. Leave all variants unchecked to apply the rule to
+every variant. **Remove** removes a rule, including a shipped rule.
+**Reset to default** restores the shipped rules for that detector. Review
+the draft and choose **Apply** to save it, or discard it to keep the saved
+behavior. Existing 640m face rules display their equivalent score condition,
+unique matching and variant. Editing those controls saves the expanded rule.
+
 ```python
 'class_suppression': {
     'exposed_breast': [

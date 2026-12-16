@@ -44,6 +44,43 @@ def example():
 
 class TestSavedSuppression( _ConfigEngineTest ):
 
+    def test_editor_draft_links_the_winning_cutoff_and_preserves_other_rules( self ):
+        engine = self.engine()
+        backend = CUTOFF.format( OTHER )
+        variant = PREFIX + f'variants.320n.item_overrides.{OTHER}.min_prob'
+        reverse = f'reverse.windows.{OTHER}.min_prob'
+        legacy = dict( suppressed_by='face_masc', condition='640m_face_thresholds', min_iou=0.975 )
+        initial = { RULES: { TARGET: [ dict( MARGIN, variants=[ '320n' ] ) ], 'face_femme': legacy },
+                    PREFIX + 'model_variant': '320n', 'items_to_censor': [ TARGET ],
+                    CUTOFF.format( TARGET ): 0.4, backend: 0.4 }
+        self.assertTrue( engine.request( 'config.set', { 'values': initial } )['ok'] )
+        before = self.text()
+
+        def verify( view, source, cutoff, rule ):
+            settings = { row['path']: row['value'] for row in view['settings'] }
+            self.assertEqual( rule, settings[RULES][TARGET] )
+            self.assertEqual( legacy, settings[RULES]['face_femme'] )
+            field = next( item['fields']['min_prob'] for item in view['labels'] if item['label'] == OTHER )
+            self.assertEqual( ( source, cutoff ), ( field['source'], field['value'] ) )
+            self.assertEqual( [ source ], [ row['source'] for row in field['chain'] if row.get( 'wins' ) ] )
+            self.assertEqual( cutoff, settings[source] )
+
+        changed = { RULES: { TARGET: [ BOTH ], 'face_femme': legacy }, variant: 0.5,
+                    'reverse.enabled': True, f'reverse.windows.{OTHER}.censor_style': { 'type': 'show' },
+                    reverse: 0.6 }
+        dry = { 'values': changed, 'dry_run': True, 'include_draft': True }
+        checked = engine.request( 'config.set', dry )
+        self.assertTrue( checked['ok'], checked )
+        verify( checked['data']['draft'], reverse, 0.6, [ BOTH ] )
+        self.assertEqual( before, self.text() )
+        verify( engine.request( 'config.get', { 'labels': True } )['data'], backend, 0.4, initial[RULES][TARGET] )
+        self.assertTrue( engine.request( 'config.set', { 'values': changed } )['ok'] )
+        self.assertTrue( engine.request( 'config.set', { 'values': { 'reverse.enabled': False, 'encode_crf': 19 } } )['ok'] )
+        self.assertTrue( engine.request( 'shutdown' )['ok'] )
+        self.assertEqual( 0, engine.wait() )
+        reopened = self.engine()
+        verify( reopened.request( 'config.get', { 'labels': True } )['data'], variant, 0.5, [ BOTH ] )
+
     def test_apply_restart_and_read_the_same_decision_in_a_fresh_cli_process( self ):
         engine = self.engine()
         fields = engine.request( 'config.schema' )['data']['rules']['suppression']

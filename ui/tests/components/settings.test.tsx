@@ -389,6 +389,164 @@ test( 'the face condition explains the score rule and keeps margin inputs on ord
   expect( ordinary?.querySelector<HTMLInputElement>( '[data-field="margin"] input' )?.value ).toBe( '0.1' );
 } );
 
+test( 'suppression edits use the resolved cutoff row and retain untouched single-rule entries', async () => {
+  vi.useFakeTimers();
+  const path = 'detector_backend.nudenet_v3.class_suppression';
+  const cutoff = 'detector_backend.nudenet_v3.item_overrides.covered_breast.min_prob';
+  const target = { suppressed_by: 'covered_breast', margin: 0, min_iou: 0.5, variants: [ '320n' ] };
+  const face = { suppressed_by: 'face_masc', condition: '640m_face_thresholds', min_iou: 0.975 };
+  const { handlers, set, local } = settingsFixture( {
+    [ path ]: { exposed_breast: [ target ], face_femme: face },
+    [ cutoff ]: 0.4,
+    'detector_backend.selected': 'nudenet_v3',
+    'detector_backend.nudenet_v3.model_variant': '320n',
+  }, [ {
+    label: 'covered_breast', rendered: false, window: false, available: true,
+    fields: { min_prob: { value: 0.4, source: cutoff, chain: [ { source: cutoff, value: 0.4, wins: true } ] } },
+  } ] );
+  const host = await allSettings( handlers, 'class_suppression' );
+  const suppression = row( host, 'detector_backend.<backend>.class_suppression' );
+  const rule = suppression.querySelector( '.rule' )!;
+  const condition = rule.querySelector<HTMLSelectElement>( '[data-field="condition"] select' )!;
+  expect( condition ).toBeInstanceOf( HTMLSelectElement );
+  await change( condition, '1' );
+  await click( rule.querySelector<HTMLInputElement>( '[data-field="require_unique_match"] input' )! );
+  expect( rule.querySelector( '[data-field="margin"]' ) ).toBeNull();
+  await checkEdits();
+  const link = button( rule, 'Edit Covered breasts cutoff' );
+  await click( link );
+  const cutoffRow = row( host, 'detector_backend.<backend>.item_overrides.<label>.min_prob' );
+  const input = cutoffRow.querySelector<HTMLInputElement>( 'input[type="number"]' )!;
+  Object.assign( input, { scrollIntoView: vi.fn() } );
+  expect( document.activeElement ).toBe( input );
+  await change( input, '0.6' );
+  await checkEdits();
+  await click( button( host, 'Apply' ) );
+  expect( set ).toHaveBeenLastCalledWith( expect.objectContaining( { data: {
+    dry_run: false,
+    values: {
+      [ path ]: { exposed_breast: [ { suppressed_by: 'covered_breast', condition: 'both_above_threshold',
+        min_iou: 0.5, require_unique_match: true, variants: [ '320n' ] } ], face_femme: face },
+      [ cutoff ]: 0.6,
+    },
+  } } ) );
+  expect( local.get( cutoff ) ).toBe( 0.6 );
+} );
+
+test( 'a draft reverse cutoff links to its exact settings tab and keeps the pending rule', async () => {
+  vi.useFakeTimers();
+  const path = 'detector_backend.nudenet_v3.class_suppression';
+  const cutoff = 'reverse.windows.covered_breast.min_prob';
+  const backend = 'detector_backend.nudenet_v3.item_overrides.covered_breast.min_prob';
+  const target = { suppressed_by: 'covered_breast', margin: 0, min_iou: 0.5, variants: [ '320n' ] };
+  const { handlers, set, local } = settingsFixture( {
+    [ path ]: { exposed_breast: target },
+    [ cutoff ]: 0.55,
+    [ backend ]: 0.4,
+    'reverse.enabled': true,
+    'detector_backend.selected': 'nudenet_v3',
+    'detector_backend.nudenet_v3.model_variant': '320n',
+  } );
+  ipc( { ...handlers, 'engine_request/config.set': args => {
+    const result = set( args );
+    if ( !result.draft ) { return result; }
+    return { ...result, draft: { ...result.draft, labels: [ {
+      label: 'covered_breast', rendered: false, window: true, available: true,
+      fields: { min_prob: { value: 0.55, source: cutoff, chain: [
+        { source: backend, value: 0.4 }, { source: cutoff, value: 0.55, wins: true },
+      ] } },
+    } ] } };
+  } } );
+  const { SettingsView } = await import( '../../src/settings/SettingsView' );
+  const host = await render( <SettingsView onHelp={vi.fn()} /> );
+  await click( button( host, 'Other' ) );
+  const detection = [ ...host.querySelectorAll( '.settings-fold' ) ].find( fold => fold.querySelector( 'h3' )?.textContent === 'Detection and label rules' )!;
+  await click( detection.querySelector<HTMLButtonElement>( '.fold-toggle' )! );
+  const suppression = row( host, 'detector_backend.<backend>.class_suppression' );
+  await change( suppression.querySelector<HTMLSelectElement>( '[data-field="condition"] select' )!, '1' );
+  await checkEdits();
+  expect( suppression.querySelector( '.rule-cutoffs' )?.textContent ).toContain( 'Covered breasts: score above 0.55' );
+  expect( suppression.querySelector( 'summary' )?.textContent ).toContain( cutoff );
+  await click( button( suppression, 'Edit Covered breasts cutoff' ) );
+  expect( row( host, 'reverse.windows.<label>.min_prob' ) ).not.toBeNull();
+  expect( button( host, 'Reverse mode' ).getAttribute( 'aria-selected' ) ).toBe( 'true' );
+  const cutoffRow = row( host, 'reverse.windows.<label>.min_prob' );
+  const input = cutoffRow.querySelector<HTMLInputElement>( 'input[type="number"]' )!;
+  expect( document.activeElement ).toBe( input );
+  expect( input.value ).toBe( '0.55' );
+  Object.assign( input, { scrollIntoView: vi.fn() } );
+  await click( button( host, 'Discard' ) );
+  expect( local.size ).toBe( 0 );
+  expect( host.querySelector( '.draft-actions' ) ).toBeNull();
+} );
+
+test( 'suppression add, move and remove keep target-specific removals and reject invalid drafts', async () => {
+  vi.useFakeTimers();
+  const path = 'detector_backend.nudenet_v3.class_suppression';
+  const face = { suppressed_by: 'face_masc', condition: '640m_face_thresholds', min_iou: 0.975 };
+  const { handlers, set, local } = settingsFixture( { [ path ]: { face_femme: face } } );
+  const write = vi.fn( ( args: Record<string, unknown> ) => {
+    const { values } = args[ 'data' ] as { values?: Record<string, Record<string, { min_iou?: number }[]>> };
+    if ( values?.[ path ]?.[ 'covered_breast' ]?.[ 0 ]?.min_iou === 1.5 ) {
+      return Promise.reject( { code: 'config.invalid', params: { problems: [
+        { code: 'config.out_of_range', params: { path: `${path}.covered_breast.0.min_iou`,
+          received: 1.5, minimum: 0, maximum: 1, min_open: false, max_open: false, odd: false } },
+      ] } } );
+    }
+    return set( args );
+  } );
+  const host = await allSettings( { ...handlers, 'engine_request/config.set': write }, 'class_suppression' );
+  const suppression = row( host, 'detector_backend.<backend>.class_suppression' );
+  await change( suppression.querySelector<HTMLSelectElement>( '.rule-add-label select' )!, 'exposed_breast' );
+  const [ , added ] = suppression.querySelectorAll( '.rule' );
+  await change( added!.querySelector<HTMLSelectElement>( '.rule-field select' )!, 'covered_breast' );
+  const [ , moved ] = suppression.querySelectorAll( '.rule' );
+  await change( moved!.querySelector<HTMLInputElement>( '[data-field="min_iou"] input' )!, '1.5' );
+  await checkEdits();
+  expect( host.querySelector( '[role="alert"]' )?.textContent ).toContain( 'received 1.5' );
+  expect( button( host, 'Apply' ).disabled ).toBe( true );
+  expect( local.size ).toBe( 0 );
+  await click( button( host, 'Discard' ) );
+  expect( suppression.querySelectorAll( '.rule' ) ).toHaveLength( 1 );
+  await click( button( suppression, 'Remove' ) );
+  await checkEdits();
+  await click( button( host, 'Apply' ) );
+  expect( local.get( path ) ).toEqual( { face_femme: [] } );
+  await click( button( suppression, 'Reset to default' ) );
+  await checkEdits();
+  await click( button( suppression, 'Reset' ) );
+  expect( local.has( path ) ).toBe( false );
+  expect( suppression.querySelector( '.rule' )?.textContent ).toContain( '640m face thresholds' );
+} );
+
+test( 'a legacy overlap edit keeps the shorthand while variant edits expand it and omit an empty selector', async () => {
+  vi.useFakeTimers();
+  const path = 'detector_backend.nudenet_v3.class_suppression';
+  const face = { suppressed_by: 'face_masc', condition: '640m_face_thresholds', min_iou: 0.975 };
+  const { handlers, local } = settingsFixture( {
+    [ path ]: { face_femme: face },
+    'detector_backend.selected': 'nudenet_v3',
+    'detector_backend.nudenet_v3.model_variant': '320n',
+  } );
+  const host = await allSettings( handlers, 'class_suppression' );
+  const rule = host.querySelector( '.rule' )!;
+  expect( rule.textContent ).toContain( 'This rule does not apply to the selected variant (320n)' );
+  expect( rule.querySelector<HTMLInputElement>( '[data-field="require_unique_match"] input' )?.checked ).toBe( true );
+  const [ n320, m640 ] = rule.querySelectorAll<HTMLInputElement>( '[data-field="variants"] input' );
+  expect( n320?.checked ).toBe( false );
+  expect( m640?.checked ).toBe( true );
+  await change( rule.querySelector<HTMLInputElement>( '[data-field="min_iou"] input' )!, '0.96' );
+  await checkEdits();
+  await click( button( host, 'Apply' ) );
+  expect( local.get( path ) ).toEqual( { face_femme: { ...face, min_iou: 0.96 } } );
+  await click( m640! );
+  await checkEdits();
+  await click( button( host, 'Apply' ) );
+  expect( local.get( path ) ).toEqual( { face_femme: {
+    suppressed_by: 'face_masc', condition: 'both_above_threshold', require_unique_match: true, min_iou: 0.96,
+  } } );
+} );
+
 test( 'looks expose type-specific starting strengths and promotion rules retain boolean values', async () => {
   vi.useFakeTimers();
   const rulePath = 'detector_backend.nudenet_v3.class_promotion';

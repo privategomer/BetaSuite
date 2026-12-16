@@ -1,5 +1,5 @@
 // Each instance edits its own concrete path in the page's draft.
-import { useId, useMemo } from 'react';
+import { useContext, useId, useLayoutEffect, useMemo, useRef } from 'react';
 import { heldResets, heldValues } from '../hide/model';
 import type { OpenHelp } from '../help/location';
 import { t } from '../i18n/format';
@@ -10,6 +10,7 @@ import { EDITORS } from './editors';
 import { instanceLabel, startingValue, validValues } from './guidance';
 import { labelFacts, labelStatusText } from './labelStatus';
 import { instances, unmet, worstCost, type Row, type ValueRow } from './model';
+import { SettingLink } from './settingLink';
 import { problemText, requirementText, rowCostTag, settingLabel, settingTip, sourceName } from './text';
 
 interface SettingRowProps {
@@ -23,6 +24,8 @@ export function SettingRow( { row, data, onHelp, fixedPath }: SettingRowProps ) 
   const { draft } = data;
   const { entry } = row;
   const inputId = useId();
+  const section = useRef<HTMLElement>( null );
+  const destination = useContext( SettingLink )?.destination;
   const guidanceId = `${inputId}-guidance`;
   const choices = useMemo( () => ( row.pattern ? instances( data.schema, [ ...data.values.keys(), ...draft.reviewedKeys() ], entry.path ) : [ entry.path ] ),
     [ row.pattern, data, entry.path, draft ] );
@@ -45,20 +48,27 @@ export function SettingRow( { row, data, onHelp, fixedPath }: SettingRowProps ) 
   const shown = pending !== undefined && 'set' in pending ? pending.set : current;
   const Editor = row.editor === null ? null : EDITORS[ row.editor ];
   const valueOf = ( other: string ) => data.values.get( other )?.value;
-  const context = { baseline: draft.saved ?? undefined, labels: data.labels, paths: [ ...data.values.keys() ], valueOf, overrides: heldValues( draft.reviewed ), resets: heldResets( draft.reviewed ) };
+  const context = { baseline: draft.saved ?? undefined, labels: data.labels,
+    labelsResolved: draft.count === 0 || draft.effective !== null,
+    paths: [ ...data.values.keys() ], valueOf, overrides: heldValues( draft.reviewed ), resets: heldResets( draft.reviewed ) };
   const missing = unmet( entry, valueOf );
   // Only a resolved parent can make an editor inactive. Sparse config
   // responses still leave the dry run responsible for rejecting invalid edits.
   const unmetParents = missing.filter( ( requirement ) => data.values.has( requirement.path ) );
   const locked = unmetParents.length > 0;
   const unavailable = row.pattern && choices.length === 0;
+  useLayoutEffect( () => {
+    if ( destination?.path !== path || destination.row.entry.path !== entry.path ) { return; }
+    const input = document.getElementById( inputId );
+    ( input?.matches( ':enabled' ) === true ? input : section.current )?.focus();
+  }, [ destination, inputId, path, entry.path ] );
   const parentLabel = ( parentPath: string ) => {
     const parent = data.rows.find( ( other ) => other.entry.path === parentPath );
     return parent === undefined ? parentPath : settingLabel( parent.entry );
   };
 
   return (
-    <section className={`setting-row${locked ? ' inactive' : ''}`} aria-labelledby={`${inputId}-label`} data-path={entry.path}>
+    <section ref={section} tabIndex={-1} className={`setting-row${locked ? ' inactive' : ''}`} aria-labelledby={`${inputId}-label`} data-path={entry.path}>
       <div className="setting-head">
         <label id={`${inputId}-label`} htmlFor={inputId} className="setting-label">{path.endsWith( '.width_area_safety' ) ? t( 'hide.editor.horizontal' )
           : path.endsWith( '.height_area_safety' ) ? t( 'hide.editor.vertical' ) : settingLabel( entry )}</label>

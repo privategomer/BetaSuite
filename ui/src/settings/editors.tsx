@@ -16,6 +16,7 @@ import { noneMeaning, settingLabel } from './text';
 export interface EditorContext {
   readonly baseline?: object;
   readonly labels?: ReadonlyMap<string, import( './api' ).LabelView>;
+  readonly labelsResolved?: boolean;
   readonly paths: readonly string[];
   readonly overrides?: Readonly<Record<string, unknown>>;
   readonly resets?: readonly string[];
