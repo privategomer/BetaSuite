@@ -327,6 +327,14 @@ function Screen( { data, onHelp, firstRun, visible = true, stickerRefresh }: Scr
       field.scrollIntoView( { block: 'center', inline: 'nearest' } );
     }
   };
+  const revealReverseControl = ( field: HTMLElement ) => {
+    const target = field.closest( 'label' ) ?? field;
+    revealField( target );
+    // WebKit can finish positioning native focus after the focus event.
+    requestAnimationFrame( () => {
+      if ( document.activeElement === field ) { revealField( target ); }
+    } );
+  };
   // Tab can reach a tile as the review bar appears. WebKit places
   // native focus after the focus event, so reveal the label on layout.
   useLayoutEffect( () => {
@@ -545,7 +553,7 @@ function Screen( { data, onHelp, firstRun, visible = true, stickerRefresh }: Scr
         <section className="hide-reverse" aria-labelledby="hide-reverse-title">
           <h3 id="hide-reverse-title">{t( 'hide.reverse.title' )}</h3>
           {frameEntry !== undefined && (
-            <div className="hide-frame" ref={frame} onFocusCapture={event => { revealField( event.target ); }}>
+            <div className="hide-frame" ref={frame} onFocusCapture={event => { revealReverseControl( event.target ); }}>
               <h4 id={`${frameEditorId}-title`}>{t( 'hide.reverse.frame' )}</h4>
               <p className="hide-hint">{t( 'hide.reverse.frame_about' )}</p>
               <StyleEditor entry={frameEntry} schema={data.schema} context={editorContext} value={current( FRAME_STYLE_PATH )}
@@ -556,6 +564,7 @@ function Screen( { data, onHelp, firstRun, visible = true, stickerRefresh }: Scr
           )}
           <PersonWindows on={current( PERSON_WINDOWS_PATH ) === true} disabled={applying}
             evidence={confidence( data, 'reverse.person_windows.evidence_min_prob' )}
+            onFocus={revealReverseControl}
             onChange={( on ) => { log.info( `what to hide: person windows ${on ? 'on' : 'off'} (pending)` ); change( PERSON_WINDOWS_PATH, on ); }} />
           <SettingActions data={data} path={PERSON_WINDOWS_PATH} onHelp={onHelp} />
           <SettingsFold screen="reverse" data={data} onHelp={onHelp} omit={REVERSE_SHOWN} folded />
