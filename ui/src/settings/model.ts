@@ -41,6 +41,7 @@ export interface SettingSchema {
 }
 
 export interface FieldSchema {
+  readonly default?: unknown;
   readonly kind: string;
   readonly tip: string;
   readonly label: string;

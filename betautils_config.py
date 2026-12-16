@@ -500,21 +500,35 @@ def exit_if_nothing_to_render( logger ):
 
 
 def face_threshold_rule( rules ):
-    """The active face condition, if any. Invalid drafts are checked by the validator."""
+    """Only the historical face pair needs a parallel style sequence on 640m."""
     entries = rules.get( 'face_femme', [] ) if isinstance( rules, dict ) else []
     for rule in entries if isinstance( entries, list ) else [ entries ]:
-        if isinstance( rule, dict ) and rule.get( 'condition' ) == bu_settings.FACE_THRESHOLD_CONDITION:
-            return rule
+        if isinstance( rule, dict ) and rule.get( 'suppressed_by' ) == 'face_masc':
+            resolved = bu_detector.suppression_rule( rule )
+            if resolved['condition'] == bu_settings.BOTH_ABOVE_THRESHOLD and resolved['require_unique_match']:
+                return rule
     return None
 
 
 def suppression_thresholds( rules, backend_name=None ):
     """Both scores matter even when neither label renders, as in a reverse trigger."""
-    if not face_threshold_rule( rules ):
-        return {}
-    return { label: bu_detector.get_item_overrides( label, backend_name ).get(
-                 'min_prob', betaconfig.default_min_prob )
-             for label in ( 'face_femme', 'face_masc' ) }
+    labels = set()
+    for label, entries in rules.items():
+        for rule in entries if isinstance( entries, list ) else [ entries ]:
+            if ( bu_detector.suppression_rule( rule )['condition'] == bu_settings.BOTH_ABOVE_THRESHOLD
+                    and isinstance( rule.get( 'suppressed_by' ), str ) ):
+                labels.update( ( label, rule['suppressed_by'] ) )
+    return { label: _label_thresholds( bu_detector.get_item_overrides( label, backend_name ) )[0]
+             for label in sorted( labels ) }
+
+
+def log_suppression_rules( logger ):
+    """Record effective decisions once per run, outside the per-image path."""
+    rules = bu_detector.get_class_suppression()
+    resolved = { label: [ bu_detector.suppression_rule( rule )
+                          for rule in ( entries if isinstance( entries, list ) else [ entries ] ) ]
+                 for label, entries in rules.items() }
+    logger.info( "class_suppression=%s, strict min_prob=%s"%( resolved, suppression_thresholds( rules ) ) )
 
 
 def get_parts_to_blur( backend_name=None ):
@@ -1016,6 +1030,31 @@ def _validate_items_to_censor( errors, valid_classes ):
         errors.append( bu_settings.rule( 'items_to_censor.missing', "items_to_censor is not defined" ) )
 
 
+def _validate_suppression_condition( errors, where, rule, backend, label, variants ):
+    condition = rule.get( 'condition', bu_settings.DEFAULT_SUPPRESSION_CONDITION )
+    if condition == bu_settings.FACE_THRESHOLD_CONDITION:
+        if ( backend != 'nudenet_v3' or label != 'face_femme' or rule.get( 'suppressed_by' ) != 'face_masc'
+                or { 'margin', 'variants', 'require_unique_match' }.intersection( rule ) ):
+            errors.append( bu_settings.rule( 'class_suppression.invalid_condition',
+                "%s['condition'] = %r requires nudenet_v3 face_femme suppressed by face_masc with "
+                "only min_iou. Use both_above_threshold for custom matching, got %r"%( where, condition, rule ) ) )
+    elif condition == bu_settings.BOTH_ABOVE_THRESHOLD and 'margin' in rule:
+        errors.append( bu_settings.rule( 'class_suppression.threshold_margin',
+            "%s['margin'] = %r conflicts with condition=%r. Remove margin or use condition='margin'."%(
+                where, rule['margin'], condition ) ) )
+    elif condition == bu_settings.DEFAULT_SUPPRESSION_CONDITION and 'margin' not in rule:
+        errors.append( bu_settings.rule( 'class_suppression.missing_margin',
+            "%s is missing required key 'margin' for condition=%r. Use 0 to allow ties or a value up to 1."%(
+                where, condition ) ) )
+    if 'variants' in rule:
+        selected = rule['variants']
+        if ( not isinstance( selected, list ) or not selected or any( item not in variants for item in selected )
+                or len( selected ) != len( set( selected ) ) ):
+            errors.append( bu_settings.rule( 'class_suppression.invalid_variants',
+                "%s['variants'] = %r must be a nonempty list of distinct choices from %s, "
+                "or omit variants to cover the backend."%( where, selected, variants ) ) )
+
+
 def _validate_class_suppression( errors, valid_classes ):
     """Validate all configured rules, including conditions inactive on the current model."""
     known_rule_keys = set( bu_settings.RULE_FIELDS['suppression'] )
@@ -1028,12 +1067,19 @@ def _validate_class_suppression( errors, valid_classes ):
 
     for backend_name in bu_detector.registered_backend_names():
         class_suppression = bu_detector.get_class_suppression( backend_name, include_inactive=True )
+        if not isinstance( class_suppression, dict ):
+            errors.append( bu_settings.rule( 'class_suppression.not_a_mapping',
+                "detector_backend[%r]['class_suppression'] must be a dict, got %r"%(
+                    backend_name, class_suppression ) ) )
+            continue
+        supported = valid_classes.intersection( selectable_labels( backend_name ) )
+        variants = bu_detector.variant_names( backend_name )
         for label, rules in class_suppression.items():
             is_list = isinstance( rules, list )
             where_base = "detector_backend[%r]['class_suppression']['%s']"%(backend_name, label)
-            if label not in valid_classes:
-                errors.append( bu_settings.rule( 'class_suppression.unknown_label', "%s: '%s' is not a known class (valid: %s)"%(
-                        "detector_backend[%r]['class_suppression']"%(backend_name), label, sorted(valid_classes)) ) )
+            if label not in supported:
+                errors.append( bu_settings.rule( 'class_suppression.unknown_label',
+                    "%s is not supported (valid: %s)"%( where_base, sorted( supported ) ) ) )
 
             rule_list = rules if is_list else [ rules ]
             seen_suppressors = []
@@ -1047,39 +1093,26 @@ def _validate_class_suppression( errors, valid_classes ):
                     errors.append( bu_settings.rule( 'class_suppression.unknown_keys', "%s has unrecognized key(s) %s, likely a typo (valid keys: %s)"%(where, sorted(unknown_keys), sorted(known_rule_keys)) ) )
                 if 'suppressed_by' not in rule:
                     errors.append( bu_settings.rule( 'class_suppression.missing_suppressed_by', "%s is missing required key 'suppressed_by'"%(where) ) )
-                elif rule['suppressed_by'] not in valid_classes:
-                    errors.append( bu_settings.rule( 'class_suppression.unknown_label', "%s['suppressed_by'] = '%s' is not a known class (valid: %s)"%(where, rule['suppressed_by'], sorted(valid_classes)) ) )
+                elif not isinstance( rule['suppressed_by'], str ) or rule['suppressed_by'] not in supported - { label }:
+                    errors.append( bu_settings.rule( 'class_suppression.unknown_label',
+                        "%s['suppressed_by'] = %r must be a different supported label (valid: %s)"%(
+                            where, rule['suppressed_by'], sorted( supported - { label } ) ) ) )
                 else:
                     if rule['suppressed_by'] in seen_suppressors:
-                        errors.append( bu_settings.rule( 'class_suppression.duplicate_suppressor', "%s has more than one rule with suppressed_by='%s' - only one will ever match, merge them"%(where_base, rule['suppressed_by']) ) )
+                        errors.append( bu_settings.rule( 'class_suppression.duplicate_suppressor',
+                            "%s has more than one rule with suppressed_by=%r, merge them into one"%(
+                                where_base, rule['suppressed_by'] ) ) )
                     seen_suppressors.append( rule['suppressed_by'] )
-                if 'condition' in rule:
-                    if ( 'margin' in rule or backend_name != 'nudenet_v3'
-                         or label != 'face_femme' or rule.get( 'suppressed_by' ) != 'face_masc' ):
-                        errors.append( bu_settings.rule( 'class_suppression.invalid_condition',
-                            "%s['condition'] = %r requires nudenet_v3 face_femme suppressed by "
-                            "face_masc with min_iou and no margin, got %r"%( where, rule['condition'], rule ) ) )
-                elif 'margin' not in rule:
-                    errors.append( bu_settings.rule( 'class_suppression.missing_margin', "%s is missing required key 'margin' - a missing margin silently defaults to "
-                        "0.0 (the loosest possible gate) in apply_class_suppression, not a neutral 'off' value, "
-                        "so it must be set explicitly (see derive_suppression_rules.py's propose_margin if you "
-                        "need to derive one from real data)"%(where) ) )
-                if isinstance( rule.get( 'margin' ), (int, float) ) and rule['margin'] < 0:
-                    # apply_class_suppression's check is 'other[score] - raw[score] >= margin' - a
-                    # negative margin lets the suppressing label be LESS confident than the label
-                    # it's overriding and still win, inverting the entire "require better evidence
-                    # to override a real detection" premise the margin gate exists for. No known
-                    # legitimate use case - always an error,
-                    # unlike margin=0.0, which is only a warning (see _validate_class_suppression_zero_margin).
-                    errors.append( bu_settings.rule( 'class_suppression.negative_margin', "%s['margin'] = %r is negative - the suppressing label would be allowed to be "
-                        "LESS confident than the label it's overriding and still suppress it, which defeats the "
-                        "point of the margin gate. Use 0.0 if you genuinely want IoU alone to gate this rule "
-                        "(that's a warning, not an error), never a negative number."%(where, rule['margin']) ) )
+                _validate_suppression_condition( errors, where, rule, backend_name, label, variants )
+                margin_is_negative = isinstance( rule.get( 'margin' ), (int, float) ) and rule['margin'] < 0
+                if margin_is_negative:
+                    errors.append( bu_settings.rule( 'class_suppression.negative_margin',
+                        "%s['margin'] = %r is negative. Use 0 to allow a tie or a positive value up to 1."%(
+                            where, rule['margin'] ) ) )
                 if 'min_iou' not in rule:
                     errors.append( bu_settings.rule( 'class_suppression.missing_min_iou', "%s is missing required key 'min_iou'"%(where) ) )
-                margin_is_negative = isinstance( rule.get( 'margin' ), (int, float) ) and rule['margin'] < 0
-                _check_fields( rule, bu_settings.RULE_FIELDS['suppression'], where, errors,
-                               skip=( 'suppressed_by', ) + ( ( 'margin', ) if margin_is_negative else () ) )
+                skip = ( 'suppressed_by', 'variants' ) + ( ( 'margin', ) if margin_is_negative else () )
+                _check_fields( rule, bu_settings.RULE_FIELDS['suppression'], where, errors, skip=skip )
 
         where = "detector_backend[%r]['class_suppression_refused']"%( backend_name, )
         refused = bu_detector.resolve_backend_setting(
@@ -1222,8 +1255,8 @@ def _warn_promotion_rules( warnings ):
         for target, rules in bu_detector.get_class_promotion( backend_name ).items():
             target_rules = suppression.get( target ) or []
             target_rules = [ target_rules ] if isinstance( target_rules, dict ) else target_rules
-            suppressors = { rule.get( 'suppressed_by' ) for rule in target_rules
-                            if isinstance( rule, dict ) }
+            suppressors = { rule['suppressed_by'] for rule in target_rules
+                            if isinstance( rule.get( 'suppressed_by' ), str ) }
             base = "detector_backend[%r]['class_promotion'][%r]"%( backend_name, target )
             for index, rule in enumerate( rules if isinstance( rules, list ) else [ rules ] ):
                 if not isinstance( rule, dict ):

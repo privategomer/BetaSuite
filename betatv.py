@@ -137,6 +137,7 @@ def _log_run_banner( logger ):
         betaconfig.video_censor_fps,
         bu_detector.get_nn_batch_size( backend ),
         bu_detector.global_min_prob() ) )
+    bu_config.log_suppression_rules( logger )
 
     if bu_reverse.enabled():
         reverse = bu_reverse.settings()

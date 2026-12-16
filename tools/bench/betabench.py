@@ -1122,10 +1122,7 @@ def _measure_suppression( args, logger, backend_name, raw_boxes ):
     pair_data = {}
     videos = _videos_of( raw_boxes )
 
-    def rules_for( label ):
-        rules = configured.get( label ) or []
-        return [ rules ] if isinstance( rules, dict ) else rules
-
+    fixed = bu_detector.fixed_suppression_pairs( backend_name )
     for file_hash, records in videos:
         by_instant = {}
         for index, raw in enumerate( records ):
@@ -1144,8 +1141,8 @@ def _measure_suppression( args, logger, backend_name, raw_boxes ):
             continue
         label, suppressor = key.split( '<-' )
         win_rate = sum( 1 for m in margins if m > 0 ) / iou_summary['n']
-        if any( 'condition' in rule and rule['suppressed_by'] == suppressor for rule in rules_for( label ) ):
-            logger.info( "  %s uses individual score thresholds, excluded from margin proposals"%key )
+        if key in fixed:
+            logger.info( "  %s has custom matching or variant scope, excluded from margin proposals"%key )
             continue
         suggestion = suggest_suppression_rule( ious, margins )
         logger.info( "  %-40s n=%-7d iou p25=%.3f median=%.3f p75=%.3f   suppressor wins %.0f%%"%(
@@ -1201,7 +1198,7 @@ def _log_suppression_impact( logger, raw_boxes, configured, suggested_rules,
         for rule in ( [ rules ] if isinstance( rules, dict ) else rules ):
             match = [ r for r in suggested_rules.get( label, [] )
                       if r['suppressed_by'] == rule['suppressed_by'] ]
-            if 'condition' in rule:
+            if not bu_detector.supports_margin_proposal( rule ):
                 proposed.setdefault( label, [] ).append( rule )
             elif match:
                 proposed.setdefault( label, [] ).append( match[0] )
@@ -1228,11 +1225,15 @@ def _log_suppression_impact( logger, raw_boxes, configured, suggested_rules,
         for rule in ( [ rules ] if isinstance( rules, dict ) else rules ):
             key = '%s<-%s'%( label, rule['suppressed_by'] )
             adjacent = hits.adjacent.get( key, 0 )
-            if 'condition' in rule:
-                logger.info( "  %s: %s, IoU >= %s, %d removed, retained in proposal"%(
-                    key, rule['condition'], rule['min_iou'], now.get( key, 0 ) ) )
-                rows.append( { 'rule': key, 'condition': rule['condition'], 'min_iou': rule['min_iou'],
-                               'margin': None, 'removed': now.get( key, 0 ), 'side_by_side': adjacent,
+            if not bu_detector.supports_margin_proposal( rule ):
+                resolved = bu_detector.suppression_rule( rule )
+                logger.info( "  %s: %s, %d removed, retained in proposal"%(
+                    key, resolved, now.get( key, 0 ) ) )
+                rows.append( { 'rule': key, 'condition': rule.get( 'condition', resolved['condition'] ),
+                               'min_iou': rule['min_iou'], 'margin': rule.get( 'margin' ),
+                               'require_unique_match': resolved['require_unique_match'],
+                               'variants': resolved.get( 'variants' ),
+                               'removed': now.get( key, 0 ), 'side_by_side': adjacent,
                                'suggested': rule, 'removed_suggested': after.get( key, 0 ) } )
                 continue
             match = [ r for r in proposed.get( label, [] ) if r['suppressed_by'] == rule['suppressed_by'] ]

@@ -920,6 +920,7 @@
  "settings.guidance.video_type": "Choose from the video types available for the active detection model.",
  "settings.no_instances": "No instances of this setting are configured.",
  "settings.other_intro": "Find app preferences and advanced detection, tracking, and logging controls here. Use All settings to search across every topic.",
+ "settings.rules.legacy_face": "640m face thresholds",
  "settings.rules.no": "No",
  "settings.rules.yes": "Yes",
  "settings.instance": "For",

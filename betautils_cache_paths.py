@@ -302,6 +302,32 @@ def _profiles_identity( backend_name ):
     return backend.get( 'profiles' ) or None
 
 
+def _suppression_identity( backend ):
+    """Key the selected decision, preserving the original shape of existing render keys."""
+    import betautils_config as bu_config
+    rules = bu_detector.get_class_suppression( backend )
+    historical = None
+    if backend == 'nudenet_v3' and bu_detector.selected_variant_name( backend ) == '640m':
+        historical = bu_config.face_threshold_rule( rules )
+    result = {}
+    for label, entries in rules.items():
+        decisions = []
+        for stored in entries if isinstance( entries, list ) else [ entries ]:
+            rule = bu_detector.suppression_rule( stored )
+            rule.pop( 'variants', None )
+            if label == 'face_femme' and stored is historical:
+                rule['condition'] = bu_settings.FACE_THRESHOLD_CONDITION
+                del rule['require_unique_match']
+            else:
+                if rule['condition'] == bu_settings.DEFAULT_SUPPRESSION_CONDITION:
+                    del rule['condition']
+                if not rule['require_unique_match']:
+                    del rule['require_unique_match']
+            decisions.append( rule )
+        result[label] = decisions if isinstance( entries, list ) else decisions[0]
+    return result
+
+
 def censor_identity( backend_name=None, catalog_profile=None ):
     """Config-wide identity for drafts, including order lost to sorted dictionary hashes."""
     identity = _censor_settings( backend_name )
@@ -374,7 +400,7 @@ def _censor_settings( backend_name=None ):
     identity = {
         'labels':                   per_label,
         'variant':                  variant_name,
-        'class_suppression':        bu_detector.get_class_suppression( backend_name ),
+        'class_suppression':        _suppression_identity( backend_name ),
         'class_promotion':          bu_detector.get_class_promotion( backend_name ),
         'censor_overlap_strategy':  getattr( betaconfig, 'censor_overlap_strategy', {} ),
         'censor_scale_strategy':    getattr( betaconfig, 'censor_scale_strategy', 'feature' ),

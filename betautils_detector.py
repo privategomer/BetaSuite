@@ -371,23 +371,55 @@ def get_class_suppression( backend_name=None, *, include_inactive=False ):
     nothing and every detection stands on its own score.
     """
     name = backend_name or selected_backend_name()
-    resolved = resolve_backend_setting( 'class_suppression', name, None ) or {}
-    if include_inactive or ( name == 'nudenet_v3' and selected_variant_name( name ) == '640m' ):
+    resolved = resolve_backend_setting( 'class_suppression', name, {} )
+    if include_inactive:
         return resolved
-    if not isinstance( resolved, dict ) or 'face_femme' not in resolved:
-        return resolved
-    rules = resolved['face_femme']
-    entries = rules if isinstance( rules, list ) else [ rules ]
-    active = [ rule for rule in entries if not isinstance( rule, dict )
-               or rule.get( 'condition' ) != bu_settings.FACE_THRESHOLD_CONDITION ]
-    if len( active ) == len( entries ):
-        return resolved
-    result = resolved.copy()
-    if active:
-        result['face_femme'] = active
-    else:
-        del result['face_femme']
+    return active_suppression_rules( resolved, name )
+
+
+def suppression_rule( rule ):
+    """Expand the saved shorthand without changing settings or bench reports."""
+    if rule.get( 'condition' ) == bu_settings.FACE_THRESHOLD_CONDITION:
+        return dict( rule, condition=bu_settings.BOTH_ABOVE_THRESHOLD, require_unique_match=True,
+                     variants=[ '640m' ] )
+    fields = bu_settings.RULE_FIELDS['suppression']
+    return { 'condition': fields['condition']['default'],
+             'require_unique_match': fields['require_unique_match']['default'], **rule }
+
+
+def active_suppression_rules( rules, backend_name=None ):
+    """Keep the stored spelling for analysis. Ignore malformed drafts while computing keys."""
+    variant = selected_variant_name( backend_name )
+    result = {}
+    if not isinstance( rules, dict ):
+        return result
+    for label, entries in rules.items():
+        active = []
+        for rule in entries if isinstance( entries, list ) else [ entries ]:
+            if not isinstance( rule, dict ):
+                continue
+            variants = suppression_rule( rule ).get( 'variants' )
+            if variants is None or ( isinstance( variants, list ) and variant in variants ):
+                active.append( rule )
+        if active:
+            result[label] = active if isinstance( entries, list ) else active[0]
     return result
+
+
+def supports_margin_proposal( rule ):
+    """A fitted margin cannot represent variant scope, uniqueness or individual cutoffs."""
+    resolved = suppression_rule( rule )
+    return ( resolved['condition'] == bu_settings.DEFAULT_SUPPRESSION_CONDITION
+             and not resolved['require_unique_match'] and 'variants' not in resolved )
+
+
+def fixed_suppression_pairs( backend ):
+    """Reserve inactive pairs too, so a generic proposal cannot overwrite their rules."""
+    configured = get_class_suppression( backend, include_inactive=True )
+    return { "%s<-%s"%( label, rule['suppressed_by'] )
+             for label, entries in configured.items()
+             for rule in ( entries if isinstance( entries, list ) else [ entries ] )
+             if not supports_margin_proposal( rule ) }
 
 
 # Suppression pairs ('label<-suppressor') never proposed, for any backend

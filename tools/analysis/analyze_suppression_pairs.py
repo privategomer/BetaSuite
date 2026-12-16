@@ -9,8 +9,8 @@ betaconfig.py numbers were picked. min_iou and margin are separate,
 AND'd gates in apply_class_suppression (betatv.py) - IoU says "these two
 boxes are probably the same spot"; margin says "and the suppressing
 label was clearly more confident than the suppressed one" - so this
-reports both, from the same overlapping-pair population. The 640m face
-condition uses individual score thresholds, so it has no margin proposal.
+reports both, from the same overlapping-pair population. Rules with individual
+thresholds, unique matching or variant limits have no margin proposal.
 
 Run this from inside BetaSuite-0.2.4/ (same place you run betatv.py from),
 with the venv active, e.g.:
@@ -35,7 +35,6 @@ import sys as _sys, os as _os
 _sys.path.insert( 0, _os.path.dirname( _os.path.dirname( _os.path.dirname( _os.path.abspath( __file__ ) ) ) ) )  # so 'import betaconst'/'betaconfig'/etc still resolve after this script moved into tools/analysis or tools/tuning
 
 import betaconst
-import betautils_config as bu_config
 import betautils_detector as bu_detector
 import betautils_cache_paths as bu_cache
 
@@ -166,7 +165,9 @@ class ConfigurationReport:
     The output is identical: the same values in the same order.
     """
 
-    def __init__( self, classes, label_names ):
+    def __init__( self, classes, label_names, backend=None, variant=None ):
+        self.backend = backend
+        self.variant = variant
         self.classes = classes
         self.label_names = label_names
         self.sizes_by_label = {}
@@ -263,8 +264,18 @@ def print_report_for( sources, classes, label_names ):
 def _print_report( report ):
     sizes_by_label = report.sizes_by_label
     label_names = report.label_names
-    face_rule = bu_config.face_threshold_rule(
-        bu_detector.get_class_suppression( 'nudenet_v3', include_inactive=True ) )
+    references = {}
+    backends = [ report.backend ] if report.backend else bu_detector.registered_backend_names()
+    for backend in backends:
+        configured = bu_detector.get_class_suppression( backend, include_inactive=True )
+        for target, entries in configured.items():
+            for stored in entries if isinstance( entries, list ) else [ entries ]:
+                if bu_detector.supports_margin_proposal( stored ):
+                    continue
+                rule = bu_detector.suppression_rule( stored )
+                if report.variant and report.variant not in rule.get( 'variants', [ report.variant ] ):
+                    continue
+                references.setdefault( ( target, rule['suppressed_by'] ), [] ).append( ( backend, rule ) )
 
     print( "=== Box size stats per label (all cached detections, any score) ===" )
     for label in sorted( sizes_by_label.keys() ):
@@ -304,10 +315,12 @@ def _print_report( report ):
                 survive = sum( 1 for v in ious if v >= threshold )
                 print( "    fraction of overlapping pairs with IoU >= %.2f: %d/%d (%.0f%%)"%(threshold, survive, len(ious), 100*survive/len(ious)) )
 
-            if face_rule and ( label_a, label_b ) == ( 'face_femme', 'face_masc' ):
-                close = sum( 1 for value in ious if value >= face_rule['min_iou'] )
-                print( "  640m reference IoU >= %g: %d pairs before score and uniqueness checks. "
-                       "Use betabench suppression for actual removals."%( face_rule['min_iou'], close ) )
+            if ( label_a, label_b ) in references:
+                for backend, rule in references[label_a, label_b]:
+                    close = sum( 1 for value in ious if value >= rule['min_iou'] )
+                    print( "  %s %s reference IoU >= %g: %d pairs before score and uniqueness checks. "
+                           "Use betabench suppression for actual removals."%(
+                               backend, rule, rule['min_iou'], close ) )
                 continue
             print( "  score(%s) - score(%s), overlapping pairs only:  %s"%(label_b, label_a, fmt_stats(score_deltas, '%.3f')) )
             # what fraction of overlapping pairs would survive each candidate margin, i.e. what
@@ -354,7 +367,9 @@ def main():
             configuration = bu_cache.configuration_label_of_cache_filename( name )
             report = reports.get( configuration )
             if report is None:
-                report = reports[configuration] = ConfigurationReport( classes, label_names )
+                report = reports[configuration] = ConfigurationReport(
+                    classes, label_names, backend_of_cache_filename( name ),
+                    bu_cache.configuration_variant_of_cache_filename( name ) )
             report.add( boxes )
             del boxes
             files_by_configuration[configuration] = files_by_configuration.get( configuration, 0 ) + 1

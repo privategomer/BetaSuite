@@ -38,8 +38,9 @@ if not resolved_suppression:
 thresholds = bu_config.suppression_thresholds( resolved_suppression, active_backend )
 if thresholds:
     print( "  effective score cutoffs (strictly above): %s" % thresholds )
-for label, rule in resolved_suppression.items():
-    print("%-20s -> %s" % (label, rule))
+for label, entries in resolved_suppression.items():
+    for rule in entries if isinstance( entries, list ) else [ entries ]:
+        print("%-20s -> %s" % (label, bu_detector.suppression_rule( rule )))
 
 print()
 print("=== Raw item_overrides exactly as written in betaconfig.py, for comparison ===")
