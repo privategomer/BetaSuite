@@ -1,4 +1,4 @@
-import { createContext, useEffect, useState } from 'react';
+import { createContext, useEffect, useState, type ReactNode } from 'react';
 import { useEngineStatus } from '../engine/status';
 import { t } from '../i18n/format';
 import { labelName } from '../i18n/labels';
@@ -59,29 +59,31 @@ export function useStickerSets( active: boolean, visit: number ) {
   return { sets, retry: () => { setRetry( count => count + 1 ); } };
 }
 
-export function TaggedStickers( { sets, label, retry }: { sets: StickerSets; label: string; retry: () => void } ) {
-  if ( sets === null ) { return <p role="status" className="hide-hint">{t( 'hide.sticker.checking' )}</p>; }
-  if ( sets === 'failed' ) {
-    return <p role="status" className="hide-hint">{t( 'hide.sticker.check_failed' )}{' '}
-      <button type="button" onClick={retry}>{t( 'settings.retry' )}</button>
-    </p>;
-  }
-  const rows = sets.get( label ) ?? [];
+export function TaggedStickers( { sets, label, retry, statusId, children }: {
+  sets: StickerSets; label: string; retry: () => void; statusId?: string; children?: ReactNode;
+} ) {
+  const rows = sets === null || sets === 'failed' ? null : sets.get( label ) ?? [];
   return (
     <div className="tagged-stickers">
-      {rows.length > 0 && <ul className="tagged-sticker-samples">
+      <p id={statusId} role="status" className={rows === null ? 'hide-hint' : 'hide-hint tagged-sticker-count'}>
+        {rows !== null ? t( 'hide.sticker.tagged_count', { count: rows.length, label: labelName( label ) } )
+          : sets === 'failed' ? t( 'hide.sticker.check_failed' ) : t( 'hide.sticker.checking' )}
+        {sets === 'failed' && <> <button type="button" onClick={retry}>{t( 'settings.retry' )}</button></>}
+      </p>
+      {children}
+      {rows !== null && rows.length > 0 && <ul className="tagged-sticker-samples">
         {rows.slice( 0, 3 ).map( row => <li key={row.hash}><Thumbnail path={row.path} alt={row.name} /></li> )}
       </ul>}
-      <p role="status" className="hide-hint">{t( 'hide.sticker.tagged_count', { count: rows.length, label: labelName( label ) } )}</p>
-      <p className="hide-hint">{rows.length === 0 ? t( 'hide.sticker.empty' ) : t( 'hide.sticker.fallback' )}</p>
+      {rows !== null && <p className="hide-hint">{rows.length === 0 ? t( 'hide.sticker.empty' ) : t( 'hide.sticker.fallback' )}</p>}
     </div>
   );
 }
 
-export function ManageStickerButton( { label, manage, disabled, tabIndex, onFocus }: {
-  label: string; manage: ManageStickers; disabled?: boolean; tabIndex?: number; onFocus?: () => void;
+export function ManageStickerButton( { label, manage, disabled, tabIndex, onFocus, countId }: {
+  label: string; manage: ManageStickers; disabled?: boolean; tabIndex?: number; onFocus?: () => void; countId?: string;
 } ) {
   return <button type="button" className="link tile-customize" disabled={disabled} tabIndex={tabIndex} onFocus={onFocus}
     aria-label={t( 'hide.sticker.manage_for', { label: labelName( label ) } )}
+    data-sticker-count={countId}
     onClick={event => { manage( label, event.currentTarget ); }}>{t( 'hide.sticker.manage' )}</button>;
 }

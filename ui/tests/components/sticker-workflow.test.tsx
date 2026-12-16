@@ -87,6 +87,60 @@ async function desktop( values: Record<string, unknown>, initial = records ) {
   return { ...fixture, host, tile, editor, customize, manager, scale, returnToPart, refresh, preview, list, setRows, open, pick, write, tag, untag, close };
 }
 
+test( 'sticker count stays in view with Look on growth and with Manage after returning', async () => {
+  const { host, tile, returnToPart } = await desktop( { [ normalPath ]: schema.presets!.find( row => row.id === 'blur' )!.style } );
+  const scroll = host.querySelector<HTMLElement>( '.hide-scroll' )!;
+  const look = tile.querySelector( 'select' )!;
+  const manage = () => button( tile, 'Manage stickers' );
+  const count = () => Array.from( tile.querySelectorAll( '[role="status"]' ) ).find(
+    node => node.textContent === '4 usable stickers tagged for Male face',
+  );
+  const box = ( top: number, height: number ) => new DOMRect( 10, top - scroll.scrollTop, 160, height );
+  let countHeight = 46;
+  const originalBounds = HTMLElement.prototype.getBoundingClientRect;
+  vi.spyOn( HTMLElement.prototype, 'getBoundingClientRect' ).mockImplementation( function ( this: HTMLElement ) {
+    if ( this === scroll ) { return new DOMRect( 0, 0, 720, 240 ); }
+    if ( this === look || this === look.closest( 'label' ) ) { return box( 175, 30 ); }
+    if ( this === count() ) { return box( 222, countHeight ); }
+    if ( this === manage() ) { return box( count() ? 275 : 205, 25 ); }
+    return originalBounds.call( this );
+  } );
+  const visible = ( node: Element ) => {
+    const bounds = node.getBoundingClientRect();
+    return bounds.top >= 0 && bounds.bottom <= 240;
+  };
+  await act( () => { look.focus(); vi.advanceTimersToNextFrame(); } );
+  expect( visible( look ) ).toBe( true );
+  await change( look, 'stickers' );
+  await checkEdits();
+  expect( document.activeElement ).toBe( look );
+  expect( visible( count()! ) ).toBe( true );
+  expect( visible( look ) ).toBe( true );
+  const opener = manage();
+  const reveal = vi.fn( () => { scroll.scrollTop = 90; } );
+  opener.scrollIntoView = reveal;
+  await act( () => { opener.focus(); vi.advanceTimersToNextFrame(); } );
+  expect( visible( opener ) && visible( count()! ) ).toBe( true );
+  await click( opener );
+  scroll.scrollTop = 0;
+  await click( returnToPart() );
+  await checkEdits();
+  expect( document.activeElement ).toBe( opener );
+  expect( visible( opener ) && visible( count()! ) ).toBe( true );
+
+  reveal.mockClear();
+  await act( () => {
+    opener.blur();
+    scroll.scrollTop = 0;
+    countHeight = 250;
+    opener.focus();
+    vi.advanceTimersToNextFrame();
+  } );
+  expect( document.activeElement ).toBe( opener );
+  expect( reveal ).toHaveBeenCalled();
+  expect( visible( opener ) ).toBe( true );
+} );
+
 test( 'eligible samples and full count follow list eligibility while pending reverse edits survive management and restart', async () => {
   const view = await desktop( { 'reverse.enabled': true, 'reverse.censor.labels': [ label ], [ reversePath ]: { type: 'sticker', scale: 1.2 } } );
   const { tile, host, editor, manager, scale, preview, returnToPart, customize, setRows, open, pick, write, untag, set, close } = view;

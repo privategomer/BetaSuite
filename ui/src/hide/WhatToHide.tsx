@@ -194,6 +194,11 @@ function Tile( { label, index, active, drawn, missing, on, role, triggers, onTri
   const showLook = role === undefined || role === 'hide';
   const selectedCensor = role === undefined ? on : role === 'hide';
   const stateClass = role === undefined ? ( on ? ' on' : '' ) : ` role-${role}`;
+  const statusId = tagged && chooser !== null ? `${id}-stickers` : undefined;
+  const manage = showLook && chooser?.manage !== undefined && ( selectedCensor || stickers.length > 0 ) && unavailable === undefined
+    ? <ManageStickerButton label={label.id} manage={chooser.manage} tabIndex={active ? 0 : -1}
+        onFocus={() => { onFocusTile( index ); }} countId={statusId} />
+    : null;
   return (
     <div className={`hide-tile${stateClass}${unavailable !== undefined ? ' unavailable' : ''}`} data-label={label.id}>
       {role !== undefined && <strong>{name}</strong>}
@@ -237,6 +242,7 @@ function Tile( { label, index, active, drawn, missing, on, role, triggers, onTri
             value={currentLook}
             aria-disabled={unavailable !== undefined}
             aria-describedby={why}
+            data-sticker-count={statusId}
             onFocus={() => { onFocusTile( index ); }}
             onChange={( event ) => {
               if ( unavailable !== undefined ) {
@@ -255,13 +261,11 @@ function Tile( { label, index, active, drawn, missing, on, role, triggers, onTri
           </select>
         </label>
       )}
-      {showLook && chooser !== null && tagged &&
-        <TaggedStickers sets={chooser.sets} label={label.id} retry={chooser.retry} />}
+      {showLook && chooser !== null && tagged
+        ? <TaggedStickers sets={chooser.sets} label={label.id} retry={chooser.retry} statusId={statusId}>{manage}</TaggedStickers>
+        : manage}
       {selectedCensor && active && !tagged && chooser?.manage !== undefined && sets === 'failed' &&
         <TaggedStickers sets={sets} label={label.id} retry={chooser.retry} />}
-      {showLook && chooser?.manage !== undefined && ( selectedCensor || stickers.length > 0 ) && unavailable === undefined &&
-        <ManageStickerButton label={label.id} manage={chooser.manage} tabIndex={active ? 0 : -1}
-          onFocus={() => { onFocusTile( index ); }} />}
       {customize && unavailable === undefined && (
         <button type="button" className="link tile-customize" tabIndex={active ? 0 : -1}
           aria-label={t( 'hide.customize.go', { label: name } )} onClick={customize}>{t( 'hide.customize.appearance' )}</button>
@@ -288,6 +292,33 @@ const REVERSE_SHOWN = [ REVERSE_PATH, CENSORED_PATH, FRAME_STYLE_PATH, PERSON_WI
     const path = lookPath( '<label>', role as Role );
     return [ path, path.replace( '.censor_style', '.censor_shape' ) ];
   } ) ];
+
+function revealField( field: HTMLElement ) {
+  const bounds = field.getBoundingClientRect();
+  const port = field.closest( '.hide-scroll' )?.getBoundingClientRect();
+  if ( port && ( bounds.top < port.top || bounds.bottom > port.bottom ) ) {
+    field.scrollIntoView( { block: 'center', inline: 'nearest' } );
+  }
+}
+
+function revealTileControl( field: HTMLElement ) {
+  const target = field.closest( 'label' ) ?? field;
+  const count = document.getElementById( field.dataset[ 'stickerCount' ] ?? '' );
+  const scroll = target.closest<HTMLElement>( '.hide-scroll' );
+  if ( scroll && count?.classList.contains( 'tagged-sticker-count' ) ) {
+    const port = scroll.getBoundingClientRect();
+    const fieldBounds = target.getBoundingClientRect();
+    const countBounds = count.getBoundingClientRect();
+    const top = Math.min( fieldBounds.top, countBounds.top );
+    const bottom = Math.max( fieldBounds.bottom, countBounds.bottom );
+    // Keep the count and focus together when both fit in the scrollport.
+    if ( bottom - top <= port.height ) {
+      scroll.scrollTop += Math.min( 0, top - port.top ) + Math.max( 0, bottom - port.bottom );
+      return;
+    }
+  }
+  revealField( target );
+}
 
 function Screen( { data, onHelp, firstRun, visible = true, stickerRefresh }: ScreenProps ) {
   const { draft } = data;
@@ -320,13 +351,6 @@ function Screen( { data, onHelp, firstRun, visible = true, stickerRefresh }: Scr
   const selected = ordered[ active ]?.id;
   const [ side, setSide ] = useState<View>( 'front' );
 
-  const revealField = ( field: HTMLElement ) => {
-    const bounds = field.getBoundingClientRect();
-    const port = field.closest( '.hide-scroll' )?.getBoundingClientRect();
-    if ( port && ( bounds.top < port.top || bounds.bottom > port.bottom ) ) {
-      field.scrollIntoView( { block: 'center', inline: 'nearest' } );
-    }
-  };
   const revealReverseControl = ( field: HTMLElement ) => {
     const target = field.closest( 'label' ) ?? field;
     revealField( target );
@@ -340,9 +364,9 @@ function Screen( { data, onHelp, firstRun, visible = true, stickerRefresh }: Scr
   useLayoutEffect( () => {
     const field = document.activeElement;
     if ( field instanceof HTMLElement && grid.current?.contains( field ) ) {
-      revealField( field.closest( 'label' ) ?? field );
+      revealTileControl( field );
     }
-  }, [ pending, draft.effective, focused ] );
+  }, [ pending, draft.effective, focused, stickerRefresh ] );
   // Only reveal the frame field on the edit itself, never on a later dry run.
   const frameEdit = pending[ FRAME_STYLE_PATH ];
   useLayoutEffect( () => {
@@ -626,7 +650,7 @@ function Screen( { data, onHelp, firstRun, visible = true, stickerRefresh }: Scr
           <div ref={grid} onFocusCapture={event => {
             const field = event.target;
             requestAnimationFrame( () => {
-              if ( document.activeElement === field ) { revealField( field.closest( 'label' ) ?? field ); }
+              if ( document.activeElement === field ) { revealTileControl( field ); }
             } );
           }}>
             {groups.map( ( group ) => (
