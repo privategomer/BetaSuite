@@ -630,11 +630,10 @@ export function FirstRun( { onDone }: { onDone: () => void } ) {
         body = <p className="settings-wait" role="status">{t( 'firstrun.engine.waiting' )}</p>;
       } else if ( answer === null ) {
         body = (
-          <>
+          <FirstRunHide onDone={onHide}>
             <ModelLine model={model} kind="detector" onRetry={retry} />
             <ModelLine model={person} kind="person" onRetry={retryPerson} onRecheck={recheck} />
-            <FirstRunHide onDone={onHide} />
-          </>
+          </FirstRunHide>
         );
       } else {
         body = (

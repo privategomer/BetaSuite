@@ -168,6 +168,13 @@ test( 'setup provides a keyboard scroll target containing the chooser and its an
   expect( document.activeElement ).toBe( main );
   expect( chooser.contains( button( host, 'Done' ) ) ).toBe( true );
   expect( chooser.contains( button( host, 'Skip: hide exposed breasts and vulvas' ) ) ).toBe( true );
+  const choices = title.closest<HTMLElement>( '[role="region"]' )!;
+  expect( choices.tabIndex ).toBe( 0 );
+  choices.focus();
+  expect( document.activeElement ).toBe( choices );
+  expect( choices.querySelector( '[data-label] input' ) ).not.toBeNull();
+  expect( choices.contains( button( host, 'Done' ) ) ).toBe( false );
+  expect( choices.contains( button( host, 'Skip: hide exposed breasts and vulvas' ) ) ).toBe( false );
 } );
 
 test.each( [ 'skipped', 'chosen' ] )( 'an empty screen selection is %s with the correct local answer', async hide => {

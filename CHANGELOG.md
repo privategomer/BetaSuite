@@ -127,7 +127,7 @@ BetaSuite releases follow [semantic versioning](https://semver.org/).
 
 ### Fixed
 
-- First-run setup uses the available width for figures and body-part tiles. Setup scrolls in one area and keeps Done and Skip below the chooser content
+- First-run setup uses the available width for figures and body-part tiles. Done and Skip stay visible below the scrollable choices
 
 - Video renders and previews now follow the selected profile and the shot scan rate, even when detection runs at a different rate. Earlier filenames cannot establish which profile, cuts or tracking behavior produced a result. Videos render again once, including unfinished chunks. Existing files stay in place, matching raw detections remain reusable and photo names stay the same
 

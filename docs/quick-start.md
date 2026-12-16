@@ -29,9 +29,10 @@ pictures below use bundled artwork and a generated test pattern.
 
 5. On **What do you want hidden?**, choose the parts to hide. For a face in
    your clip, turn on the matching face tile and choose **Blur**. The
-   figures and tiles sit side by side when there is room. Scroll down
-   to **Done** or **Skip: hide exposed breasts and vulvas**. You can
-   also reach both buttons with Tab. **Skip** saves those two choices.
+   figures and tiles sit side by side when there is room. Scroll the
+   choices to see all the tiles. **Done** and **Skip: hide exposed breasts
+   and vulvas** stay below the choices. You can also reach both buttons
+   with Tab. **Skip** saves those two choices.
    Setup also prepares the detection and reverse-mode models
 6. When **BetaSuite is ready** appears, select **Start**. If setup stops or
    reports a problem, see [Setup could not finish](troubleshooting.md#setup-could-not-finish)

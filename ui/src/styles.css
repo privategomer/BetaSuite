@@ -2564,7 +2564,8 @@ button.danger {
   overflow-wrap: anywhere;
 }
 
-.firstrun-setup:focus-visible {
+.firstrun-setup:focus-visible,
+.firstrun-hide-scroll:focus-visible {
   outline-offset: -3px;
 }
 
@@ -2578,10 +2579,6 @@ button.danger {
   margin-inline: auto;
 }
 
-.firstrun-setup:has(> .firstrun-hide) > .firstrun-model {
-  margin-inline-start: 0;
-}
-
 .firstrun-setup > section > p,
 .firstrun-hide .view-intro {
   max-inline-size: 65ch;
@@ -2592,8 +2589,33 @@ button.danger {
   margin-block: 0 0.5rem;
 }
 
-.firstrun-hide {
+.firstrun-setup > .firstrun-hide {
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  gap: 0.5rem;
+  min-block-size: 0;
   container-type: inline-size;
+}
+
+.firstrun-hide-scroll {
+  display: flex;
+  position: relative;
+  flex: 1;
+  flex-direction: column;
+  gap: 0.75rem;
+  min-block-size: 4rem;
+  overflow-y: auto;
+  scroll-padding-block: 0.5rem;
+  padding-inline: 5px;
+}
+
+.firstrun-hide-scroll > * {
+  flex: none;
+}
+
+.firstrun-hide-scroll > .firstrun-model {
+  max-inline-size: 60rem;
 }
 
 .firstrun-hide .hide-figures,
@@ -2601,9 +2623,14 @@ button.danger {
   position: static;
 }
 
-.firstrun-hide .art-styles,
-.firstrun-hide-actions {
+.firstrun-hide .art-styles {
   align-self: start;
+}
+
+.firstrun-hide-actions {
+  flex: none;
+  align-self: start;
+  gap: 0.35rem 0.75rem;
 }
 
 .firstrun-options {
