@@ -9,7 +9,7 @@ import { labelName } from '../i18n/labels';
 import { placeholderValues, type EditorId, type Schema, type SettingSchema } from './model';
 import { GeometryActionEditor, ProfileMapEditor, PromotionEditor, RefusedPairsEditor, StyleSlot, SuppressionEditor } from './structured';
 import { IconPicker } from './IconPicker';
-import { noneMeaning } from './text';
+import { noneMeaning, settingLabel } from './text';
 
 // What an editor may need beyond its own value: the setting paths the
 // config holds (to list profiles) and any setting's current value.
@@ -323,6 +323,17 @@ function ColorEditor( { value, onChange, inputId, descriptionId, disabled, inval
   );
 }
 
+// The saved fields move back to their own editors together on reactivation.
+// SettingRow provides the reset action for the entire remembered entry.
+function InactiveCensor( { value, inputId, schema }: EditorProps ) {
+  const fields = value && typeof value === 'object' ? Object.keys( value ) : [];
+  const names = fields.map( field => {
+    const row = schema.settings.find( entry => entry.path === `reverse.censor.overrides.<label>.${field}` );
+    return row ? settingLabel( row ) : field;
+  } );
+  return <output id={inputId}>{new Intl.ListFormat( document.documentElement.lang ).format( names )}</output>;
+}
+
 export const EDITORS: Readonly<Record<EditorId, ComponentType<EditorProps>>> = {
   toggle: Toggle,
   number: NumberEditor,
@@ -333,6 +344,7 @@ export const EDITORS: Readonly<Record<EditorId, ComponentType<EditorProps>>> = {
   labels: LabelsEditor,
   color: ColorEditor,
   sizes: SizesEditor,
+  inactive_censor: InactiveCensor,
   style_slot: StyleSlot,
   geometry_action: GeometryActionEditor,
   suppression_rules: SuppressionEditor,

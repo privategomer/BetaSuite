@@ -2623,6 +2623,31 @@
    },
    {
     "help": "when-the-trigger-fires",
+    "kind": "bool",
+    "label": "setting.reverse_trigger_override.label",
+    "level": "advanced",
+    "may_move": [],
+    "moves": [
+     "censor"
+    ],
+    "path": "reverse.trigger.overrides.<label>",
+    "per_run": false,
+    "requires": [
+     {
+      "path": "reverse.enabled",
+      "test": "on"
+     }
+    ],
+    "saving": "reviewed",
+    "scope": "label",
+    "screen": "reverse",
+    "tip": "setting.reverse_trigger_override.tip",
+    "when": [
+     "reverse_on"
+    ]
+   },
+   {
+    "help": "when-the-trigger-fires",
     "kind": "number",
     "label": "setting.reverse_trigger_min_prob.label",
     "level": "advanced",
@@ -2721,6 +2746,27 @@
     "when": [
      "reverse_on"
     ]
+   },
+   {
+    "help": "what-each-kind-inherits",
+    "kind": "inactive_censor",
+    "label": "setting.reverse_inactive_censor.label",
+    "level": "advanced",
+    "may_move": [],
+    "moves": [],
+    "path": "reverse.censor.inactive.<label>",
+    "per_run": false,
+    "requires": [
+     {
+      "path": "reverse.enabled",
+      "test": "on"
+     }
+    ],
+    "saving": "reviewed",
+    "scope": "label",
+    "screen": "reverse",
+    "tip": "setting.reverse_inactive_censor.tip",
+    "when": []
    },
    {
     "help": "what-each-kind-inherits",

@@ -74,7 +74,7 @@ In **What to hide**, switch to **Reverse mode**. Choose a role for each part.
 | Role | What it does |
 | --- | --- |
 | **Show** | Keeps the part visible through a [window](../glossary.md#window) |
-| **Censor this part** | Applies the part's own reverse look. A censored box activates the background |
+| **Censor this part** | Applies the part's own reverse look. A censored box activates the background by default |
 | **Use background** | Leaves the part under the background effect whenever it is active |
 
 A newly created **Show** window activates the background when it becomes
@@ -86,10 +86,20 @@ confidence** (0.30 with shipped settings).
 
 Existing saved windows keep their activation behavior until you change it.
 In the reverse mode advanced settings, an explicit **Trigger parts** list
-continues to use its saved entries, including an empty list. **Every censored
+keeps its saved entries. **Every censored
 part** follows the parts currently selected for censoring in reverse mode.
 Use **Frames with nothing found** to choose what the background does without
 activation. It stays clear with `passthrough` or stays obscured with `obscure`.
+
+In advanced settings, **Trigger effect** lets you override both rules for
+one part. Turn it off for a censored part to keep its own look on a clear
+background. Turn it on for a part using **Use background** to activate the
+effect without adding a censor or clear window. Reset restores the inherited
+rules. A newly censored part triggers by default unless you chose otherwise.
+
+Switching away from **Censor this part** saves the custom look with **Apply**.
+Select it again to restore the look, even after restarting. **Discard** returns
+to the last saved choices.
 
 Use **How the picture is obscured** to set the background effect. The full
 figures follow the saved or proposed mode and activation settings using drawn

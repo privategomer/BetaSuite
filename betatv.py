@@ -141,11 +141,11 @@ def _log_run_banner( logger ):
     if bu_reverse.enabled():
         reverse = bu_reverse.settings()
         logger.info( "REVERSE MODE: frame style %s while triggered (labels %s above min_prob %s, "
-                     "hold %ss, and wherever a censored box is on screen; fade %ss, empty frames %s); "
+                     "hold %ss, activating censor boxes %s, fade %ss, empty frames %s); "
                      "windows (uncensored) %s, activating on visibility %s, censored with their own styles %s."%(
             reverse['frame_style'], sorted( bu_reverse.trigger_labels() ),
             reverse['trigger']['min_prob'], reverse['trigger']['hold_seconds'],
-            reverse['fade_seconds'], reverse['empty_frame'], bu_reverse.window_labels(),
+            sorted( bu_reverse.activating_censor_labels() ), reverse['fade_seconds'], reverse['empty_frame'], bu_reverse.window_labels(),
             sorted( bu_reverse.activating_window_labels() ), bu_reverse.censor_labels() ) )
         if bu_reverse.person_windows_enabled():
             logger.info( "REVERSE MODE: male bodies windowed from person masks (%s %s); male "

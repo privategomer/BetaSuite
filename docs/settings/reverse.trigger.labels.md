@@ -8,7 +8,7 @@ Selects which detections activate the background above the trigger confidence. V
 
 **Example.** Use `['exposed_breast']` to turn on the frame style when that label qualifies.
 
-Every censored part follows the reverse censor selection. A saved explicit list keeps its entries, and an empty list supplies no explicit triggers.
+Every censored part follows the reverse censor selection. An explicit list needs at least one part. A per-part trigger override wins over this list and the box rules.
 
 Configuration key: `reverse.trigger.labels`
 

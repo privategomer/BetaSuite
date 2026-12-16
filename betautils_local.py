@@ -368,7 +368,7 @@ VALIDATED_LABEL_MAPS = ( 'item_overrides', 'windows', 'overrides' )
 
 def is_validated_new_key( path ):
     """Whether a new key at this setting path is, or sits inside, a map validation checks."""
-    return any( part in VALIDATED_LABEL_MAPS for part in path )
+    return path[:3] == ( 'reverse', 'censor', 'inactive' ) or any( part in VALIDATED_LABEL_MAPS for part in path )
 
 
 def resolve( entries, namespace, filename=FILE_NAME ):

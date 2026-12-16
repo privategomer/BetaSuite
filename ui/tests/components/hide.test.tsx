@@ -271,6 +271,129 @@ async function reversePage( saved: Record<string, unknown> = {} ) {
   return { ...page, role, advance, editor, feather, finish, activate };
 }
 
+test.each( [ false, true ] )( 'Normal edits preserve inherited reverse choices with a remembered look %s', async remembered => {
+  const active = 'reverse.censor.overrides.face_masc.censor_style';
+  const dormant = 'reverse.censor.inactive.face_masc';
+  const look = { censor_style: { type: 'pixel', strength: 20 }, min_track_hits: 2 };
+  const { toggle, request, host, local } = await openHide( 'nudenet_v3', {
+    'reverse.enabled': false, 'reverse.censor.labels': null, 'reverse.trigger.labels': [ 'face_femme' ],
+    ...( remembered && { [ dormant ]: look } ),
+  } );
+  const apply = async () => {
+    const control = button( host.querySelector( '.draft-bar' )!, 'Apply' );
+    expect( control.disabled ).toBe( false );
+    await click( control );
+  };
+  await click( toggle( 'face_masc' ) );
+  await checkEdits();
+  expect( request().overrides ).toEqual( { items_to_censor: [ 'face_masc' ], ...( remembered && {
+    [ active ]: look.censor_style, 'reverse.censor.overrides.face_masc.min_track_hits': 2,
+  } ) } );
+  await apply();
+  expect( local.has( dormant ) ).toBe( false );
+  await click( toggle( 'face_masc' ) );
+  await checkEdits();
+  expect( request().overrides ).toEqual( { items_to_censor: [], ...( remembered && { [ dormant ]: look } ) } );
+  await apply();
+  expect( local.has( active ) ).toBe( false );
+  expect( local.has( 'reverse.trigger.overrides.face_masc' ) ).toBe( false );
+  expect( local.get( 'reverse.trigger.labels' ) ).toEqual( [ 'face_femme' ] );
+  expect( local.get( dormant ) ).toEqual( remembered ? look : undefined );
+} );
+
+test.each( [ 'saved', 'pending' ] )( 'moving a %s censor look keeps preview and Apply valid through restart', async origin => {
+  const path = 'reverse.censor.overrides.face_masc.censor_style';
+  const dormant = 'reverse.censor.inactive.face_masc';
+  const flag = 'reverse.trigger.overrides.face_masc';
+  const pixel = schema.presets!.find( preset => preset.id === 'pixelate' )!.style;
+  const { tile, request, local, finish, advance } = await reversePage( {
+    'reverse.censor.labels': [ 'face_masc' ], [ flag ]: false, ...( origin === 'saved' && { [ path ]: pixel } ),
+  } );
+  if ( origin === 'pending' ) { await change( tile( 'face_masc' ).querySelector( 'select' )!, 'pixelate' ); }
+  await advance();
+  await checkEdits();
+  const overrides = { 'reverse.censor.labels': [], [ dormant ]: { censor_style: pixel } };
+  expect( request() ).toEqual( { previews: expect.any( Array ), overrides, ...( origin === 'saved' && { resets: [ path ] } ) } );
+  await advance();
+  await checkEdits();
+  expect( request().overrides ).toEqual( { ...overrides, ...expectedNewShowWindow( 'face_masc' ) } );
+  await finish( 'Apply' );
+  expect( local.has( path ) ).toBe( false );
+  expect( local.get( dormant ) ).toEqual( { censor_style: pixel } );
+  await send( 'engine-status', { state: 'stopped', code: 0, signal: null } );
+  await send( 'engine-status', { state: 'ready', version: '2.0.0', pid: 43, protocol: 1 } );
+  await advance();
+  await checkEdits();
+  expect( request().overrides?.[ path ] ).toEqual( pixel );
+  await finish( 'Discard' );
+  expect( local.has( path ) ).toBe( false );
+  await advance();
+  await checkEdits();
+  await finish( 'Apply' );
+  expect( local.get( path ) ).toEqual( pixel );
+  expect( local.has( dormant ) ).toBe( false );
+  expect( local.get( flag ) ).toBe( false );
+} );
+
+test( 'an explicit trigger overrides window activation and survives censor edits', async () => {
+  const flag = 'reverse.trigger.overrides.face_masc';
+  const { host, role, advance, activate, request, finish, local } = await reversePage( {
+    [ face ]: feathered, [ activation ]: true, [ flag ]: false, 'reverse.trigger.labels': [ 'face_femme' ],
+  } );
+  await act( () => { role().focus(); } );
+  expect( activate().checked ).toBe( false );
+  expect( activate().disabled ).toBe( true );
+  await advance();
+  await checkEdits();
+  expect( request().overrides ).toEqual( { 'reverse.censor.labels': [ 'face_masc' ] } );
+  await finish( 'Apply' );
+  expect( local.get( flag ) ).toBe( false );
+  await click( host.querySelector<HTMLButtonElement>( '.hide-reverse .fold-toggle' )! );
+  const row = host.querySelector( '[data-path="reverse.trigger.overrides.<label>"]' )!;
+  await change( row.querySelector( 'select' )!, flag );
+  await click( row.querySelector( 'input' )! );
+  await checkEdits();
+  expect( request().overrides ).toEqual( { [ flag ]: true } );
+  await finish( 'Apply' );
+  expect( local.get( flag ) ).toBe( true );
+} );
+
+test( 'a pending trigger opt-out wins when adding a censor outside the list', async () => {
+  const flag = 'reverse.trigger.overrides.face_masc';
+  const { host, advance, request, finish, local, handlers } = await reversePage( {
+    [ face ]: feathered, [ activation ]: true, 'reverse.trigger.labels': [ 'face_femme' ],
+  } );
+  const view = handlers['engine_request/config.get']().labels.find( label => label.label === 'face_masc' )!;
+  Object.assign( view, { window: true, triggers_effect: true, triggers_retained: true, triggers_detection: false } );
+  await send( 'engine-event', { name: 'config.applied', data: { id: 'reload' } } );
+  await click( host.querySelector<HTMLButtonElement>( '.hide-reverse .fold-toggle' )! );
+  const row = host.querySelector( '[data-path="reverse.trigger.overrides.<label>"]' )!;
+  await change( row.querySelector( 'select' )!, flag );
+  const control = row.querySelector( 'input' )!;
+  expect( control.checked ).toBe( true );
+  await click( control );
+  await advance();
+  await checkEdits();
+  expect( request().overrides ).toEqual( { 'reverse.censor.labels': [ 'face_masc' ], [ flag ]: false } );
+  await finish( 'Apply' );
+  expect( local.get( flag ) ).toBe( false );
+} );
+
+test( 'a new censor adds detection activation outside an explicit list and undo restores the saved window', async () => {
+  const { advance, request } = await reversePage( {
+    [ face ]: feathered, 'reverse.trigger.labels': [ 'face_femme' ],
+  } );
+  await advance();
+  await checkEdits();
+  expect( request().overrides ).toEqual( {
+    'reverse.censor.labels': [ 'face_masc' ], 'reverse.trigger.overrides.face_masc': true,
+  } );
+  await advance();
+  await advance();
+  await checkEdits();
+  expect( request().overrides ).toBeUndefined();
+} );
+
 test( 'reverse guidance follows saved and draft thresholds including zero, and points to the trigger controls', async () => {
   const trigger = 'reverse.trigger.min_prob';
   const evidence = 'reverse.person_windows.evidence_min_prob';

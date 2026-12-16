@@ -46,6 +46,7 @@ KINDS = {
     'bool': 'Boolean', 'int': 'Integer', 'number': 'Number', 'choice': 'Choice',
     'string': 'Nonempty text', 'path': 'File or folder path', 'paths': 'List of paths',
     'labels': 'List of labels', 'color': 'RGB color', 'sizes': 'Nonempty list of nonnegative integers',
+    'inactive_censor': 'Dictionary of inactive censor overrides',
     'censor_style': 'Style dictionary or weighted list of styles',
     'window_style': 'Window style dictionary or weighted list of window styles',
     'frame_style': 'Frame style dictionary', 'geometry_action': 'Action name or action dictionary',

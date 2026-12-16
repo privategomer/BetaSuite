@@ -39,7 +39,9 @@ export function SettingRow( { row, data, onHelp, fixedPath }: SettingRowProps ) 
 
   const facts = row.pattern ? labelFacts( entry.path, path, data.labels ) : null;
   // A per-label value not set at this tier starts from what it resolves to.
-  const current = held !== undefined ? held.value : facts?.value ?? null;
+  const trigger = entry.path === 'reverse.trigger.overrides.<label>'
+    ? data.labels.get( path.split( '.' ).at( -1 ) ?? '' )?.triggers_effect : undefined;
+  const current = held !== undefined ? held.value : trigger ?? facts?.value ?? null;
   const shown = pending !== undefined && 'set' in pending ? pending.set : current;
   const Editor = row.editor === null ? null : EDITORS[ row.editor ];
   const valueOf = ( other: string ) => data.values.get( other )?.value;

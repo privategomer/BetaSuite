@@ -75,11 +75,11 @@ CONDITIONS = {
 
 KINDS = ( 'bool', 'int', 'number', 'choice', 'string', 'path', 'paths', 'labels', 'color', 'sizes',
           'censor_style', 'window_style', 'frame_style', 'geometry_action', 'suppression_rules',
-          'promotion_rules', 'refused_pairs', 'profile_map' )
+          'promotion_rules', 'refused_pairs', 'profile_map', 'inactive_censor' )
 
 STRUCTURED_KINDS = frozenset( { 'censor_style', 'window_style', 'frame_style', 'geometry_action',
                                 'suppression_rules', 'promotion_rules', 'refused_pairs',
-                                'profile_map' } )
+                                'profile_map', 'inactive_censor' } )
 
 
 class Setting( object ):
@@ -757,6 +757,8 @@ _ENTRIES = [
     S( 'reverse.trigger.labels', 'labels', 'reverse_trigger_labels', 'when-the-trigger-fires',
        choices=label_names, nullable=True, none_means='every censored label', moves=( CENSOR, ),
        when=( 'reverse_on', ), probe=[ 'exposed_breast' ] ),
+    S( 'reverse.trigger.overrides.<label>', 'bool', 'reverse_trigger_override', 'when-the-trigger-fires',
+       moves=( CENSOR, ), when=( 'reverse_on', ), probe=True ),
     S( 'reverse.trigger.min_prob', 'number', 'reverse_trigger_min_prob', 'when-the-trigger-fires',
        minimum=0, maximum=1, max_open=True, moves=( CENSOR, ), when=( 'reverse_on', ),
        probe=0.45 ),
@@ -765,6 +767,8 @@ _ENTRIES = [
     S( 'reverse.censor.labels', 'labels', 'reverse_censor_labels', 'what-each-kind-inherits',
        choices=label_names, nullable=True, none_means='items_to_censor', moves=( CENSOR, ),
        when=( 'reverse_on', ), probe=[ 'exposed_vulva' ] ),
+    S( 'reverse.censor.inactive.<label>', 'inactive_censor', 'reverse_inactive_censor',
+       'what-each-kind-inherits', probe={ 'censor_shape': 'ellipse' } ),
     S( 'reverse.censor.overrides.<label>.censor_style', 'censor_style', 'censor_style',
        'what-each-kind-inherits', moves=( CENSOR, ), when=( 'reverse_on', ),
        probe=[ { 'type': 'pixel', 'pattern': 'square', 'strength': 25 } ] ),

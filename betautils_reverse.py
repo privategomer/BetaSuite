@@ -10,16 +10,9 @@ trigger is live, except two kinds of region:
     normal-mode look (a breast's mosaic/hex list stays its own instead
     of becoming the frame style), with optional reverse-only overrides
 
-The trigger is on wherever a trigger detection holds it, and wherever a
-censored label's box is on screen, so a censored object never sits in a
-clear frame. An opted-in Show window also triggers over its visible
-span and for the configured hold after it disappears.
-
-Analogy: normal mode spot-paints the few patches you want gone. Reverse
-mode spray-paints the whole wall, with masking tape over what you want
-to keep (windows) and the patches that need their own paint job painted
-separately (censored labels); the trigger decides when the spray can
-comes out at all.
+Activation comes from qualifying detections and retained boxes. A
+per-label choice overrides both sources without changing which regions
+get their own look. A visible activating window adds the configured hold.
 
 This module owns the settings and the time axis only. The compositor
 lives in betautils_censor (censor_img_reverse) beside every other
@@ -132,7 +125,7 @@ def window_entry( label ):
 
 def censor_labels():
     """
-    The labels censored inside a triggered frame, sorted, or [] when
+    The labels censored independently of frame activation, sorted, or [] when
     reverse mode is off. censor['labels'] None means items_to_censor.
     """
     if not enabled():
@@ -160,30 +153,46 @@ def rendered_labels():
     return sorted( set( window_labels() ) | set( censor_labels() ) )
 
 
-def trigger_labels():
-    """
-    The labels whose detections switch the frame style on.
+def _trigger_overrides():
+    trigger = raw_block().get( 'trigger' )
+    choices = trigger.get( 'overrides' ) if isinstance( trigger, dict ) else None
+    return choices if isinstance( choices, dict ) else {}
 
-    None selects every censored label. Keep Show activation separate:
-    the detector may report a candidate that never becomes visible.
-    """
+
+def _listed_labels():
     configured = settings()['trigger']['labels']
-    if configured is None:
-        return set( censor_labels() )
-    return set( configured )
+    return set( censor_labels() if configured is None else configured )
+
+
+def trigger_labels():
+    """Qualifying detections can trigger even if tracking rejects the box."""
+    labels = _listed_labels()
+    for label, on in _trigger_overrides().items():
+        if on:
+            labels.add( label )
+        else:
+            labels.discard( label )
+    return labels
+
+
+def activating_censor_labels():
+    """Legacy censors hold the effect over their span even outside the detection list."""
+    choices = _trigger_overrides()
+    return { label for label in censor_labels() if choices.get( label, True ) }
 
 
 def activating_window_labels():
-    """Saved windows without an explicit opt-in retain their original behavior."""
+    """Legacy windows require explicit opt-in to activate through visibility."""
     if not enabled():
         return set()
+    choices = _trigger_overrides()
     return { label for label, entry in settings()['windows'].items()
-             if isinstance( entry, dict ) and entry.get( 'activates_background' ) is True }
+             if isinstance( entry, dict ) and choices.get( label, entry.get( 'activates_background' ) ) is True }
 
 
 def activation_labels():
-    """Possible sources for preflight, including roles that require a rendered box."""
-    return trigger_labels() | set( censor_labels() ) | activating_window_labels()
+    """All potential activation sources, before detector and profile eligibility."""
+    return trigger_labels() | activating_censor_labels() | activating_window_labels()
 
 
 def is_show_style( style ):
@@ -236,16 +245,8 @@ def trigger_intervals( detection_times, lead_seconds, hold_seconds ):
 
 
 def censored_box_spans( boxes ):
-    """
-    (start, end) of every render box of a censored label.
-
-    The trigger also holds on over each of these: a censored box can be
-    on screen where no trigger detection is (it scored between its own
-    min_prob and the trigger's, or tracking held it through a gap longer
-    than the trigger's hold), and a censored object in a clear frame is
-    exactly what reverse mode exists to prevent.
-    """
-    labels = set( censor_labels() )
+    """Retained triggering censors bridge detection gaps, even beyond the hold."""
+    labels = activating_censor_labels()
     return [ ( box['start'], box['end'] ) for box in boxes if box.get( 'label' ) in labels ]
 
 
@@ -395,14 +396,21 @@ def identity():
     if not enabled():
         return None
     resolved = settings()
-    # Opt-out has the legacy behavior. An always-on background also
-    # renders the same pixels regardless of the activation setting.
-    active = activating_window_labels() if resolved['empty_frame'] == 'passthrough' else set()
+    # Encode the effective sources in the legacy shape. Always-on frames
+    # still measure activation, but a change to the override cannot affect pixels.
+    passthrough = resolved['empty_frame'] == 'passthrough'
+    active = activating_window_labels() if passthrough else set()
     for label, entry in resolved['windows'].items():
-        if isinstance( entry, dict ) and label not in active and 'activates_background' in entry:
-            resolved['windows'][label] = { k: v for k, v in entry.items() if k != 'activates_background' }
-    resolved['trigger'] = dict( resolved['trigger'] )
-    resolved['trigger']['resolved_labels'] = sorted( trigger_labels() )
-    resolved['censor'] = dict( resolved['censor'] )
+        if isinstance( entry, dict ):
+            window = dict( entry )
+            window.pop( 'activates_background', None )
+            if label in active:
+                window['activates_background'] = True
+            resolved['windows'][label] = window
+    resolved['trigger']['resolved_labels'] = sorted( trigger_labels() if passthrough else _listed_labels() )
     resolved['censor']['resolved_labels'] = censor_labels()
+    if passthrough:
+        independent = set( censor_labels() ) - activating_censor_labels()
+        if independent:
+            resolved['censor']['independent'] = sorted( independent )
     return resolved
