@@ -6,10 +6,12 @@ The three canonical asset names and optional release-body comment are defined in
 
 ## Trust and acquisition
 
-- Pull requests and ordinary dispatches run the installer checks with read-only permissions and keep binaries on the runner
+- Pull requests and ordinary dispatches run the installer checks with read-only repository permissions and keep binaries on the runner. After the read-only Linux smoke, the runner creates and removes an empty file at the source-record path
 - The protected default branch can opt in to staging with `stage_release`. The stable tag path requires a protected tag matching `VERSION` and tag commit ancestry on the default branch. Only these two release modes can attest. The attestation job runs after all three installers pass, with OIDC and attestation permissions confined to that job
 - GitHub Actions artifacts in a public repository are downloadable by signed-in users with repository read access. Plaintext uploads require an owner-controlled release run and successful HTTPS verification of the matching source archive. The owner publishes the app from the stable tag run
 - Keep a single successful run attempt together. Use **Re-run all jobs** if needed. A partially rerun attempt cannot assemble a candidate release from different attempts
+
+Before creating a stable release tag, run **installers** on the protected default branch at the commit to be tagged with `stage_release` enabled. Require all three installer smoke tests, verified FFmpeg source records and hosted attestations in one successful attempt. Use the protected tag run's own artifacts and attestations for publication.
 
 GitHub requires the workflow on the default branch for manual dispatch. The push trigger runs only for version tags. Branch pushes, including pushes to the default branch, do not start the installer workflow. [Event rules](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#workflow_dispatch) · [Artifact access](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/download-workflow-artifacts)
 
