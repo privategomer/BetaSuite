@@ -131,6 +131,19 @@ jobs:
             --volume "$RUNNER_TEMP/installer-transfer:/transfer:ro" \
             "$IMAGE" bash /transfer/installer_ci_linux.sh smoke "$BUNDLE"
 
+      - name: Check runner access to the source-record path
+        if: needs.release-ref.outputs.mode != 'release'
+        run: |
+          python3 - "$RUNNER_TEMP/installer-transfer/release" <<'PY'
+          from pathlib import Path
+          import sys
+
+          from tools.release.release_artifacts import SOURCE_RECORD
+
+          record = Path(sys.argv[1]) / SOURCE_RECORD
+          record.touch(exist_ok=False)
+          record.unlink()
+          PY
       - name: Verify the tested package and corresponding-source review
         if: needs.release-ref.outputs.mode == 'release'
         run: |

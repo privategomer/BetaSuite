@@ -6,6 +6,7 @@ from pathlib import Path
 import re
 import subprocess
 import tempfile
+import textwrap
 import unittest
 from unittest.mock import patch
 
@@ -246,6 +247,59 @@ class InstallerRoutingWorkflowContractTest(unittest.TestCase):
                 ])
         self.assertEqual(re.findall(r"^            bundle: (.+)$", self.job("linux"), re.MULTILINE),
                          ["deb", "rpm"])
+
+    def test_linux_hands_off_only_the_staged_directory_before_read_only_smoke(self):
+        script = (self.root / "tools/release/installer_ci_linux.sh").read_text(encoding="utf-8")
+        handoff = '    chown --reference=/transfer /transfer/release'
+        self.assertEqual(re.findall(r"^\s*chown .+$", script, re.MULTILINE), [handoff])
+        self.assertLess(script.index('release_artifacts.py stage'), script.index(handoff))
+        self.assertLess(script.index(handoff), script.index('cp VERSION'))
+        linux = self.job("linux")
+        self.assertIn('--volume "$RUNNER_TEMP/installer-transfer:/transfer"', linux)
+        self.assertIn('--volume "$RUNNER_TEMP/installer-transfer:/transfer:ro"', linux)
+        self.assertIn('bash /transfer/installer_ci_linux.sh build "$BUNDLE"', linux)
+        self.assertIn('bash /transfer/installer_ci_linux.sh smoke "$BUNDLE"', linux)
+
+    @unittest.skipUnless(os.name == "posix", "Linux runner shell and permissions")
+    def test_linux_ordinary_checks_can_create_source_record_after_smoke(self):
+        steps = self.job("linux").split("\n      - ")
+        smoke, = [step for step in steps if step.startswith("name: Install and exercise ")]
+        probes = [step for step in steps if step.startswith("name: Check runner access ")]
+        self.assertEqual(len(probes), 1)
+        probe = probes[0]
+        self.assertLess(steps.index(smoke), steps.index(probe))
+        self.assertEqual(probe.splitlines()[1].strip(), "if: needs.release-ref.outputs.mode != 'release'")
+        commands = textwrap.dedent(probe.split("        run: |\n", 1)[1])
+        for kind in ("deb", "rpm"):
+            with self.subTest(kind=kind), tempfile.TemporaryDirectory() as scratch:
+                directory = Path(scratch) / "installer-transfer" / "release"
+                directory.mkdir(parents=True)
+                record = directory / "ffmpeg-source.json"
+                package = directory / f"package.{kind}"
+                package.write_bytes(b"staged package")
+                env = {**os.environ, "RUNNER_TEMP": scratch, "BUNDLE": kind}
+
+                def run_probe():
+                    return subprocess.run(["bash", "-e", "-c", commands], env=env,
+                                          capture_output=True, text=True)
+
+                for _ in range(2):
+                    result = run_probe()
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertEqual(list(directory.iterdir()), [package])
+                if os.geteuid() != 0:
+                    directory.chmod(0o555)
+                    try:
+                        result = run_probe()
+                        self.assertNotEqual(result.returncode, 0)
+                        self.assertIn("PermissionError", result.stderr)
+                        self.assertIn(str(record), result.stderr)
+                    finally:
+                        directory.chmod(0o755)
+                record.write_bytes(b"existing source record")
+                self.assertNotEqual(run_probe().returncode, 0)
+                self.assertEqual(record.read_bytes(), b"existing source record")
+                self.assertEqual(package.read_bytes(), b"staged package")
 
     def test_attestation_is_limited_to_verified_release_assets(self):
         attest = self.job("attest")

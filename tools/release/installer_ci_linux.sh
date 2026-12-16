@@ -42,6 +42,8 @@ PY
     )"
     python3 tools/release/release_artifacts.py stage "$1" "${packages[0]}" /transfer/release \
         --ffmpeg-archive "build/native-packages/downloads/$archive_name"
+    # The host runner writes the source record after smoke.
+    chown --reference=/transfer /transfer/release
     cp VERSION tools/release/installer_smoke.py tools/release/upgrade/native_fixture.py /transfer/
     # Reuse the release build's dependency cache and keep the actual release
     # package as the upgrade target.
