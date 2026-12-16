@@ -88,7 +88,7 @@
     "render_worker_mb_per_megapixel": "Sets the memory budget per megapixel for each render worker.",
     "render_workers": "Sets the upper limit on the number of parallel render workers.",
     "reverse_frame_style": "Sets the style used to obscure the frame behind reverse-mode windows and censored parts.",
-    "reverse_window_activation": "A visible Show window can activate the background even below the separate trigger confidence. Omitted or off keeps the window visible without activating it. A per-part trigger override takes precedence over this flag and the trigger list.",
+    "reverse_window_activation": "A visible clear window can activate the background even below the separate trigger confidence. Omitted or off keeps the window visible without activating it. A per-part trigger override takes precedence over this flag and the trigger list.",
     "reverse_window_style": "Sets how the original image shows through a reverse-mode window, including its feathered edge.",
     "shot_cut_burst_keep": "Selects which cut to keep when a burst is merged into one cut.",
     "shot_cut_burst_window": "Sets how close measured cuts must be to group into a burst.",
@@ -222,7 +222,7 @@
     "reverse_enabled": "Enable it to blur the frame during a trigger and reveal configured windows such as faces.",
     "reverse_fade_seconds": "Use `0` to switch immediately when a trigger starts or ends.",
     "reverse_frame_style": "Use `{'type': 'blur', 'method': 'box', 'strength': 9, 'dim': 0.3}` for a blurred frame layer at 70 percent brightness.",
-    "reverse_inactive_censor": "Switch a pixelated face to Show. The saved pixel settings return when you select Censor this part again.",
+    "reverse_inactive_censor": "Turn off Censor this part for a pixelated face. The saved pixel settings return when you select Censor this part again.",
     "reverse_trigger_override": "Set `face_femme` to `False` to pixelate a censored face without triggering the whole-picture effect. Set it to `True` to activate the effect as well.",
     "reverse_trigger_hold_seconds": "Use `1.0` to keep the frame style active for a second after the last trigger detection.",
     "reverse_trigger_labels": "Use `['exposed_breast']` to turn on the frame style when that label qualifies.",
@@ -509,13 +509,13 @@
     },
     "reverse.enabled": {
       "effect": "Applies the background effect when activated and reveals the areas configured as windows.",
-      "example_detail": "Trigger detections, activating Show windows and censored boxes can activate the background independently. See [how to set up reverse mode](../guides/looks.md#show-selected-parts-through-an-obscured-frame)."
+      "example_detail": "Use Trigger effect and Censor this part independently. Keep clear during the effect reveals an uncensored part. See [how to set up reverse mode](../guides/looks.md#show-selected-parts-through-an-obscured-frame)."
     },
     "reverse.fade_seconds": {
       "effect": "Sets how long reverse mode takes to fade the frame style in or out."
     },
     "reverse.frame_style": {
-      "example_detail": "Blur and pixel strength must be a finite number greater than 0.\n\nSee [the blur strength and frame dimming comparisons](../guides/mask-coverage.md#change-how-much-detail-shows-through)."
+      "example_detail": "The desktop shows dimming as a percentage. Enter 30 for a stored value of 0.3. Blur and pixel strength must be a finite number greater than 0.\n\nSee [the blur strength and frame dimming comparisons](../guides/mask-coverage.md#change-how-much-detail-shows-through)."
     },
     "reverse.person_windows.evidence_min_prob": {
       "example_detail": "With the shipped cutoff of 0.40, a body-part score must reach 0.40 to count as evidence inside a person outline. This requirement is separate from window activation, explicit trigger confidence and the segmentation model's confidence."

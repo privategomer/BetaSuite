@@ -2,7 +2,7 @@
 
 # Activate background when visible
 
-A visible Show window can activate the background even below the separate trigger confidence. Omitted or off keeps the window visible without activating it. A per-part trigger override takes precedence over this flag and the trigger list.
+A visible clear window can activate the background even below the separate trigger confidence. Omitted or off keeps the window visible without activating it. A per-part trigger override takes precedence over this flag and the trigger list.
 
 **Regeneration cost.** Re-render affected media using saved body-part detections when reverse mode is on.
 

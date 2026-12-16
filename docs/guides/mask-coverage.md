@@ -62,9 +62,9 @@ when [Style scaling](../settings/censor_scale_strategy.md) is enabled.
 
 ![Two clothed portraits with the same rectangular face mask. At blur strength 8 the eyes and mouth are distinct. At 35 the details blend together within the same outline.](../images/video/blur-strength.png)
 
-In **Reverse mode**, open **How the picture is obscured** to edit the
+In **Reverse mode**, use **Whole-picture effect** to edit the
 [Frame look](../settings/reverse.frame_style.md) (`reverse.frame_style`).
-For the box blur shown here, changing **Dim** from 0 to 0.5 halves the
+For the box blur shown here, changing **Dim by (%)** from 0 to 50 halves the
 brightness of the blurred frame layer. A clear window shows the original
 picture while the obscured frame is active. Check both the windows and
 the moment the frame effect switches on in the video preview.

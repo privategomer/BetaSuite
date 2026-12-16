@@ -27,7 +27,7 @@ Each field inherits separately. Remove those two thresholds from any old
 video-type override. That scope applies after the engine uses them.
 
 In [reverse mode](../guides/looks.md#show-selected-parts-through-an-obscured-frame),
-**Show** uses the original image in its window. Reverse-only overrides can
+**Keep clear during the effect** uses the original image in its window. Reverse-only overrides can
 change the look of a part set to **Censor this part**.
 
 ## Where to see the effective setting

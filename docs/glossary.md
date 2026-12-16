@@ -66,8 +66,8 @@ multiple results and show whether each is present or has been deleted.
 ## Reverse mode
 
 A mode that obscures the frame and can reveal chosen parts through windows.
-Trigger detections, activating **Show** windows and censored boxes can switch
-the background on. The empty-frame policy controls what happens without
+**Trigger effect** lets a part activate the effect through detections and
+tracked censors or clear windows. **Censor this part** applies its own look. The empty-frame policy controls what happens without
 activation. See [how to set up reverse mode](guides/looks.md#show-selected-parts-through-an-obscured-frame).
 
 ## Source

@@ -8,7 +8,7 @@ Applies the background effect when activated and reveals the areas configured as
 
 **Example.** Enable it to blur the frame during a trigger and reveal configured windows such as faces.
 
-Trigger detections, activating Show windows and censored boxes can activate the background independently. See [how to set up reverse mode](../guides/looks.md#show-selected-parts-through-an-obscured-frame).
+Use Trigger effect and Censor this part independently. Keep clear during the effect reveals an uncensored part. See [how to set up reverse mode](../guides/looks.md#show-selected-parts-through-an-obscured-frame).
 
 Configuration key: `reverse.enabled`
 

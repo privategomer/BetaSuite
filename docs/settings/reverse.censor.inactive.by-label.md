@@ -6,7 +6,7 @@ These settings return when you censor this part again in What to hide.
 
 **Regeneration cost.** No media regeneration for completed results.
 
-**Example.** Switch a pixelated face to Show. The saved pixel settings return when you select Censor this part again.
+**Example.** Turn off Censor this part for a pixelated face. The saved pixel settings return when you select Censor this part again.
 
 Configuration key: `reverse.censor.inactive.<label>`
 
