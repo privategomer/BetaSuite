@@ -44,6 +44,53 @@ def example():
 
 class TestSavedSuppression( _ConfigEngineTest ):
 
+    def test_inactive_sibling_keeps_render_keys_across_apply_and_restart( self ):
+        sibling = dict( suppressed_by='exposed_buttocks', margin=0.133, min_iou=0.175, variants=[ '640m' ] )
+        probe = """
+import json, sys
+import betautils_detector as detector
+import betautils_serve_estimate as estimate
+import betautils_track as track
+
+context = estimate.context()
+saved = detector.get_class_suppression(include_inactive=True)
+kept, _ = track.apply_class_suppression(json.loads(sys.argv[1]))
+print(json.dumps([saved[sys.argv[2]], kept, context['video_detection_keys'],
+                  context['photo_censor_key'], context['video_censor_keys']]))
+"""
+
+        def apply_and_restart( entries, expected_moves, **settings ):
+            engine = self.engine()
+            values = { RULES: { TARGET: entries }, **settings }
+            before = self.text()
+            draft = engine.request( 'config.set', { 'values': values, 'dry_run': True, 'include_draft': True } )
+            self.assertTrue( draft['ok'], draft )
+            self.assertEqual( before, self.text() )
+            applied = engine.request( 'config.set', { 'values': values } )
+            self.assertTrue( applied['ok'], applied )
+            self.assertEqual( draft['data']['moves'], applied['data']['moves'] )
+            if expected_moves is not None:
+                self.assertEqual( expected_moves, applied['data']['moves'] )
+            self.assertTrue( engine.request( 'shutdown' )['ok'] )
+            self.assertEqual( 0, engine.wait() )
+            output = subprocess.check_output( [ sys.executable, '-c', probe, json.dumps( example() ), TARGET ],
+                                              text=True )
+            saved, kept, raw_keys, photo, videos = json.loads( output.splitlines()[-1] )
+            self.assertEqual( entries, saved )
+            return kept, raw_keys, photo, videos
+
+        initial = { PREFIX + 'model_variant': '320n', 'items_to_censor': [ TARGET ],
+                    CUTOFF.format( TARGET ): 0.4, CUTOFF.format( OTHER ): 0.4 }
+        before = apply_and_restart( BOTH, None, **initial )
+        self.assertEqual( example()[1:], before[0] )
+        self.assertEqual( before, apply_and_restart( [ BOTH, sibling ], [] ) )
+        self.assertEqual( before, apply_and_restart( [ BOTH ], [] ) )
+        kept, raw_keys, photo, videos = apply_and_restart( dict( BOTH, min_iou=0.51 ), [ 'censor' ] )
+        self.assertEqual( example(), kept )
+        self.assertEqual( before[1], raw_keys )
+        self.assertNotEqual( before[2], photo )
+        self.assertNotEqual( before[3], videos )
+
     def test_editor_draft_links_the_winning_cutoff_and_preserves_other_rules( self ):
         engine = self.engine()
         backend = CUTOFF.format( OTHER )
@@ -222,6 +269,28 @@ class TestSuppression( unittest.TestCase ):
         self.rules.pop( TARGET )
         self.assertEqual( inactive, self.keys() )
 
+    def test_margin_shorthand_uses_list_identity_and_keeps_active_order( self ):
+        sibling = dict( MARGIN, suppressed_by='exposed_buttocks', variants=[ '640m' ] )
+        self.backend['model_variant'] = '640m'
+        self.rules[TARGET] = [ sibling ]
+        expected = [ dict( MARGIN, suppressed_by='exposed_buttocks' ) ]
+        self.assertEqual( expected, cache._suppression_identity( 'nudenet_v3' )[TARGET] )
+        keys = self.keys()
+        for entries in ( sibling, [ BOTH, sibling ] ):
+            self.rules[TARGET] = entries
+            self.assertEqual( expected, cache._suppression_identity( 'nudenet_v3' )[TARGET] )
+            self.assertEqual( keys, self.keys() )
+            self.assertEqual( expected, cache.censor_identity()['class_suppression'][TARGET] )
+        self.rules[TARGET] = [ MARGIN, sibling ]
+        ordered = self.keys()
+        self.assertEqual( [ OTHER, 'exposed_buttocks' ],
+                          [ rule['suppressed_by'] for rule in cache.censor_identity()['class_suppression'][TARGET] ] )
+        self.rules[TARGET].reverse()
+        reversed_keys = self.keys()
+        self.assertEqual( ordered[0], reversed_keys[0] )
+        for index in ( 1, 2 ):
+            self.assertNotEqual( ordered[index], reversed_keys[index] )
+
     def test_legacy_face_equivalence_including_seeded_looks_and_warnings( self ):
         betaconfig.items_to_censor = [ 'face_femme', 'face_masc', TARGET ]
         rows = [ raw( 'face_femme', 10 ), dict( raw( 'face_masc', 10, 0.18 ), w=76 ), raw( TARGET, 150 ) ]
@@ -235,11 +304,13 @@ class TestSuppression( unittest.TestCase ):
             looks = video( rows )[0]
             self.assertTrue( any( box['label'] == TARGET for box in looks ) )
             warnings = config._collect_validation_warnings()
-            self.rules['face_femme'] = [ dict( BOTH, suppressed_by='face_masc', min_iou=0.95, variants=[ '640m' ] ) ]
-            self.assertEqual( keys, self.keys() )
-            self.assertEqual( expected, track.apply_class_suppression( rows ) )
-            self.assertEqual( looks, video( rows )[0] )
-            self.assertEqual( warnings, config._collect_validation_warnings() )
+            expanded = dict( BOTH, suppressed_by='face_masc', min_iou=0.95, variants=[ '640m' ] )
+            for entries in ( [ expanded ], expanded, legacy ):
+                self.rules['face_femme'] = entries
+                self.assertEqual( keys, self.keys() )
+                self.assertEqual( expected, track.apply_class_suppression( rows ) )
+                self.assertEqual( looks, video( rows )[0] )
+                self.assertEqual( warnings, config._collect_validation_warnings() )
 
     def test_only_the_equivalent_640m_decision_uses_the_historical_cache_alias( self ):
         self.rules['face_femme'] = [ dict( BOTH, suppressed_by='face_masc', variants=[ '320n', '640m' ] ) ]
