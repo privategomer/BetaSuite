@@ -141,8 +141,10 @@ changes rendered output, add it to `censor_identity()` and to that file.
 
 `betaconfig.py` is the shipped defaults. Put your own values in
 **`betaconfig_local.py`** in the [settings folder](#where-data-lives-betasuite_data_root).
-The desktop app and CLI read that same file. From a source checkout,
-`python tools/lib/where.py config` shows the settings folder in use.
+The desktop app and CLI read that same file by default.
+`python tools/setup/local_config.py show` prints the active filename.
+With [the opt-in 1.x layout](SETUP.md#use-the-1x-layout-in-place), the default
+local file sits beside `betaconfig.py` in the source checkout.
 
 > Copy a setting into `betaconfig_local.py` to change it. Delete the
 > line to go back to the default.
@@ -461,9 +463,9 @@ Three variables move one kind each. Each must be an absolute path:
 - `BETASUITE_OUTPUT_DIR`: the folders runs write to
 
 `BETASUITE_DATA_ROOT` uses a 1.x tree instead: a folder holding
-`resources/` and `output/` laid out as 1.x had them, with
-`betaconfig_local.py` beside `betaconfig.py`. Every path is then exactly
-the 1.x one under that folder. It must be an absolute path to an
+`resources/` and `output/` laid out as 1.x had them. The model, media,
+cache and log paths resolve within that tree. The local config stays beside
+`betaconfig.py` unless overridden. The data root must be an absolute path to an
 existing folder, and it cannot be combined with the three variables
 above. A relative value, `~`, or a missing folder stops the run with an
 error naming the variable.

@@ -7,6 +7,10 @@ from [source setup](../../SETUP.md) active and FFmpeg on `PATH`. On Windows the
 Python helpers also run from PowerShell. The shell variables and `mapfile`
 example below use Bash.
 
+Use the default OS layout for this comparison. Open a shell with
+`BETASUITE_DATA_ROOT` unset so the separate input, output and cache overrides
+in the commands can take effect.
+
 ## Measure a baseline
 
 Close other heavy programs and let any BetaSuite jobs finish. Use a short,
@@ -113,8 +117,8 @@ python tools/setup/local_config.py check &&
 python tools/setup/local_config.py show --preview off --logging on --stats on
 ```
 
-`set` writes `betaconfig_local.py` in the settings folder printed by `where.py`,
-or the file selected by `BETASUITE_LOCAL_CONFIG`. `show` reports the selected
+`set` writes to the active [local config file](../../SETUP.md#7-your-local-config).
+`show` reports the selected
 file, the effective values, and whether they come from the shipped defaults,
 local settings, or the supplied run flags. `--path` selects a different file
 for the helper. To have the engine and tuner use that file too, set

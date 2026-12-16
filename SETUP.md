@@ -10,6 +10,8 @@ The [command-line reference](docs/command-line.md) covers running from source.
 - [Quick setup (script)](#quick-setup-script)
 - [Manual setup](#manual-setup)
 - [Verifying an install](#verifying-an-install)
+- [Copy a BetaSuite 1.x installation](#copy-a-betasuite-1x-installation)
+- [Use the 1.x layout in place](#use-the-1x-layout-in-place)
 - [Coming from upstream BetaSuite 0.2.4](#coming-from-upstream-betasuite-024)
 - [Troubleshooting setup](#troubleshooting-setup)
 
@@ -71,44 +73,33 @@ Before updating a native installation, see
 
 The remaining sections cover source-checkout and source-archive setup.
 
-BetaSuite resolves its data folders relative to the folder you run it
-from, so the repository sits **beside** a `resources/` and an `output/`
-folder, not inside them:
+Keep the source checkout wherever you prefer. Setup installs Python packages
+into the checkout's `.venv` and writes `setup.log` there. By default, BetaSuite
+stores settings, models, caches, logs and media in separate locations for your
+OS user. The desktop and command-line tools use the same locations for that
+user. See [the Linux and Windows defaults](CONFIG_REFERENCE.md#where-data-lives-betasuite_data_root).
 
-```
-BetaSuiteHome/                      any name, any location
-├── BetaSuite/                      this repository; always run commands from here
-│   ├── .venv/                      Python virtual environment (created by setup)
-│   └── betaconfig_local.py         your own settings, ignored by git (created by setup)
-├── resources/
-│   ├── model/                      detector and person-segmentation .onnx files
-│   │   ├── v3.4-320n.onnx          nudenet_v3 320n (default backend)
-│   │   ├── v3.4-640m.onnx          nudenet_v3 640m (optional)
-│   │   ├── detector_v2_default_checkpoint.onnx   retinanet_v2 (optional)
-│   │   ├── rf-detr-seg-nano.onnx   person masks, default (reverse mode; installed by setup)
-│   │   ├── rf-detr-seg-*.onnx      person masks, RF-DETR-Seg small/medium (optional)
-│   │   └── yolo11*-seg.onnx        person masks, YOLO11-seg n/s/m (optional)
-│   ├── uncensored_vids/            videos to censor (betatv.py input)
-│   │   └── scene/, compilation/, quick-cut/, split-screen/
-│   │                               optional: the folder a video sits in picks its tuned profile
-│   ├── uncensored_pics/            images to censor (betastare.py input)
-│   ├── source/                     optional archive of source footage
-│   └── stickers/
-│       ├── breasts/                .png files for sticker styles
-│       └── vulva/
-└── output/                         censored output, caches, stats, logs (created on first run)
+From the checkout with the virtual environment active, use these commands
+to list the effective folders.
+
+```bash
+python tools/lib/where.py
+python tools/lib/where.py resources/model resources/uncensored_vids resources/uncensored_pics
+python tools/lib/where.py output/censored_vids output/censored_pics output/logs
 ```
 
-Because the paths are relative to the working directory, running
-`python3 BetaSuite/betatv.py` from `BetaSuiteHome/` will **not** work.
-`cd` into the repository first.
+`where.py` accepts names such as `config`, `data`, `cache`, `state`, `inputs`
+and `outputs`. The `resources/...` and `output/...` arguments are path names
+the resolver understands. The command prints the absolute locations to use.
+For an existing `resources/` and `output/` tree, see how to
+[copy a 1.x installation](#copy-a-betasuite-1x-installation) or
+[use the 1.x layout in place](#use-the-1x-layout-in-place).
 
-The sticker folders ship empty, and the shipped styles use no stickers:
-BetaSuite has no licence to distribute sticker images. To use them, add
-your own `.png` files, then add sticker entries to a label's
-`censor_style` in `betaconfig_local.py` (CONFIG_REFERENCE.md,
-`type: 'sticker'`). A sticker style with an empty folder renders as a
-solid bar.
+BetaSuite ships no sticker images. To use your own PNG files from the command
+line, find the sticker directory with `python tools/lib/where.py resources/stickers`
+and create a sticker look in [your local config](#7-your-local-config). An empty
+sticker look renders a solid bar. In the desktop app, see
+[Use a sticker as a look](docs/guides/looks.md#use-a-sticker-as-a-look).
 
 The `yolo11*-seg.onnx` and `rf-detr-seg-*.onnx` files are
 person-segmentation models. Only reverse mode uses them
@@ -125,9 +116,9 @@ is missing when person windows run (one picked later, or removed), the
 run downloads it before its first file, the way the Models page
 installs a model.
 
-The subfolders under `uncensored_vids/` are optional. If you sort videos
-into them, `profile_by_source_dir` gives each folder its own tuned
-profile (see the README's "The folder convention").
+Subfolders inside the resolved `uncensored_vids` folder are optional.
+[Video type rules](docs/guides/video-types.md) explain how a folder can
+select a profile.
 
 ## Requirements
 
@@ -149,9 +140,10 @@ slower than on a GPU.
 
 ## Quick setup (script)
 
-Clone the repository into the folder that will hold `resources/` and
-`output/`, then run the script for your platform. Every step checks
-before it acts, so it's safe to re-run to repair or update an install.
+Clone the repository in a location of your choice, then run the setup
+script for your platform. You can rerun it to repair or update an install.
+To bring settings from a 1.x installation, see
+[copy a BetaSuite 1.x installation](#copy-a-betasuite-1x-installation).
 
 A clone starts on `main`, which can hold changes that aren't released
 yet. The script's first step fetches the release tags and offers to
@@ -204,29 +196,21 @@ To go back to development, `git switch main`.
    it to install the pinned Python version and create `.venv/` (no admin
    rights needed, and it doesn't touch your system Python)
 5. Installs `requirements-gpu.txt` or `requirements-cpu.txt` into `.venv`
-6. Creates the `resources/` and `output/` folders beside the repository
+6. Creates the model, media, sticker and log directories resolved by `tools/lib/where.py`
 7. Downloads the 320n model and the default person model (RF-DETR-Seg
    nano, for reverse mode's person windows), asks which more person
    backends to install (none by default; `rf_detr_seg`, `yolo11_seg` or
    both) and downloads every size of each, checking
    every file against its pinned hash and any models already present
    (see [Models](#6-models))
-8. Creates your local config, `betaconfig_local.py`, if it is missing
-   (a header and nothing else), and sets `gpu_enabled` in it when the
-   build does not match `betaconfig.py`'s value (asking first only if
-   that file already says otherwise)
+8. Creates [your local config](#7-your-local-config) if it is missing and
+   offers to align `gpu_enabled` with the installed package if you already
+   saved a different value
 9. Runs `tools/setup/verify_env.py` and, optionally, the unit tests
 
-After setup, choose what to censor. A fresh install censors nothing
-(`items_to_censor` ships empty) and `betatv.py` stops before any
-detection until you do:
-
-```bash
-python3 tools/setup/local_config.py set "items_to_censor=['exposed_vulva', 'exposed_breast']"
-```
-
-CONFIG_REFERENCE.md, "Example local config", has that line and a whole
-local config to start from.
+On first use, an interactive terminal asks what to censor. An unattended
+run needs a saved selection. See the
+[command-line reference](docs/command-line.md#choose-what-to-hide-on-first-use).
 
 Optional, after setup: `tools/bench/tune_machine.sh` measures this
 machine's hardware settings (detection batch size, render workers,
@@ -257,20 +241,33 @@ Example unattended GPU install that also runs the tests:
 
 ### After the script
 
-A script can't activate a virtual environment in the shell that
-launched it, so activate it yourself, once per terminal:
+Activate `.venv` in the terminal, then use `python` for the examples below.
 
 ```bash
-source .venv/bin/activate          # Linux
-.venv\Scripts\Activate.ps1         # Windows PowerShell
-.venv\Scripts\activate.bat         # Windows cmd
+source .venv/bin/activate
 ```
 
-Then drop a video into `../resources/uncensored_vids/` and do a
-20-second preview:
+```powershell
+.\.venv\Scripts\Activate.ps1
+```
+
+In Windows Command Prompt, use `.venv\Scripts\activate.bat`.
+
+This command prints the video input directory first and the results
+directory second.
 
 ```bash
-python3 betatv.py --preview on --preview-seconds 20    # Windows: python, not python3
+python tools/lib/where.py resources/uncensored_vids output/censored_vids
+```
+
+Copy a short test clip into the first printed directory. For the first
+preview, use a directory with only the intended test clip because `betatv.py`
+scans the video input folder. Keep `move_completed_sources` off to leave
+your source copy there. Run a 20-second preview and look in the second printed
+directory for the result.
+
+```bash
+python betatv.py --preview on --preview-seconds 20
 ```
 
 ## Manual setup
@@ -393,16 +390,29 @@ keeps those cards working.
 
 ### 5. Folders
 
-From the repository folder:
+With `.venv` active, create the directories reported by `where.py`.
+The commands work in the default layout and in an opted-in 1.x tree.
+BetaSuite creates the result folders as it writes results.
 
 ```bash
-mkdir -p ../resources/{model,uncensored_vids,uncensored_pics,source,stickers/breasts,stickers/vulva} ../output
+folders=$(python tools/lib/where.py resources/model resources/uncensored_vids \
+  resources/uncensored_pics resources/source resources/stickers/breasts \
+  resources/stickers/vulva output/logs) && (
+  while IFS= read -r folder; do
+    mkdir -p -- "$folder" || exit 1
+  done <<< "$folders"
+)
 ```
 
 ```powershell
-'model','uncensored_vids','uncensored_pics','source','stickers\breasts','stickers\vulva' |
-  ForEach-Object { New-Item -ItemType Directory -Force "..\resources\$_" } | Out-Null
-New-Item -ItemType Directory -Force ..\output | Out-Null
+$folders = python tools/lib/where.py resources/model resources/uncensored_vids `
+  resources/uncensored_pics resources/source resources/stickers/breasts `
+  resources/stickers/vulva output/logs
+if ($LASTEXITCODE -eq 0) {
+  foreach ($folder in $folders) {
+    New-Item -ItemType Directory -Path $folder -Force -ErrorAction Stop | Out-Null
+  }
+}
 ```
 
 ### 6. Models
@@ -410,7 +420,7 @@ New-Item -ItemType Directory -Force ..\output | Out-Null
 The project hosts every model as a file of its `models-v1` GitHub
 release, with each model's license and the upstream source it was
 converted from beside it (see NOTICE). Setup downloads what you choose
-into the model folder (`python3 tools/lib/where.py resources/model`
+into the model folder (`python tools/lib/where.py resources/model`
 prints it) and checks each file against the SHA-256 pinned in
 `assets/models/catalog.json` before anything uses it. No sign-in, no
 export, no PyTorch: the models run through onnxruntime. The desktop
@@ -424,7 +434,7 @@ app's Models page installs, switches and removes the same files.
 | RF-DETR-Seg nano/small/medium (person windows; nano is the default) | `person_backend` `rf_detr_seg` | nano always (unless `--no-person`); small and medium when chosen | `rf-detr-seg-nano.onnx`, `rf-detr-seg-small.onnx`, `rf-detr-seg-medium.onnx` |
 | YOLO11n/s/m-seg (person windows) | `person_backend` `yolo11_seg` | when chosen | `yolo11n-seg.onnx`, `yolo11s-seg.onnx`, `yolo11m-seg.onnx` |
 
-`python3 tools/setup/fetch_models.py` does the same as setup's model
+`python tools/setup/fetch_models.py` does the same as setup's model
 step on its own: `--extra-models nudenet-640m,nudenet-retinanet` (or
 `all`) adds the extra detectors, `--person-backends` picks the person
 backends, `--no-person` skips them, `--no-download` only checks what is
@@ -474,36 +484,30 @@ Only the model for the backend selected in `betaconfig.py`
 (`detector_backend['selected']`) is required, plus the selected person
 model (`person_backend['selected']`, size `model_variant`) if you use
 reverse mode with person windows. The benchmarking and comparison tools
-cover whichever ones are present: `python3 tools/bench/betabench.py
+cover whichever ones are present: `python tools/bench/betabench.py
 persons` times every person backend and size on your own footage.
 
 ### 7. Your local config
 
-`betaconfig.py` holds the shipped defaults; never edit it. Your own
-settings go in `betaconfig_local.py` beside it, which git ignores: copy
-a setting in to change it, delete the line to go back. Setup creates it
-and, on a GPU build, sets `gpu_enabled` (the shipped value is `0`). By
-hand:
+`betaconfig.py` holds the shipped defaults. Save your changes in
+`betaconfig_local.py` under the OS settings folder printed by
+`python tools/lib/where.py config`. In the opt-in 1.x layout, the default
+local file is beside `betaconfig.py` in the checkout. If you set
+`BETASUITE_LOCAL_CONFIG`, the tool uses the file named by that override.
+`show` prints the exact file it uses and the source of each effective value.
 
 ```bash
-python3 tools/setup/local_config.py init
-python3 tools/setup/local_config.py set gpu_enabled=1     # GPU build
-python3 tools/setup/local_config.py                       # every setting, and where it came from
+python tools/setup/local_config.py init
+python tools/setup/local_config.py show
+python tools/setup/local_config.py check
 ```
 
-Leaving it at `1` on a CPU install still runs (a CPU fallback is always
-added) but logs a warning on every run. `tools/bench/tune_machine.sh`
-proposes `gpu_enabled` from what is installed and measures the rest of
-this machine's hardware settings; see
-CONFIG_REFERENCE.md, "Local config".
-
-If you used an earlier version, your hardware settings may be in
-`../resources/betaconfig_machine.py`, which is no longer read. Every
-run warns until you move them:
-
-```bash
-python3 tools/setup/local_config.py migrate
-```
+For a manual GPU install, use `python tools/setup/local_config.py set gpu_enabled=1`.
+For CPU-only setup, use the shipped `0` or reset a previous override with
+`python tools/setup/local_config.py unset gpu_enabled`. To choose parts before
+an unattended run, see [Choose what to hide on first use](docs/command-line.md#choose-what-to-hide-on-first-use).
+For old `betaconfig_machine.py` files, see the hardware-settings migration
+notes in the [local config reference](CONFIG_REFERENCE.md#local-config-your-own-settings).
 
 ### 8. Verify
 
@@ -511,58 +515,87 @@ See the next section.
 
 ## Verifying an install
 
-```bash
-python3 tools/setup/verify_env.py          # reads gpu_enabled (betaconfig_local.py, else betaconfig.py)
-python3 tools/setup/verify_env.py --gpu    # insist on CUDA
-python3 tools/setup/verify_env.py --cpu
-```
-
-It checks the Python version, that exactly one onnxruntime flavour is
-installed, ffmpeg/ffprobe, the folder layout, and that each model
-present (detectors and person models) actually loads, on CUDA when GPU
-is requested. It exits
-non-zero if anything fails. Full detail goes to `verify_env.log`.
-
-A healthy GPU install ends with lines like:
-
-```
-OK    model nudenet_v3 / 320n loads (CUDAExecutionProvider, 12.2 MB)
-OK    model person yolo11_seg / s loads (CUDAExecutionProvider, 41.4 MB)
-verify finished: 0 error(s), 0 warning(s)
-```
-
-`python3 betatv.py --version` prints the version you installed.
-
-Then the unit tests (a minute or two, no model or GPU needed):
+Run from the source checkout with `.venv` active. First check the paths,
+then run the verifier using your configured `gpu_enabled` setting.
 
 ```bash
-./tests/run_tests.sh                                                   # Linux
-python -m unittest discover -s tests -t . -p "test_*.py" -v           # Windows
+python tools/lib/where.py config resources/model resources/uncensored_vids output/censored_vids
+python tools/setup/local_config.py check
+python tools/setup/verify_env.py
 ```
+
+Use `python tools/setup/verify_env.py --gpu` to require CUDA, or
+`python tools/setup/verify_env.py --cpu` to check the CPU path. The verifier
+checks the Python environment, ONNX Runtime, ffmpeg and ffprobe, the resolved
+directories and the models it finds. Review the summary for warnings and
+errors. The default detailed log is `verify_env.log` in the checkout.
+`python betatv.py --version` prints the version in use.
+
+To run the unit tests, use `./tests/run_tests.sh` on Linux or
+`python -m unittest discover -s tests -t . -p "test_*.py" -v` on Windows.
+
+## Copy a BetaSuite 1.x installation
+
+The migration tool copies applicable settings, models, stickers, caches and
+history from a 1.x tree into the OS folders. It keeps originals in place and
+reports conflicting destination files without overwriting them. Run it before
+setup or `local_config.py init` creates a new settings file, if possible. If
+there is already a settings file, review the conflict report before combining
+settings.
+
+Close BetaSuite and stop command-line jobs for both installations. Use
+Python from the current source checkout's virtual environment. Leave
+`BETASUITE_DATA_ROOT` unset in the terminal where you plan to use the default
+OS layout. Replace `PATH_TO_1X_TREE` with the absolute path to the folder
+holding `resources/` and `output/` and `PATH_TO_OLD_CONFIG` with the absolute
+path to the old checkout's `betaconfig_local.py`. Use `--local-config none`
+if you have no old local config.
+
+```bash
+python tools/setup/migrate_1x.py --from "PATH_TO_1X_TREE" --local-config "PATH_TO_OLD_CONFIG" --dry-run
+```
+
+Review the plan, then rerun the command without `--dry-run` from a terminal
+and confirm the copy. Use `--no-cache` on both runs if you want to rebuild the
+cache as needed. The report lists media left in place. To use those media
+locations with the OS layout, use the absolute `BETASUITE_INPUT_DIR` and
+`BETASUITE_OUTPUT_DIR` values shown in the report, or copy the media you want
+into the folders reported by `where.py`. Keep the original tree as a backup.
+
+## Use the 1.x layout in place
+
+Set `BETASUITE_DATA_ROOT` before starting setup or any source tool to use an
+existing 1.x tree directly. Use an absolute path to the folder holding
+`resources/` and `output/`.
+
+```bash
+export BETASUITE_DATA_ROOT="/path/to/1x-tree"
+```
+
+```powershell
+$env:BETASUITE_DATA_ROOT = 'C:\path\to\1x-tree'
+```
+
+Leave `BETASUITE_CACHE_DIR`, `BETASUITE_INPUT_DIR` and `BETASUITE_OUTPUT_DIR`
+unset with this option. The default local config stays beside `betaconfig.py`.
+Use `where.py` to verify the active media, model and log paths and
+`local_config.py show` to verify the settings file. Unset
+`BETASUITE_DATA_ROOT` to return to the OS folders. To keep the old tree intact
+while working in a new layout, use the [copy migration](#copy-a-betasuite-1x-installation).
 
 ## Coming from upstream BetaSuite 0.2.4
 
-If you followed the [upstream instructions](https://github.com/solarorb93/BetaSuite),
-these are the differences that matter:
+An upstream 0.2.4 installation may have `model/` and `uncensored_vids/`
+directly beside its scripts. The [1.x copy tool](#copy-a-betasuite-1x-installation)
+expects a BetaSuite tree with `resources/` and `output/`. For an upstream
+installation, set up the current checkout and copy the media you want to
+process into the resolved `uncensored_vids` or `uncensored_pics` folders.
+Keep the old results and caches with that installation.
 
-| | Upstream 0.2.4 | This fork |
-|---|---|---|
-| Python | 3.9 | 3.12 |
-| CUDA / cuDNN | 11.4 / 8.2.2, installed system-wide from NVIDIA | 12 / 9, installed into the venv by pip |
-| Platforms | Windows | Linux and Windows |
-| ffmpeg | `InstallFolder/ffmpeg/` | anywhere on `PATH` |
-| Model folder | `InstallFolder/model/` | `resources/model/` |
-| Default model | RetinaNet v2 | NudeNet v3.4 320n (RetinaNet still supported) |
-| Input folders | `InstallFolder/uncensored_vids/` etc. | `resources/uncensored_vids/` etc. |
-| Output and hashes | `censored_vids/`, `vid_hashes/` etc. | all under `output/` |
-
-To migrate: move your old `model/detector_v2_default_checkpoint.onnx`
-into `resources/model/`, move `uncensored_*` folders into `resources/`,
-and run setup. Old hash/cache folders aren't reused; the cache format
-changed.
-
-You can uninstall CUDA 11.4 and cuDNN 8 afterwards if nothing else on
-the machine needs them. They aren't used.
+If you want to use RetinaNet, see [Models](#6-models) for the supported
+filename and pinned model check. You can copy an existing model into the
+resolved model directory for verification. Use the current project's
+Python and FFmpeg setup to run the new checkout.
 
 ## Troubleshooting setup
 
@@ -593,16 +626,23 @@ copy. Run `bash setup.sh`, or `chmod +x setup.sh`.
 
 **`INVALID_PROTOBUF` / "Protobuf parsing failed" loading a model.** The
 file is almost always a saved web page from a redirected download.
-`python3 tools/setup/fetch_models.py` moves it aside to `<name>.bad`
+`python tools/setup/fetch_models.py` moves it aside to `<name>.bad`
 and downloads the right file.
 
 **`reverse['person_windows'] is on but the person model ... is missing`.**
 The person-model download didn't finish or that backend was not chosen.
-Re-run setup (or `python3 tools/setup/fetch_models.py --person-backends
+Re-run setup (or `python tools/setup/fetch_models.py --person-backends
 <backend>`), or install it from the app's Models page, and read
 `setup.log`, or `fetch_models.log` when run by hand, for the step that
 failed. The download needs access to github.com. Reverse mode also
 runs without person windows if you set `reverse['person_windows']['enabled'] = False`.
+
+**Missing media, models, or settings after setup.** Run `python tools/lib/where.py`
+from the same terminal to see which layout and folders the tools are using.
+Check `BETASUITE_DATA_ROOT` and the per-kind overrides, then use
+`python tools/setup/local_config.py show` to find the active settings file.
+For an older tree, use the [copy migration](#copy-a-betasuite-1x-installation) or
+[opt in to the 1.x layout](#use-the-1x-layout-in-place).
 
 **Anything else.** `setup.log` has the full output of every command the
 script ran. Re-run with `--log-level debug` (`-LogLevel debug`) to see
