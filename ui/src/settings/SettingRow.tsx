@@ -27,6 +27,7 @@ export function SettingRow( { row, data, onHelp, fixedPath }: SettingRowProps ) 
   const section = useRef<HTMLElement>( null );
   const destination = useContext( SettingLink )?.destination;
   const guidanceId = `${inputId}-guidance`;
+  const statusId = `${inputId}-status`;
   const choices = useMemo( () => ( row.pattern ? instances( data.schema, [ ...data.values.keys(), ...draft.reviewedKeys() ], entry.path ) : [ entry.path ] ),
     [ row.pattern, data, entry.path, draft ] );
   const chosen = fixedPath ?? draft.instances.get( entry.path )
@@ -99,10 +100,11 @@ export function SettingRow( { row, data, onHelp, fixedPath }: SettingRowProps ) 
         </label>
       )}
       {facts !== null && (
-        <p className={`setting-note label-status ${facts.status.kind}`}>
+        <p id={statusId} className={`setting-note label-status ${facts.status.kind}`}>
           {labelStatusText( facts )}
           {facts.offBy !== null && <> {t( 'settings.label.off', { parent: facts.offBy } )}</>}
-          {facts.unused && <> {t( 'settings.label.unused', { label: labelName( facts.label ) } )}</>}
+          {!facts.hasVisualRole && <> {t( 'settings.label.no_direct_censor', { label: labelName( facts.label ) } )}</>}
+          {!facts.hasVisualRole && facts.key === 'min_prob' && facts.status.kind === 'in_effect' && <> {t( 'settings.label.cutoff_evidence' )}</>}
         </p>
       )}
       {facts !== null && data.labels.get( facts.label )?.unavailable !== undefined && (
@@ -120,7 +122,7 @@ export function SettingRow( { row, data, onHelp, fixedPath }: SettingRowProps ) 
             value={shown}
             path={path}
             inputId={inputId}
-            descriptionId={guidanceId}
+            descriptionId={facts === null ? guidanceId : [ guidanceId, statusId ].join( ' ' )}
             disabled={draft.locked || locked}
             invalid={draft.invalid.get( path )}
             onInvalid={input => { draft.incomplete( path, input ); }}

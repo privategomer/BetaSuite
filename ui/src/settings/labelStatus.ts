@@ -2,6 +2,7 @@
 // resolution (config.get labels: true). The page never works out tiers
 // itself: it reads which layer won, which do not apply, and why.
 import { hasMessage, msgKey, t } from '../i18n/format';
+import { labelName } from '../i18n/labels';
 import type { ChainLayer, LabelView } from './api';
 import { segments } from './model';
 
@@ -18,7 +19,7 @@ export interface LabelFacts {
   readonly value: unknown;
   readonly status: LabelStatus;
   readonly offBy: string | null;
-  readonly unused: boolean;
+  readonly hasVisualRole: boolean;
 }
 
 // pattern is the registry path (with <label>), path one instance of it.
@@ -46,7 +47,7 @@ export function labelFacts( pattern: string, path: string, labels: ReadonlyMap<s
   } else {
     status = { kind: 'not_set', uses: field.source };
   }
-  return { label, key, value: field.value, status, offBy: field.off ?? null, unused: !view.rendered && !view.window };
+  return { label, key, value: field.value, status, offBy: field.off ?? null, hasVisualRole: view.rendered || view.window };
 }
 
 // A value no setting supplies, worded for the keys whose fallback is more
@@ -63,7 +64,7 @@ export function labelStatusText( facts: LabelFacts ): string {
   const { status } = facts;
   switch ( status.kind ) {
     case 'in_effect':
-      return t( 'settings.label.in_effect', { label: facts.label } );
+      return t( 'settings.label.in_effect', { label: labelName( facts.label ) } );
     case 'overridden':
       return t( 'settings.label.overridden', { source: sourceText( status.by, facts.key ) } );
     case 'not_set':

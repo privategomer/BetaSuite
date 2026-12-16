@@ -419,6 +419,16 @@ test( 'suppression edits use the resolved cutoff row and retain untouched single
   const input = cutoffRow.querySelector<HTMLInputElement>( 'input[type="number"]' )!;
   Object.assign( input, { scrollIntoView: vi.fn() } );
   expect( document.activeElement ).toBe( input );
+  const checkStatus = () => {
+    const status = cutoffRow.querySelector( '.label-status' )!;
+    expect( status.textContent ).not.toContain( 'settings are not used' );
+    expect( status.textContent ).toContain( 'In effect for Covered breasts.' );
+    expect( status.textContent ).toContain( 'No censor is applied directly to Covered breasts.' );
+    expect( status.textContent ).toContain( 'This cutoff can still affect suppression, reverse mode triggers, or other rules that use this part as evidence.' );
+    expect( input.getAttribute( 'aria-describedby' )?.split( ' ' ) ).toContain( status.id );
+  };
+  expect( input.value ).toBe( '0.4' );
+  checkStatus();
   await change( input, '0.6' );
   await checkEdits();
   await click( button( host, 'Apply' ) );
@@ -431,6 +441,9 @@ test( 'suppression edits use the resolved cutoff row and retain untouched single
     },
   } } ) );
   expect( local.get( cutoff ) ).toBe( 0.6 );
+  await click( button( suppression, 'Edit Covered breasts cutoff' ) );
+  expect( input.value ).toBe( '0.6' );
+  checkStatus();
 } );
 
 test( 'a draft reverse cutoff links to its exact settings tab and keeps the pending rule', async () => {
@@ -474,10 +487,68 @@ test( 'a draft reverse cutoff links to its exact settings tab and keeps the pend
   const input = cutoffRow.querySelector<HTMLInputElement>( 'input[type="number"]' )!;
   expect( document.activeElement ).toBe( input );
   expect( input.value ).toBe( '0.55' );
+  const status = cutoffRow.querySelector( '.label-status' );
+  expect( status?.textContent ).toBe( 'In effect for Covered breasts.' );
   Object.assign( input, { scrollIntoView: vi.fn() } );
   await click( button( host, 'Discard' ) );
   expect( local.size ).toBe( 0 );
   expect( host.querySelector( '.draft-actions' ) ).toBeNull();
+} );
+
+test.each( [ false, true ] )( 'cutoff and look guidance reflect direct censoring (%s)', async ( rendered ) => {
+  const cutoffPattern = 'detector_backend.<backend>.item_overrides.<label>.min_prob';
+  const lookPattern = 'item_overrides.<label>.censor_shape';
+  const cutoff = 'detector_backend.nudenet_v3.item_overrides.covered_breast.min_prob';
+  const look = 'item_overrides.covered_breast.censor_shape';
+  const { handlers } = settingsFixture( { [ cutoff ]: 0.4, [ look ]: 'box' }, [ {
+    label: 'covered_breast', rendered, window: false, available: true,
+    triggers_effect: true, triggers_detection: true, triggers_retained: false,
+    fields: {
+      min_prob: { value: 0.4, source: cutoff, chain: [ { source: cutoff, value: 0.4, wins: true } ] },
+      censor_shape: { value: 'box', source: look, chain: [ { source: look, value: 'box', wins: true } ] },
+    },
+  } ] );
+  const host = await allSettings( handlers, cutoffPattern );
+  const cutoffRow = row( host, cutoffPattern );
+  await change( cutoffRow.querySelector<HTMLSelectElement>( '.setting-instance select' )!, cutoff );
+  const cutoffStatus = cutoffRow.querySelector( '.label-status' )?.textContent;
+  if ( rendered ) {
+    expect( cutoffStatus ).toBe( 'In effect for Covered breasts.' );
+  } else {
+    expect( cutoffStatus ).toContain( 'reverse mode triggers' );
+  }
+  await change( host.querySelector<HTMLInputElement>( 'input[type="search"]' )!, lookPattern );
+  const lookRow = row( host, lookPattern );
+  await change( lookRow.querySelector<HTMLSelectElement>( '.setting-instance select' )!, look );
+  expect( lookRow.querySelector( '.label-status' )?.textContent )
+    .toBe( rendered ? 'In effect for Covered breasts.' : 'In effect for Covered breasts. No censor is applied directly to Covered breasts.' );
+} );
+
+test( 'only the cutoff winner can claim an effect when other thresholds are saved', async () => {
+  const backendPattern = 'detector_backend.<backend>.item_overrides.<label>.min_prob';
+  const variantPattern = 'detector_backend.nudenet_v3.variants.<model_variant>.item_overrides.<label>.min_prob';
+  const backend = 'detector_backend.nudenet_v3.item_overrides.covered_breast.min_prob';
+  const winner = 'detector_backend.nudenet_v3.variants.320n.item_overrides.covered_breast.min_prob';
+  const inactive = 'detector_backend.nudenet_v3.variants.640m.item_overrides.covered_breast.min_prob';
+  const { handlers } = settingsFixture( { [ backend ]: 0.4, [ winner ]: 0.5, [ inactive ]: 0.6 }, [ {
+    label: 'covered_breast', rendered: false, window: false, available: true,
+    fields: { min_prob: { value: 0.5, source: winner, chain: [
+      { source: backend, value: 0.4 }, { source: winner, value: 0.5, wins: true },
+      { source: inactive, value: 0.6, inactive: 'variant_not_selected' },
+    ] } },
+  } ] );
+  const host = await allSettings( handlers, backendPattern );
+  const backendRow = row( host, backendPattern );
+  await change( backendRow.querySelector<HTMLSelectElement>( '.setting-instance select' )!, backend );
+  const status = ( setting: ParentNode ) => setting.querySelector( '.label-status' )?.textContent;
+  expect( status( backendRow ) ).toBe( `Not in effect: ${winner} is used instead. No censor is applied directly to Covered breasts.` );
+  await change( host.querySelector<HTMLInputElement>( 'input[type="search"]' )!, variantPattern );
+  const variantRow = row( host, variantPattern );
+  const instances = variantRow.querySelector<HTMLSelectElement>( '.setting-instance select' )!;
+  await change( instances, inactive );
+  expect( status( variantRow ) ).toBe( 'Not used: this is for a model variant that is not selected. No censor is applied directly to Covered breasts.' );
+  await change( instances, winner );
+  expect( status( variantRow ) ).toContain( 'This cutoff can still affect suppression' );
 } );
 
 test( 'suppression add, move and remove keep target-specific removals and reject invalid drafts', async () => {
