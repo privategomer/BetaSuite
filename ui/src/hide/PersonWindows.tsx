@@ -18,10 +18,11 @@ interface PersonWindowsProps {
   readonly on: boolean;
   readonly evidence?: string;
   readonly disabled: boolean;
+  readonly onFocus?: ( field: HTMLInputElement ) => void;
   readonly onChange: ( on: boolean ) => void;
 }
 
-export function PersonWindows( { on, evidence, disabled, onChange }: PersonWindowsProps ) {
+export function PersonWindows( { on, evidence, disabled, onFocus, onChange }: PersonWindowsProps ) {
   const id = useId();
   const events = useModelEvents();
   const [ models, setModels ] = useState<ModelsList | null>( null );
@@ -82,6 +83,7 @@ export function PersonWindows( { on, evidence, disabled, onChange }: PersonWindo
       <div className="person-windows-controls">
         <label className="person-windows-switch">
           <input type="checkbox" checked={on} disabled={disabled} aria-describedby={`${id}-about`}
+            onFocus={event => { onFocus?.( event.currentTarget ); }}
             onChange={( event ) => { toggle( event.target.checked ); }} />
           <span>{t( 'hide.person.switch' )}</span>
         </label>

@@ -217,6 +217,34 @@ test( 'only a direct frame edit reveals its focused field, leaving later scroll 
   expect( reveal ).toHaveBeenCalledTimes( 2 );
 } );
 
+test( 'a person switch clipped during focus is revealed without scrolling after focus leaves', async () => {
+  const { host } = await openHide( 'nudenet_v3', { 'reverse.enabled': true } );
+  const scroller = host.querySelector<HTMLElement>( '.hide-scroll' )!;
+  const person = host.querySelector<HTMLInputElement>( '.person-windows-switch input' )!;
+  const label = person.closest( 'label' )!;
+  const help = button( host.querySelector( '.hide-frame' )!, 'Learn more' );
+  const reveal = vi.fn();
+  label.scrollIntoView = reveal;
+  scroller.getBoundingClientRect = () => new DOMRect( 0, 0, 720, 320 );
+  let top = 100;
+  label.getBoundingClientRect = () => new DOMRect( 10, top, 200, 36 );
+  person.getBoundingClientRect = () => new DOMRect( 10, top, 20, 20 );
+
+  await act( () => { person.focus(); } );
+  expect( document.activeElement ).toBe( person );
+  expect( reveal ).not.toHaveBeenCalled();
+  // A native focus can finish positioning the page after the focus event.
+  top = 330;
+  await act( () => { vi.advanceTimersToNextFrame(); } );
+  expect( reveal ).toHaveBeenCalledExactlyOnceWith( { block: 'center', inline: 'nearest' } );
+
+  await act( () => { person.blur(); top = 100; person.focus(); help.focus(); } );
+  top = -40;
+  await act( () => { vi.advanceTimersToNextFrame(); } );
+  expect( document.activeElement ).toBe( help );
+  expect( reveal ).toHaveBeenCalledTimes( 1 );
+} );
+
 test( 'a failed person download puts retry beside the checked switch and keeps the explanation', async () => {
   const models = modelsFixture();
   const install = vi.fn( () => ( { id: defaultPerson, queued: true } ) );

@@ -3,7 +3,7 @@
 // Its fields come from the engine's style schema (config.schema styles), so
 // a new field appears without changing the form. What to hide shares
 // its existing tile render. Standalone editors request their own sample.
-import { useId, useState } from 'react';
+import { useContext, useId, useState } from 'react';
 import { t } from '../i18n/format';
 import { fieldStartingPoint, friendlyName, numericLimits, validValues } from '../settings/guidance';
 import { settingLabel, settingTip } from '../settings/text';
@@ -14,6 +14,7 @@ import type { PreviewRequest } from './api';
 import { ART_STYLE_PATH, DEFAULT_ART_STYLE, figureItem, tileItem } from './model';
 import { Comparison, type Sample } from './Comparison';
 import { StickerSources } from './StickerSources';
+import { hasExplicitSources, ManageStickerButton, StickerChooser } from './TaggedStickers';
 import { usePreviews } from './usePreviews';
 
 type Style = Readonly<Record<string, unknown>>;
@@ -201,12 +202,13 @@ function inheritedValue( name: string, type: string, props: EditorProps ): strin
   return t( 'hide.editor.inherits', { value, scope } );
 }
 
-export function StyleEditor( props: EditorProps & { readonly sample?: Sample } ) {
+export function StyleEditor( props: EditorProps & { readonly sample?: Sample; readonly stickerLabel?: string } ) {
   const { schema, value, onChange, disabled, entry } = props;
   const variant = variantOf( entry.kind, schema );
   const styles = value === undefined || value === null ? [ variant.fresh ] : stylesOf( value );
   const many = Array.isArray( value ) || styles.length > 1;
   const common = schema.styles.common;
+  const chooser = useContext( StickerChooser );
 
   const emit = ( next: Style[] ) => {
     onChange( next.length === 1 && !many ? next[ 0 ] : next );
@@ -238,6 +240,12 @@ export function StyleEditor( props: EditorProps & { readonly sample?: Sample } )
   const folderField = own[ 'dir' ];
   const imagesField = own[ 'images' ];
   const stickerSources = type === 'sticker' && folderField?.kind === 'path' && imagesField?.kind === 'paths';
+  const explicit = stickerSources && hasExplicitSources( style );
+  const convert = () => {
+    emit( styles.map( ( item, at ) => at === index
+      ? Object.fromEntries( Object.entries( item ).filter( ( [ key ] ) => key !== 'dir' && key !== 'images' ) )
+      : item ) );
+  };
   const fields = Object.keys( own ).filter( name => !stickerSources || ( name !== 'dir' && name !== 'images' ) );
   const names = [ ...fields, ...variant.common, ...( many ? [ 'weight' ] : [] ) ];
   const advanced = names.filter( name => ADVANCED.has( name ) );
@@ -288,11 +296,22 @@ export function StyleEditor( props: EditorProps & { readonly sample?: Sample } )
               </select>
             </div>
           )}
-          {stickerSources && (
+          {stickerSources && chooser === null && (
             <StickerSources key={`${props.path ?? entry.path}:${index}`} folderField={folderField} imagesField={imagesField}
               directory={style[ 'dir' ]} images={style[ 'images' ]} disabled={disabled} baseline={props.context.baseline}
               revision={JSON.stringify( [ value, props.context.overrides, props.context.resets ] )}
               onFolder={next => { setField( index, 'dir', next ); }} onImages={next => { setField( index, 'images', next ); }} />
+          )}
+          {stickerSources && chooser !== null && (
+            <div className="style-field">
+              <p className="hide-hint">{explicit ? t( 'hide.sticker.explicit' ) : t( 'hide.sticker.uses_tags' )}</p>
+              {explicit && props.stickerLabel !== undefined && <button type="button" disabled={disabled} onClick={convert}>
+                {t( 'hide.sticker.convert' )}
+              </button>}
+              {props.stickerLabel !== undefined && chooser.manage !== undefined && (
+                <ManageStickerButton label={props.stickerLabel} manage={chooser.manage} disabled={disabled} />
+              )}
+            </div>
           )}
           {names.filter( name => !ADVANCED.has( name ) ).map( control )}
           {advanced.length > 0 && (

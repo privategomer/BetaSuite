@@ -65,6 +65,27 @@ export function App( { startup }: AppProps ) {
   const [ photo, setPhoto ] = useState<LibraryPhotoSession | null>( null );
   const [ playback, setPlayback ] = useState<{ origin: PlaybackOrigin; viewer: 'player' | 'photo' } | null>( null );
   const [ closingRun, setClosingRun ] = useState( false );
+  const [ stickerOrigin, setStickerOrigin ] = useState<{ label: string; opener: HTMLButtonElement } | null>( null );
+  const [ stickerVisit, setStickerVisit ] = useState( 0 );
+  const [ managingStickers, setManagingStickers ] = useState( false );
+  const returnFocus = useRef<HTMLButtonElement | null>( null );
+  const manageStickers = useCallback( ( label: string, opener: HTMLButtonElement ) => {
+    setStickerOrigin( { label, opener } );
+    setView( 'stickers' );
+  }, [] );
+  const returnToLook = () => {
+    if ( stickerOrigin === null || managingStickers ) { return; }
+    returnFocus.current = stickerOrigin.opener;
+    setStickerVisit( visit => visit + 1 );
+    setView( 'what_to_hide' );
+    setStickerOrigin( null );
+  };
+  useLayoutEffect( () => {
+    if ( view === 'what_to_hide' && returnFocus.current !== null ) {
+      returnFocus.current.focus();
+      returnFocus.current = null;
+    }
+  }, [ view ] );
   const updates = useReleaseUpdates( startup?.native_updates === true );
   useBackground();
   useAppIcon();
@@ -99,11 +120,17 @@ export function App( { startup }: AppProps ) {
   }, [ help ] );
   const prompt = usePrompt();
   const go = ( target: View ) => {
+    if ( managingStickers ) { return; }
+    if ( target === 'what_to_hide' && stickerOrigin !== null ) {
+      returnToLook();
+      return;
+    }
     if ( target !== view ) {
       protect( 'leave', () => {
         if ( target === 'library' ) { setLibraryVisited( true ); }
         if ( view === 'library' ) { setPlayback( null ); }
         if ( view === 'photo' ) { setPhoto( null ); }
+        setStickerOrigin( null );
         setView( target );
       } );
     }
@@ -131,7 +158,8 @@ export function App( { startup }: AppProps ) {
   }, [] );
 
   const tab = ( id: View, label: string ) => (
-    <button type="button" className="nav-tab" aria-current={view === id ? 'page' : undefined} onClick={() => { go( id ); }}>
+    <button type="button" className="nav-tab" disabled={managingStickers}
+      aria-current={view === id ? 'page' : undefined} onClick={() => { go( id ); }}>
       {label}
     </button>
   );
@@ -175,9 +203,11 @@ export function App( { startup }: AppProps ) {
         {libraryVisited && <LibraryView active={view === 'library'} returnOrigin={view === 'library' ? playback?.origin ?? null : null}
           onPlay={play} onViewPhoto={viewPhoto} onHelp={onHelp} refreshMs={startup?.measure_library_scroll ?? null} />}
         {view === 'photo' && photo !== null && <LibraryPhotoViewer session={photo} onClose={() => { go( 'library' ); }} />}
-        {view === 'what_to_hide' && <WhatToHide onHelp={onHelp} />}
+        {( view === 'what_to_hide' || stickerOrigin !== null ) &&
+          <WhatToHide onHelp={onHelp} active={view === 'what_to_hide'} visit={stickerVisit} onManageStickers={manageStickers} />}
         {view === 'models' && <ModelsView />}
-        {view === 'stickers' && <StickersView />}
+        {view === 'stickers' && <StickersView onBusyChange={setManagingStickers}
+          returnToLook={stickerOrigin === null ? undefined : { label: stickerOrigin.label, back: returnToLook }} />}
         {view === 'performance' && <PerformanceView />}
         {view === 'storage' && <StorageView />}
         {view === 'settings' && <SettingsView onHelp={onHelp} />}

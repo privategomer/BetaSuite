@@ -1430,6 +1430,25 @@ button.link {
   align-self: start;
 }
 
+.tagged-stickers {
+  min-inline-size: 0;
+}
+
+.tagged-sticker-samples {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.25rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.tagged-sticker-samples .sticker-thumbnail,
+.tagged-sticker-samples .sticker-thumbnail img {
+  height: 2.75rem;
+  overflow: hidden;
+}
+
 .hide-tile-note {
   margin: 0;
   font-size: 0.8rem;

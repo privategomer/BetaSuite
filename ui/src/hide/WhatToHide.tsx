@@ -6,7 +6,7 @@
 // Tiles force the background on to demonstrate the selected role.
 //
 // Figures, tiles, reverse controls and registry rows share one draft.
-import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
+import { useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import type { OpenHelp } from '../help/location';
 import { t, hasMessage, msgKey } from '../i18n/format';
 import { DraftBar } from '../settings/DraftBar';
@@ -30,12 +30,14 @@ import {
 import { PersonWindows } from './PersonWindows';
 import { ReverseSummary } from './ReverseSummary';
 import { StyleEditor } from './StyleEditor';
+import { hasExplicitSources, ManageStickerButton, StickerChooser, stickerStyles, TaggedStickers, useStickerSets, type ManageStickers } from './TaggedStickers';
 import { usePreviews, type Drawn } from './usePreviews';
 
 // kept: the user already had a choice, so nothing was written.
 export type FirstRunAnswer = 'chosen' | 'skipped' | 'kept';
 const VIEWS: readonly View[] = [ 'front', 'back' ];
 const CUSTOM = '';
+const STICKERS = 'stickers';
 type Mode = 'normal' | 'reverse';
 
 function presetName( preset: Preset ): string {
@@ -162,7 +164,16 @@ interface TileProps {
 function Tile( { label, index, active, drawn, missing, on, role, triggers, onTrigger, onClear, style, presets, unavailable, onToggle, onPreset, customize, onFocusTile, onKey }: TileProps ) {
   const id = useId();
   const name = labelName( label.id );
-  const preset = matchingPreset( style, presets );
+  const stickers = stickerStyles( style );
+  const explicit = stickers.some( hasExplicitSources );
+  const tagged = stickers.some( item => !hasExplicitSources( item ) );
+  const chooser = useContext( StickerChooser );
+  const sets = chooser?.sets;
+  const hasEligible = chooser?.manage === undefined || ( sets != null && sets !== 'failed' && sets.has( label.id ) );
+  const choices = presets.filter( item => item.id !== STICKERS || ( !explicit && hasEligible ) );
+  const preset = matchingPreset( style, choices );
+  const taggedLook = tagged && !Array.isArray( style );
+  const currentLook = taggedLook ? STICKERS : preset?.id ?? CUSTOM;
   const why = unavailable !== undefined ? `${id}-why` : undefined;
   // Only censored parts use their own look.
   const choice = ( key: 'trigger' | 'censor' | 'clear', checked: boolean, update: ( checked: boolean ) => void ) => {
@@ -181,7 +192,13 @@ function Tile( { label, index, active, drawn, missing, on, role, triggers, onTri
     );
   };
   const showLook = role === undefined || role === 'hide';
+  const selectedCensor = role === undefined ? on : role === 'hide';
   const stateClass = role === undefined ? ( on ? ' on' : '' ) : ` role-${role}`;
+  const statusId = tagged && chooser !== null ? `${id}-stickers` : undefined;
+  const manage = showLook && chooser?.manage !== undefined && ( selectedCensor || stickers.length > 0 ) && unavailable === undefined
+    ? <ManageStickerButton label={label.id} manage={chooser.manage} tabIndex={active ? 0 : -1}
+        onFocus={() => { onFocusTile( index ); }} countId={statusId} />
+    : null;
   return (
     <div className={`hide-tile${stateClass}${unavailable !== undefined ? ' unavailable' : ''}`} data-label={label.id}>
       {role !== undefined && <strong>{name}</strong>}
@@ -222,28 +239,36 @@ function Tile( { label, index, active, drawn, missing, on, role, triggers, onTri
           <span>{t( 'hide.tile.look' )}</span>
           <select
             tabIndex={active ? 0 : -1}
-            value={preset?.id ?? CUSTOM}
+            value={currentLook}
             aria-disabled={unavailable !== undefined}
             aria-describedby={why}
+            data-sticker-count={statusId}
             onFocus={() => { onFocusTile( index ); }}
             onChange={( event ) => {
               if ( unavailable !== undefined ) {
                 return;
               }
-              const chosen = presets.find( ( item ) => item.id === event.target.value );
+              const chosen = choices.find( ( item ) => item.id === event.target.value );
               if ( chosen !== undefined ) {
                 onPreset( chosen );
               }
             }}
           >
-            {presets.map( ( item ) => <option key={item.id} value={item.id}>{presetName( item )}</option> )}
-            {preset === null && <option value={CUSTOM} disabled>{t( 'hide.look.custom' )}</option>}
+            {choices.map( ( item ) => <option key={item.id} value={item.id}>{presetName( item )}</option> )}
+            {taggedLook && !choices.some( item => item.id === STICKERS ) &&
+              <option value={STICKERS} disabled>{t( 'look.preset.stickers' )}</option>}
+            {currentLook === CUSTOM && <option value={CUSTOM} disabled>{t( 'hide.look.custom' )}</option>}
           </select>
         </label>
       )}
+      {showLook && chooser !== null && tagged
+        ? <TaggedStickers sets={chooser.sets} label={label.id} retry={chooser.retry} statusId={statusId}>{manage}</TaggedStickers>
+        : manage}
+      {selectedCensor && active && !tagged && chooser?.manage !== undefined && sets === 'failed' &&
+        <TaggedStickers sets={sets} label={label.id} retry={chooser.retry} />}
       {customize && unavailable === undefined && (
         <button type="button" className="link tile-customize" tabIndex={active ? 0 : -1}
-          aria-label={t( 'hide.customize.go', { label: name } )} onClick={customize}>{t( 'hide.customize' )}</button>
+          aria-label={t( 'hide.customize.go', { label: name } )} onClick={customize}>{t( 'hide.customize.appearance' )}</button>
       )}
       {unavailable !== undefined && <p id={why} className="hide-tile-note">{unavailableText( unavailable )}</p>}
     </div>
@@ -253,6 +278,8 @@ function Tile( { label, index, active, drawn, missing, on, role, triggers, onTri
 interface ScreenProps {
   readonly data: Editing;
   readonly onHelp: OpenHelp;
+  readonly visible?: boolean;
+  readonly stickerRefresh?: string;
   // The first run's version: no unsaved-changes guard, no mode switch, no
   // "More" fold, and Done and Skip instead of Apply. onDone runs once the
   // answer is written.
@@ -266,7 +293,34 @@ const REVERSE_SHOWN = [ REVERSE_PATH, CENSORED_PATH, FRAME_STYLE_PATH, PERSON_WI
     return [ path, path.replace( '.censor_style', '.censor_shape' ) ];
   } ) ];
 
-function Screen( { data, onHelp, firstRun }: ScreenProps ) {
+function revealField( field: HTMLElement ) {
+  const bounds = field.getBoundingClientRect();
+  const port = field.closest( '.hide-scroll' )?.getBoundingClientRect();
+  if ( port && ( bounds.top < port.top || bounds.bottom > port.bottom ) ) {
+    field.scrollIntoView( { block: 'center', inline: 'nearest' } );
+  }
+}
+
+function revealTileControl( field: HTMLElement ) {
+  const target = field.closest( 'label' ) ?? field;
+  const count = document.getElementById( field.dataset[ 'stickerCount' ] ?? '' );
+  const scroll = target.closest<HTMLElement>( '.hide-scroll' );
+  if ( scroll && count?.classList.contains( 'tagged-sticker-count' ) ) {
+    const port = scroll.getBoundingClientRect();
+    const fieldBounds = target.getBoundingClientRect();
+    const countBounds = count.getBoundingClientRect();
+    const top = Math.min( fieldBounds.top, countBounds.top );
+    const bottom = Math.max( fieldBounds.bottom, countBounds.bottom );
+    // Keep the count and focus together when both fit in the scrollport.
+    if ( bottom - top <= port.height ) {
+      scroll.scrollTop += Math.min( 0, top - port.top ) + Math.max( 0, bottom - port.bottom );
+      return;
+    }
+  }
+  revealField( target );
+}
+
+function Screen( { data, onHelp, firstRun, visible = true, stickerRefresh }: ScreenProps ) {
   const { draft } = data;
   const pending = draft.reviewed;
   const labels = useMemo( () => labelsOf( data ), [ data ] );
@@ -297,21 +351,22 @@ function Screen( { data, onHelp, firstRun }: ScreenProps ) {
   const selected = ordered[ active ]?.id;
   const [ side, setSide ] = useState<View>( 'front' );
 
-  const revealField = ( field: HTMLElement ) => {
-    const bounds = field.getBoundingClientRect();
-    const port = field.closest( '.hide-scroll' )?.getBoundingClientRect();
-    if ( port && ( bounds.top < port.top || bounds.bottom > port.bottom ) ) {
-      field.scrollIntoView( { block: 'center', inline: 'nearest' } );
-    }
+  const revealReverseControl = ( field: HTMLElement ) => {
+    const target = field.closest( 'label' ) ?? field;
+    revealField( target );
+    // WebKit can finish positioning native focus after the focus event.
+    requestAnimationFrame( () => {
+      if ( document.activeElement === field ) { revealField( target ); }
+    } );
   };
   // Tab can reach a tile as the review bar appears. WebKit places
   // native focus after the focus event, so reveal the label on layout.
   useLayoutEffect( () => {
     const field = document.activeElement;
     if ( field instanceof HTMLElement && grid.current?.contains( field ) ) {
-      revealField( field.closest( 'label' ) ?? field );
+      revealTileControl( field );
     }
-  }, [ pending, draft.effective, focused ] );
+  }, [ pending, draft.effective, focused, stickerRefresh ] );
   // Only reveal the frame field on the edit itself, never on a later dry run.
   const frameEdit = pending[ FRAME_STYLE_PATH ];
   useLayoutEffect( () => {
@@ -384,8 +439,8 @@ function Screen( { data, onHelp, firstRun }: ScreenProps ) {
     return out;
   }, [ artStyle, sex, dress, labels, styleChoices, mode ] );
   const baseline = draft.saved ?? undefined;
-  const previews = usePreviews( requests, values, true, resets, baseline );
-  const sample = ( id: string ) => ( { id, request: requests.get( id ) as PreviewRequest, proposed: previews, baseline } );
+  const previews = usePreviews( requests, values, visible, resets, baseline, stickerRefresh );
+  const sample = ( id: string ) => ( { id, request: requests.get( id ) as PreviewRequest, proposed: previews, baseline, refresh: stickerRefresh } );
 
   // With labels and frame omitted, the engine decides what is visible
   // from each side's own switches and trigger rules, including empty lists.
@@ -522,7 +577,7 @@ function Screen( { data, onHelp, firstRun }: ScreenProps ) {
         <section className="hide-reverse" aria-labelledby="hide-reverse-title">
           <h3 id="hide-reverse-title">{t( 'hide.reverse.title' )}</h3>
           {frameEntry !== undefined && (
-            <div className="hide-frame" ref={frame} onFocusCapture={event => { revealField( event.target ); }}>
+            <div className="hide-frame" ref={frame} onFocusCapture={event => { revealReverseControl( event.target ); }}>
               <h4 id={`${frameEditorId}-title`}>{t( 'hide.reverse.frame' )}</h4>
               <p className="hide-hint">{t( 'hide.reverse.frame_about' )}</p>
               <StyleEditor entry={frameEntry} schema={data.schema} context={editorContext} value={current( FRAME_STYLE_PATH )}
@@ -533,6 +588,7 @@ function Screen( { data, onHelp, firstRun }: ScreenProps ) {
           )}
           <PersonWindows on={current( PERSON_WINDOWS_PATH ) === true} disabled={applying}
             evidence={confidence( data, 'reverse.person_windows.evidence_min_prob' )}
+            onFocus={revealReverseControl}
             onChange={( on ) => { log.info( `what to hide: person windows ${on ? 'on' : 'off'} (pending)` ); change( PERSON_WINDOWS_PATH, on ); }} />
           <SettingActions data={data} path={PERSON_WINDOWS_PATH} onHelp={onHelp} />
           <SettingsFold screen="reverse" data={data} onHelp={onHelp} omit={REVERSE_SHOWN} folded />
@@ -594,7 +650,7 @@ function Screen( { data, onHelp, firstRun }: ScreenProps ) {
           <div ref={grid} onFocusCapture={event => {
             const field = event.target;
             requestAnimationFrame( () => {
-              if ( document.activeElement === field ) { revealField( field.closest( 'label' ) ?? field ); }
+              if ( document.activeElement === field ) { revealTileControl( field ); }
             } );
           }}>
             {groups.map( ( group ) => (
@@ -664,17 +720,34 @@ function Screen( { data, onHelp, firstRun }: ScreenProps ) {
   );
 }
 
-export function WhatToHide( { onHelp }: { onHelp: OpenHelp } ) {
+export function WhatToHide( { onHelp, active = true, visit = 0, onManageStickers }: {
+  onHelp: OpenHelp; active?: boolean; visit?: number; onManageStickers?: ManageStickers;
+} ) {
   const { data, draft } = useSettings();
+  const stickers = useStickerSets( active && onManageStickers !== undefined, visit );
+  const previousVisit = useRef( visit );
+  useEffect( () => {
+    if ( previousVisit.current !== visit ) {
+      previousVisit.current = visit;
+      // Migration can write saved styles. Reload through the existing draft so
+      // the new baseline keeps every pending edit and the current part.
+      void draft.reload();
+    }
+  }, [ draft, visit ] );
+  const sets = stickers.sets;
+  const refresh = JSON.stringify( [ visit, sets === null || sets === 'failed'
+    ? sets : [ ...sets ].map( ( [ label, rows ] ) => [ label, rows.map( row => row.hash ) ] ) ] );
   return (
-    <section className="view hide-view" aria-labelledby="hide-title">
+    <section className="view hide-view" aria-labelledby="hide-title" hidden={!active} inert={!active}>
       <div className="hide-scroll">
         <h2 id="hide-title" className="hide-title">{t( 'hide.title' )}</h2>
         {data === null
           ? (
             draft.loadError === null && <p className="settings-wait" role="status">{t( 'settings.loading' )}</p>
           )
-          : <Screen data={data} onHelp={onHelp} />}
+          : <StickerChooser.Provider value={{ ...stickers, manage: onManageStickers }}>
+              <Screen data={data} onHelp={onHelp} visible={active} stickerRefresh={refresh} />
+            </StickerChooser.Provider>}
       </div>
       <DraftBar draft={draft} />
     </section>

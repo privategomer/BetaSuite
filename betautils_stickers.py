@@ -376,7 +376,7 @@ class Library:
             tags.setdefault( row['hash'], [] ).append( row['label'] )
         return tags
 
-    def list( self, label=None ):
+    def list( self, label=None, *, include_eligibility=False ):
         """Every sticker, oldest first, or those tagged for label."""
         if label is None:
             rows = self.store.read( 'SELECT * FROM stickers ORDER BY added, hash' )
@@ -384,7 +384,11 @@ class Library:
             rows = self.store.read( 'SELECT s.* FROM stickers s JOIN sticker_tags t ON t.hash = s.hash'
                                     ' WHERE t.label = ? ORDER BY s.added, s.hash', ( label, ) )
         tags = self._tags()
-        return [ self._out( row, tags ) for row in rows ]
+        records = [ self._out( row, tags ) for row in rows ]
+        if include_eligibility:
+            for record in records:
+                record['eligible'] = _stored_image_matches( record['path'], record['hash'] )
+        return records
 
     def sticker( self, digest ):
         rows = self.store.read( 'SELECT * FROM stickers WHERE hash = ?', ( digest, ) )

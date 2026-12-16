@@ -71,11 +71,11 @@ type Answer = Pick<Previews, 'drawn' | 'missing' | 'error'> & { readonly signatu
 // resets: settings drawn as if the local config did not set them (a
 // pending change that removes them).
 export function usePreviews( requests: ReadonlyMap<string, PreviewRequest>, overrides: Readonly<Record<string, unknown>>, enabled: boolean,
-  resets: readonly string[] = [], baseline?: object ): Previews {
+  resets: readonly string[] = [], baseline?: object, refresh?: string ): Previews {
   const [ attempt, setAttempt ] = useState( 0 );
   const [ state, setState ] = useState<Answer>( { drawn: new Map(), missing: new Set(), error: null, signature: null } );
   // Requests and overrides are rebuilt on every render; compare their content.
-  const signature = JSON.stringify( [ [ ...requests.entries() ], overrides, resets, attempt ] );
+  const signature = JSON.stringify( [ [ ...requests.entries() ], overrides, resets, attempt, refresh ] );
 
   useEffect( () => {
     if ( !enabled ) {
