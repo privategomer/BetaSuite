@@ -158,6 +158,18 @@ test( 'a completed setup keeps the selected detector and settings across a runti
   expect( host.textContent ).toContain( 'Your settings are unchanged.' );
 } );
 
+test( 'setup provides a keyboard scroll target containing the chooser and its answers', async () => {
+  const { host } = await wizard( gpuProbe, { ...fresh, venv_ready: true, package_set: 'gpu' } );
+  const main = host.querySelector( 'main' )!;
+  const title = main.querySelector( '#firstrun-hide-title' )!;
+  const chooser = title.closest( 'section' )!;
+  expect( main.tabIndex ).toBe( 0 );
+  main.focus();
+  expect( document.activeElement ).toBe( main );
+  expect( chooser.contains( button( host, 'Done' ) ) ).toBe( true );
+  expect( chooser.contains( button( host, 'Skip: hide exposed breasts and vulvas' ) ) ).toBe( true );
+} );
+
 test.each( [ 'skipped', 'chosen' ] )( 'an empty screen selection is %s with the correct local answer', async hide => {
   const { host, press, settings, models, finish, done } = await wizard(
     gpuProbe, { ...fresh, venv_ready: true, package_set: 'gpu' },

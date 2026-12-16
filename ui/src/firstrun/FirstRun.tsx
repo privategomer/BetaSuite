@@ -670,7 +670,8 @@ export function FirstRun( { onDone }: { onDone: () => void } ) {
       <header className="app-header">
         <h1>{t( 'firstrun.title' )}</h1>
       </header>
-      <main className="app-main firstrun-main">{body}</main>
+      {/* eslint-disable-next-line jsx-a11y-x/no-noninteractive-tabindex -- WebKit needs a tab stop for keyboard scrolling */}
+      <main className="app-main firstrun-setup" tabIndex={0}>{body}</main>
     </div>
   );
 }

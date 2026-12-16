@@ -127,6 +127,8 @@ BetaSuite releases follow [semantic versioning](https://semver.org/).
 
 ### Fixed
 
+- First-run setup uses the available width for figures and body-part tiles. Setup scrolls in one area and keeps Done and Skip below the chooser content
+
 - Video renders and previews now follow the selected profile and the shot scan rate, even when detection runs at a different rate. Earlier filenames cannot establish which profile, cuts or tracking behavior produced a result. Videos render again once, including unfinished chunks. Existing files stay in place, matching raw detections remain reusable and photo names stay the same
 
 - **What to hide** previews use the latest saved settings, including changes made through the local config tool while the desktop app stays open. Normal and reverse previews in the same request share that saved snapshot, including when comparing proposed changes or resets. Upgrade cost: none

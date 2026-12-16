@@ -650,7 +650,7 @@ export function FirstRunHide( { onDone }: { onDone: ( answer: FirstRunAnswer ) =
     return null;
   }
   return (
-    <section className="hide-view" aria-labelledby="firstrun-hide-title">
+    <section className="firstrun-hide" aria-labelledby="firstrun-hide-title">
       <h2 id="firstrun-hide-title" className="hide-title">{t( 'firstrun.hide.title' )}</h2>
       {data === null
         ? (

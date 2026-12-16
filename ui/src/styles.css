@@ -2544,24 +2544,66 @@ button.danger {
   margin-inline-start: 0.5rem;
 }
 
-/* First run (firstrun/FirstRun.tsx): one column of steps before the app. */
-
-.firstrun-main {
-  display: flex;
-  flex-direction: column;
+.firstrun-main,
+.firstrun-setup {
   gap: 1rem;
-  max-inline-size: 60rem;
-  margin-inline: auto;
   padding-block: 1rem;
   padding-inline: 1.25rem;
 }
 
-.firstrun-main section > h2 {
+.firstrun-main {
+  max-inline-size: 60rem;
+  margin-inline: auto;
+}
+
+/* Contain the chooser's positioned elements in the setup scroll area. */
+.firstrun-setup {
+  position: relative;
+  overflow-y: auto;
+  scroll-padding-block: 1rem;
+  overflow-wrap: anywhere;
+}
+
+.firstrun-setup:focus-visible {
+  outline-offset: -3px;
+}
+
+.firstrun-setup > * {
+  flex: none;
+}
+
+.firstrun-setup > :not(.firstrun-hide) {
+  inline-size: 100%;
+  max-inline-size: 60rem;
+  margin-inline: auto;
+}
+
+.firstrun-setup:has(> .firstrun-hide) > .firstrun-model {
+  margin-inline-start: 0;
+}
+
+.firstrun-setup > section > p,
+.firstrun-hide .view-intro {
+  max-inline-size: 65ch;
+}
+
+.firstrun-main section > h2,
+.firstrun-setup section > h2 {
   margin-block: 0 0.5rem;
 }
 
-.firstrun-main .hide-view {
-  max-inline-size: none;
+.firstrun-hide {
+  container-type: inline-size;
+}
+
+.firstrun-hide .hide-figures,
+.firstrun-hide .hide-pending {
+  position: static;
+}
+
+.firstrun-hide .art-styles,
+.firstrun-hide-actions {
+  align-self: start;
 }
 
 .firstrun-options {
@@ -2648,6 +2690,7 @@ button.danger {
 
 .firstrun-step-bytes {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 0.5rem;
   flex-basis: 100%;
