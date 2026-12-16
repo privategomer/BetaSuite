@@ -111,7 +111,7 @@ class InstallerLinuxPullTest(unittest.TestCase):
         self.assertIn(f"            image: {tag}\n"
                       f"            bundle: {bundle}\n"
                       f"            smoke-runner: {smoke_runner}\n", linux)
-        build, smoke, _ = re.findall(r"(?m)^        run: \|\n((?:^          .*\n)+)", linux)
+        build, smoke = self.pull_steps(linux)
         result = subprocess.run(["bash", "-e", "-c", textwrap.dedent(build)], cwd=ROOT,
                                 env=env, capture_output=True, text=True, timeout=10)
         expected = ["docker pull"]
@@ -135,6 +135,27 @@ class InstallerLinuxPullTest(unittest.TestCase):
                          sorted(["calls", "installer-transfer"] + (["github-env"] if github_env.exists() else [])))
         for path, original in self.inherited.items():
             self.assertEqual(path.read_text(encoding="utf-8"), original)
+
+    def pull_steps(self, linux):
+        steps = re.split(r"(?m)^      - ", linux)
+        positions = []
+        scripts = []
+        for name in (
+            "Build and stage the native package locally",
+            "Install and exercise the staged package in a fresh container",
+        ):
+            matches = [index for index, step in enumerate(steps)
+                       if step.splitlines()[0] == f"name: {name}"]
+            self.assertEqual(len(matches), 1, name)
+            positions.append(matches[0])
+            blocks = re.findall(r"(?m)^        run: \|\n((?:^          .*\n|^\n)+)",
+                                steps[matches[0]])
+            self.assertEqual(len(blocks), 1, name)
+            self.assertTrue(any(line.strip() and not line.lstrip().startswith("#")
+                                for line in blocks[0].splitlines()), name)
+            scripts.append(blocks[0])
+        self.assertLess(*positions, "Build must precede smoke")
+        return scripts
 
     def test_ubuntu_pull_failure_and_successful_reruns(self):
         target = ("deb", "ubuntu:24.04", "docker")
