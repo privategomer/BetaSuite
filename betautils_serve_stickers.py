@@ -69,7 +69,7 @@ def stickers_list( server, data ):
     if label is not None and label not in LABELS:
         raise bu_proto.ProtocolError( 'sticker.unknown_label', { 'label': label } )
     with _library( server ) as library:
-        return { 'stickers': library.list( label ), 'labels': list( LABELS ) }
+        return { 'stickers': library.list( label, include_eligibility=True ), 'labels': list( LABELS ) }
 
 
 def stickers_import( server, data ):

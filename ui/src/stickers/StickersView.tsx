@@ -1,24 +1,13 @@
-import { convertFileSrc } from '@tauri-apps/api/core';
-import { useEffect, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { engineRequest, isEngineError } from '../engine/client';
 import { useEngineStatus } from '../engine/status';
 import { errorText } from '../i18n/errors';
 import { t } from '../i18n/format';
 import { labelName } from '../i18n/labels';
-import { openVideo, pickFiles } from '../library/api';
+import { pickFiles } from '../library/api';
 import { describeError, log } from '../log';
-
-interface Sticker {
-  readonly hash: string;
-  readonly name: string;
-  readonly path: string;
-  readonly labels: readonly string[];
-}
-
-interface Library {
-  readonly stickers: readonly Sticker[];
-  readonly labels: readonly string[];
-}
+import { listStickers, type Sticker } from './library';
+import { Thumbnail } from './Thumbnail';
 
 interface Migration {
   readonly imported: number;
@@ -31,31 +20,6 @@ interface Migration {
 
 function requestError( error: unknown ): string {
   return isEngineError( error ) ? errorText( error ) : t( 'stickers.request_failed' );
-}
-
-async function list(): Promise<Library> {
-  return await engineRequest( 'stickers.list' ) as Library;
-}
-
-function Thumbnail( { sticker }: { readonly sticker: Sticker } ) {
-  const [ url, setUrl ] = useState<string | null>( null );
-  const [ failed, setFailed ] = useState( false );
-
-  useEffect( () => {
-    let current = true;
-    void openVideo( sticker.path ).then(
-      ( image ) => { if ( current ) { setUrl( image.file_url ?? convertFileSrc( image.path ) ); } },
-      () => { if ( current ) { setFailed( true ); } },
-    );
-    return () => { current = false; };
-  }, [ sticker.path ] );
-
-  return (
-    <div className="sticker-thumbnail">
-      {failed ? <span>{t( 'stickers.thumbnail_failed' )}</span>
-        : url !== null && <img src={url} alt="" onError={() => { setFailed( true ); }} />}
-    </div>
-  );
 }
 
 function MigrationReport( { dryRun, report }: { readonly dryRun: boolean; readonly report: Migration } ) {
@@ -94,9 +58,12 @@ function MigrationReport( { dryRun, report }: { readonly dryRun: boolean; readon
   );
 }
 
-export function StickersView() {
+export function StickersView( { returnToLook, onBusyChange }: {
+  readonly returnToLook?: { readonly label: string; readonly back: () => void };
+  readonly onBusyChange: ( busy: boolean ) => void;
+} ) {
   const engine = useEngineStatus();
-  const [ library, setLibrary ] = useState<Library | null>( null );
+  const [ library, setLibrary ] = useState<Awaited<ReturnType<typeof listStickers>> | null>( null );
   const [ busy, setBusy ] = useState( false );
   const [ label, setLabel ] = useState( '' );
   const [ problems, setProblems ] = useState<readonly string[]>( [] );
@@ -105,11 +72,13 @@ export function StickersView() {
   const [ removing, setRemoving ] = useState<Sticker | null>( null );
   const [ migration, setMigration ] = useState<{ dryRun: boolean; report: Migration } | null>( null );
   const blocked = busy || engine.state !== 'ready';
+  const back = useRef<HTMLButtonElement>( null );
+  useLayoutEffect( () => { back.current?.focus(); }, [] );
 
   useEffect( () => {
     if ( engine.state !== 'ready' ) { return; }
     let current = true;
-    void list().then(
+    void listStickers().then(
       ( result ) => { if ( current ) { setLibrary( result ); setProblems( [] ); } },
       ( error: unknown ) => { if ( current ) { setProblems( [ requestError( error ) ] ); } },
     );
@@ -118,6 +87,7 @@ export function StickersView() {
 
   async function run( action: () => Promise<void> ) {
     setBusy( true );
+    onBusyChange( true );
     setProblems( [] );
     try {
       await action();
@@ -126,6 +96,7 @@ export function StickersView() {
       setProblems( [ requestError( error ) ] );
     } finally {
       setBusy( false );
+      onBusyChange( false );
     }
   }
 
@@ -149,7 +120,7 @@ export function StickersView() {
       setFiles( [] );
       setMoving( false );
       setMigration( null );
-      setLibrary( await list() );
+      setLibrary( await listStickers() );
       setProblems( errors );
     } );
   }
@@ -158,7 +129,7 @@ export function StickersView() {
     void run( async () => {
       const report = await engineRequest( 'stickers.migrate', { dry_run: dryRun } ) as Migration;
       setMigration( { dryRun, report } );
-      if ( !dryRun ) { setLibrary( await list() ); }
+      if ( !dryRun ) { setLibrary( await listStickers() ); }
     } );
   }
 
@@ -167,6 +138,9 @@ export function StickersView() {
     <section className="view stickers-view" aria-labelledby="stickers-title">
       <h2 className="stickers-title" id="stickers-title">{t( 'nav.stickers' )}</h2>
       <div className="stickers-toolbar">
+        {returnToLook && <button ref={back} type="button" disabled={busy} onClick={returnToLook.back}>
+          {t( 'stickers.back_to_part', { label: labelName( returnToLook.label ) } )}
+        </button>}
         <button type="button" disabled={blocked} onClick={chooseFiles}>{t( 'stickers.import' )}</button>
         <label>
           {t( 'stickers.filter' )}
@@ -196,7 +170,7 @@ export function StickersView() {
               await engineRequest( 'stickers.remove', { hash: removing.hash } );
               setRemoving( null );
               setMigration( null );
-              setLibrary( await list() );
+              setLibrary( await listStickers() );
             } );
           }}>{t( 'stickers.remove' )}</button>
           <button type="button" disabled={busy} onClick={() => { setRemoving( null ); }}>{t( 'stickers.cancel' )}</button>
@@ -207,7 +181,8 @@ export function StickersView() {
       <ul className="sticker-grid">
         {stickers?.map( ( sticker ) => (
           <li key={sticker.hash} className="sticker-card">
-            <Thumbnail key={sticker.path} sticker={sticker} />
+            {sticker.eligible !== false ? <Thumbnail key={sticker.path} path={sticker.path} alt="" />
+              : <p>{t( 'stickers.copy_unavailable' )}</p>}
             <strong>{sticker.name}</strong>
             <details>
               <summary>{t( 'stickers.tags', { count: sticker.labels.length } )}</summary>
@@ -219,7 +194,7 @@ export function StickersView() {
                       void run( async () => {
                         await engineRequest( checked ? 'stickers.tag' : 'stickers.untag', { hash: sticker.hash, label: id } );
                         setMigration( null );
-                        setLibrary( await list() );
+                        setLibrary( await listStickers() );
                       } );
                     }} />
                     {labelName( id )}

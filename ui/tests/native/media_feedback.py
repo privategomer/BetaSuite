@@ -320,6 +320,59 @@ def sticker_preview(ui):
     color = int.from_bytes(bytes(STICKER_RGB), 'big')
     alt = CATALOG['hide.tile.alt'].format(label=LABEL_NAME)
     wait(ui.app, 'tagged sticker color in the displayed look', lambda: color in frame(ui, alt))
+    visible_text(ui, f'1 usable sticker tagged for {LABEL_NAME}')
+    manage = CATALOG['hide.sticker.manage_for'].format(label=LABEL_NAME)
+    back = CATALOG['stickers.back_to_part'].format(label=LABEL_NAME)
+
+    def open_management():
+        require(tile(ui, LABEL_NAME).grab_focus(), 'could not refocus the tagged tile')
+        ui.pointer.key('Tab')
+        wait(ui.app, 'look control focused before opening management', lambda: ui.find(
+            lambda node: node.get_role() == Atspi.Role.COMBO_BOX and focused(node)))
+        ui.pointer.key('Tab')
+        wait(ui.app, 'Tab reaches Manage stickers on the active tile', lambda: ui.find(
+            lambda node: node.get_name() == manage and focused(node)))
+        ui.pointer.key('space')
+
+    def displayed_colors():
+        def is_picture(node):
+            return node.get_name() == alt and node.get_role() == Atspi.Role.IMAGE
+
+        picture = ui.find(is_picture)
+        if picture is not None:
+            return ui.pointer.picture(picture.get_extents(Atspi.CoordType.SCREEN))
+        # Returning focuses the management control. Its tile image can be
+        # above the viewport even when the control and count are visible.
+        root = ui.named(CATALOG['nav.what_to_hide'])
+        while root.get_role() != Atspi.Role.APPLICATION:
+            root = root.get_parent()
+        picture = next((node for node in nodes(root) if is_picture(node)), None)
+        if picture is not None:
+            picture.scroll_to(Atspi.ScrollType.ANYWHERE)
+        return ()
+
+    # The native select can still own the key after choosing a preset.
+    ui.pointer.key('Escape')
+    open_management()
+    wait(ui.app, 'return to the pending part has keyboard focus', lambda: focused(ui.named(back)))
+    ui.click('1 label', None)
+    tag(ui, LABEL, False)
+    since = len(messages())
+    ui.click(back)
+    wait(ui.app, 'focus restored to Manage stickers', lambda: focused(ui.named(manage)))
+    visible_text(ui, f'0 usable stickers tagged for {LABEL_NAME}')
+    _, fallback = exchange(ui, 'preview.look', since, lambda data: data.get('overrides', {}).get(
+        f'item_overrides.{LABEL}.censor_style') == {'type': 'sticker'}
+        and any(item.get('labels') == [LABEL] for item in data['previews']))
+    require(fallback['previews'][slot]['key'] != result['previews'][slot]['key'],
+            'removing the only tag reused the sticker preview')
+    wait(ui.app, 'fallback replaced tagged sticker', lambda: (colors := displayed_colors()) and color not in colors)
+    open_management()
+    ui.click('0 labels', None)
+    tag(ui, LABEL, True)
+    ui.click(back)
+    visible_text(ui, f'1 usable sticker tagged for {LABEL_NAME}')
+    wait(ui.app, 'restored sticker in the pending look', lambda: color in displayed_colors())
     ui.click(CATALOG['hide.pending.discard'])
 
 

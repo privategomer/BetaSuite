@@ -144,13 +144,21 @@ Changing the detector can require [fresh detections](../explanations/regeneratio
 In **Stickers**, choose **Import stickers**, select PNG or WebP files, and choose
 **Copy to library** to keep your originals. Assign body-part labels to make
 stickers available to looks that use those labels. In **What to hide**, choose
-the **Stickers** preset for a tagged part to use its library stickers. For
-specific files, open **Customize** and use **Choose sticker images** to
-select PNG or WebP files. **Choose sticker folder** adds the PNGs in that
-folder after the explicit images. Clear both path settings to return to
-tagged copies. If no image can be read, the effect uses a black bar.
+the **Stickers** preset for a part with usable tagged stickers. The tile shows
+up to three samples and the full usable count. **Manage stickers** opens the
+library from a selected part, including before its first tag. Use **Back to**
+followed by the part name to return with your pending
+look and reverse controls intact. Missing or changed copies stay visible in
+Stickers so you can repair them by importing the original again or remove them.
+If the usable set is empty, the look draws a black bar.
 
-The image's transparency defines its outline. **Shape** sets the fallback
+Existing file and folder looks keep their sources when you edit the
+appearance. In **Customize appearance**, **Use tagged stickers** converts the
+selected style, including an individual style in a mixed look. **Cancel**
+reverts that pending look edit before you apply it.
+
+Adjust **Scale** under **Advanced** to size the image. The image's
+transparency defines its outline. **Shape** sets the fallback
 bar's outline and clips the effect to the window in reverse mode. **Feather**
 softens those edges and the edge of a transparent sticker. A different image,
 changed contents at the same path, or a changed selection of images can

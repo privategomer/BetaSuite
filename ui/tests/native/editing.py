@@ -182,6 +182,9 @@ def covered_look(ui):
     for i in (0, index):
         require(pixels(drawn, i) != pixels(enabled, i), 'preset reused the previous look')
     ui.pointer.key('Tab')
+    wait(ui.app, 'Manage stickers on the selected censor before its first tag', lambda: ui.find(
+        lambda n: focused(n) and n.get_name() == CATALOG['hide.sticker.manage_for'].format(label=CATALOG[f'label.{label}.name'])))
+    ui.pointer.key('Tab')
     wait(ui.app, 'Customize on the active tile', lambda: ui.find(
         lambda n: focused(n) and n.get_name() == CATALOG['hide.customize.go'].format(label=CATALOG[f'label.{label}.name'])))
     ui.pointer.key('Return')

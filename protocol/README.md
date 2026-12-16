@@ -299,7 +299,7 @@ A run measures only the settings it used; Optimize measures the others.
 
 ## Stickers
 
-- `stickers.list` takes an optional `label` and returns sticker records and the label vocabulary
+- `stickers.list` takes an optional `label` and returns sticker records and the label vocabulary. Each record includes `eligible`, determined by the same stored-copy hash check that the renderer uses. Missing or changed copies remain listed with their tags and `eligible: false`
 - `stickers.import` takes an absolute image `path`, optional `labels` and optional `move`. By default it copies a PNG or WebP. The result identifies the stored asset by its full hash and reports whether it was new
 - `stickers.tag` and `stickers.untag` take the full `hash` and one `label`. `stickers.remove` takes the hash and removes the library copy
 - `stickers.migrate` previews legacy folder copies, duplicates, failures and eligible local style changes by default. Send `dry_run: false` to copy images and convert eligible styles. The response reports the settings backup path if one was written

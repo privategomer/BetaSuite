@@ -27,7 +27,7 @@ BetaSuite releases follow [semantic versioning](https://semver.org/).
 
 - NudeNet's shipped promotion from `covered_vulva` to `exposed_vulva` runs only when the target label is selected, so `covered_vulva` can be censored on its own. Profile and promotion changes affect render reuse
 
-- Sticker looks can use PNG and WebP files tagged for the label in the shared library. In **Customize**, choose specific images or a folder of PNG files. Image transparency defines the outline, **Shape** controls the fallback bar and reverse clipping, and **Feather** softens the edges. Looks with no usable images use a black bar
+- In **What to hide**, sticker looks show samples and the full count of usable tagged images. **Manage stickers** opens the library and returns to the same part with its pending edits. Existing file and folder styles keep their sources until you convert them. **Customize appearance** keeps scale, feather and fallback shape controls. Looks with no usable images use a black bar
 
 - The desktop Stickers page imports PNG and WebP images into a flat library, copies by default, and asks before moving originals. Stickers can carry multiple labels, and Storage reports their size. A migration preview lists legacy folders and local looks before copying, deduplicating, and backing up settings. No sticker artwork ships
 

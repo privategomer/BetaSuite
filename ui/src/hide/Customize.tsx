@@ -125,7 +125,7 @@ export function Customize( { data, labels, label, role, savedWindow, hidden, con
       {role === 'ignore' ? <Comparison sample={sample} alt={t( 'hide.tile.alt', { label: name } )} /> : entry && (
         <>
           <StyleEditor key={path} entry={entry} schema={data.schema} context={context} value={value} sample={sample}
-            path={path} inputId={id} disabled={draft.locked || unavailable !== undefined}
+            path={path} inputId={id} stickerLabel={label} disabled={draft.locked || unavailable !== undefined}
             onChange={next => { draft.edit( path, { set: next } ); }} />
           <SettingActions data={data} path={path} onHelp={onHelp} onCancel={newWindow ? () => {
             // Cancelling a new Show choice must not leave a flag-only window.

@@ -23,6 +23,7 @@ export interface Sample {
   readonly proposed: Previews;
   readonly id: string;
   readonly baseline?: object;
+  readonly refresh?: string;
 }
 
 function Picture( { previews, id, caption, alt }: {
@@ -45,7 +46,7 @@ export function Comparison( { sample, alt, compact = false }: { sample: Sample; 
     ? t( 'hide.preview.mode', { title, mode: input.mode ?? 'normal' } ) : title;
   const [ expanded, setExpanded ] = useState( false );
   const panel = useId();
-  const saved = usePreviews( new Map( [ [ id, savedRequest ] ] ), {}, expanded, [], baseline );
+  const saved = usePreviews( new Map( [ [ id, savedRequest ] ] ), {}, expanded, [], baseline, sample.refresh );
   return (
     <div className="look-comparison">
       <button type="button" aria-expanded={expanded} aria-controls={panel} onClick={() => { setExpanded( !expanded ); }}>
