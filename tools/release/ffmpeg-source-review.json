@@ -8,6 +8,5 @@
     "binary_archive_sha256": "816bd26a4ad2706247024b28179e183f7bec232301844f3e44db67104825deec",
     "source_sha256": "0655faae967d39c4a25ef4da6dd59eef3d9cd11d930ea6bd6c3f8d4801a9bab3",
     "source_url": "https://github.com/privategomer/BetaSuite/releases/download/ffmpeg-8.0.1-betasuite-1/ffmpeg-8.0.1-linux-x64-betasuite-1-source.zip"
-  },
-  "sealed_candidate_recipient_sha256": "f30c627563d5f28699431f5fa0238c43ecf64afdba2df6fbf347679f0feef30b"
+  }
 }

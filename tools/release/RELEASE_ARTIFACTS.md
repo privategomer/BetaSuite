@@ -7,12 +7,11 @@ The three canonical asset names and optional release-body comment are defined in
 ## Trust and acquisition
 
 - Pull requests and ordinary dispatches run the installer checks with read-only permissions and keep binaries on the runner
-- Use a push from a reviewed merge onto protected `worktree-m16b-installer-release` or protected `worktree-mr-release-review` for private acceptance. The workflow checks the protected ref and exact commit and runs the installer checks. Each tested package is sealed for the pinned recipient before upload, even when its matching source is publicly available. Download the ciphertext from that exact run after the installer checks pass. Match the run ref, commit and attempt against the decrypted `provenance.json` before handing it to the kit verifier
-- After the workflow is on the default branch, the protected default branch can opt in to staging with `stage_release`. The stable tag path requires a protected tag matching `VERSION` and tag commit ancestry on the default branch. Only these two release modes can attest. The attestation job runs after all three installers pass, with OIDC and attestation permissions confined to that job
+- The protected default branch can opt in to staging with `stage_release`. The stable tag path requires a protected tag matching `VERSION` and tag commit ancestry on the default branch. Only these two release modes can attest. The attestation job runs after all three installers pass, with OIDC and attestation permissions confined to that job
 - GitHub Actions artifacts in a public repository are downloadable by signed-in users with repository read access. Plaintext uploads require an owner-controlled release run and successful HTTPS verification of the matching source archive. The owner publishes the app from the stable tag run
 - Keep a single successful run attempt together. Use **Re-run all jobs** if needed. A partially rerun attempt cannot assemble a candidate release from different attempts
 
-GitHub requires the workflow on the default branch for manual dispatch. The protected milestone push supports sealed candidate transfer before then. [Event rules](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#workflow_dispatch) · [Artifact access](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/download-workflow-artifacts)
+GitHub requires the workflow on the default branch for manual dispatch. The push trigger runs only for version tags. Branch pushes, including pushes to the default branch, do not start the installer workflow. [Event rules](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#workflow_dispatch) · [Artifact access](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/download-workflow-artifacts)
 
 For a private local candidate, use a disposable x64 Windows build VM with Git, PowerShell 7, Node 22, Python from `.python-version`, rustup and the MSVC desktop C++ tools. Check out the reviewed commit cleanly and run from the checkout root:
 
@@ -23,30 +22,12 @@ $transfer = Join-Path $env:TEMP 'betasuite-installer-transfer'
 
 Run `installer_ci_windows_smoke.ps1` from the transfer directory against the same transfer directory in a fresh Windows VM/snapshot without the build checkout or an existing profile. The fixture requires the same Python and its launcher on PATH. Keep the transfer storage private and controlled by the build operator. Record the reviewed commit, tree, package SHA-256 and size, FFmpeg archive SHA-256, installed shell SHA-256, Windows build environment and smoke result. The local manifest is an audit record. Hosted release authenticity is verified with the repository's signed workflow attestation.
 
-## Sealed pre-main transfer
-
-The protected milestone push stages encrypted NSIS, DEB and RPM candidates. Commit the temporary **public certificate only** at `tools/release/candidate-recipient.pem` and its SHA-256 over DER bytes as `sealed_candidate_recipient_sha256` in the source-review record. Use a short-lived RSA certificate without personal metadata. The recipient controls and retains the private key outside the repository and CI. Remove the public certificate and pin after the candidate run.
-
-Each protected milestone job verifies the exact package and its reviewed source binding. With the pinned recipient certificate it seals the package, checksums and provenance using OpenSSL CMS with AES-256-GCM and RSA-OAEP SHA-256. The Windows archive also carries the unsigned shell and installer smoke record. GitHub receives only ciphertext in the corresponding `sealed-{nsis,deb,rpm}-ATTEMPT` artifact. The recipient can verify the matching source with the reviewed local ZIP for offline acceptance.
-
-Download the ciphertext from the expected protected branch run. Match its run, ref, commit and attempt, then decrypt on the private host. Abort on any OpenSSL error. The authenticated encryption protects the payload against changes. Trust in the build comes from selecting the protected workflow run and verifying its recorded commit and package digest. Set `RUN_REF` to the exact full ref from that run (`refs/heads/worktree-m16b-installer-release` or `refs/heads/worktree-mr-release-review`).
-
-```sh
-openssl cms -decrypt -binary -inform DER -in windows-candidate.cms \
-  -recip PUBLIC_CERT.pem -inkey PRIVATE_KEY.pem -out candidate.zip
-python3 -m zipfile -e candidate.zip CANDIDATE_DIRECTORY
-python3 tools/release/release_artifacts.py usb CANDIDATE_DIRECTORY USB_DIRECTORY \
-  --commit COMMIT --ref "$RUN_REF" --source-bundle VERIFIED_WINDOWS_SOURCE.zip
-```
-
-Use a fresh private directory for decryption and keep the verified source ZIP with the private transfer evidence. For either Linux package, select that format with `release_artifacts.py verify KIND CANDIDATE_DIRECTORY --commit COMMIT --ref "$RUN_REF" --source-bundle VERIFIED_LINUX_SOURCE.zip` before the private Kubuntu or Fedora checks.
-
 ## Windows USB acceptance
 
-Stage the checked package and verifier from the decrypted protected-branch candidate or the checked private build. Use the reviewed checkout and the exact commit. For offline transfer, pass `--source-bundle PATH` with the verified Windows archive. The tool checks the archive against its independently reviewed digest. Keep the source archive available to the private candidate recipient. Omitting the local path fetches the reviewed source over HTTPS.
+Download the three artifacts from one successful attempt of the protected version-tag run and verify them with the `prepare` command under [Preparing publication](#preparing-publication). A draft notes file is sufficient for this verification. Use the downloaded `release-nsis-ATTEMPT` directory for the USB kit. Supply the exact tag commit and ref, and add `--source-bundle PATH` to use the verified Windows source ZIP offline.
 
 ```sh
-python3 tools/release/release_artifacts.py usb CANDIDATE_DIRECTORY USB_DIRECTORY --commit COMMIT
+python3 tools/release/release_artifacts.py usb release-nsis-ATTEMPT USB_DIRECTORY --commit COMMIT --ref refs/tags/vVERSION
 ```
 
 The command verifies the complete NSIS file, the smoke report's two unsigned binaries, and the corresponding source archive before copying. Repeating it with identical bytes checks the same candidate on the destination. The USB contains its verifier and manifests and needs no other project files at walkthrough time.
@@ -56,7 +37,7 @@ For the clean Windows client walkthrough:
 1. Start a clean Windows 10 or 11 x64 VM or clean account with default Defender real-time protection and SmartScreen settings. Use PowerShell 7 to run `windows_candidate_check.ps1` from the kit
 2. Open the script's local, Internet-zone-marked installer in Explorer. Record the exact dialog title and publisher text, or record that no dialog appeared. Record SmartScreen warnings and Defender detections or quarantines separately. Keep the original installer bytes for every subsequent check
 3. Complete ordinary first run and render and play a short synthetic H.264 clip. A local FFmpeg can generate the clip with `ffmpeg -f lavfi -i testsrc2=size=320x240:rate=24 -frames:v 24 -c:v libx264 -pix_fmt yuv420p sample.mp4`. Check normal shutdown and the absence of a watchdog action
-4. Record the installed shell, uv and managed Python digests and any blocks or quarantines. The script records Authenticode using `Get-AuthenticodeSignature`. `NotSigned` is the expected state for the first candidate; a Defender or SmartScreen decision is a separate observation
+4. Record the installed shell, uv and managed Python digests and any blocks or quarantines. The script records Authenticode using `Get-AuthenticodeSignature`. Expect `NotSigned` for both the tagged installer and the installed shell. Record Defender and SmartScreen outcomes separately
 5. Return the transcript via the private evidence route. Run the offline recovery walkthrough using the preserved matching previous package and checksum when exercising an update. The synthetic prior-version package is a fixture for CI and makes no public compatibility promise
 
 The approved Windows distribution route is unsigned. The current workflow asserts that both the installer and the installed shell are unsigned.
