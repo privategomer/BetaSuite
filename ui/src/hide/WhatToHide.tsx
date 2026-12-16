@@ -6,7 +6,7 @@
 // Tiles force the background on to demonstrate the selected role.
 //
 // Figures, tiles, reverse controls and registry rows share one draft.
-import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import type { OpenHelp } from '../help/location';
 import { t, hasMessage, msgKey } from '../i18n/format';
 import { DraftBar } from '../settings/DraftBar';
@@ -258,7 +258,7 @@ interface ScreenProps {
   // The first run's version: no unsaved-changes guard, no mode switch, no
   // "More" fold, and Done and Skip instead of Apply. onDone runs once the
   // answer is written.
-  readonly firstRun?: { readonly onDone: ( answer: FirstRunAnswer ) => void };
+  readonly firstRun?: { readonly onDone: ( answer: FirstRunAnswer ) => void; readonly models: ReactNode };
 }
 
 // Paths the reverse panel shows itself, left out of its settings fold.
@@ -469,7 +469,7 @@ function Screen( { data, onHelp, firstRun }: ScreenProps ) {
     return role === undefined ? { on: hidden.has( label ) } : { on: role !== 'ignore', role };
   };
 
-  return (
+  const choices = (
     <div className="hide-screen" inert={applying}>
       {firstRun === undefined && <div className="setting-head">
         <h3>{t( 'hide.choose' )}</h3>
@@ -603,19 +603,22 @@ function Screen( { data, onHelp, firstRun }: ScreenProps ) {
         </section>
       )}
 
-      {firstRun !== undefined && (
-        <div className="hide-pending firstrun-hide-actions" role="region" aria-label={t( 'firstrun.hide.region' )}>
-          <span>{hidden.size === 0 ? t( 'firstrun.hide.none' ) : t( 'firstrun.hide.count', { count: hidden.size } )}</span>
-          {firstRunError !== null && <span className="firstrun-error" role="alert">{firstRunError.join( ' ' )}</span>}
-          <button type="button" className="primary" disabled={applying || draft.saving || draft.failed.size > 0} onClick={() => { answerFirstRun( 'chosen' ); }}>
-            {t( 'firstrun.hide.done' )}
-          </button>
-          <button type="button" disabled={applying || draft.saving || draft.failed.size > 0} onClick={() => { answerFirstRun( 'skipped' ); }}>{t( 'firstrun.hide.skip' )}</button>
-        </div>
-      )}
-
       {firstRun === undefined && selected && <Advanced data={data} label={selected} role={roleFor( selected )} onHelp={onHelp} />}
     </div>
+  );
+
+  return firstRun === undefined ? choices : (
+    <>
+      <FirstRunChoices draft={draft} models={firstRun.models}>{choices}</FirstRunChoices>
+      <div className="hide-pending firstrun-hide-actions" role="region" aria-label={t( 'firstrun.hide.region' )} inert={applying}>
+        <span>{hidden.size === 0 ? t( 'firstrun.hide.none' ) : t( 'firstrun.hide.count', { count: hidden.size } )}</span>
+        {firstRunError !== null && <span className="firstrun-error" role="alert">{firstRunError.join( ' ' )}</span>}
+        <button type="button" className="primary" disabled={applying || draft.saving || draft.failed.size > 0} onClick={() => { answerFirstRun( 'chosen' ); }}>
+          {t( 'firstrun.hide.done' )}
+        </button>
+        <button type="button" disabled={applying || draft.saving || draft.failed.size > 0} onClick={() => { answerFirstRun( 'skipped' ); }}>{t( 'firstrun.hide.skip' )}</button>
+      </div>
+    </>
   );
 }
 
@@ -636,11 +639,22 @@ export function WhatToHide( { onHelp }: { onHelp: OpenHelp } ) {
   );
 }
 
+function FirstRunChoices( { draft, models, children }: { draft: Editing['draft']; models: ReactNode; children: ReactNode } ) {
+  return (
+    // eslint-disable-next-line jsx-a11y-x/no-noninteractive-tabindex -- WebKit needs a tab stop for keyboard scrolling
+    <div className="firstrun-hide-scroll" role="region" aria-labelledby="firstrun-hide-title" tabIndex={0}>
+      <h2 id="firstrun-hide-title" className="hide-title">{t( 'firstrun.hide.title' )}</h2>
+      {models}
+      {children}
+      <DraftBar draft={draft} firstRun />
+    </div>
+  );
+}
+
 // The first run's what-to-hide step: the same screen, answered once.
-export function FirstRunHide( { onDone }: { onDone: ( answer: FirstRunAnswer ) => void } ) {
+export function FirstRunHide( { onDone, children }: { onDone: ( answer: FirstRunAnswer ) => void; children?: ReactNode } ) {
   const { data, draft } = useSettings( true );
   const hasSelection = data?.values.get( ITEMS_PATH )?.source === 'local';
-  const firstRun = useMemo( () => ( { onDone } ), [ onDone ] );
   useEffect( () => {
     if ( hasSelection ) {
       onDone( 'kept' );
@@ -650,14 +664,14 @@ export function FirstRunHide( { onDone }: { onDone: ( answer: FirstRunAnswer ) =
     return null;
   }
   return (
-    <section className="hide-view" aria-labelledby="firstrun-hide-title">
-      <h2 id="firstrun-hide-title" className="hide-title">{t( 'firstrun.hide.title' )}</h2>
+    <section className="firstrun-hide">
       {data === null
         ? (
-          draft.loadError === null && <p className="settings-wait" role="status">{t( 'settings.loading' )}</p>
+          <FirstRunChoices draft={draft} models={children}>
+            {draft.loadError === null && <p className="settings-wait" role="status">{t( 'settings.loading' )}</p>}
+          </FirstRunChoices>
         )
-        : <Screen data={data} onHelp={() => undefined} firstRun={firstRun} />}
-      <DraftBar draft={draft} firstRun />
+        : <Screen data={data} onHelp={() => undefined} firstRun={{ onDone, models: children }} />}
     </section>
   );
 }

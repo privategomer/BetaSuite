@@ -630,11 +630,10 @@ export function FirstRun( { onDone }: { onDone: () => void } ) {
         body = <p className="settings-wait" role="status">{t( 'firstrun.engine.waiting' )}</p>;
       } else if ( answer === null ) {
         body = (
-          <>
+          <FirstRunHide onDone={onHide}>
             <ModelLine model={model} kind="detector" onRetry={retry} />
             <ModelLine model={person} kind="person" onRetry={retryPerson} onRecheck={recheck} />
-            <FirstRunHide onDone={onHide} />
-          </>
+          </FirstRunHide>
         );
       } else {
         body = (
@@ -670,7 +669,8 @@ export function FirstRun( { onDone }: { onDone: () => void } ) {
       <header className="app-header">
         <h1>{t( 'firstrun.title' )}</h1>
       </header>
-      <main className="app-main firstrun-main">{body}</main>
+      {/* eslint-disable-next-line jsx-a11y-x/no-noninteractive-tabindex -- WebKit needs a tab stop for keyboard scrolling */}
+      <main className="app-main firstrun-setup" tabIndex={0}>{body}</main>
     </div>
   );
 }
