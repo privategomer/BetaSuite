@@ -55,6 +55,15 @@ EXAMPLE_PARAMS = {
     'config.out_of_range':          { 'path': 'encode_crf', 'received': '52', 'minimum': 0, 'maximum': 51,
                                       'min_open': False, 'max_open': False, 'odd': False },
     'config.invalid_strength':      { 'path': 'default_censor_style.strength', 'received': 'inf' },
+    'config.suppression_conflict':  {
+        'path': 'detector_backend.nudenet_v3.class_suppression', 'variants': [ '320n' ],
+        'cycle': {
+            'detector_backend.nudenet_v3.class_suppression.exposed_breast.0':
+                { 'suppressed_by': 'covered_breast', 'margin': 0, 'min_iou': 0.5 },
+            'detector_backend.nudenet_v3.class_suppression.covered_breast.0':
+                { 'suppressed_by': 'exposed_breast', 'margin': 0, 'min_iou': 0.5, 'variants': [ '320n' ] },
+        },
+    },
     'config.bad_choice':            { 'path': 'render_chunk_container', 'choices': [ 'mkv', 'mp4' ] },
     'config.rule':                  { 'rule': 'label.hysteresis_inverted',
                                       'path': 'default_min_prob_continue', 'received': 0.2,

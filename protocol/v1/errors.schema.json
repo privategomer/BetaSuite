@@ -23,6 +23,7 @@
     { "$ref": "#/$defs/config.out_of_range" },
     { "$ref": "#/$defs/config.bad_choice" },
     { "$ref": "#/$defs/config.invalid_strength" },
+    { "$ref": "#/$defs/config.suppression_conflict" },
     { "$ref": "#/$defs/config.rule" },
     { "$ref": "#/$defs/config.invalid" },
     { "$ref": "#/$defs/config.retired_setting" },
@@ -290,6 +291,27 @@
         }
       }
     },
+    "config.suppression_conflict": {
+      "description": "A loop can suppress every detection. cycle maps dotted rule paths to their configured values. variants is empty for a detector without variants.",
+      "properties": {
+        "code": { "const": "config.suppression_conflict" },
+        "params": {
+          "type": "object",
+          "required": [ "path", "variants", "cycle" ],
+          "properties": {
+            "path": { "type": "string", "pattern": "^detector_backend[.][a-z0-9_]+[.]class_suppression$" },
+            "variants": { "type": "array", "uniqueItems": true, "items": { "type": "string", "minLength": 1 } },
+            "cycle": {
+              "type": "object",
+              "minProperties": 2,
+              "propertyNames": { "pattern": "^detector_backend[.][a-z0-9_]+[.]class_suppression[.][a-z0-9_]+([.][0-9]+)?$" },
+              "additionalProperties": { "type": "object", "required": [ "suppressed_by", "min_iou" ] }
+            }
+          },
+          "additionalProperties": false
+        }
+      }
+    },
     "config.rule": {
       "description": "A check between values, or of a structure, failed. rule is a stable id (area.what). Threshold rules carry both numeric operands and their setting paths.",
       "properties": {
@@ -448,7 +470,7 @@
       }
     },
     "config.invalid": {
-      "description": "A change was not made because the result would fail validation. Each problem is a config.bad_type, config.out_of_range, config.bad_choice, config.invalid_strength, or config.rule error.",
+      "description": "A change was not made because the result would fail validation. Each problem identifies the failing setting or rule.",
       "properties": {
         "code": { "const": "config.invalid" },
         "params": {
@@ -466,6 +488,7 @@
                   { "$ref": "#/$defs/config.out_of_range" },
                   { "$ref": "#/$defs/config.bad_choice" },
                   { "$ref": "#/$defs/config.invalid_strength" },
+                  { "$ref": "#/$defs/config.suppression_conflict" },
                   { "$ref": "#/$defs/config.rule" }
                 ]
               }

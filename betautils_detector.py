@@ -387,6 +387,15 @@ def suppression_rule( rule ):
              'require_unique_match': fields['require_unique_match']['default'], **rule }
 
 
+def suppression_rule_for_variant( rule, variant ):
+    """Apply the same variant scope to saved rules during validation and processing."""
+    resolved = suppression_rule( rule )
+    variants = resolved.get( 'variants' )
+    if variants is None or ( isinstance( variants, list ) and variant in variants ):
+        return resolved
+    return None
+
+
 def active_suppression_rules( rules, backend_name=None ):
     """Keep the stored spelling for analysis. Ignore malformed drafts while computing keys."""
     variant = selected_variant_name( backend_name )
@@ -398,8 +407,7 @@ def active_suppression_rules( rules, backend_name=None ):
         for rule in entries if isinstance( entries, list ) else [ entries ]:
             if not isinstance( rule, dict ):
                 continue
-            variants = suppression_rule( rule ).get( 'variants' )
-            if variants is None or ( isinstance( variants, list ) and variant in variants ):
+            if suppression_rule_for_variant( rule, variant ) is not None:
                 active.append( rule )
         if active:
             result[label] = active if isinstance( entries, list ) else active[0]

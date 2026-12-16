@@ -187,7 +187,8 @@ def _settings_view( current, evaluation, overrides, prefixes=None, labels=None )
     sources.update( { path: 'run' for path in overrides } )
     problems = {}
     for error in evaluation.errors:
-        if ( error.code in ( 'config.bad_type', 'config.out_of_range', 'config.invalid_strength' )
+        if ( error.code in ( 'config.bad_type', 'config.out_of_range', 'config.invalid_strength',
+                             'config.suppression_conflict' )
              or ( error.code == 'config.rule' and error.params['rule'] in bu_proto.THRESHOLD_RULES ) ):
             path = error.params['path']
             # A look or rule is edited as a whole even when a field inside it failed.

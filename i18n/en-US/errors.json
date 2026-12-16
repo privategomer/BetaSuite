@@ -24,6 +24,7 @@
  "error.config.out_of_range": "{path} received {received}. Use {odd, select, true {an odd number} other {a finite number}}{minimum, select, null {} other { {min_open, select, true {above} other {at least}} {minimum}}}{maximum, select, null {} other {{minimum, select, null {} other { and}} {max_open, select, true {below} other {at most}} {maximum}}}.",
  "error.config.retired_setting": "Remove the retired setting {path} = {received}. Set {replacement} separately to change the floor for all models.",
  "error.config.rule": "The settings break one of their rules ({rule}).",
+ "error.config.suppression_conflict": "These rules in {path} can remove every detection in a loop. Remove one rule to break the loop. Affected variants {variants}. Conflicting rules {cycle}",
  "error.config.unknown_key": "There is no setting called {path}.",
  "error.disk.full": "A disk is full, so the queue stopped. Free some space and run the job again; finished files are kept.",
  "error.engine.internal": "The engine hit an internal error ({exception_type}) and kept running. The engine log has details.",

@@ -57,7 +57,9 @@ Each setting in `config.schema` has a `saving` policy for desktop editors. `auto
 
 Supplying a removed detector floor returns `config.retired_setting` with its `path`, `received` value and `replacement`. Remove the obsolete key and choose `global_min_prob` separately if the floor should change for all detectors.
 
-A change that would fail validation answers `config.invalid`, listing every problem as `config.bad_type`, `config.out_of_range`, `config.bad_choice`, `config.invalid_strength`, or `config.rule` with a stable rule id. Nothing is written then. The rule ids are listed in `v1/errors.schema.json`; a test keeps that list equal to the ids the checks return.
+A change that would fail validation answers `config.invalid`, listing every problem as `config.bad_type`, `config.out_of_range`, `config.bad_choice`, `config.invalid_strength`, `config.suppression_conflict`, or `config.rule` with a stable rule id. Nothing is written then. The rule ids are listed in `v1/errors.schema.json`. A test keeps that list equal to the ids the checks return.
+
+`config.suppression_conflict` identifies a loop of rules that can all match at once. `path` names the editable suppression setting. `cycle` maps the dotted path of each participating rule to its saved or proposed value, including the zero-based index for list entries. `variants` lists affected models and is empty for a detector without variants. Remove one rule from the loop and validate again.
 
 The six threshold conflict rules require numeric `received` and `comparison_value` alongside `rule`, `path` and `comparison_path`. The paths identify the setting with the rejected value and the setting that supplies the effective comparison value after inheritance. The rule id determines the relation and repair guidance. Other `config.rule` errors carry `rule` and `path` only.
 
@@ -65,7 +67,7 @@ Both `config.bad_type` and `config.out_of_range` require `path` and `received`, 
 
 For type and range errors, `received` is diagnostic text of 1 to 40 characters. Numbers use the same representation as `config.invalid_strength`, including `nan`, `inf` and `-inf`. The values `<unset>`, `None`, `False`, `0` and `'0'` distinguish a missing setting, null, false, zero and a string. Only short strings resembling scalar literals are quoted. Other strings and containers report their type and length. Oversized numbers report their type.
 
-`config.get` preserves the saved file and represents nonfinite numbers as text throughout values, layers and label chains. An invalid setting row can include `problems` with the same type, range, strength or threshold conflict errors, including fields of a value edited as a whole. If invalid settings prevent label resolution, the response can omit `labels`. Use the row's `path` with `config.reset` or `config.set` to repair it.
+`config.get` preserves the saved file and represents nonfinite numbers as text throughout values, layers and label chains. An invalid setting row can include `problems` with the same type, range, strength, threshold or suppression conflict errors, including fields of a value edited as a whole. If invalid settings prevent label resolution, the response can omit `labels`. Use the row's `path` with `config.reset` or `config.set` to repair it.
 
 Settings must not change while a job runs. While any job is queued, running or paused, `config.set` and `config.reset` answer `config.busy` and write nothing. `config.get` returns saved settings and requested label views captured together when the queue became busy or settings changed at a job restart. A nonempty `overrides` object returns `config.busy`. `paths` filters only settings rows. The snapshot can omit label views when saved settings cannot be resolved, such as when a job needs an override to repair an invalid value. `config.schema` is always answered.
 
