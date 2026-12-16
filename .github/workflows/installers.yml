@@ -94,12 +94,18 @@ jobs:
           mkdir "$RUNNER_TEMP/installer-transfer"
           cp tools/release/installer_ci_linux.sh "$RUNNER_TEMP/installer-transfer/"
           node_root="$(dirname "$(dirname "$(command -v node)")")"
-          docker pull --platform linux/amd64 "$IMAGE"
+          (
+            docker_config="$(mktemp -d "$RUNNER_TEMP/installer-docker.XXXXXXXX")"
+            trap 'rm -f "$docker_config/config.json"; rmdir "$docker_config"' EXIT
+            # An explicit empty Hub entry prevents automatic credential helper detection.
+            printf '%s\n' '{"auths":{"https://index.docker.io/v1/":{}}}' > "$docker_config/config.json"
+            docker --config "$docker_config" pull --platform linux/amd64 "$IMAGE"
+          )
           repo_digest="$(docker image inspect --format '{{index .RepoDigests 0}}' "$IMAGE")"
           INSTALLER_BUILD_IMAGE="${IMAGE%:*}@${repo_digest##*@}"
           echo "IMAGE=$INSTALLER_BUILD_IMAGE" >> "$GITHUB_ENV"
           export INSTALLER_BUILD_IMAGE ImageVersion
-          docker run --rm \
+          docker run --rm --pull=never \
             --env INSTALLER_BUILD_IMAGE --env ImageVersion \
             --env GITHUB_REPOSITORY --env GITHUB_REF --env GITHUB_EVENT_NAME --env GITHUB_RUN_ID --env GITHUB_RUN_ATTEMPT \
             --volume "$GITHUB_WORKSPACE:/checkout:ro" \
@@ -112,7 +118,15 @@ jobs:
         run: |
           # Rootless Podman lets Fedora's GTK image loader create its nested
           # bubblewrap sandbox. WebKit also needs user namespaces.
-          "$SMOKE_RUNNER" run --rm --shm-size=512m \
+          if [[ "$SMOKE_RUNNER" == podman ]]; then
+            (
+              authfile="$(mktemp "$RUNNER_TEMP/installer-podman.XXXXXXXX")"
+              trap 'rm -f "$authfile"' EXIT
+              printf '%s\n' '{"auths":{}}' > "$authfile"
+              podman pull --authfile "$authfile" "$IMAGE"
+            )
+          fi
+          "$SMOKE_RUNNER" run --rm --pull=never --shm-size=512m \
             --security-opt seccomp=unconfined --security-opt apparmor=unconfined \
             --volume "$RUNNER_TEMP/installer-transfer:/transfer:ro" \
             "$IMAGE" bash /transfer/installer_ci_linux.sh smoke "$BUNDLE"
