@@ -21,11 +21,6 @@ case "$GITHUB_EVENT_NAME:${GITHUB_REF_TYPE}" in
         test "$GITHUB_REF" = "refs/heads/$DEFAULT_BRANCH"
         mode=release
         ;;
-    push:branch)
-        [[ "$GITHUB_REF" == refs/heads/worktree-m16b-installer-release ||
-           "$GITHUB_REF" == refs/heads/worktree-mr-release-review ]]
-        mode=candidate
-        ;;
     *)
         echo "Event $GITHUB_EVENT_NAME on $GITHUB_REF cannot export installer artifacts" >&2
         exit 1
