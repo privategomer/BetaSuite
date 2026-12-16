@@ -51,7 +51,7 @@
               "source": { "enum": [ "default", "local", "run" ] },
               "changed": { "type": "boolean" },
               "problems": {
-                "description": "Saved type, range, strength or threshold conflict problems for this setting or its fields, when present.",
+                "description": "Saved type, range, strength, threshold or suppression problems for this setting or its fields, when present.",
                 "$ref": "https://betasuite.invalid/protocol/v1/errors.schema.json#/$defs/config.invalid/properties/params/properties/problems"
               },
               "layers": {

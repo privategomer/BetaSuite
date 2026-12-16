@@ -82,6 +82,7 @@ ERRORS = {
     'config.bad_choice':            ( 'path', 'choices' ),
     'config.invalid_strength':      ( 'path', 'received' ),
     'config.rule':                  ( 'rule', 'path' ),
+    'config.suppression_conflict':  ( 'path', 'variants', 'cycle' ),
     # config.*: why a command changed nothing
     'config.invalid':               ( 'problems', ),
     'config.retired_setting':       ( 'path', 'received', 'replacement' ),

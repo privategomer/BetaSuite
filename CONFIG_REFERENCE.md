@@ -1079,6 +1079,19 @@ Equality at the overlap limit counts. Set one rule per directed pair.
 - `variants` limits a rule to a nonempty list of distinct model variants
   for this backend. Omit the list for all variants or for RetinaNet
 
+BetaSuite checks every model variant before saving. It rejects a loop
+when all its rules can match at once and remove every box in the loop.
+For example, the shipped NudeNet rule lets a covered breast detection
+scoring 0.90 suppress an overlapping exposed breast detection scoring
+0.60. A rule in the opposite direction using both cutoffs could then
+remove the covered detection too. A unique match still allows this
+when there is one box of each kind.
+
+Remove one of the listed rules or apply the opposing rules to different
+variants. Two zero margins can both match a tie. Two positive margins
+are safe together because each would require a different higher score.
+If you edit the local file by hand, repair any reported loop before running.
+
 Through `config.set`, write the entire
 `detector_backend.nudenet_v3.class_suppression` setting. Read it first with
 `config.get` and keep the other saved target entries and sibling rules.

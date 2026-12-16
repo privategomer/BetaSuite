@@ -40,8 +40,10 @@ checks here read its field tables rather than keeping their own, so the
 app's sliders and menus and the CLI's validation cannot disagree.
 """
 
+import math
 import os
 import threading
+from collections import deque
 
 import betaconfig
 import betaconst
@@ -510,7 +512,7 @@ def face_threshold_rule( rules ):
     return None
 
 
-def suppression_thresholds( rules, backend_name=None ):
+def suppression_thresholds( rules, backend_name=None, variant_name=None ):
     """Both scores matter even when neither label renders, as in a reverse trigger."""
     labels = set()
     for label, entries in rules.items():
@@ -518,7 +520,7 @@ def suppression_thresholds( rules, backend_name=None ):
             if ( bu_detector.suppression_rule( rule )['condition'] == bu_settings.BOTH_ABOVE_THRESHOLD
                     and isinstance( rule.get( 'suppressed_by' ), str ) ):
                 labels.update( ( label, rule['suppressed_by'] ) )
-    return { label: _label_thresholds( bu_detector.get_item_overrides( label, backend_name ) )[0]
+    return { label: _label_thresholds( bu_detector.get_item_overrides( label, backend_name, variant_name ) )[0]
              for label in sorted( labels ) }
 
 
@@ -1055,6 +1057,74 @@ def _validate_suppression_condition( errors, where, rule, backend, label, varian
                 "or omit variants to cover the backend."%( where, selected, variants ) ) )
 
 
+def _suppression_cycle( edges, thresholds, floor ):
+    """Find a loop that could remove every box at one instant.
+
+    One coincident box per label satisfies every overlap and uniqueness gate.
+    Follow suppressor to target, keeping the highest score still possible.
+    A margin can only lower that ceiling. A threshold match lets the target
+    score 1 again. So every feasible loop can start at 1, either just after
+    a threshold match or anywhere in an all-tie loop.
+    """
+    for start in sorted( edges ):
+        best = {}
+        pending = deque( [ ( start, 1.0, {} ) ] )
+        while pending:
+            label, score, trail = pending.popleft()
+            if label in trail:
+                # Raising the first box's score preserves its outgoing match.
+                if score >= trail[label][0]:
+                    labels = list( trail )
+                    return tuple( trail[key][1] for key in labels[labels.index( label ):] )
+                continue
+            if score <= best.get( label, floor ):
+                continue
+            best[label] = score
+            for target, margin, path in edges.get( label, () ):
+                if margin is None:
+                    if score <= thresholds[label]:
+                        continue
+                    ceiling = 1.0
+                else:
+                    ceiling = score - margin
+                    # Subtraction may round up, even back to score for a tiny margin.
+                    if score - ceiling < margin:
+                        ceiling = math.nextafter( ceiling, 0.0 )
+                if ceiling > floor:
+                    pending.append( ( target, ceiling, { **trail, label: ( score, path ) } ) )
+    return ()
+
+
+def _validate_suppression_cycles( errors, backend, rules, variants, entries ):
+    floor = getattr( betaconfig, 'global_min_prob', None )
+    if not _is_cutoff( floor ):
+        return
+    conflicts = {}
+    for variant in variants or [ None ]:
+        edges = {}
+        for path, ( target, rule ) in sorted( entries.items() ):
+            resolved = bu_detector.suppression_rule_for_variant( rule, variant )
+            if resolved is None:
+                continue
+            edges.setdefault( resolved['suppressed_by'], [] ).append( ( target, resolved.get( 'margin' ), path ) )
+        thresholds = suppression_thresholds( rules, backend, variant )
+        if not all( _is_cutoff( value ) for value in thresholds.values() ):
+            continue  # The registry reports invalid cutoffs.
+        cycle = _suppression_cycle( edges, thresholds, floor )
+        if cycle:
+            conflicts.setdefault( cycle, [] ).append( variant )
+
+    for cycle, affected in conflicts.items():
+        values = { path: entries[path][1] for path in cycle }
+        scope = [ name for name in affected if name is not None ]
+        models = f"{backend} {scope}" if scope else backend
+        errors.append( bu_settings.Problem(
+            f"Conflicting suppression rules for {models} can remove every detection "
+            f"in the loop {values}. Remove one rule to break the loop.",
+            'config.suppression_conflict', path=f'detector_backend.{backend}.class_suppression',
+            variants=scope, cycle=values ) )
+
+
 def _validate_class_suppression( errors, valid_classes ):
     """Validate all configured rules, including conditions inactive on the current model."""
     known_rule_keys = set( bu_settings.RULE_FIELDS['suppression'] )
@@ -1074,6 +1144,8 @@ def _validate_class_suppression( errors, valid_classes ):
             continue
         supported = valid_classes.intersection( selectable_labels( backend_name ) )
         variants = bu_detector.variant_names( backend_name )
+        entries = {}
+        before = len( errors )
         for label, rules in class_suppression.items():
             is_list = isinstance( rules, list )
             where_base = "detector_backend[%r]['class_suppression']['%s']"%(backend_name, label)
@@ -1090,7 +1162,9 @@ def _validate_class_suppression( errors, valid_classes ):
                     continue
                 unknown_keys = set(rule.keys()) - known_rule_keys
                 if unknown_keys:
-                    errors.append( bu_settings.rule( 'class_suppression.unknown_keys', "%s has unrecognized key(s) %s, likely a typo (valid keys: %s)"%(where, sorted(unknown_keys), sorted(known_rule_keys)) ) )
+                    errors.append( bu_settings.rule( 'class_suppression.unknown_keys',
+                        "%s has unrecognized key(s) %s, likely a typo (valid keys: %s)"%(
+                            where, sorted( unknown_keys, key=str ), sorted( known_rule_keys ) ) ) )
                 if 'suppressed_by' not in rule:
                     errors.append( bu_settings.rule( 'class_suppression.missing_suppressed_by', "%s is missing required key 'suppressed_by'"%(where) ) )
                 elif not isinstance( rule['suppressed_by'], str ) or rule['suppressed_by'] not in supported - { label }:
@@ -1113,6 +1187,10 @@ def _validate_class_suppression( errors, valid_classes ):
                     errors.append( bu_settings.rule( 'class_suppression.missing_min_iou', "%s is missing required key 'min_iou'"%(where) ) )
                 skip = ( 'suppressed_by', 'variants' ) + ( ( 'margin', ) if margin_is_negative else () )
                 _check_fields( rule, bu_settings.RULE_FIELDS['suppression'], where, errors, skip=skip )
+                entries[bu_settings.located( where )] = ( label, rule )
+
+        if len( errors ) == before:
+            _validate_suppression_cycles( errors, backend_name, class_suppression, variants, entries )
 
         where = "detector_backend[%r]['class_suppression_refused']"%( backend_name, )
         refused = bu_detector.resolve_backend_setting(
