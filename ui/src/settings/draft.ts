@@ -5,7 +5,7 @@ import { applyAppIcon } from '../appIcon';
 import type { BusyOutcome } from '../components/BusyChoices';
 import { isEngineError } from '../engine/client';
 import { onEvent } from '../engine/events';
-import { canonical, heldResets, heldValues, ITEMS_PATH, suspendedLabels, without, type Held, type HeldChanges } from '../hide/model';
+import { canonical, heldResets, heldValues, ITEMS_PATH, reconcileCensors, suspendedLabels, without, type Held, type HeldChanges } from '../hide/model';
 import { msgKey, t } from '../i18n/format';
 import { labelName } from '../i18n/labels';
 import { describeError, log } from '../log';
@@ -284,7 +284,7 @@ export class Draft {
 
   replace( next: HeldChanges ) {
     if ( this.locked ) { return; }
-    this.reviewed = next;
+    this.reviewed = this.saved === null ? next : reconcileCensors( this.saved, this.reviewed, next );
     this.evaluate();
   }
 
@@ -299,14 +299,14 @@ export class Draft {
     this.invalid.delete( path );
     this.failed.delete( path );
     this.automatic = without( this.automatic, path );
-    this.reviewed = without( this.reviewed, path );
-    this.evaluate();
+    this.replace( without( this.reviewed, path ) );
   }
 
   clearReviewed() {
     if ( this.locked ) { return; }
     this.invalid.clear();
-    this.replace( {} );
+    this.reviewed = {};
+    this.evaluate();
   }
 
   discard = () => {
@@ -367,6 +367,10 @@ export class Draft {
 
   private inactive( data: Loaded, edits: HeldChanges ): Failure | null {
     const paths = Object.keys( heldValues( edits ) ).filter( path => {
+      // Inherited Normal selections must move saved reverse fields together
+      // even while reverse is off. Direct edits still require the parent.
+      const change = edits[ path ];
+      if ( change && 'set' in change && change.origin === 'censorTransfer' ) { return false; }
       const entry = data.rows.find( row => matches( row.entry.path, path ) )?.entry;
       return entry !== undefined && unmet( entry, other => data.values.get( other )?.value ).some( req => data.values.has( req.path ) );
     } );

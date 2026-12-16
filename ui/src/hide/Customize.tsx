@@ -9,7 +9,7 @@ import { SettingRow } from '../settings/SettingRow';
 import { SettingRows } from '../settings/SettingsFold';
 import { Comparison, type Sample } from './Comparison';
 import {
-  activatesBackground, activationPath, ART_STYLE_PATH, ITEMS_PATH, showPath, stylePath, unavailableReason,
+  activatesBackground, activationPath, ART_STYLE_PATH, ITEMS_PATH, showPath, stylePath, triggerPath, unavailableReason,
   without, type LabelInfo, type Role,
 } from './model';
 import { StyleEditor } from './StyleEditor';
@@ -43,12 +43,13 @@ function WindowActivation( { data, label, savedWindow, onHelp }: Pick<Props, 'da
   const { draft } = data;
   const path = activationPath( label );
   const name = labelName( label );
+  const overridden = data.values.has( triggerPath( label ) );
   const triggers = data.values.get( 'reverse.trigger.labels' )?.value;
   const listed = Array.isArray( triggers ) && triggers.includes( label );
   return (
     <div>
       <label className="person-windows-switch">
-        <input type="checkbox" name="activates_background" aria-describedby={id} disabled={draft.locked}
+        <input type="checkbox" name="activates_background" aria-describedby={id} disabled={draft.locked || overridden}
           checked={activatesBackground( data, label, draft.reviewed )}
           onChange={event => {
             if ( savedWindow && !event.target.checked && !draft.saved?.values.has( path ) ) { draft.cancel( path ); }
@@ -57,9 +58,10 @@ function WindowActivation( { data, label, savedWindow, onHelp }: Pick<Props, 'da
         <span>{t( 'hide.activation.switch', { label: name } )}</span>
       </label>
       <p id={id} className="hide-hint">
-        {t( 'hide.activation.about' )} {listed && t( 'hide.activation.listed', { label: name } )}
+        {overridden ? t( 'hide.activation.overridden' ) : t( 'hide.activation.about' )}
+        {!overridden && listed && t( 'hide.activation.listed', { label: name } )}
       </p>
-      {savedWindow && <SettingActions data={data} path={path} onHelp={onHelp} />}
+      {savedWindow && <SettingActions data={data} path={overridden ? triggerPath( label ) : path} onHelp={onHelp} />}
     </div>
   );
 }

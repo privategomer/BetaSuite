@@ -146,6 +146,8 @@ export function activationPath( label: string ): string {
 }
 
 export function activatesBackground( data: Loaded, label: string, pending: HeldChanges ): boolean {
+  const explicit = data.values.get( triggerPath( label ) )?.value;
+  if ( typeof explicit === 'boolean' ) { return explicit; }
   const path = activationPath( label );
   // During a dry run the label view can still describe the saved window.
   if ( pending[ path ] === undefined ) {
@@ -165,7 +167,7 @@ export function nextRole( role: Role ): Role {
 }
 
 // A held change: a value to set, or a setting to remove from the local config.
-export type Held = { readonly set: unknown } | { readonly reset: true };
+export type Held = { readonly set: unknown; readonly origin?: 'initialTrigger' | 'censorTransfer' } | { readonly reset: true };
 // Keep inactive edits on the reviewed draft, even when it has no active
 // paths. A symbol survives draft spreads but stays out of Object.keys,
 // Object.entries and JSON. Apply and Discard replace the whole draft.
@@ -260,6 +262,69 @@ export function without( held: HeldChanges, ...paths: string[] ): HeldChanges {
   const active = new Map( Object.entries( held ) );
   for ( const path of paths ) { active.delete( path ); }
   return changes( active, held[ suspendedWindows ], held[ inheritLabels ] === true && !paths.includes( CENSORED_PATH ) );
+}
+
+export function triggerPath( label: string ): string {
+  return `reverse.trigger.overrides.${label}`;
+}
+
+// Move the whole override in the same transaction as its selection. The
+// saved side stays intact so undo can drop redundant sets and resets.
+export function reconcileCensors( saved: Loaded, previous: HeldChanges, next: HeldChanges ): HeldChanges {
+  if ( previous[ CENSORED_PATH ] === next[ CENSORED_PATH ] && previous[ ITEMS_PATH ] === next[ ITEMS_PATH ] ) {
+    return next;
+  }
+  const value = ( edits: HeldChanges, path: string ) => {
+    const change = edits[ path ];
+    const row = saved.values.get( path );
+    return change === undefined ? row?.value : 'set' in change ? change.set : row?.default;
+  };
+  const selection = ( edits: HeldChanges ) => labelSet( value( edits, CENSORED_PATH ) ?? value( edits, ITEMS_PATH ), [] );
+  const before = selection( previous );
+  const after = selection( next );
+  const original = selection( {} );
+  const edits = new Map( Object.entries( next ) );
+  const update = ( path: string, wanted: unknown ) => {
+    const row = saved.values.get( path );
+    if ( wanted === undefined ) {
+      if ( row?.source === 'local' ) { edits.set( path, { reset: true } ); }
+      else { edits.delete( path ); }
+    } else if ( row && canonical( row.value ) === canonical( wanted ) ) { edits.delete( path ); }
+    else { edits.set( path, { set: wanted, origin: 'censorTransfer' } ); }
+  };
+  for ( const label of new Set( [ ...before, ...after ] ) ) {
+    if ( before.has( label ) === after.has( label ) ) { continue; }
+    const prefix = `reverse.censor.overrides.${label}.`;
+    const inactive = `reverse.censor.inactive.${label}`;
+    const flag = triggerPath( label );
+    const choice = next[ flag ];
+    if ( after.has( label ) ) {
+      const remembered = value( next, inactive );
+      if ( remembered && typeof remembered === 'object' ) {
+        for ( const [ field, setting ] of Object.entries( remembered ) ) { update( prefix + field, setting ); }
+        update( inactive, undefined );
+      }
+      // Inheritance already selects both unless a separate detection list excludes this part.
+      const listed = value( next, 'reverse.trigger.labels' );
+      const selectionEdit = next[ CENSORED_PATH ];
+      const picked = selectionEdit && 'set' in selectionEdit && Array.isArray( selectionEdit.set );
+      if ( picked && !original.has( label ) && !choice && !saved.values.has( flag )
+        && Array.isArray( listed ) && !listed.includes( label ) ) {
+        edits.set( flag, { set: true, origin: 'initialTrigger' } );
+      }
+    } else {
+      const settings: Record<string, unknown> = {};
+      for ( const path of new Set( [ ...saved.values.keys(), ...edits.keys() ] ) ) {
+        if ( !path.startsWith( prefix ) ) { continue; }
+        const current = value( next, path );
+        if ( current !== undefined ) { settings[ path.slice( prefix.length ) ] = current; }
+        update( path, undefined );
+      }
+      update( inactive, Object.keys( settings ).length ? settings : undefined );
+      if ( choice && 'set' in choice && choice.origin === 'initialTrigger' ) { edits.delete( flag ); }
+    }
+  }
+  return changes( edits, next[ suspendedWindows ], next[ inheritLabels ] === true );
 }
 
 // The held changes with one label given a role. A change that brings a

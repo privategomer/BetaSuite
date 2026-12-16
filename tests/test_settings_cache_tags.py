@@ -28,6 +28,7 @@ import betaconfig
 import betautils_config_store as bu_store
 import betautils_detector as bu_detector
 import betautils_person as bu_person
+import betautils_reverse as bu_reverse
 import betautils_settings as bu_settings
 
 from tests import config_harness as harness
@@ -174,6 +175,9 @@ def probe_for( entry, path, current, bindings ):
     """
     probe = copy.deepcopy( entry.probe_for( path ) )
     now = effective( path, current, bindings )
+    if entry.dotted == 'reverse.trigger.overrides.<label>':
+        # Probe the opposite of inheritance, including the suite's two default censors.
+        return bindings['label'] not in bu_reverse.trigger_labels()
     if entry.kind == 'bool':
         return not bool( now )
     if probe == now and entry.kind == 'choice':

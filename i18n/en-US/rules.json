@@ -80,6 +80,7 @@
  "rule.profiles.unused_threshold": "Label confidence is checked before profile tracking. Remove this threshold from the profile and set it on the detector, model variant or reverse label.",
  "rule.reverse.not_a_mapping": "The reverse mode settings are not in the expected shape.",
  "rule.reverse.unknown_keys": "The reverse mode settings have a setting they do not know. Check for a typo.",
+ "rule.reverse_censor.invalid_inactive": "Store an inactive look only for a known part that is currently uncensored.",
  "rule.reverse_censor.not_a_mapping": "The reverse mode censor settings are not in the expected shape.",
  "rule.reverse_censor.override_not_censored": "A reverse mode censor setting is for a label that is not censored there, so it never applies.",
  "rule.reverse_censor.unknown_keys": "The reverse mode censor settings have a setting they do not know. Check for a typo.",

@@ -383,6 +383,7 @@
                 "profiles.unused_threshold",
                 "reverse.not_a_mapping",
                 "reverse.unknown_keys",
+                "reverse_censor.invalid_inactive",
                 "reverse_censor.not_a_mapping",
                 "reverse_censor.override_not_censored",
                 "reverse_censor.unknown_keys",

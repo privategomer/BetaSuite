@@ -356,11 +356,16 @@ def label_views( backend_name=None ):
     rendered = set( rendered_labels() )
     supported = selectable_labels( name )
     activating = bu_reverse.activating_window_labels()
+    detections = bu_reverse.trigger_labels() if bu_reverse.enabled() else set()
+    retained = activating | bu_reverse.activating_censor_labels()
     views = []
     for label in bu_settings.label_names():
         view = { 'label': label, 'rendered': label in rendered,
                  'window': bu_reverse.window_entry( label ) is not None,
                  'available': label in supported,
+                 'triggers_effect': label in detections or label in retained,
+                 'triggers_detection': label in detections,
+                 'triggers_retained': label in retained,
                  'fields': label_view( label, name ) }
         if view['window']:
             view['activates_background'] = label in activating
@@ -422,7 +427,8 @@ def _reverse_nothing_to_render_reason():
     if supported and isinstance( betaconfig.debug_mode, int ) and betaconfig.debug_mode & 1:
         return None
 
-    if _labels_have_model_inputs( bu_reverse.activation_labels(), supported, backend, bu_reverse.rendered_labels() ):
+    sources = bu_reverse.activation_labels() | set( bu_reverse.censor_labels() )
+    if _labels_have_model_inputs( sources, supported, backend, bu_reverse.rendered_labels() ):
         return None
     return ( "reverse mode uses empty_frame='passthrough', and the %s detector cannot supply "
              "a trigger, an activating window or a censored box for the remaining media"%( backend, ) )
@@ -688,8 +694,8 @@ def _check_censor_style( style, where, errors ):
 # --- Reverse mode -------------------------------------------------------------
 
 REVERSE_KEYS = frozenset( bu_reverse.DEFAULTS )
-REVERSE_TRIGGER_KEYS = frozenset( bu_reverse.DEFAULTS['trigger'] )
-REVERSE_CENSOR_KEYS = frozenset( bu_reverse.DEFAULTS['censor'] )
+REVERSE_TRIGGER_KEYS = frozenset( bu_reverse.DEFAULTS['trigger'] ) | { 'overrides' }
+REVERSE_CENSOR_KEYS = frozenset( bu_reverse.DEFAULTS['censor'] ) | { 'inactive' }
 REVERSE_PERSON_WINDOW_KEYS = frozenset( bu_reverse.DEFAULTS['person_windows'] )
 REVERSE_FRAME_STYLE_TYPES = frozenset( bu_settings.FRAME_STYLE_TYPES )
 # Measured with betabench reverse on a 12-thread laptop (3840x2160,
@@ -759,6 +765,15 @@ def _check_reverse_trigger( trigger, valid_classes, errors ):
     if unknown:
         errors.append( bu_settings.rule( 'reverse_trigger.unknown_keys', "%s has unrecognized key(s) %s (valid: %s)"%(
             where, sorted( unknown ), sorted( REVERSE_TRIGGER_KEYS ) ) ) )
+    choices = trigger.get( 'overrides', {} )
+    if not isinstance( choices, dict ):
+        errors.append( bu_settings.rule( 'reverse_trigger.not_a_mapping',
+            f"{where}['overrides'] must map labels to True or False, got {choices!r}" ) )
+    else:
+        for label in choices:
+            if label not in valid_classes:
+                errors.append( bu_settings.rule( 'reverse_trigger.unknown_keys',
+                    f"{where}['overrides'][{label!r}] = {choices[label]!r} needs a known label from {sorted( valid_classes )}" ) )
     labels = trigger.get( 'labels' )
     if isinstance( labels, ( list, tuple ) ) and not labels:
         errors.append( bu_settings.rule( 'reverse_trigger.empty_list', "%s['labels'] must be None (every censored label) or a non-empty list of "
@@ -794,14 +809,23 @@ def _check_reverse_censor( censor, windows, valid_classes, errors ):
                            "from reverse['windows'] or from the censored labels%s"%(
                                'label' if len( both ) == 1 else 'labels', both,
                                " (None means items_to_censor)" if censor.get( 'labels' ) is None else '' ) ) )
-    overrides = censor.get( 'overrides', {} )
+    for key in ( 'overrides', 'inactive' ):
+        _check_censor_entries( censor.get( key, {} ), key, labels, valid_classes, errors )
+
+
+def _check_censor_entries( overrides, key, labels, valid_classes, errors ):
+    where = f"reverse['censor']['{key}']"
+    inactive = key == 'inactive'
     if not isinstance( overrides, dict ):
-        errors.append( bu_settings.rule( 'reverse_censor.not_a_mapping', "%s['overrides'] must be a dict of {label: settings}, got %r"%( where, overrides ) ) )
+        errors.append( bu_settings.rule( 'reverse_censor.not_a_mapping', "%s must be a dict of {label: settings}, got %r"%( where, overrides ) ) )
         return
     allowed = bu_detector.ITEM_OVERRIDE_BACKEND_TUNABLE_KEYS | bu_reverse.LOOK_KEYS
     for label, entry in overrides.items():
-        entry_where = "%s['overrides']['%s']"%( where, label )
-        if label not in labels:
+        entry_where = f"{where}[{label!r}]"
+        if inactive and ( label not in valid_classes or label in labels ):
+            errors.append( bu_settings.rule( 'reverse_censor.invalid_inactive',
+                f"{entry_where} needs a known uncensored label from {sorted( set( valid_classes ) - set( labels ) )}" ) )
+        if not inactive and label not in labels:
             errors.append( bu_settings.rule( 'reverse_censor.override_not_censored', "%s: '%s' is not a censored label, so this override would never apply "
                            "(censored: %s)"%( entry_where, label, sorted( labels ) ) ) )
         if not isinstance( entry, dict ):
@@ -813,6 +837,13 @@ def _check_reverse_censor( censor, windows, valid_classes, errors ):
                            "the backend-tunable keys %s)"%(
                                entry_where, sorted( unknown ),
                                sorted( bu_detector.ITEM_OVERRIDE_BACKEND_TUNABLE_KEYS ) ) ) )
+        # Inactive entries are one structured setting. Reuse the live
+        # leaf constraints without ever applying the entry to a render.
+        if inactive:
+            for field in sorted( set( entry ) & allowed ):
+                spec = bu_settings.find( ( 'reverse', 'censor', 'overrides', label, field ) )
+                errors.extend( bu_settings.check_value( f"{entry_where}[{field!r}]", entry[field], spec,
+                                                        f'reverse.censor.inactive.{label}' ) )
         _check_item_override_values( { key: value for key, value in entry.items() if key in allowed },
                                      entry_where, errors )
 
@@ -954,7 +985,8 @@ def _warn_reverse( warnings ):
     """Reverse mode set up so that it reveals or does nothing."""
     if not bu_reverse.enabled():
         return
-    if not bu_reverse.activation_labels() and bu_reverse.settings()['empty_frame'] == 'passthrough':
+    if ( not bu_reverse.activation_labels() and not bu_reverse.censor_labels()
+            and bu_reverse.settings()['empty_frame'] == 'passthrough' ):
         warnings.append( "reverse mode is on but nothing can trigger it (no activating windows, "
                          "censored labels or trigger labels): every frame passes through clear" )
     if not bu_reverse.window_labels():

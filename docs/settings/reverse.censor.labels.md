@@ -2,7 +2,7 @@
 
 # Censored in reverse mode
 
-Selects which labels remain censored while the reverse-mode frame style is active.
+Selects the parts to censor even when the background is clear.
 
 **Regeneration cost.** Re-render affected media using saved body-part detections when reverse mode is on.
 

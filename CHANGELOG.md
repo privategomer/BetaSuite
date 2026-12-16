@@ -5,6 +5,8 @@ BetaSuite releases follow [semantic versioning](https://semver.org/).
 ## Unreleased
 ### Added
 
+- Reverse mode supports per-part triggers independently of censoring. A part can activate the background, keep its own censor, do both or do neither. What to hide remembers a custom censor when switching roles, including after Apply and restart. Existing selections retain their behavior and cache keys. Effective changes reuse detections and regenerate affected renders
+
 - A private vulnerability reporting policy and a reviewable refresh of supported app versions after stable publication. The release checklist includes the owner retry and patch fallback
 
 - A [settings reference](docs/settings/README.md) with one page per setting, generated from the registry. Each page explains what the setting changes, what work it can trigger and gives an example. Upgrade cost is none

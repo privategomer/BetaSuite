@@ -74,6 +74,9 @@
               "label": { "type": "string" },
               "rendered": { "type": "boolean" },
               "window": { "type": "boolean" },
+              "triggers_effect": { "type": "boolean", "description": "Whether detections or retained boxes of this label can activate the whole-picture effect." },
+              "triggers_detection": { "type": "boolean", "description": "Whether qualifying detections activate the effect." },
+              "triggers_retained": { "type": "boolean", "description": "Whether a retained censor or visible Show box activates the effect." },
               "activates_background": { "type": "boolean", "description": "For a Show window, whether its visibility activates the background independently of trigger detections. Defaults to false." },
               "available": { "type": "boolean", "description": "Whether the selected detector backend can report this label at all" },
               "unavailable": {

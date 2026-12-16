@@ -109,6 +109,7 @@ export const EDITOR_FOR_KIND = {
   labels: 'labels',
   color: 'color',
   sizes: 'sizes',
+  inactive_censor: 'inactive_censor',
   censor_style: 'style_slot',
   window_style: 'style_slot',
   frame_style: 'style_slot',

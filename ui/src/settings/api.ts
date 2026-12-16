@@ -25,6 +25,9 @@ export interface LabelView {
   readonly rendered: boolean;
   readonly window: boolean;
   readonly activates_background?: boolean;
+  readonly triggers_effect?: boolean;
+  readonly triggers_detection?: boolean;
+  readonly triggers_retained?: boolean;
   // Whether the selected detector backend reports this label at all, and
   // why not as a code with parameters.
   readonly available?: boolean;
