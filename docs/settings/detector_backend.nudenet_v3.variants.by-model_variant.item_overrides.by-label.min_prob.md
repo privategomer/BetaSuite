@@ -4,7 +4,7 @@
 
 Sets the cutoff a detection must exceed to start a track for this label.
 
-**Regeneration cost.** Re-render affected media using saved body-part detections when the backend in the path is the selected one and the model variant in the path is the selected one and the label is drawn or its score cutoff participates in face suppression.
+**Regeneration cost.** Re-render affected media using saved body-part detections when the backend in the path is the selected one and the model variant in the path is the selected one and the label is drawn or its score cutoff participates in suppression.
 
 **Example.** At `0.4`, a score of 0.4 cannot start a track even if the detection survived the earlier detector floor.
 

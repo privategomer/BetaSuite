@@ -131,6 +131,7 @@ def main():
         # Inside the try: a model that cannot be read here must not keep the lock.
         logger.info( "BetaStare starting: backend=%s picture_sizes=%s"%(
             bu_detector.selected_backend_name(), bu_detector.get_picture_sizes() ) )
+        bu_config.log_suppression_rules( logger )
         if bu_reverse.enabled():
             logger.info( "REVERSE MODE: windows (uncensored) %s, censored %s, trigger labels %s, activating windows %s, activating censors %s"%(
                 bu_reverse.window_labels(), bu_reverse.censor_labels(),

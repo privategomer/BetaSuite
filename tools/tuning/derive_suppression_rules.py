@@ -286,6 +286,7 @@ def main():
 
     import betautils_detector as bu_detector   # deferred: imports betaconfig
     refused = bu_detector.get_class_suppression_refused( 'nudenet_v3' )
+    fixed = bu_detector.fixed_suppression_pairs( 'nudenet_v3' )
     proposed = {}
     for entry in entries:
         label_a, label_b = entry['label_a'], entry['label_b']
@@ -297,6 +298,9 @@ def main():
             reason = bu_detector.UNSAFE_SUPPRESSION_PAIRS.get( pair, 'in class_suppression_refused' )
             print( "  -> NOT PROPOSED: refused (%s)"%( reason, ) )
             print()
+            continue
+        if pair in fixed:
+            print( "  -> NOT PROPOSED: custom matching or variant scope" )
             continue
         min_iou, iou_reasoning = propose_rule( entry )
         print( "  min_iou: %s"%(iou_reasoning) )
@@ -319,8 +323,13 @@ def main():
         "'class_suppression': ... } }, or a replay_tune.py variants file's 'class_suppression' key, AFTER "
         "reviewing every reasoning line above; it replaces the shipped rules for each label it names) ===" )
     print( "{" )
+    configured = bu_detector.get_class_suppression( 'nudenet_v3', include_inactive=True )
     for label, rules in proposed.items():
-        print( "    %r: %s,"%(label, rules) )
+        # Replacing a whole label list must also retain its non-tunable siblings.
+        entries = configured.get( label, [] )
+        saved = [ rule for rule in ( entries if isinstance( entries, list ) else [ entries ] )
+                  if not bu_detector.supports_margin_proposal( rule ) ]
+        print( "    %r: %s,"%(label, saved + rules) )
     print( "}" )
 
 

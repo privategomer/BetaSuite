@@ -401,31 +401,46 @@ def relevant_labels_for_suppression( suppression_rules, censorable_labels ):
     return relevant
 
 
-def _unique_face_matches( raw_boxes, indices, thresholds, min_iou ):
-    """Count both ends before dropping anything so input order cannot resolve a tie."""
-    eligible = { label: [ i for i in indices if raw_boxes[i]['class_id'] == label
-                          and raw_boxes[i]['score'] > threshold ]
-                 for label, threshold in thresholds.items() }
-    partners = {}
-    for target in eligible['face_femme']:
-        for other in eligible['face_masc']:
-            if intersection_over_union( raw_boxes[target], raw_boxes[other] ) >= min_iou:
-                partners.setdefault( target, [] ).append( other )
-                partners.setdefault( other, [] ).append( target )
-    matches = {}
-    for target in eligible['face_femme']:
-        options = partners.get( target, [] )
-        if len( options ) == 1 and len( partners[options[0]] ) == 1:
-            matches[target] = options[0]
-    return matches
+def _suppression_matches( boxes, indices, by_pair, thresholds ):
+    """Resolve ties against the original instant, independently for each directed rule."""
+    matches = []
+    counts = {}
+    for index in indices:
+        target = boxes[index]
+        rules = by_pair.get( target['class_id'] )
+        if not rules:
+            continue
+        for other_index in indices:
+            other = boxes[other_index]
+            rule = rules.get( other['class_id'] )
+            if not rule or target['class_id'] == other['class_id']:
+                continue
+            if rule['condition'] == bu_settings.BOTH_ABOVE_THRESHOLD:
+                if not ( target['score'] > thresholds[target['class_id']]
+                         and other['score'] > thresholds[other['class_id']] ):
+                    continue
+            elif not ( other['score'] - target['score'] >= rule['margin'] ):
+                continue
+            if not ( intersection_over_union( target, other ) >= rule['min_iou'] ):
+                continue
+            if rule['require_unique_match']:
+                ends = ( ( 'target', index, other['class_id'] ), ( 'other', other_index, target['class_id'] ) )
+                for end in ends:
+                    counts[end] = counts.get( end, 0 ) + 1
+            else:
+                ends = ()
+            matches.append( ( index, other_index, ends ) )
+    for index, other_index, ends in matches:
+        if all( counts[end] == 1 for end in ends ):
+            yield index, other_index
 
 
 def apply_class_suppression( raw_boxes, suppression_rules=None, parts_to_blur=None, *,
                              backend_name=None, logger=None ):
     """
     A margin rule requires the suppressor to outscore the target by
-    at least the margin. The 640m face condition instead requires each
-    score to clear its own threshold and a unique match both ways.
+    at least the margin. A threshold rule requires both scores to clear
+    their own cutoffs. Either condition can require uniqueness both ways.
 
     Only boxes from the exact same instant are ever compared. Grouping
     by timestamp up front turns what used to be an O(n^2) scan over every
@@ -454,18 +469,15 @@ def apply_class_suppression( raw_boxes, suppression_rules=None, parts_to_blur=No
     """
     if suppression_rules is None:
         suppression_rules = bu_detector.get_class_suppression( backend_name )
+    else:
+        suppression_rules = bu_detector.active_suppression_rules( suppression_rules, backend_name )
     if not suppression_rules:
         return raw_boxes, {}
 
-    def rules_for( label ):
-        # A label's entry may be a single rule dict (old style) or a
-        # list of them, each with its own suppressed_by/margin/min_iou,
-        # so one label can be suppressed by several others, each judged
-        # with its own bar.
-        rules = suppression_rules.get( label )
-        if not rules:
-            return []
-        return [ rules ] if isinstance( rules, dict ) else rules
+    by_pair = {}
+    for label, entries in suppression_rules.items():
+        rules = entries if isinstance( entries, list ) else [ entries ]
+        by_pair[label] = { rule['suppressed_by']: bu_detector.suppression_rule( rule ) for rule in rules }
 
     def is_renderable( raw ):
         if not parts_to_blur:
@@ -474,49 +486,25 @@ def apply_class_suppression( raw_boxes, suppression_rules=None, parts_to_blur=No
         return bool( settings ) and raw['score'] > settings['min_prob']
 
     thresholds = bu_config.suppression_thresholds( suppression_rules, backend_name )
-    face_rule = bu_config.face_threshold_rule( suppression_rules )
     suppressed = set()
     suppression_counts = {}
-
     for indices in _group_by_instant( raw_boxes ).values():
         if len( indices ) < 2:
             continue
-        matches = _unique_face_matches( raw_boxes, indices, thresholds, face_rule['min_iou'] ) if face_rule else {}
-        for index in indices:
-            raw = raw_boxes[index]
-            rules = rules_for( raw['class_id'] )
-            if not rules:
+        for index, other_index in _suppression_matches( raw_boxes, indices, by_pair, thresholds ):
+            if index in suppressed:
                 continue
-            for other_index in indices:
-                if other_index == index:
-                    continue
-                other = raw_boxes[other_index]
-                matching_rules = [ r for r in rules if r['suppressed_by'] == other['class_id'] ]
-                if not matching_rules:
-                    continue
-                for rule in matching_rules:
-                    if 'condition' in rule:
-                        fires = rule is face_rule and matches.get( index ) == other_index
-                    else:
-                        fires = ( intersection_over_union( raw, other ) >= rule.get( 'min_iou', 0.3 )
-                                  and other['score'] - raw['score'] >= rule.get( 'margin', 0.0 ) )
-                    if fires:
-                        suppressed.add( index )
-                        rule_key = '%s<-%s'%( raw['class_id'], other['class_id'] )
-                        _notify( 'on_suppressed', raw, rule_key, other )
-                        entry = suppression_counts.setdefault(
-                            rule_key, { 'total': 0, 'renderable': 0 } )
-                        entry['total'] += 1
-                        if is_renderable( raw ):
-                            entry['renderable'] += 1
-                        break
-                if index in suppressed:
-                    break
+            suppressed.add( index )
+            raw, other = raw_boxes[index], raw_boxes[other_index]
+            rule_key = '%s<-%s'%( raw['class_id'], other['class_id'] )
+            _notify( 'on_suppressed', raw, rule_key, other )
+            entry = suppression_counts.setdefault( rule_key, { 'total': 0, 'renderable': 0 } )
+            entry['total'] += 1
+            if is_renderable( raw ):
+                entry['renderable'] += 1
 
-    if face_rule and logger:
-        logger.info( "suppression face_femme<-face_masc: %d unique pairs, IoU >= %s, scores > %s"%(
-            suppression_counts.get( 'face_femme<-face_masc', {} ).get( 'total', 0 ),
-            face_rule['min_iou'], thresholds ) )
+    if logger and suppressed:
+        logger.debug( "suppression removals=%s, strict min_prob=%s"%( suppression_counts, thresholds ) )
     if not suppressed:
         return raw_boxes, suppression_counts
     surviving = [ raw for index, raw in enumerate( raw_boxes ) if index not in suppressed ]
@@ -1991,7 +1979,7 @@ def filter_raw_detections( raw_boxes, vid_w, vid_h, labels, backend_name=None, l
     return raw_boxes, stats
 
 
-def _prior_style_inputs( boxes, accepted, candidates, history, parts, rules, width, height, rng ):
+def _prior_style_inputs( boxes, accepted, candidates, history, parts, rules, width, height, rng, backend_name ):
     """Reconstruct only the face inputs and seed positions used by other labels."""
     if not accepted:
         return boxes
@@ -2003,18 +1991,18 @@ def _prior_style_inputs( boxes, accepted, candidates, history, parts, rules, wid
         boundary = float( np.float32( history['candidate_floor'] ) )
         candidates = [ row for row in candidates if row['class_id'] != 'face_masc'
                        or row['score'] > boundary ]
-    # A second margin rule may still exclude a face even without the
-    # unique-pair condition. All other labels keep their actual decisions.
+    # Replay all other rules, including custom threshold rules on faces.
+    historical = bu_config.face_threshold_rule( rules )
     face_rules = {}
     for label in _FACES:
         entries = rules.get( label, [] )
         entries = [ entries ] if isinstance( entries, dict ) else entries
-        margins = [ rule for rule in entries if 'condition' not in rule ]
-        if margins:
-            face_rules[label] = margins
+        remaining = [ rule for rule in entries if rule is not historical ]
+        if remaining:
+            face_rules[label] = remaining
     if face_rules:
         with tracking_observer( None ):
-            candidates, _ = apply_class_suppression( candidates, face_rules )
+            candidates, _ = apply_class_suppression( candidates, face_rules, backend_name=backend_name )
 
     previous = []
     # Suppression preserves order. Match by identity so coincident
@@ -2084,7 +2072,7 @@ def prepare_tracking_inputs( raw_boxes, vid_w, vid_h, backend_name=None, logger=
     stats['censorable_boxes'] = len( boxes )
     if history:
         boxes = _prior_style_inputs( boxes, accepted, candidates, history, parts_to_blur,
-                                    rules, vid_w, vid_h, previous_rng )
+                                    rules, vid_w, vid_h, previous_rng, backend_name )
     return boxes, stats
 
 

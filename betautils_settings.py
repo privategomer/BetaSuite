@@ -61,7 +61,7 @@ PLACEHOLDERS = ( '<backend>', '<label>', '<model_variant>', '<profile>', '<style
 CONDITIONS = {
     'backend_selected':       "the backend in the path is the selected one",
     'geometry_relevant':      "the label is drawn, triggers the background, supplies person evidence or suppresses one of those labels",
-    'threshold_relevant':     "the label is drawn or its score cutoff participates in face suppression",
+    'threshold_relevant':     "the label is drawn or its score cutoff participates in suppression",
     'label_rendered':         "the label in the path is censored (or a reverse-mode window)",
     'model_variant_selected': "the model variant in the path is the selected one",
     'person_backend_selected': "the person backend in the path is the selected one",
@@ -344,12 +344,18 @@ FRAME_STYLE_EXTRA_FIELDS = {
 
 # Suppression and promotion rule fields.
 FACE_THRESHOLD_CONDITION = '640m_face_thresholds'
+BOTH_ABOVE_THRESHOLD = 'both_above_threshold'
+DEFAULT_SUPPRESSION_CONDITION = 'margin'
 RULE_FIELDS = {
     'suppression': {
         'suppressed_by': _field( 'choice', 'rule_suppressed_by', choices=label_names ),
-        'condition':     _field( 'choice', 'rule_condition', choices=( FACE_THRESHOLD_CONDITION, ) ),
+        'condition':     _field( 'choice', 'rule_condition', default=DEFAULT_SUPPRESSION_CONDITION,
+                                 choices=( DEFAULT_SUPPRESSION_CONDITION, BOTH_ABOVE_THRESHOLD,
+                                           FACE_THRESHOLD_CONDITION ) ),
         'margin':        _field( 'number', 'rule_margin', minimum=0, maximum=1 ),
         'min_iou':       _field( 'number', 'rule_min_iou', minimum=0, maximum=1 ),
+        'require_unique_match': _field( 'bool', 'rule_unique_match', default=False ),
+        'variants':      _field( 'labels', 'rule_variants', choices=model_variant_names ),
     },
     'promotion': {
         'from':          _field( 'choice', 'rule_promote_from', choices=label_names ),
@@ -1322,7 +1328,7 @@ def check_value( where, value, spec, params_path=None ):
         if not ( _is_whole( value ) if kind == 'int' else _is_number( value ) ):
             return bad_type()
         if spec.get( 'family' ) in ( 'preview_max_seconds', 'preview_start_seconds', 'global_min_prob',
-                                    'nms_iou', 'min_prob', 'min_prob_continue' ):
+                                    'nms_iou', 'min_prob', 'min_prob_continue', 'rule_margin', 'rule_min_iou' ):
             # NaN passes ordinary range comparisons against both endpoints.
             try:
                 finite = math.isfinite( value )
@@ -1456,6 +1462,8 @@ def _field_schema( spec ):
     for key in ( 'min_open', 'max_open' ):
         if spec.get( key ):
             out[key] = True
+    if 'default' in spec:
+        out['default'] = spec['default']
     if spec.get( 'choices' ) is not None:
         choices = spec['choices']() if callable( spec['choices'] ) else spec['choices']
         out['choices'] = _jsonable( list( choices ) )

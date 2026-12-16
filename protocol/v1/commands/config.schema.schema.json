@@ -10,6 +10,7 @@
       "required": [ "kind", "tip", "label" ],
       "properties": {
         "kind": { "type": "string" },
+        "default": { "description": "The value used when this optional rule field is omitted." },
         "tip": { "type": "string" },
         "label": { "type": "string" },
         "minimum": { "type": "number" },

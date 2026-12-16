@@ -639,7 +639,7 @@ lower-scoring one. 0.45 is NudeNet's own default.
 **`'agnostic'`**: the highest-scoring detection suppresses any
 overlapping box regardless of label. NudeNet's own upstream behaviour.
 
-**The analogy.** Two witnesses describing the same corner of a room.
+**Margin example.** Two witnesses describing the same corner of a room.
 Class-agnostic NMS says only one of them may speak. Per-class NMS lets
 both speak and leaves it to a later, better-informed judge, which is
 what `class_suppression` is, with per-pair thresholds and a confidence
@@ -1043,7 +1043,50 @@ Reads as: **`exposed_breast` is suppressed by `covered_breast` when a
 `covered_breast` detection at the same instant overlaps it by at least
 0.55 IoU AND outscores it by at least 0.10.**
 
-A margin rule requires both `min_iou` and `margin`. A zero margin allows a tie.
+Every rule names a different `suppressed_by` label and sets `min_iou`
+between 0 and 1 inclusive. Both detections must occur at the same instant.
+Equality at the overlap limit counts. Set one rule per directed pair.
+
+- `condition='margin'` (default) requires `margin` from 0 to 1 inclusive.
+  The suppressor's score minus the target's score must reach that value.
+  Zero allows ties
+- `condition='both_above_threshold'` requires each original score to exceed
+  that label's effective `min_prob`. Omit `margin` for this condition
+- `require_unique_match=True` requires each box to have exactly one eligible
+  partner for this rule. The default is false. All matches use the original
+  candidates, including labels you have chosen to leave visible
+- `variants` limits a rule to a nonempty list of distinct model variants
+  for this backend. Omit the list for all variants or for RetinaNet
+
+For example, set `detector_backend.nudenet_v3.class_suppression` through
+`config.set` with this value for the exposed breast entry. Keep any other
+rules you need for the same target in its list.
+
+```json
+{
+  "exposed_breast": [{
+    "suppressed_by": "covered_breast",
+    "condition": "both_above_threshold",
+    "min_iou": 0.5,
+    "require_unique_match": true,
+    "variants": ["320n"]
+  }]
+}
+```
+
+Set `detector_backend.nudenet_v3.item_overrides.exposed_breast.min_prob`
+and `detector_backend.nudenet_v3.item_overrides.covered_breast.min_prob`
+to 0.4. After restarting, check the saved rule with `config.get`. At 320n,
+one exposed box scoring 0.9 and one covered box scoring 0.6 at IoU 0.5
+leave the original covered box and score. Raising its cutoff to 0.6
+keeps both candidates at suppression. A second eligible partner on
+either side also keeps both. At 640m this rule has no effect.
+
+Variant overrides take precedence over backend cutoffs. Active reverse
+window or censor overrides apply last. Structure profiles affect tracking
+after admission. The raw detection floor stays independent at 0.12 by
+default. Run `python3 tools/analysis/dump_config.py` to check the active
+rules and cutoffs.
 
 NudeNet 640m has one additional rule under `face_femme`:
 
@@ -1051,7 +1094,9 @@ NudeNet 640m has one additional rule under `face_femme`:
 { 'suppressed_by': 'face_masc', 'condition': '640m_face_thresholds', 'min_iou': 0.975 }
 ```
 
-This condition takes the place of a margin. At the same instant, both
+This saved shorthand means `both_above_threshold` with
+`require_unique_match=True` and `variants=['640m']`. It accepts only
+the suppression label and overlap alongside the condition. At the same instant, both
 scores must strictly exceed their effective `min_prob` values (Female
 face 0.30, Male face 0.14 by default). Each box must have exactly one
 eligible counterpart with intersection over union at least `min_iou`.
@@ -1124,7 +1169,8 @@ stricter than the raw data alone would support.
 python3 tools/bench/betabench.py suppression
 ```
 
-reports the per-pair IoU and score-margin distributions and proposes
+retains rules with individual cutoffs, variant limits or unique matching.
+For ordinary margin rules it reports the per-pair distributions and proposes
 both thresholds: `min_iou` at the valley between the side-by-side and
 same-spot clusters, and `margin` as the median lead the suppressor holds
 on the same spot. A pair with no same-spot cluster gets no suggestion,

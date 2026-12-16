@@ -840,8 +840,11 @@
    "suppression": {
     "condition": {
      "choices": [
+      "margin",
+      "both_above_threshold",
       "640m_face_thresholds"
      ],
+     "default": "margin",
      "kind": "choice",
      "label": "setting.rule_condition.label",
      "tip": "setting.rule_condition.tip"
@@ -859,6 +862,12 @@
      "maximum": 1,
      "minimum": 0,
      "tip": "setting.rule_min_iou.tip"
+    },
+    "require_unique_match": {
+     "default": false,
+     "kind": "bool",
+     "label": "setting.rule_unique_match.label",
+     "tip": "setting.rule_unique_match.tip"
     },
     "suppressed_by": {
      "choices": [
@@ -884,6 +893,15 @@
      "kind": "choice",
      "label": "setting.rule_suppressed_by.label",
      "tip": "setting.rule_suppressed_by.tip"
+    },
+    "variants": {
+     "choices": [
+      "320n",
+      "640m"
+     ],
+     "kind": "labels",
+     "label": "setting.rule_variants.label",
+     "tip": "setting.rule_variants.tip"
     }
    }
   },
