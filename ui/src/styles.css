@@ -1134,8 +1134,7 @@ button.link {
 }
 
 /* The jump from the figures needs a visible destination even after a click. */
-.hide-tile-switch:focus-within,
-.hide-tile-role button:focus {
+.hide-tile-switch:focus-within {
   outline: 3px solid var(--color-focus);
   outline-offset: 2px;
 }
@@ -1299,24 +1298,19 @@ button.link {
   border-style: dashed;
 }
 
-.hide-tile-role {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 0.35rem;
-  font-weight: 600;
-}
-
-.hide-tile-role button {
-  inline-size: 100%;
+.hide-tile[class*="role-"] .hide-tile-switch {
+  font-weight: 400;
+  line-height: 1.25;
   overflow-wrap: anywhere;
 }
 
-.hide-tile-role button span {
-  display: block;
-  font-size: 0.9em;
-  font-weight: 400;
+.reverse-summary {
+  margin: 0;
+  padding: 0.75rem;
+  border-inline-start: 3px solid var(--color-accent);
+  background: var(--color-surface);
+  overflow-wrap: anywhere;
+  line-height: 1.45;
 }
 
 .hide-mode {
@@ -1627,6 +1621,17 @@ button.link {
 
 .style-preview {
   --preview-width: 11rem;
+}
+
+/* Reserve the full figure height while the frame redraws. Otherwise
+   replacing the sample moves the focused tile below the viewport. */
+.hide-frame .style-preview figure {
+  display: grid;
+  grid-template-rows: auto 15rem;
+}
+
+.hide-tile-switch {
+  scroll-margin-block: 0.5rem;
 }
 
 /* In a narrow window the square sample stacks above the editor. Reserve

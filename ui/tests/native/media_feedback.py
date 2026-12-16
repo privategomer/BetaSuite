@@ -411,19 +411,18 @@ def reverse_flow(ui):
         return wait(ui.app, f'reverse control {name!r}', lambda: next((
             node for node in nodes(app) if node.get_name() == name and node.get_role() == kind), None))
 
-    def role(label, name, *, activate=False):
-        title = CATALOG['hide.tile.role_label'].format(label=CATALOG[f'label.{label}.name'],
-                                                      role=CATALOG[f'hide.role.{name}'])
-        node = control(title, Atspi.Role.PUSH_BUTTON)
-        if activate:
-            require(node.grab_focus(), f'could not focus {title}')
-            ui.pointer.key('Return')
+    def toggle(label, choice, selected):
+        title = CATALOG['hide.tile.choice'].format(label=CATALOG[f'label.{label}.name'],
+                                                  choice=CATALOG[f'hide.tile.{choice}'])
+        node = control(title, Atspi.Role.CHECK_BOX)
+        require(checked(node) != selected and node.grab_focus(), f'could not toggle {title}')
+        ui.pointer.key('space')
+        wait(ui.app, title, lambda: checked(node) == selected and focused(node))
 
-    role('face_masc', 'ignore', activate=True)
-    role('face_masc', 'show')
-    for state in ('hide', 'ignore', 'show'):
-        role(LABEL, state, activate=True)
-    role(LABEL, 'hide')
+    toggle('face_masc', 'clear', True)
+    toggle(LABEL, 'censor', False)
+    toggle(LABEL, 'clear', True)
+    toggle(LABEL, 'censor', True)
 
     def model_state(state, since=0):
         return ui.wire('models.state', lambda data: data['id'] == MODEL_ID and data['state'] == state,

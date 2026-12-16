@@ -78,8 +78,8 @@ before trying again.
 
 Open **What to hide**. In **Hide the parts**, choose at least one part the
 selected [model can find](guides/looks.md#change-models). In **Reverse mode**,
-use **Censor this part**, turn on background activation under **Customize**
-for a **Show** window, or add a detectable part to **Trigger parts**. To
+choose **Censor this part** or **Trigger effect** for a detectable part.
+Check the trigger rules in advanced settings if you use inherited choices. To
 obscure the background even without activation, set **Frames with nothing
 found** to `obscure`. Choose **Apply** and submit the job again.
 

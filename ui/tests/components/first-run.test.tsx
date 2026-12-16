@@ -428,7 +428,7 @@ test( 'nothing to render recovery names the current setup actions', () => {
   expect( errorsCatalog[ 'error.job.nothing_to_render' ] ).toBe( [
     'This job has nothing it can hide.',
     'In What to hide, choose at least one part the selected model can find.',
-    'In Reverse mode, use Censor this part, turn on background activation for a Show window under Customize,',
+    'In Reverse mode, select Censor this part or Trigger effect on a detectable part. Check clear window activation under Customize,',
     'or add a detectable part to Trigger parts.',
     'To keep the background obscured without activation, set Frames with nothing found to obscure.',
     'Apply your changes and try again.',

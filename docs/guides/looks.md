@@ -69,49 +69,55 @@ detector. The figures use drawn boxes to show the effect. For a photo, choose
 
 ## Show selected parts through an obscured frame
 
-In **What to hide**, switch to **Reverse mode**. Choose a role for each part.
+In **What to hide**, select **Reverse mode**. Choose a **Whole-picture
+effect** and set **Dim by (%)**. Read the explanation beside the figures
+as you change each part.
 
-| Role | What it does |
-| --- | --- |
-| **Show** | Keeps the part visible through a [window](../glossary.md#window) |
-| **Censor this part** | Applies the part's own reverse look. A censored box activates the background by default |
-| **Use background** | Leaves the part under the background effect whenever it is active |
+| Trigger effect | Censor this part | Result |
+| --- | --- | --- |
+| Off | Off | The part follows the picture unless you keep it clear |
+| On | Off | The part activates the effect and can stay clear |
+| Off | On | The part gets its own look even on an otherwise clear picture |
+| On | On | The part activates the effect and gets its own look |
 
-A newly created **Show** window activates the background when it becomes
-visible, even below **Trigger confidence**. To keep the window and turn off
-its activation, open **Customize** and clear the checkbox, for example
-**Activate background when Male face is visible**. **Trigger parts** can
-still activate the background independently when detected above **Trigger
-confidence** (0.30 with shipped settings).
+Click a figure or check **Censor this part** to censor a part. New censors
+trigger by default unless you already chose a trigger setting. Choose
+**Look** or open **Customize**. For example, choose **Pixelate** for
+**Female face** and turn off **Trigger effect**. Faces stay pixelated
+even if nothing activates the whole-picture effect. Turn censoring off
+and choose **Apply** to remember the look for later. Turning censoring
+back on restores the look even after a restart. **Discard** restores your
+last saved choices.
 
-Existing saved windows keep their activation behavior until you change it.
-In the reverse mode advanced settings, an explicit **Trigger parts** list
-keeps its saved entries. **Every censored
-part** follows the parts currently selected for censoring in reverse mode.
-Use **Frames with nothing found** to choose what the background does without
-activation. It stays clear with `passthrough` or stays obscured with `obscure`.
+For an uncensored part, choose **Keep clear during the effect** to reveal
+the original through a [window](../glossary.md#window). For example, if
+a face activates a blur, bare feet stay blurred unless you keep them
+clear. A new clear window normally triggers while visible. Turn off
+**Trigger effect** to keep the window clear without activating the effect.
 
-In advanced settings, **Trigger effect** lets you override both rules for
-one part. Turn it off for a censored part to keep its own look on a clear
-background. Turn it on for a part using **Use background** to activate the
-effect without adding a censor or clear window. Reset restores the inherited
-rules. A newly censored part triggers by default unless you chose otherwise.
+Existing settings keep their meaning. In advanced settings, **Reset to
+default** on **Trigger effect** restores the inherited rules for that part.
 
-Switching away from **Censor this part** saves the custom look with **Apply**.
-Select it again to restore the look, even after restarting. **Discard** returns
-to the last saved choices.
+- **Trigger parts** selects detections above **Trigger confidence** (0.30
+  by default). **Every censored part** follows your reverse censor selection
+- Tracked censors can keep the effect on throughout their appearance.
+  A clear window can also trigger below the detection cutoff when its
+  visibility switch in **Customize** is on. An explicit **Trigger effect**
+  choice takes precedence over both the list and the tracking rules
+- **Trigger hold** extends activation after a qualifying detection or
+  activating window ends. **Fade** controls the transition. **Frames with
+  nothing found** keeps the picture clear with `passthrough` or applies
+  the effect continuously with `obscure`
 
-Use **How the picture is obscured** to set the background effect. The full
-figures follow the saved or proposed mode and activation settings using drawn
-boxes. Tile and background comparisons force the frame on to demonstrate the
-effect. Run a photo or preview a video to see actual detections.
+The figures illustrate activation with drawn boxes. Tiles and effect
+comparisons force the effect on. Preview an original video or process
+a photo to check actual detections.
 
-When you change a part away from **Show**, any unsaved window customization
-for that part becomes inactive. It stays in the draft but contributes no
-active change or regeneration cost. Applying other reviewed settings
-drops the inactive window edits. Choose **Show** again before **Apply**
-to recover the window customization for review. **Discard** clears it. If you try to leave with only inactive
-window edits, choose **Stay** to recover them or **Discard** to leave.
+Unsaved edits to a clear window stay in the draft while the window is off.
+They add no regeneration cost. Select **Keep clear during the effect**
+again before **Apply** to recover them. Applying other edits drops inactive
+window edits. When leaving with only inactive window edits, choose **Stay**
+to recover them or **Discard** to leave.
 
 **Show men's whole bodies** uses a separate person outline model in photos
 and videos. A whole-person window requires its own evidence at or above

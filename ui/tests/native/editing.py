@@ -227,16 +227,22 @@ def reverse_window(ui):
         wait(ui.app, name, lambda: focused(target))
         return target
 
-    def role(state, label='face_masc'):
-        return CATALOG['hide.tile.role_label'].format(label=CATALOG[f'label.{label}.name'],
-                                                       role=CATALOG[f'hide.role.{state}'])
+    def switch_part(choice, selected, label='face_masc'):
+        name = CATALOG['hide.tile.choice'].format(label=CATALOG[f'label.{label}.name'],
+                                                  choice=CATALOG[f'hide.tile.{choice}'])
+        target = focus(name)
+        require(target.get_role() == Atspi.Role.CHECK_BOX and checked(target) != selected,
+                f'unexpected starting state for {name}')
+        ui.pointer.key('space')
+        wait(ui.app, name, lambda: focused(target) and checked(target) == selected)
+        return target
 
     def resolved(data):
         return any(label['label'] == 'face_masc' and label['window']
                    and label['fields']['censor_style']['source'] == path
                    and label['fields']['censor_style']['value'] == look for label in data['labels'])
 
-    def sample(since, overrides):
+    def sample(since, overrides, item='tile.face_masc.male'):
         def pixels():
             batch = messages()[since:]
             for cmd in batch:
@@ -246,7 +252,7 @@ def reverse_window(ui):
                 if data.get('overrides', {}) != overrides or data.get('resets'):
                     continue
                 for i, request in enumerate(data['previews']):
-                    if request['art']['item'] != 'tile.face_masc.male' or request.get('mode') != 'reverse':
+                    if request['art']['item'] != item or request.get('mode') != 'reverse':
                         continue
                     return next((Path(reply['data']['previews'][i]['path']).read_bytes() for reply in batch
                                  if reply['kind'] == 'result' and reply['id'] == cmd['id'] and reply.get('ok')), None)
@@ -255,9 +261,8 @@ def reverse_window(ui):
 
     focus(CATALOG['hide.mode.reverse'])
     ui.pointer.key('space')
-    focus(role('ignore'))
     since = len(messages())
-    ui.pointer.key('space')
+    switch_part('clear', True)
     focus('Style shape')
     ui.pointer.key('e')
     ui.wire('config.set', lambda data: data['dry_run'] and any(
@@ -274,11 +279,10 @@ def reverse_window(ui):
     ui.wire('config.set', lambda data: data['dry_run'] and resolved(data['draft']), since=since)
     edited = sample(since, {path: look})
     require(edited != original, 'the feathered ellipse did not change the sample')
-    target = focus(role('show'))
-    for state in ('hide', 'ignore', 'show'):
-        since = len(messages())
-        ui.pointer.key('space')
-        wait(ui.app, role(state), lambda: focused(target) and target.get_name() == role(state))
+    switch_part('censor', True)
+    switch_part('censor', False)
+    since = len(messages())
+    switch_part('clear', True)
     ui.wire('config.set', lambda data: data['dry_run'] and resolved(data['draft']), since=since)
     require(sample(since, {path: look}) == edited, 'cycling lost the edited sample')
     since = len(messages())
@@ -320,11 +324,96 @@ def reverse_window(ui):
     require(field.y + field.height <= bar.y, 'the draft bar covered the focused frame strength')
     ui.click(CATALOG['hide.pending.discard'])
 
+    # A keyboard user can opt out immediately after adding a censor.
+    # Check the actual focused boxes against the review bar at both widths.
+    def face_choice(key):
+        return CATALOG['hide.tile.choice'].format(label=CATALOG['label.face_femme.name'],
+                                                  choice=CATALOG[f'hide.tile.{key}'])
+
+    def keyboard_flow(width, height):
+        # Xvfb routes keys to the window under the pointer after resize.
+        ui.pointer.move(150, 150)
+        ui.pointer.resize(CATALOG['app.window_title'], width, height)
+        wait(ui.app, f'window width {width}', lambda: ui.find(
+            lambda node: node.get_role() == Atspi.Role.FRAME
+            and node.get_extents(Atspi.CoordType.SCREEN).width == width))
+        focus(face_choice('trigger'))
+        focus(CATALOG['hide.figure.tiles'])
+        ui.pointer.key('Return')
+        trigger = tile(ui, face_choice('trigger'))
+        wait(ui.app, 'figure shortcut to selected part', lambda: focused(trigger))
+        require(not checked(trigger), 'unexpected initial trigger')
+        wait(ui.app, 'focused trigger in view', lambda: trigger.get_state_set().contains(Atspi.StateType.SHOWING))
+        ui.pointer.key('Tab')
+        censor = tile(ui, face_choice('censor'))
+        wait(ui.app, f'Tab to censor at {width}', lambda: focused(censor)
+             and censor.get_state_set().contains(Atspi.StateType.SHOWING))
+        ui.pointer.key('space')
+        wait(ui.app, 'first censor also triggers', lambda: checked(trigger) and checked(censor) and focused(censor))
+        review = ui.named(CATALOG['hide.pending.region'], Atspi.Role.LANDMARK)
+
+        def visible(node):
+            box = node.get_extents(Atspi.CoordType.SCREEN)
+            bar = review.get_extents(Atspi.CoordType.SCREEN)
+            return (focused(node) and node.get_state_set().contains(Atspi.StateType.SHOWING)
+                    and 0 <= box.x < box.x + box.width <= width
+                    and 0 <= box.y < box.y + box.height <= bar.y < height)
+
+        wait(ui.app, f'visible censor at {width}', lambda: visible(censor))
+        since = len(messages())
+        switch_part('trigger', False, 'face_femme')
+        ui.wire('config.set', lambda data: data['dry_run'] and any(
+            row['label'] == 'face_femme' and row['rendered'] and not row['window'] and not row['triggers_effect']
+            for row in data['draft']['labels']), since=since)
+        ui.wire('preview.look', lambda data: len(data['previews']) >= 18, since=since)
+        wait(ui.app, f'visible trigger after redraw at {width}', lambda: visible(trigger))
+        require(checked(censor) and not checked(trigger), 'trigger opt-out changed the censor')
+        if width == 1280:
+            customize_and_remove(trigger)
+        since = len(messages())
+        ui.click(CATALOG['hide.pending.discard'])
+        wait(ui.app, 'discard restores both controls', lambda: not checked(censor) and not checked(trigger))
+        ui.wire('preview.look', lambda data: len(data['previews']) >= 18, since=since)
+
+    def customize_and_remove(trigger):
+        # A pending custom look must leave the renderer in the same
+        # transaction as the censor, with a populated tile and usable Apply.
+        style = 'reverse.censor.overrides.face_femme.censor_style'
+        item = 'tile.face_femme.female'
+        ui.pointer.key('Tab')
+        wait(ui.app, 'censor before Look', lambda: focused(tile(ui, face_choice('censor'))))
+        ui.pointer.key('Tab')
+        wait(ui.app, 'reverse Look picker', lambda: ui.find(
+            lambda node: focused(node) and node.get_role() == Atspi.Role.COMBO_BOX))
+        since = len(messages())
+        for char in CATALOG['look.preset.pixelate'][:2].lower():
+            ui.pointer.key(char)
+        values = ui.wire('config.set', lambda data: data['dry_run']
+                         and data['values'].get(style, {}).get('type') == 'pixel', since=since, kind='cmd')['values']
+        pixelated = sample(since, values, item)
+        since = len(messages())
+        switch_part('censor', False, 'face_femme')
+        inactive = {'reverse.censor.inactive.face_femme': {'censor_style': values[style]},
+                    'reverse.trigger.overrides.face_femme': False}
+        covered = sample(since, inactive, item)
+        require(covered != pixelated, 'removing Pixelate left the same pixels')
+        wait(ui.app, 'Apply after removing Pixelate', lambda: ui.find(
+            lambda node: node.get_name() == CATALOG['hide.pending.apply']
+            and node.get_state_set().contains(Atspi.StateType.SENSITIVE)))
+        since = len(messages())
+        switch_part('clear', True, 'face_femme')
+        clear = sample(since, {**inactive, 'reverse.windows.face_femme.censor_style': {'type': 'show'},
+                               'reverse.windows.face_femme.activates_background': True}, item)
+        require(clear != covered and not checked(trigger), 'keeping clear lost pixels or changed the trigger')
+
+    keyboard_flow(1280, 800)
+    keyboard_flow(720, 480)
+    ui.pointer.resize('BetaSuite', 1280, 800)
+
     # A new window can have a recoverable customization with no active paths.
     before = Path('local.py').read_bytes()
     values = expected_new_show_window('face_femme', feather=0.25)
-    focus(role('ignore', 'face_femme'))
-    ui.pointer.key('space')
+    switch_part('clear', True, 'face_femme')
     focus('Feather')
     since = len(messages())
     for key in ('0', 'period', '2', '5'):
@@ -346,19 +435,16 @@ def reverse_window(ui):
     ui.pointer.resize('BetaSuite', 1280, 800)
 
     def suspend():
-        target = focus(role('show', 'face_femme'))
-        for state in ('hide', 'ignore'):
-            ui.pointer.key('space')
-            wait(ui.app, state, lambda: focused(target) and target.get_name() == role(state, 'face_femme'))
+        switch_part('censor', True, 'face_femme')
+        switch_part('censor', False, 'face_femme')
 
     suspend()
     ui.close()
     dialog = ui.named(CATALOG['unsaved.suspended_title'], Atspi.Role.DIALOG)
     require(not any(n.get_name() == CATALOG['unsaved.apply'] for n in nodes(dialog)), 'inactive Apply offered')
     ui.click(CATALOG['unsaved.stay'])
-    focus(role('ignore', 'face_femme'))
     since = len(messages())
-    ui.pointer.key('space')
+    switch_part('clear', True, 'face_femme')
     ui.wire('config.set', lambda data: data['dry_run'] and data['values'] == values, since=since, kind='cmd')
     suspend()
     ui.click(CATALOG['nav.all_settings'])

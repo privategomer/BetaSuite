@@ -129,7 +129,6 @@ export function boxPercent( box: { x: number; y: number; w: number; h: number },
 // of this choice, including when a window opts out of activation.
 
 export type Role = 'show' | 'hide' | 'ignore';
-export const ROLES: readonly Role[] = [ 'show', 'hide', 'ignore' ];
 export const REVERSE_PATH = 'reverse.enabled';
 export const CENSORED_PATH = 'reverse.censor.labels';
 export const FRAME_STYLE_PATH = 'reverse.frame_style';
@@ -160,10 +159,6 @@ export function activatesBackground( data: Loaded, label: string, pending: HeldC
 export function windowLabel( path: string ): string | null {
   const match = /^reverse\.windows\.([^.]+)\./.exec( path );
   return match?.[ 1 ] ?? null;
-}
-
-export function nextRole( role: Role ): Role {
-  return ROLES[ ( ROLES.indexOf( role ) + 1 ) % ROLES.length ] ?? 'show';
 }
 
 // A held change: a value to set, or a setting to remove from the local config.

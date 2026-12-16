@@ -37,6 +37,7 @@ test( 'only measured reverse results explain zero intervals, by file and policy,
   expect( notices ).toHaveLength( 2 );
   expect( notices[ 0 ]?.textContent ).toContain( 'clip.mp4' );
   expect( notices[ 0 ]?.textContent ).toContain( '0 qualifying trigger intervals. The background stayed clear.' );
+  expect( notices[ 0 ]?.textContent ).toContain( 'Individual censors still apply. Check Trigger effect in What to hide' );
   expect( notices[ 0 ]?.textContent ).toContain( 'Trigger parts under Reverse mode’s advanced settings' );
   expect( notices[ 1 ]?.textContent ).toContain( 'photo.png' );
   expect( notices[ 1 ]?.textContent ).toContain( '0 qualifying trigger intervals. The empty-frame setting kept the background obscured.' );

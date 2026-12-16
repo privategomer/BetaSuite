@@ -56,6 +56,7 @@ interface FieldProps {
 function Field( { name, inherited, frame, styleType, field, value, disabled, onChange }: FieldProps ) {
   const id = useId();
   const hint = `${id}-hint`;
+  const percent = frame && name === 'dim';
   const frameChoice = frame && ( name === 'method' || name === 'pattern' );
   // The editor already names the field. Show a single registry range
   // and a practical starting point instead of repeating the same limits.
@@ -85,9 +86,9 @@ function Field( { name, inherited, frame, styleType, field, value, disabled, onC
       input = (
         <input id={id} aria-describedby={hint} type="number" disabled={disabled}
           step={field.kind === 'int' ? 1 : 'any'} // catalog-ignore: the HTML step token for any decimal, not text a user sees
-          min={field.minimum} max={field.maximum}
-          value={typeof value === 'number' ? value : ''}
-          onChange={( event ) => { onChange( event.target.value === '' ? undefined : Number( event.target.value ) ); }} />
+          min={field.minimum} max={percent ? 100 : field.maximum}
+          value={typeof value === 'number' ? ( percent ? Number( ( value * 100 ).toPrecision( 15 ) ) : value ) : ''}
+          onChange={( event ) => { onChange( event.target.value === '' ? undefined : Number( event.target.value ) / ( percent ? 100 : 1 ) ); }} />
       );
       break;
     case 'paths':
@@ -107,13 +108,13 @@ function Field( { name, inherited, frame, styleType, field, value, disabled, onC
   }
   return (
     <div className="style-field">
-      <label htmlFor={id}>{name === 'width_area_safety' ? t( 'hide.editor.horizontal' )
+      <label htmlFor={id}>{percent ? t( 'hide.editor.dim' ) : name === 'width_area_safety' ? t( 'hide.editor.horizontal' )
         : name === 'height_area_safety' ? t( 'hide.editor.vertical' ) : settingLabel( field )}</label>
       {input}
-      <p id={hint} className="editor-hint">
+      {percent ? <p id={hint} className="editor-hint">{t( 'hide.editor.dim_hint' )}</p> : <p id={hint} className="editor-hint">
         {tip} {limits} {value === undefined && inherited !== undefined && field.kind === 'choice' ? inherited : start}
         {value === undefined && numeric && inherited !== undefined && <> {inherited}</>}
-      </p>
+      </p>}
     </div>
   );
 }

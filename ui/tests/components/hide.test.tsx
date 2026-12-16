@@ -158,7 +158,7 @@ test.each( [ false, true ] )( 'reverse controls preserve unsupported saved roles
     'reverse.enabled': true, 'reverse.censor.labels': [ 'covered_anus' ],
   }, missing );
   for ( const label of [ 'covered_anus', 'covered_armpits' ] ) {
-    const control = tile( label ).querySelector<HTMLButtonElement>( 'button[data-tile-index]' )!;
+    const control = tile( label ).querySelector<HTMLInputElement>( 'input[data-tile-index]' )!;
     const name = control.getAttribute( 'aria-label' );
     const reason = document.getElementById( control.getAttribute( 'aria-describedby' )! );
     expect( control.getAttribute( 'aria-disabled' ) ).toBe( 'true' );
@@ -171,7 +171,7 @@ test.each( [ false, true ] )( 'reverse controls preserve unsupported saved roles
   await checkEdits();
   expect( set ).not.toHaveBeenCalled();
   expect( local.get( 'reverse.censor.labels' ) ).toEqual( [ 'covered_anus' ] );
-  expect( tile( 'exposed_breast' ).querySelector( 'button[data-tile-index]' )?.getAttribute( 'aria-disabled' ) ).toBe( 'false' );
+  expect( tile( 'exposed_breast' ).querySelector( 'input[data-tile-index]' )?.getAttribute( 'aria-disabled' ) ).toBe( 'false' );
 } );
 
 test( 'reverse window, frame and person settings stay together across a mode change', async () => {
@@ -179,7 +179,7 @@ test( 'reverse window, frame and person settings stay together across a mode cha
   const mode = ( name: string ) => host.querySelector<HTMLInputElement>( `.hide-mode input[value="${name}"]` )!;
   const strength = () => host.querySelector<HTMLInputElement>( '.hide-frame input[type="number"]' )!;
   await click( mode( 'reverse' ) );
-  await click( tile( 'exposed_breast' ).querySelector( 'button' )! );
+  await click( tile( 'exposed_breast' ).querySelector<HTMLInputElement>( 'input[name="clear"]' )! );
   await change( strength(), '42' );
   await click( host.querySelector<HTMLInputElement>( '.hide-reverse input[type="checkbox"]' )! );
   await click( mode( 'normal' ) );
@@ -262,13 +262,22 @@ function expectedNewShowWindow( label: string, look: { feather?: number } = {} )
 
 async function reversePage( saved: Record<string, unknown> = {} ) {
   const page = await openHide( 'nudenet_v3', { 'reverse.enabled': true, ...saved } );
-  const role = ( label = 'face_masc' ) => page.tile( label ).querySelector<HTMLButtonElement>( '[data-tile-index]' )!;
-  const advance = ( label?: string ) => click( role( label ) );
+  const choice = ( name: string, label = 'face_masc' ) => page.tile( label ).querySelector<HTMLInputElement>( `input[name="${name}"]` )!;
+  const role = ( label?: string ) => choice( 'trigger', label );
+  // Replay the original window -> censor -> neither -> window regression
+  // sequence using the two independent appearance controls.
+  const advance = async ( label?: string ) => {
+    const clear = choice( 'clear', label );
+    const target = clear && !clear.checked ? clear : choice( 'censor', label );
+    const checked = target.checked;
+    await click( target );
+    expect( target.checked ).toBe( !checked );
+  };
   const editor = page.host.querySelector( '.hide-customize' )!;
   const activate = () => editor.querySelector<HTMLInputElement>( 'input[type="checkbox"][name="activates_background"]' )!;
   const feather = () => editor.querySelector<HTMLInputElement>( 'input[type="number"]' )!;
   const finish = ( action: string ) => click( button( page.host.querySelector( '.draft-bar' )!, action ) );
-  return { ...page, role, advance, editor, feather, finish, activate };
+  return { ...page, role, choice, advance, editor, feather, finish, activate };
 }
 
 test.each( [ false, true ] )( 'Normal edits preserve inherited reverse choices with a remembered look %s', async remembered => {
@@ -299,6 +308,174 @@ test.each( [ false, true ] )( 'Normal edits preserve inherited reverse choices w
   expect( local.has( 'reverse.trigger.overrides.face_masc' ) ).toBe( false );
   expect( local.get( 'reverse.trigger.labels' ) ).toEqual( [ 'face_femme' ] );
   expect( local.get( dormant ) ).toEqual( remembered ? look : undefined );
+} );
+
+const summarySettings = {
+  'reverse.frame_style': { type: 'blur', strength: 7, dim: 0.4 },
+  'reverse.empty_frame': 'passthrough', 'reverse.trigger.hold_seconds': 0.5, 'reverse.fade_seconds': 0.25,
+};
+
+test( 'the live explanation distinguishes unknown, zero triggers and a continuous effect', async () => {
+  const { host, handlers, local } = await reversePage( summarySettings );
+  const summary = () => host.querySelector( '.reverse-summary[role="status"]' )!.textContent;
+  expect( summary() ).toContain( 'could not confirm' );
+  expect( summary() ).not.toContain( 'No available part' );
+  const rows = handlers['engine_request/config.get']().labels;
+  for ( const row of rows ) {
+    Object.assign( row, { triggers_effect: false, triggers_detection: false, triggers_retained: false } );
+  }
+  const face = rows.find( row => row.label === 'face_femme' )!;
+  Object.assign( face, { rendered: true, fields: { censor_style: { value: { type: 'pixel' } } } } );
+  const reload = () => send( 'engine-event', { name: 'config.applied', data: { id: 'reload' } } );
+  await reload();
+  expect( summary() ).toBe( 'Pixelate female faces. No available part triggers the effect. The rest of the picture stays clear.' );
+  local.set( 'reverse.empty_frame', 'obscure' );
+  Object.assign( face, { triggers_effect: true, triggers_detection: true, triggers_retained: true } );
+  await reload();
+  expect( summary() ).toBe( 'Blur the whole picture and dim it by 40% throughout. Pixelate female faces.' );
+} );
+
+test( 'live explanation groups draft sources, inherited looks, visibility and independent censors', async () => {
+  const { host, handlers, request, finish, choice } = await reversePage( summarySettings );
+  const rows = handlers['engine_request/config.get']().labels;
+  for ( const row of rows ) {
+    Object.assign( row, { triggers_effect: false, triggers_detection: false, triggers_retained: false } );
+  }
+  const face = rows.find( row => row.label === 'face_femme' )!;
+  const other = rows.find( row => row.label === 'face_masc' )!;
+  Object.assign( face, { rendered: true, triggers_effect: true, triggers_detection: true, triggers_retained: true,
+    fields: { censor_style: { value: { type: 'pixel' } } } } );
+  Object.assign( other, { rendered: true, fields: face.fields } );
+  Object.assign( rows.find( row => row.label === 'covered_breast' )!, {
+    rendered: true, window: true, triggers_effect: true, triggers_detection: true, activates_background: false,
+  } );
+  Object.assign( rows.find( row => row.label === 'covered_anus' )!, { available: false, triggers_effect: true, triggers_detection: true } );
+  await send( 'engine-event', { name: 'config.applied', data: { id: 'reload' } } );
+  const text = () => host.querySelector( '.reverse-summary' )!.textContent;
+  expect( text() ).toMatch( /female faces or covered breasts|covered breasts or female faces/ );
+  expect( text() ).toContain( 'Tracking female faces also keeps the effect on.' );
+  expect( text() ).toContain( 'Pixelate female faces.' );
+  expect( text() ).toContain( 'Pixelate male faces even when the effect is off.' );
+  expect( text() ).toContain( 'Keep covered breasts clear' );
+  expect( text() ).not.toContain( 'covered anuses' );
+  expect( text() ).toMatch( /0.5 s.*0.25 s/ );
+  expect( choice( 'trigger', 'face_femme' ).checked ).toBe( true );
+  expect( choice( 'censor', 'face_masc' ).checked ).toBe( true );
+  const dim = host.querySelector<HTMLInputElement>( '.hide-frame input[max="100"]' )!;
+  expect( dim.value ).toBe( '40' );
+  await change( dim, '25' );
+  Object.assign( face, { triggers_detection: false } );
+  Object.assign( other, { window: true, triggers_effect: true, triggers_retained: true, activates_background: true } );
+  await checkEdits();
+  expect( request().overrides ).toEqual( { 'reverse.frame_style': { type: 'blur', strength: 7, dim: 0.25 } } );
+  expect( text() ).toContain( 'dim it by 25%' );
+  expect( text() ).toContain( 'detects covered breasts,' );
+  expect( text() ).toContain( 'while censoring female faces' );
+  expect( text() ).toContain( 'while showing male faces through a clear window' );
+  expect( choice( 'trigger', 'face_femme' ).checked ).toBe( true );
+  await change( dim, '0' );
+  await checkEdits();
+  expect( text() ).not.toContain( 'dim' );
+  await finish( 'Discard' );
+  expect( text() ).toContain( 'dim it by 40%' );
+} );
+
+test( 'reset uses the inherited engine decision and Discard returns to a saved opt-out', async () => {
+  const flag = 'reverse.trigger.overrides.face_femme';
+  const { host, set, handlers, request, choice, finish } = await reversePage( {
+    ...summarySettings, [ flag ]: false, items_to_censor: [ 'face_femme' ], 'reverse.censor.labels': null,
+  } );
+  const saved = handlers['engine_request/config.get']();
+  for ( const row of saved.labels ) {
+    Object.assign( row, { triggers_effect: false, triggers_detection: false, triggers_retained: false } );
+  }
+  const face = saved.labels.find( row => row.label === 'face_femme' )!;
+  Object.assign( face, { rendered: true, fields: { censor_style: { value: { type: 'pixel' } } } } );
+  await send( 'engine-event', { name: 'config.applied', data: { id: 'reload' } } );
+  const summary = () => host.querySelector( '.reverse-summary' )!.textContent;
+  const trigger = choice( 'trigger', 'face_femme' );
+  expect( trigger.checked ).toBe( false );
+  await click( host.querySelector<HTMLButtonElement>( '.hide-reverse .fold-toggle' )! );
+  const row = host.querySelector( '[data-path="reverse.trigger.overrides.<label>"]' )!;
+  await change( row.querySelector( 'select' )!, flag );
+  const draft = {
+    settings: saved.settings.filter( setting => setting.path !== flag ),
+    labels: saved.labels.map( item => item === face
+      ? { ...item, triggers_effect: true, triggers_detection: true, triggers_retained: true } : item ),
+  };
+  set.mockReturnValueOnce( { draft, written: false, dry_run: true, moves: [ 'censor' ], may_move: [] } );
+  await click( button( row, 'Reset to default' ) );
+  expect( summary() ).toContain( 'Checking' );
+  await checkEdits();
+  expect( set ).toHaveBeenLastCalledWith( { name: 'config.reset', data: { paths: [ flag ], dry_run: true, include_draft: true } } );
+  expect( request() ).toEqual( { previews: expect.any( Array ), resets: [ flag ] } );
+  expect( trigger.checked ).toBe( true );
+  expect( summary() ).toContain( 'when the model detects female faces' );
+  expect( summary() ).toContain( 'Tracking keeps the effect on' );
+  await finish( 'Discard' );
+  expect( trigger.checked ).toBe( false );
+  expect( summary() ).toContain( 'No available part triggers' );
+} );
+
+test( 'reverse figure toggles the same censor as the tile and keeps an explicit trigger choice', async () => {
+  const { host, choice, request } = await reversePage( { 'reverse.trigger.overrides.face_femme': false } );
+  const spot = host.querySelector<HTMLButtonElement>( '.hotspot[aria-label="Censor this part (Female face)"]' )!;
+  await click( spot );
+  expect( spot.getAttribute( 'aria-pressed' ) ).toBe( 'true' );
+  expect( choice( 'trigger', 'face_femme' ).checked ).toBe( false );
+  expect( choice( 'censor', 'face_femme' ).checked ).toBe( true );
+  await checkEdits();
+  expect( request().overrides ).toEqual( { 'reverse.censor.labels': [ 'face_femme' ] } );
+  await click( choice( 'censor', 'face_femme' ) );
+  expect( spot.getAttribute( 'aria-pressed' ) ).toBe( 'false' );
+} );
+
+test( 'the two switches cover all four states and keep an explicit opt-out through clear and restart', async () => {
+  const flag = 'reverse.trigger.overrides.face_femme';
+  const path = 'reverse.censor.overrides.face_femme.censor_style';
+  const dormant = 'reverse.censor.inactive.face_femme';
+  const pixel = schema.presets!.find( preset => preset.id === 'pixelate' )!.style;
+  const { tile, host, request, set, finish, local } = await reversePage( { 'reverse.trigger.labels': [ 'face_masc' ] } );
+  const part = tile( 'face_femme' );
+  const control = ( name: string ) => part.querySelector<HTMLInputElement>( `input[name="${name}"]` )!;
+  const state = ( trigger: boolean, censor: boolean ) => {
+    expect( control( 'trigger' ).checked ).toBe( trigger );
+    expect( control( 'censor' ).checked ).toBe( censor );
+    expect( !!control( 'clear' ) ).toBe( !censor );
+    expect( !!part.querySelector( 'select' ) ).toBe( censor );
+  };
+  state( false, false );
+  await click( control( 'censor' ) );
+  state( true, true );
+  await click( control( 'trigger' ) );
+  state( false, true );
+  await change( part.querySelector( 'select' )!, 'pixelate' );
+  await click( control( 'censor' ) );
+  state( false, false );
+  await click( control( 'clear' ) );
+  state( false, false );
+  expect( control( 'clear' ).checked ).toBe( true );
+  await click( control( 'clear' ) );
+  await checkEdits();
+  const values = { [ flag ]: false, [ dormant ]: { censor_style: pixel } };
+  expect( request().overrides ).toEqual( values );
+  expect( part.querySelector( 'img' )?.src ).toBe( `data:image/png;base64,${png}` );
+  expect( button( host.querySelector( '.draft-bar' )!, 'Apply' ).disabled ).toBe( false );
+  await finish( 'Apply' );
+  expect( set ).toHaveBeenLastCalledWith( { name: 'config.set', data: { values, dry_run: false } } );
+  await send( 'engine-status', { state: 'stopped', code: 0, signal: null } );
+  await send( 'engine-status', { state: 'ready', version: '2.0.0', pid: 43, protocol: 1 } );
+  await click( control( 'trigger' ) );
+  state( true, false );
+  await finish( 'Discard' );
+  await click( control( 'censor' ) );
+  await checkEdits();
+  state( false, true );
+  expect( part.querySelector( 'select' )!.value ).toBe( 'pixelate' );
+  expect( request() ).toEqual( { previews: expect.any( Array ), overrides: {
+    [ path ]: pixel, 'reverse.censor.labels': [ 'face_femme' ],
+  }, resets: [ dormant ] } );
+  expect( local.get( flag ) ).toBe( false );
 } );
 
 test.each( [ 'saved', 'pending' ] )( 'moving a %s censor look keeps preview and Apply valid through restart', async origin => {
@@ -433,16 +610,16 @@ test( 'missing thresholds leave the two conditions descriptive', async () => {
 } );
 
 test( 'an inherited window with no concrete settings stays Show until removed', async () => {
-  const { handlers, role, activate, set, request, advance } = await reversePage();
+  const { handlers, role, choice, activate, set, request, advance } = await reversePage();
   const view = handlers['engine_request/config.get']().labels.find( label => label.label === 'face_masc' )!;
   Object.assign( view, { window: true, activates_background: false } );
   await send( 'engine-event', { name: 'config.applied', data: { id: 'reload' } } );
   await act( () => { role().focus(); } );
-  expect( role().getAttribute( 'aria-label' ) ).toBe( 'Male face: Show. Press to change.' );
+  expect( choice( 'clear' ).checked ).toBe( true );
   expect( activate().checked ).toBe( false );
   expect( set ).not.toHaveBeenCalled();
   await advance();
-  expect( role().getAttribute( 'aria-label' ) ).toBe( 'Male face: Censor this part. Press to change.' );
+  expect( choice( 'censor' ).checked ).toBe( true );
   Object.assign( view, { window: false, activates_background: undefined } );
   await checkEdits();
   expect( request() ).toEqual( { previews: expect.any( Array ), resets: [ face ], overrides: { 'reverse.censor.labels': [ 'face_masc' ] } } );
@@ -597,8 +774,8 @@ test( 'cycling a saved window restores its pending look in the editor, preview, 
   expect( local.get( face ) ).toEqual( feathered );
 } );
 
-test( 'the figure shortcut focuses the active tile without editing and each role describes its next choice', async () => {
-  const { host, role, advance, set } = await reversePage();
+test( 'the figure shortcut preserves selection and each accessible switch names its part and action', async () => {
+  const { host, role, choice, advance, set } = await reversePage();
   const jump = button( host.querySelector( '.hide-figures' )!, 'Go to larger tile controls' );
   await act( () => { role().focus(); jump.focus(); } );
   await click( jump );
@@ -606,14 +783,18 @@ test( 'the figure shortcut focuses the active tile without editing and each role
   expect( host.querySelectorAll( '[data-tile-index][tabindex="0"]' ) ).toHaveLength( 1 );
   await checkEdits();
   expect( set ).not.toHaveBeenCalled();
-  expect( [ catalog['hide.role.show'], catalog['hide.role.hide'], catalog['hide.role.ignore'] ] )
-    .toEqual( [ 'Show', 'Censor this part', 'Use background' ] );
-  for ( const [ current, next ] of [ [ 'Use background', 'Show' ], [ 'Show', 'Censor this part' ], [ 'Censor this part', 'Use background' ] ] ) {
-    expect( role().getAttribute( 'aria-label' ) ).toBe( `Male face: ${current}. Press to change.` );
-    const hint = document.getElementById( role().getAttribute( 'aria-describedby' )! );
-    expect( hint?.textContent ).toBe( `Next: ${next}` );
-    expect( role().contains( hint ) ).toBe( true );
+  expect( [ catalog['hide.tile.trigger'], catalog['hide.tile.censor'], catalog['hide.tile.clear'] ] )
+    .toEqual( [ 'Trigger effect', 'Censor this part', 'Keep clear during the effect' ] );
+  for ( const key of [ 'trigger', 'censor', 'clear' ] as const ) {
+    const input = choice( key );
+    expect( input.tabIndex ).toBe( 0 );
+    expect( input.getAttribute( 'aria-label' ) ).toBe( `${catalog[ `hide.tile.${key}` ]} for Male face` );
+    expect( input.labels?.[ 0 ]?.textContent ).toBe( catalog[ `hide.tile.${key}` ] );
+  }
+  for ( const selected of [ 'clear', 'censor', 'neither' ] ) {
     await advance();
+    expect( choice( 'censor' ).checked ).toBe( selected === 'censor' );
+    expect( choice( 'clear' )?.checked ?? false ).toBe( selected === 'clear' );
     expect( document.activeElement ).toBe( role() );
   }
   await act( () => { role().dispatchEvent( new KeyboardEvent( 'keydown', { key: 'Home', bubbles: true } ) ); } );
@@ -662,7 +843,7 @@ test( 'an inactive customization guards work without a cost, preview override or
     await advance();
     await checkEdits();
     expect( host.querySelector( '.draft-bar' ) ).toBeNull();
-    expect( host.querySelector( '.suspended-notice [role="status"]' )?.textContent ).toMatch( /Male face.*Show.*Discard/ );
+    expect( host.querySelector( '.suspended-notice [role="status"]' )?.textContent ).toMatch( /Male face.*Keep clear.*Discard/ );
     expect( request().overrides ).toBeUndefined();
     expect( getGuard() ).toMatchObject( { count: 0, canApply: false, check: { state: 'idle' } } );
     expect( await getGuard()!.apply() ).toBe( false );
@@ -719,7 +900,7 @@ test( 'changed warnings return to view and inactive Discard clears all named win
   }
   await checkEdits();
   const notice = host.querySelector( '.suspended-notice' )!;
-  expect( notice.textContent ).toMatch( /Male face.*Female face.*Show/ );
+  expect( notice.textContent ).toMatch( /Male face.*Female face.*Keep clear/ );
   expect( Array.from( notice.querySelectorAll( 'button' ), item => item.textContent ) ).toEqual( [ 'Discard' ] );
   await click( button( notice, 'Discard' ) );
   expect( getGuard() ).toBeNull();
@@ -744,7 +925,7 @@ test( 'review keeps actions outside the scrolling cost and applies only active e
   expect( details?.querySelector( '.cost-notice' ) ).toBeTruthy();
   expect( details?.contains( button( bar, 'Apply' ) ) ).toBe( false );
   expect( button( bar, 'Discard' ).parentElement ).toBe( button( bar, 'Apply' ).parentElement );
-  expect( bar.textContent ).toMatch( /only active changes.*Male face.*Show.*Discard/ );
+  expect( bar.textContent ).toMatch( /only active changes.*Male face.*Keep clear.*Discard/ );
   const values = expectedNewShowWindow( 'face_femme' );
   expect( request().overrides ).toEqual( values );
   expect( set ).toHaveBeenCalledExactlyOnceWith( { name: 'config.set', data: { values, dry_run: true, include_draft: true } } );
@@ -885,7 +1066,7 @@ test.each( [ 'normal', 'reverse' ] as const )( 'full figures compare the saved %
   if ( savedMode === 'reverse' ) { await choose( savedMode ); await apply(); }
   await choose( other );
   if ( other === 'normal' ) { await click( toggle( 'covered_belly' ) ); }
-  else { await click( tile( 'covered_belly' ).querySelector( 'button' )! ); }
+  else { await click( tile( 'covered_belly' ).querySelector<HTMLInputElement>( 'input[name="clear"]' )! ); }
   await click( button( host.querySelector( '.figure-compare' )!, 'Expand and compare' ) );
   await checkEdits();
   const requests = () => preview.mock.calls.map( ( [ args ] ) => args.data as { previews: PreviewRequest[]; overrides?: Record<string, unknown> } );
@@ -973,7 +1154,7 @@ test( 'Advanced keeps axes and weights separate and Choose has one set of switch
 test( 'reverse frame and window compare matching forced samples with separate saved and proposed settings', async () => {
   const { host, tile, preview } = await openHide( 'nudenet_v3' );
   await click( host.querySelector<HTMLInputElement>( '.hide-mode input[value="reverse"]' )! );
-  await click( tile( 'face_masc' ).querySelector( 'button' )! );
+  await click( tile( 'face_masc' ).querySelector<HTMLInputElement>( 'input[name="clear"]' )! );
   const editor = host.querySelector( '.hide-customize' )!;
   const frame = host.querySelector( '.hide-frame' )!;
   await change( frame.querySelector<HTMLInputElement>( 'input[type="number"]' )!, '19' );
@@ -993,7 +1174,7 @@ test( 'reverse frame and window compare matching forced samples with separate sa
     expect( data ).toContainEqual( { previews: [ sample ] } );
     expect( data ).toContainEqual( { previews: expect.arrayContaining( [ sample ] ), overrides } );
   }
-  await click( tile( 'face_masc' ).querySelector( 'button' )! );
+  await click( tile( 'face_masc' ).querySelector<HTMLInputElement>( 'input[name="censor"]' )! );
   await change( tile( 'face_masc' ).querySelector( 'select' )!, 'bars' );
   await checkEdits();
   const latest = preview.mock.calls.map( ( [ args ] ) => args.data ).findLast( data => data.previews.length > 1 );
