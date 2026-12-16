@@ -27,6 +27,14 @@ for your current version. Wait for BetaSuite to verify and stage it before
 closing the app and running the new installer. Stop any command-line jobs
 before installing.
 
+On Linux, BetaSuite makes a private copy of the installer you select.
+If the log says an existing staged installer cannot be reused, find the
+exact file named in the message. If it is a regular file you own and can
+safely move, move that file out of the recovery folder and select the
+official installer again under **Prepare offline recovery**. If the named
+item is shared, belongs to someone else or is a link, ask your administrator
+for help.
+
 When reopening BetaSuite, review any requested runtime or model downloads.
 Use **Later** to postpone a download. If activation fails, retry when connected
 or close BetaSuite and check the recovery log named on the screen. Once the

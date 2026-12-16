@@ -284,12 +284,48 @@ def artifact_identity(kind, artifact, expected, checksum):
         raise Refused(f'Expected the official BetaSuite {expected} {kind} x64 installer: {artifact}')
 
 
+def copy_contents(origin, destination):
+    shutil.copyfileobj(origin, destination)
+    destination.flush()
+    os.fsync(destination.fileno())
+
+
 def copy_file(source, target):
     with source.open('rb') as origin, target.open('xb') as destination:
-        shutil.copyfileobj(origin, destination)
-        destination.flush()
-        os.fsync(destination.fileno())
+        copy_contents(origin, destination)
     shutil.copymode(source, target)
+
+
+def verify_staged_linux_installer(kind, target, release, checksum):
+    try:
+        if not checked(target).is_file():
+            raise Refused('Expected a regular installer file.')
+        artifact_identity(kind, target, release, checksum)
+    except (Refused, PermissionError, subprocess.CalledProcessError) as error:
+        raise Refused(
+            f'Cannot reuse the staged installer at {target}. {error} '
+            'To stage a fresh copy, move only the named file aside if it is a regular file you own '
+            'and can safely move, then select the official installer again. '
+            'If it is shared, belongs to another user, or is a link, ask your administrator for help.'
+        ) from error
+
+
+def stage_linux_installer(kind, source, target, release, checksum):
+    if not target.exists() and not target.is_symlink():
+        require_space(target.parent, source.stat().st_size)
+        with (source.open('rb') as origin,
+              tempfile.NamedTemporaryFile(dir=target.parent, prefix='.staging-', suffix=target.suffix) as stream):
+            copy = Path(stream.name)
+            copy_contents(origin, stream)
+            artifact_identity(kind, checked(copy, private=True), release, checksum)
+            try:
+                # Publish the verified inode without overwriting a file that appeared during staging.
+                os.link(copy, target)
+            except FileExistsError:
+                verify_staged_linux_installer(kind, target, release, checksum)
+        state.sync_directory(target.parent)
+    else:
+        verify_staged_linux_installer(kind, target, release, checksum)
 
 
 def stage(directory, kind, source, checksum):
@@ -305,16 +341,19 @@ def stage(directory, kind, source, checksum):
         checked(inbox, private=True)
         filename = f'{checksum}.{KINDS[kind]}'
         target = inbox / filename
-        if not target.exists():
-            require_space(directory, source.stat().st_size)
-            with tempfile.TemporaryDirectory(dir=inbox) as temp:
-                copy = Path(temp) / filename
-                copy_file(source, copy)
-                if digest(copy) != checksum:
-                    raise Refused('The installer changed while it was being copied')
-                copy.replace(target)
-                state.sync_directory(inbox)
-        artifact_identity(kind, checked(target), old_version, checksum)
+        if os.name != 'nt':
+            stage_linux_installer(kind, source, target, old_version, checksum)
+        else:
+            if not target.exists():
+                require_space(directory, source.stat().st_size)
+                with tempfile.TemporaryDirectory(dir=inbox) as temp:
+                    copy = Path(temp) / filename
+                    copy_file(source, copy)
+                    if digest(copy) != checksum:
+                        raise Refused('The installer changed while it was being copied')
+                    copy.replace(target)
+                    state.sync_directory(inbox)
+            artifact_identity(kind, checked(target), old_version, checksum)
         state.write(inbox, {'kind': kind, 'version': old_version, 'sha256': checksum})
 
 
@@ -323,8 +362,11 @@ def staged_artifact(directory, kind, release):
     staged = json.loads(checked(inbox / state.RECORD).read_text(encoding='utf-8'))
     if (staged['kind'], staged['version']) != (kind, release) or not HEX.fullmatch(staged['sha256']):
         raise Refused(f'Stage the published BetaSuite {release} {kind} package and its SHA-256 first')
-    artifact = checked(inbox / f"{staged['sha256']}.{KINDS[kind]}")
-    artifact_identity(kind, artifact, release, staged['sha256'])
+    artifact = inbox / f"{staged['sha256']}.{KINDS[kind]}"
+    if os.name != 'nt':
+        verify_staged_linux_installer(kind, artifact, release, staged['sha256'])
+    else:
+        artifact_identity(kind, checked(artifact), release, staged['sha256'])
     return artifact
 
 
