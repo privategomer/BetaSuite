@@ -303,7 +303,7 @@ def _profiles_identity( backend_name ):
 
 
 def _suppression_identity( backend ):
-    """Key the selected decision, preserving the original shape of existing render keys."""
+    """Use shipped list form so adding an inactive sibling keeps the same render key."""
     import betautils_config as bu_config
     rules = bu_detector.get_class_suppression( backend )
     historical = None
@@ -324,7 +324,7 @@ def _suppression_identity( backend ):
                 if not rule['require_unique_match']:
                     del rule['require_unique_match']
             decisions.append( rule )
-        result[label] = decisions if isinstance( entries, list ) else decisions[0]
+        result[label] = decisions
     return result
 
 
