@@ -1,18 +1,61 @@
 """A suppression winner must survive when the proposed rules could erase a whole loop."""
 
 import json
+import math
 import subprocess
 import sys
+import unittest
 from pathlib import Path
+
+import numpy as np
 
 import betaconfig
 import betautils_config as config
+import betautils_track as track
+from detectors import nudenet_v3
 from tests import config_harness as harness
 from tests.test_serve_config import _ConfigEngineTest
-from tests.test_suppression_rules import BOTH, MARGIN, OTHER, PREFIX, RULES, TARGET
+from tests.test_suppression_rules import BOTH, CUTOFF, MARGIN, OTHER, PREFIX, RULES, TARGET
 
 
 REVERSE = dict( BOTH, suppressed_by=TARGET )
+
+
+class TestSuppressionScoreBoundaries( unittest.TestCase ):
+
+    def test_cycle_matches_tracking_on_each_side_of_the_strict_cutoff( self ):
+        # Each score sequence witnesses all edges, until the strict cutoff
+        # reaches the last score. Its successor fails the last margin.
+        cases = (
+            ( ( 1.0, ), ( 2.0**-54, ) ),
+            ( ( math.nextafter( 1.0, 0.0 ), ), ( float.fromhex( '0x1.7ffffffffffffp-53' ), ) ),
+            ( ( 0.75, ), ( math.nextafter( 0.25, 1.0 ), ) ),
+            ( ( 0.5, ), ( 0.5, ) ),
+            ( ( 0.75, 0.125 ), ( math.nextafter( 0.25, 1.0 ), float.fromhex( '0x1.0000000000002p-3' ) ) ),
+            ( ( math.ulp( 0.0 ), ), ( math.nextafter( 1.0, 0.0 ), ) ),
+        )
+        for margins, targets in cases:
+            labels = ( OTHER, TARGET, 'exposed_belly' )[:len( margins ) + 1]
+            destinations = labels[1:] + labels[:1]
+            edges = {}
+            rules = {}
+            for source, target, margin in zip( labels, destinations, margins + ( None, ) ):
+                edges[source] = [ ( target, margin, ( source, target ) ) ]
+                rule = BOTH if margin is None else dict( MARGIN, condition='margin', margin=margin )
+                rules[target] = { source: dict( rule, suppressed_by=source, require_unique_match=True ) }
+            boxes = [ dict( class_id=label, score=score, x=36, y=36, w=80, h=80 )
+                      for label, score in zip( labels, ( 1.0, ) + targets ) ]
+            for cutoff, conflict in ( ( math.nextafter( targets[-1], 0.0 ), True ),
+                                      ( targets[-1], False ) ):
+                with self.subTest( margins=margins, cutoff=cutoff ):
+                    thresholds = { labels[0]: 0.35, labels[-1]: cutoff }
+                    matches = track._suppression_matches( boxes, range( len( boxes ) ), rules, thresholds )
+                    self.assertEqual( conflict, len( list( matches ) ) == len( boxes ) )
+                    self.assertEqual( conflict, bool( config._suppression_cycle( edges, thresholds, 0.0 ) ) )
+            boxes[-1]['score'] = math.nextafter( targets[-1], 1.0 )
+            matches = track._suppression_matches( boxes, range( len( boxes ) ), rules,
+                                                 { labels[0]: 0.35, labels[-1]: targets[-1] } )
+            self.assertNotIn( len( boxes ) - 1, { target for target, _ in matches } )
 
 
 class TestSuppressionConflicts( _ConfigEngineTest ):
@@ -178,7 +221,43 @@ class TestSuppressionConflicts( _ConfigEngineTest ):
         self.assertTrue( accepted['ok'], accepted )
         self.assert_winner( TARGET, [ 1.0, 1.1 ] )
 
-    def assert_winner( self, expected, times ):
+    def test_rounded_decoder_conflict_is_refused_and_saved_winner_survives_restart( self ):
+        engine = self.engine()
+        margin = dict( MARGIN, margin=1.0 )
+        initial = { 'items_to_censor': [ TARGET, OTHER ], 'global_min_prob': 0.0,
+                    PREFIX + 'model_variant': '320n', CUTOFF.format( TARGET ): 1e-20,
+                    'reverse.enabled': True, 'reverse.censor.labels': [ TARGET, OTHER ],
+                    'reverse.empty_frame': 'passthrough',
+                    RULES: { TARGET: [ margin ], OTHER: [] } }
+        saved = engine.request( 'config.set', { 'values': initial } )
+        self.assertTrue( saved['ok'], saved )
+        self.assertTrue( saved['data']['written'] )
+        row, = engine.request( 'config.get', { 'paths': [ RULES ] } )['data']['settings']
+        self.assertEqual( [ margin ], row['value'][TARGET] )
+
+        tensor = np.zeros( ( 22, 2 ), dtype=np.float32 )
+        tensor[:4, :] = [ [ 76 ], [ 76 ], [ 80 ], [ 80 ] ]
+        for index, ( label, score ) in enumerate( ( ( TARGET, 2.0**-55 ), ( OTHER, 1.0 ) ) ):
+            tensor[4 + nudenet_v3._LABEL_BY_INDEX.index( label ), index] = score
+        decoded = nudenet_v3.decode_output( tensor, 0, 0, 320, 320, 0.0, 0.45, nms_mode='per_class' )
+        rows = nudenet_v3._raw_boxes_from_decoded( decoded, 1.0, 320, 0.0 )
+        self.assertEqual( { TARGET: 2.0**-55, OTHER: 1.0 }, { row['class_id']: row['score'] for row in rows } )
+        ranks = { TARGET: { OTHER: dict( margin, condition='margin', require_unique_match=False ) },
+                  OTHER: { TARGET: REVERSE } }
+        matches = track._suppression_matches( rows, range( len( rows ) ), ranks, { TARGET: 1e-20, OTHER: 0.35 } )
+        self.assertEqual( { 0, 1 }, { target for target, _ in matches } )
+
+        cycle = self.conflict( engine, { RULES: { TARGET: [ margin ], OTHER: [ REVERSE ] } }, [ '320n' ] )
+        self.assertEqual( { f'{RULES}.{TARGET}.0': margin, f'{RULES}.{OTHER}.0': REVERSE }, cycle )
+        self.assertTrue( engine.request( 'shutdown' )['ok'] )
+        self.assertEqual( 0, engine.wait() )
+        engine = self.engine()
+        row, = engine.request( 'config.get', { 'paths': [ RULES ] } )['data']['settings']
+        self.assertEqual( [ margin ], row['value'][TARGET] )
+        self.assertFalse( row['value'].get( OTHER ) )
+        self.assert_winner( OTHER, [ 1.0, 1.1 ], rows=rows )
+
+    def assert_winner( self, expected, times, *, rows=None ):
         # A fresh consumer reads the same file as the engine.
         script = """
 import json
@@ -196,8 +275,9 @@ for pair in (rows, rows[::-1]):
     times = track.trigger_detection_times(video, 320, 240)
     print(json.dumps([survivors, [b['label'] for b in boxes], [b['label'] for b in moving], times]))
 """
-        rows = [ dict( class_id=label, score=score, t=1.0, x=36, y=36, w=80, h=80, size=320 )
-                 for label, score in ( ( TARGET, 0.60 ), ( OTHER, 0.90 ) ) ]
+        if rows is None:
+            rows = [ dict( class_id=label, score=score, t=1.0, x=36, y=36, w=80, h=80, size=320 )
+                     for label, score in ( ( TARGET, 0.60 ), ( OTHER, 0.90 ) ) ]
         winner = next( row for row in rows if row['class_id'] == expected )
         output = subprocess.check_output( [ sys.executable, '-c', script, json.dumps( rows ) ], text=True )
         decision = [ [ winner ], [ expected ], [ expected, expected ], times ]
