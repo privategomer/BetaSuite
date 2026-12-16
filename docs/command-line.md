@@ -18,12 +18,36 @@ the [quick start](quick-start.md).
 | `python tools/setup/local_config.py show` | Show settings and where their values came from |
 | `python tools/setup/verify_env.py` | Check the source installation |
 
+## Find input, result and settings files
+
+The source and desktop tools use per-kind OS folders by default. To find the
+specific video, photo, model and log directories, pass their names to the
+same path tool that the setup scripts use.
+
+```bash
+python tools/lib/where.py resources/uncensored_vids output/censored_vids
+python tools/lib/where.py resources/uncensored_pics output/censored_pics
+python tools/lib/where.py resources/model output/logs
+```
+
+The tool prints one absolute path per argument. `local_config.py show`
+prints the active settings filename, including overrides. If you have an
+older library, see [copying a 1.x installation](../SETUP.md#copy-a-betasuite-1x-installation)
+or [using a 1.x tree in place](../SETUP.md#use-the-1x-layout-in-place).
+
+## Choose what to hide on first use
+
 On first use with no saved selection, an interactive terminal prompts for
 parts to hide. In normal mode, **Default** or **Skip** saves exposed breasts
 and vulvas. **None** saves an explicitly empty list. The desktop and CLI use
 the same saved choices. An unattended run that needs a selection prints the
 command to save one and exits before processing. To choose parts ahead of
 time, use the [local configuration tool](../CONFIG_REFERENCE.md#local-config-your-own-settings).
+Use this command to save the same selection as **Default**.
+
+```bash
+python tools/setup/local_config.py set "items_to_censor=['exposed_breast', 'exposed_vulva']"
+```
 
 Photos and videos use the same per-frame detection and rendering decisions
 for equivalent input and settings. Video adds tracking and other time-based

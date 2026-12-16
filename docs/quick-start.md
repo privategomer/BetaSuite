@@ -27,23 +27,23 @@ pictures below use bundled artwork and a generated test pattern.
 
    ![The setup screen marks the recommended Processor only option with 1 and the Set up button with 2.](images/quick-start/01-setup.png)
 
-5. On **What do you want hidden?**, choose the parts to hide. For a face in
-   your clip, turn on the matching face tile and choose **Blur**. The
-   figures and tiles sit side by side when there is room. Scroll the
-   choices to see all the tiles. **Done** and **Skip: hide exposed breasts
-   and vulvas** stay below the choices. You can also reach both buttons
-   with Tab. **Skip** saves those two choices.
-   Setup also prepares the detection and reverse-mode models
+5. On **What do you want hidden?**, exposed breasts and vulvas are selected
+   to start. Add or clear selections on the figures or under **Body parts**.
+   For a face in your clip, turn on its tile and choose **Blur**. The figures
+   and tiles sit side by side when there is room. Scroll to see more choices
+   or use Tab to reach **Done** or **Skip: hide exposed breasts and vulvas**
+   below the choices. **Done** saves your selection. **Skip** saves the two
+   starting choices. Setup also prepares the detection and reverse-mode models
 6. When **BetaSuite is ready** appears, select **Start**. If setup stops or
    reports a problem, see [Setup could not finish](troubleshooting.md#setup-could-not-finish)
 
 ## Check what will be hidden
 
 You can revisit the choices on **What to hide**. Select **Clothed** (1) to
-inspect the artwork, then check the matching tile (2). The figure shows
-your choice on drawn boxes. Use **Go to larger tile controls** (3) to move
-focus to the tiles. Choose **Apply** to save your draft or **Discard** to
-return to the saved choices.
+inspect the artwork, then check the matching tile (2) under **Body parts**.
+The artwork illustrates your choices using drawn boxes. Use **Go to larger
+tile controls** (3) to move focus to the tiles. Choose **Apply** to save your
+draft or **Discard** to return to the saved choices.
 
 ![What to hide details. Callout 1 marks Clothed, 2 marks the checked Male face tile with a blurred face, and 3 marks Go to larger tile controls.](images/quick-start/02-what-to-hide.png)
 

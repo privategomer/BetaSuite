@@ -45,6 +45,8 @@ Four commands read and change the settings. They use the same local config file 
 
 A path is the setting's name, then the keys inside it, joined by dots: `encode_crf`, `detector_backend.nudenet_v3.nms_iou`. A value set whole, such as a censor style or a list of rules, is set at its own path, never inside.
 
+To change one [label suppression rule](../CONFIG_REFERENCE.md#class-suppression), read the detector's current `class_suppression` mapping first. Send the edited mapping at its whole setting path and retain the other entries and sibling rules. Use an empty list to remove all rules for one target, including inherited rules.
+
 `config.set` and `config.reset` answer `moves`, the cache keys the change moves: `detection` (re-detect), `censor` (re-render) or `encode` (re-encode). The engine works it out by comparing the keys before and after, which is how a client says what a change will cost before making it.
 
 `may_move` lists additional keys that could change for some files, such as when a change selects a different video type or preview slice. Both lists describe the combined change from the current file. Keys appear once and a key in `moves` is omitted from `may_move`.
@@ -124,7 +126,7 @@ A job's checks (`config.invalid`, `job.nothing_to_render`) refuse `job.submit` w
 
 A processed `job.file` can carry an optional `reverse` measurement, for example
 `{"job":"j1","file":0,"state":"processed","output":"out.mp4","reverse":{"trigger_intervals":0,"empty_frame":"passthrough"}}`.
-The nonnegative count covers merged qualifying spans before fades and the empty-frame policy. A photo counts as zero or one. At zero, `passthrough` leaves the background clear and `obscure` still obscures it. An absent measurement means unknown. Started, skipped, failed and normal-mode files omit it.
+The nonnegative count covers merged qualifying spans before fades and the empty-frame policy. A photo counts as zero or one. At zero, the whole-picture effect stays off with `passthrough` and stays on with `obscure`. Individual censors can still apply. A zero count can include detections that do not qualify as triggers. An absent measurement means unknown. Started, skipped, failed and normal-mode files omit it.
 
 Set `reverse.trigger.overrides.<label>` to a boolean to control activation independently of censoring. True enables both qualifying detections and applicable retained boxes. False suppresses both for that label. Reset restores the list and box rules. In `config.get` with `labels: true` and in the dry-run draft, `triggers_detection` and `triggers_retained` describe these sources and `triggers_effect` is their union. The setting row records an explicit choice, including false. Availability and whole-person evidence are separate.
 

@@ -70,6 +70,19 @@ test( 'registry keys select distinct pages and the legacy deep links still resol
   assert.deepEqual( follow( lookPage, '../../CONFIG_REFERENCE.md#censor-styles' ), { page: legacy, anchor: 'censor-styles' } );
 } );
 
+test( 'offline Help connects the whole-picture effect and suppression editor to their configuration guidance', () => {
+  const frame = helpStart( bundle, { topic: 'reverse.frame_style' } );
+  assert.deepEqual( follow( looks, '../settings/reverse.frame_style.md' ), frame );
+  assert.match( render( frame.page ), /<h1[^>]*>Whole-picture effect<\/h1>/u );
+  const suppression = helpStart( bundle, { topic: 'detector_backend.<backend>.class_suppression' } );
+  assert.deepEqual( follow( suppression.page, '../../CONFIG_REFERENCE.md#class-suppression' ), {
+    page: legacy, anchor: 'class-suppression',
+  } );
+  assert.deepEqual( follow( suppression.page, '../explanations/precedence.md#detector-cutoffs-and-suppression' ), {
+    page: 'docs/explanations/precedence.md', anchor: 'detector-cutoffs-and-suppression',
+  } );
+} );
+
 test( 'the video guides and their registry examples link both ways in offline Help', () => {
   const part = 'detector_backend.<backend>.item_overrides.<label>.';
   for ( const [ name, key, heading ] of [

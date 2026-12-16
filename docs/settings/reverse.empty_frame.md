@@ -2,11 +2,11 @@
 
 # Frames with nothing found
 
-Controls whether the reverse-mode background stays clear or obscured without activation.
+Controls whether the whole-picture effect stays off or on when no trigger qualifies. Individual censors can still apply.
 
 **Regeneration cost.** Re-render affected media using saved body-part detections when reverse mode is on.
 
-**Example.** Use `'obscure'` to apply the frame style even when there is no active trigger.
+**Example.** Use `'obscure'` to keep the whole-picture effect on when there is no qualifying trigger. This includes pictures where BetaSuite detects parts that do not trigger the effect.
 
 Configuration key: `reverse.empty_frame`
 

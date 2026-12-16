@@ -7,7 +7,7 @@ BetaSuite releases follow [semantic versioning](https://semver.org/).
 
 - Add and edit label suppression rules in Advanced settings. Rules can compare both scores to their effective cutoffs, require a unique match in each direction and apply to selected model variants. The editor shows effective cutoffs and links to the settings that supply them. Existing margin and 640m face rules keep their behavior and cache keys. Changes to active decisions regenerate renders using saved detections
 
-- Reverse mode supports per-part triggers independently of censoring. A part can activate the background, keep its own censor, do both or do neither. **What to hide** explains the current whole-picture effect and provides separate **Trigger effect** and **Censor this part** checkboxes. Uncensored parts can stay clear during the effect. Custom censor looks survive Apply and restart. Existing selections retain their behavior and cache keys. Effective changes reuse detections and regenerate affected renders
+- Reverse mode supports per-part triggers independently of censoring. A part can activate the whole-picture effect, keep its own censor, do both or do neither. **What to hide** explains the current effect and provides separate **Trigger effect** and **Censor this part** checkboxes. Uncensored parts can stay clear during the effect. Custom censor looks survive Apply and restart. Queue and command-line notices explain when a completed run measured zero qualifying triggers, including when **Frames with nothing found** kept the effect on. Existing selections retain their behavior and cache keys. Effective changes reuse detections and regenerate affected renders
 
 - A private vulnerability reporting policy and a reviewable refresh of supported app versions after stable publication. The release checklist includes the owner retry and patch fallback
 
@@ -131,7 +131,9 @@ BetaSuite releases follow [semantic versioning](https://semver.org/).
 
 ### Fixed
 
-- First-run setup uses the available width for figures and body-part tiles. Done and Skip stay visible below the scrollable choices
+- First-run setup uses the available width for figures and body-part tiles. **Done** and **Skip** stay visible below the scrollable choices
+
+- Linux offline recovery stages a verified private installer copy and leaves the original file's permissions intact. BetaSuite reuses a valid staged copy. If a copy cannot be reused, the app log names it and explains how to stage it again
 
 - Video renders and previews now follow the selected profile and the shot scan rate, even when detection runs at a different rate. Earlier filenames cannot establish which profile, cuts or tracking behavior produced a result. Videos render again once, including unfinished chunks. Existing files stay in place, matching raw detections remain reusable and photo names stay the same
 

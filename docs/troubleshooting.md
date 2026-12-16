@@ -23,13 +23,18 @@ when reporting the issue.
 If your installed build shows **App updates** in **About**, use **Check for
 updates** and **Review available update** to see the official release and its
 installer. Under **Prepare offline recovery**, select the official installer
-for your current version. Wait for BetaSuite to verify and stage it before
-closing the app and running the new installer. Stop any command-line jobs
-before installing.
+for your installed version. For an offline update, bring both matching
+installer packages and the published checksums from the official releases.
+Enter the installed package's full SHA-256 if BetaSuite asks for it, and
+choose **Choose local package and verify**. Wait for confirmation that the
+recovery package is staged. Then close the app, stop any command-line jobs,
+and run the new installer.
 
-On Linux, BetaSuite makes a private copy of the installer you select.
-If the log says an existing staged installer cannot be reused, find the
-exact file named in the message. If it is a regular file you own and can
+On Linux, BetaSuite makes a verified private copy and reuses it if it still
+passes verification. The installer you selected keeps its permissions.
+If the action fails, check the app log for the reason. If the log says an
+existing staged installer cannot be reused, find the exact file named in
+the message. If it is a regular file you own and can
 safely move, move that file out of the recovery folder and select the
 official installer again under **Prepare offline recovery**. If the named
 item is shared, belongs to someone else or is a link, ask your administrator
@@ -84,8 +89,9 @@ obscure the background even without activation, set **Frames with nothing
 found** to `obscure`. Choose **Apply** and submit the job again.
 
 If a completed run in **Queue** reports **0 qualifying trigger intervals**,
-read the background status in that message. See
-[how reverse mode activates the background](guides/looks.md#show-selected-parts-through-an-obscured-frame)
+read whether the whole-picture effect stayed off or the **Frames with nothing
+found** setting kept it on. This can happen even if the detector finds parts.
+See [how reverse mode activates the effect](guides/looks.md#show-selected-parts-through-an-obscured-frame)
 to check the settings that run used.
 
 ## I changed a look and still see the old result

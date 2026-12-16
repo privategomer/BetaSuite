@@ -65,10 +65,11 @@ multiple results and show whether each is present or has been deleted.
 
 ## Reverse mode
 
-A mode that obscures the frame and can reveal chosen parts through windows.
-**Trigger effect** lets a part activate the effect through detections and
-tracked censors or clear windows. **Censor this part** applies its own look. The empty-frame policy controls what happens without
-activation. See [how to set up reverse mode](guides/looks.md#show-selected-parts-through-an-obscured-frame).
+**Reverse mode** can apply a whole-picture effect and reveal chosen parts
+through windows. **Trigger effect** lets a part activate the effect through
+detections, tracked censors or clear windows. **Censor this part** applies its
+own look independently. **Frames with nothing found** controls what happens
+without activation. See [how to set up reverse mode](guides/looks.md#show-selected-parts-through-an-obscured-frame).
 
 ## Source
 
