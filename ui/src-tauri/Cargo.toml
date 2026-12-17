@@ -40,7 +40,7 @@ png = "0.18"
 sha2 = "0.11"
 # First-run setup: the resumable uv download. Blocking, rustls with its
 # own root certificates, no gzip (a ranged download needs the raw bytes).
-ureq = { version = "=3.5.2", default-features = false, features = ["rustls"] }
+ureq = { version = "=3.6.0", default-features = false, features = ["rustls"] }
 
 # WebKitGTK's security manager, to let the app's page load local video.
 # Same major as the copy wry uses.
@@ -56,7 +56,7 @@ libc = "0.2"
 # and a job object that ends setup's child processes with the app. Already
 # in the build through other crates.
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61", features = [
+windows-sys = { version = "0.101", features = [
     "Win32_Foundation",
     "Win32_Security",
     "Win32_Storage_FileSystem",
