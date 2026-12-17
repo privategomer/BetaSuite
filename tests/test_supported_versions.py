@@ -48,6 +48,47 @@ class SupportedVersionsTests(unittest.TestCase):
         for asset in canonical:
             self.assertIn(asset, contract.replace("VERSION", version))
 
+    def test_publication_metadata_is_optional_for_each_installer(self):
+        packages = [release_artifacts.asset_name(kind, "2.3.4") for kind in release_artifacts.TARGETS]
+        companions = [
+            f"{package}.{record}"
+            for package in packages
+            for record in (release_artifacts.PROVENANCE, release_artifacts.SOURCE_RECORD)
+        ]
+        for metadata in ([], [companions[0]], companions):
+            with self.subTest(metadata=metadata):
+                release = app_release("v2.3.4", assets=packages + metadata)
+                self.assertEqual(latest_app_release([release]), (2, 3, 4))
+
+    def test_metadata_must_match_the_complete_installer_name_and_version(self):
+        package = release_artifacts.asset_name("deb", "2.3.4")
+        for alias in (
+            release_artifacts.asset_name("deb", "2.3.5") + ".provenance.json",
+            "BetaSuite-extra.ffmpeg-source.json",
+            package + ".other.json",
+            package + ".provenance.json.bak",
+            package + ".provenance.json.ffmpeg-source.json",
+        ):
+            release = app_release("v2.3.4")
+            release["assets"].append({"name": alias})
+            with self.subTest(alias=alias), self.assertRaisesRegex(ValueError, "unexpected BetaSuite asset aliases"):
+                latest_app_release([release])
+
+    def test_metadata_cannot_replace_or_exempt_an_installer(self):
+        release = app_release("v2.3.4")
+        package = release["assets"][0]
+        metadata = {"name": package["name"] + ".provenance.json"}
+        release["assets"].extend([metadata, metadata])
+        with self.assertRaisesRegex(ValueError, "duplicate asset names"):
+            latest_app_release([release])
+        release["assets"].pop()
+        for key, value, error in (("size", 0, "invalid size"), ("digest", None, "invalid SHA-256")):
+            with patch.dict(package, {key: value}), self.assertRaisesRegex(ValueError, error):
+                latest_app_release([release])
+        release["assets"].remove(package)
+        with self.assertRaisesRegex(ValueError, "missing required app assets"):
+            latest_app_release([release])
+
     def test_no_public_app_release_ignores_dependency_and_incomplete_non_app_releases(self):
         releases = [
             {"tag_name": "ffmpeg-8.0.1-betasuite-1", "draft": False, "prerelease": False, "assets": [{"name": "ffmpeg.zip"}]},
