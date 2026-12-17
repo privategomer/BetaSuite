@@ -6,7 +6,7 @@ import subprocess
 import sys
 
 from driver import CATALOG, Child, LOG, wait
-from library import Atspi, Desktop, GLib, Input, messages, nodes
+from library import Atspi, Desktop, Input, messages, nodes
 from tools.release.installer_smoke import require
 
 
@@ -220,12 +220,11 @@ def reverse_window(ui):
     # Feather changes pixels on a curved edge. A solid box fills its mask.
     saved = {'type': 'show', 'shape': 'ellipse'}
     look = dict(saved, feather=0.25)
-    root = ui.named(CATALOG['nav.what_to_hide'], Atspi.Role.PUSH_BUTTON)
-    while root.get_role() != Atspi.Role.APPLICATION:
-        root = root.get_parent()
+    ui.named(CATALOG['nav.what_to_hide'], Atspi.Role.PUSH_BUTTON)
 
     def focus(name):
-        target = wait(ui.app, name, lambda: next((n for n in nodes(root) if n.get_name() == name), None))
+        # Keyboard targets can start offscreen. WebKit can replace the tree between polls.
+        target = wait(ui.app, name, lambda: ui.find(lambda n: n.get_name() == name, showing_only=False))
         require(target.grab_focus(), f'could not focus {name}')
         wait(ui.app, name, lambda: focused(target))
         return target
@@ -299,10 +298,8 @@ def reverse_window(ui):
     alt = CATALOG['hide.tile.alt'].format(label=CATALOG['label.face_masc.name'])
 
     def tile_drawn():
-        try:
-            return any(n.get_name() == alt and n.get_role() == Atspi.Role.IMAGE for n in nodes(root))
-        except GLib.Error:
-            return False  # WebKit replaces the placeholder during traversal.
+        return ui.find(lambda n: n.get_name() == alt and n.get_role() == Atspi.Role.IMAGE,
+                       showing_only=False)
 
     wait(ui.app, 'saved tile drawn', tile_drawn)
     # Enter the section at its switch. WebKit can report focus on an
