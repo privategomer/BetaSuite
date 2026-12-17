@@ -1,6 +1,6 @@
 """One isolated native session. desktop.py supplies the profile and display."""
 
-from contextlib import ExitStack
+from contextlib import ExitStack, contextmanager
 import json
 import os
 from pathlib import Path
@@ -34,8 +34,7 @@ def wait(app, description, probe, seconds=20):
 
 
 def windows_automation(app, stack):
-    # Cold Windows PowerShell startup can exceed 25 s. Keep one provider
-    # connected for the whole case and overlap startup with the desktop.
+    # Reuse one provider across the engine restart to avoid a second cold start.
     command = ['powershell.exe', '-NoProfile', '-NonInteractive', '-File', HERE / 'visible.ps1',
                str(app.pid), CATALOG['status.engine.ready'], CATALOG['status.engine.exited'],
                CATALOG['status.engine.restart']]
@@ -177,21 +176,42 @@ def second_instance(app, binary, child):
     require('starting the engine:' not in case_log(second_log), 'second shell reached engine startup')
 
 
+@contextmanager
+def timed_phase(theme, phase):
+    started = time.monotonic()
+    try:
+        yield
+    finally:
+        print(f'{theme} {phase} elapsed {time.monotonic() - started:.2f} s', flush=True)
+
+
 def exercise(app, theme, binary):
-    with ExitStack() as stack:
+    # Unwind child handles before the helper even though it now starts later.
+    with ExitStack() as automation, ExitStack() as stack:
+        with timed_phase(theme, 'initial engine startup'):
+            try:
+                first = Child(app, None, stack)
+            except RuntimeError:
+                if WINDOWS:
+                    marker = any(Path('stub').glob(f'child-{app.pid}-*'))
+                    try:
+                        populated = any(Path(os.environ['WEBVIEW2_USER_DATA_FOLDER']).iterdir())
+                    except (KeyError, OSError):
+                        populated = 'unknown'
+                    print(f'WebView folder nonempty={populated}, owned engine marker={marker}', flush=True)
+                raise
+            version = ready(app, first)
         if WINDOWS:
-            helper = windows_automation(app, stack)
-        first = Child(app, None, stack)
-        version = ready(app, first)
-        if WINDOWS:
-            helper.stdin.write(version + '\n')
-            helper.stdin.flush()
+            with timed_phase(theme, 'Windows UI Automation first version'):
+                helper = windows_automation(app, automation)
+                helper.stdin.write(version + '\n')
+                helper.stdin.flush()
 
-            def visible():
-                check_helper(helper)
-                return Path('ready-visible').exists()
+                def visible():
+                    check_helper(helper)
+                    return Path('ready-visible').exists()
 
-            wait(app, 'Windows UI Automation to confirm the first version', visible, seconds=60)
+                wait(app, 'Windows UI Automation to confirm the first version', visible, seconds=60)
         # Only requestVideoFrameCallback produces this mark. Loading metadata
         # or opening the synthetic file alone must never satisfy playback.
         wait(app, 'a presented video frame', lambda: 'first_frame at ' in smoke.tail(LOG))

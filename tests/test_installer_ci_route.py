@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shlex
 import subprocess
 import tempfile
 import textwrap
@@ -259,6 +260,19 @@ class InstallerRoutingWorkflowContractTest(unittest.TestCase):
         self.assertIn('--volume "$RUNNER_TEMP/installer-transfer:/transfer:ro"', linux)
         self.assertIn('bash /transfer/installer_ci_linux.sh build "$BUNDLE"', linux)
         self.assertIn('bash /transfer/installer_ci_linux.sh smoke "$BUNDLE"', linux)
+
+    def test_fedora_installs_dbus_typelib_only_with_smoke_driver(self):
+        script = (self.root / "tools/release/installer_ci_linux.sh").read_text(encoding="utf-8")
+        script = script.replace("\\\n", " ")
+        smoke = script.split("smoke() {", 1)[1].split("\n}", 1)[0]
+        rpm = smoke.split("rpm)", 1)[1].split(";;", 1)[0]
+        installs = [shlex.split(line) for line in rpm.splitlines() if line.strip().startswith("dnf -y install ")]
+        app, driver = installs
+        self.assertEqual(app, ["dnf", "-y", "install", "$package"])
+        self.assertIn("python3-gobject-base", driver)
+        self.assertIn("at-spi2-core", driver)
+        self.assertIn("gobject-introspection", driver)
+        self.assertEqual(script.count("gobject-introspection"), 1)
 
     @unittest.skipUnless(os.name == "posix", "Linux runner shell and permissions")
     def test_linux_ordinary_checks_can_create_source_record_after_smoke(self):
