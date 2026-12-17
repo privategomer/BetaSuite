@@ -61,7 +61,13 @@ def _is_app_release(release: Mapping[str, object]) -> tuple[int, int, int] | Non
     if not expected.issubset(names):
         missing = ", ".join(sorted(expected - names))
         raise ValueError(f"release {tag} is missing required app assets: {missing}")
-    aliases = {name for name in names if isinstance(name, str) and name.startswith(APP_ASSET_PREFIX)} - expected
+    # prepare_publication appends these optional records to the full installer name.
+    companions = {
+        package + suffix
+        for package in expected
+        for suffix in (".provenance.json", ".ffmpeg-source.json")
+    }
+    aliases = {name for name in names - expected - companions if name.startswith(APP_ASSET_PREFIX)}
     if aliases:
         raise ValueError(f"release {tag} has unexpected BetaSuite asset aliases: {', '.join(sorted(aliases))}")
 
