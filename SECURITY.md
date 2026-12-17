@@ -8,8 +8,9 @@ Starting with 2.0 GA, security fixes are provided for the latest stable release 
 
 | Version | Support status |
 | ------- | ------------- |
-| Stable BetaSuite app releases | None published |
-| 1.x | Archival and unsupported after 2.0 GA |
+| 2.0.x (latest stable: 2.0.1) | Supported |
+| Other 2.x minor lines | Unsupported |
+| 1.x | Archival and unsupported |
 | Prerelease builds and dependency releases | Unsupported as app releases |
 
 <!-- supported-versions:end -->
