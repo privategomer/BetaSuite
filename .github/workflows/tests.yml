@@ -286,6 +286,9 @@ jobs:
         run: python ../tools/lib/ffmpeg_pin.py "$env:USERPROFILE/ffmpeg-pin" --build win64
       - name: Windows desktop smoke
         id: desktop
+        env:
+          TEMP: ${{ runner.temp }}
+          TMP: ${{ runner.temp }}
         run: python tests/native/desktop.py --ffmpeg "$env:USERPROFILE/ffmpeg-pin/bin/ffmpeg.exe"
       - *desktop-diagnostics
       - uses: actions/upload-artifact@v7
