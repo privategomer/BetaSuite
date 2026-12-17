@@ -130,14 +130,16 @@ class Desktop:
         self.app, self.pointer = app, pointer
         Atspi.set_timeout(2000, 2000)
 
-    def find(self, predicate):
+    def find(self, predicate, *, showing_only=True):
         try:
             desktop = Atspi.get_desktop(0)
             for i in range(desktop.get_child_count()):
                 app = desktop.get_child_at_index(i)
                 if app is not None and app.get_process_id() == self.app.pid:
                     for node in nodes(app):
-                        if node.get_state_set().contains(Atspi.StateType.SHOWING) and predicate(node):
+                        if showing_only and not node.get_state_set().contains(Atspi.StateType.SHOWING):
+                            continue
+                        if predicate(node):
                             return node
         except GLib.Error:
             pass  # The page can replace a node while AT-SPI traverses it.
