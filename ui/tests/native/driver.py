@@ -189,7 +189,17 @@ def exercise(app, theme, binary):
     # Unwind child handles before the helper even though it now starts later.
     with ExitStack() as automation, ExitStack() as stack:
         with timed_phase(theme, 'initial engine startup'):
-            first = Child(app, None, stack)
+            try:
+                first = Child(app, None, stack)
+            except RuntimeError:
+                if WINDOWS:
+                    marker = any(Path('stub').glob(f'child-{app.pid}-*'))
+                    try:
+                        populated = any(Path(os.environ['WEBVIEW2_USER_DATA_FOLDER']).iterdir())
+                    except (KeyError, OSError):
+                        populated = 'unknown'
+                    print(f'WebView folder nonempty={populated}, owned engine marker={marker}', flush=True)
+                raise
             version = ready(app, first)
         if WINDOWS:
             with timed_phase(theme, 'Windows UI Automation first version'):
