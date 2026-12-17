@@ -2,7 +2,7 @@
 
 BetaSuite releases follow [semantic versioning](https://semver.org/).
 
-## 2.0.0
+## 2.0.1
 
 ### Added
 
