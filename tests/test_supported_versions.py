@@ -35,6 +35,13 @@ def app_release(tag, *, draft=False, prerelease=False, assets=None):
     }
 
 
+def seed_policy(repository, releases):
+    template = (Path(__file__).resolve().parents[1] / "SECURITY.md").read_text(encoding="utf-8")
+    policy = update_policy(template, releases)
+    (repository / "SECURITY.md").write_text(policy, encoding="utf-8")
+    return policy
+
+
 class SupportedVersionsTests(unittest.TestCase):
     def test_asset_names_match_release_helper_and_upgrade_contract(self):
         version = "2.3.4"
@@ -250,6 +257,12 @@ class SupportedVersionsTests(unittest.TestCase):
             denial.close()
 
     def test_no_change_workflow_rerun_creates_no_commit_or_remote_branch(self):
+        with self.subTest(inventory="empty"):
+            self._assert_no_change([], "| Stable BetaSuite app releases | None published |")
+        with self.subTest(inventory="v2.0.1"):
+            self._assert_no_change([app_release("v2.0.1")], "| 2.0.x (latest stable: 2.0.1) | Supported |")
+
+    def _assert_no_change(self, releases, expected_row):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
             repository = root / "repo"
@@ -257,9 +270,8 @@ class SupportedVersionsTests(unittest.TestCase):
             repository.mkdir()
             subprocess.run(["git", "init", "-b", "main", str(repository)], check=True, capture_output=True)
             subprocess.run(["git", "init", "--bare", str(remote)], check=True, capture_output=True)
-            (repository / "SECURITY.md").write_bytes(
-                (Path(__file__).resolve().parents[1] / "SECURITY.md").read_bytes()
-            )
+            default_policy = seed_policy(repository, releases)
+            self.assertIn(expected_row, default_policy)
             subprocess.run(["git", "-C", str(repository), "config", "user.name", "Fixture"], check=True)
             subprocess.run(["git", "-C", str(repository), "config", "user.email", "fixture@example.invalid"], check=True)
             subprocess.run(["git", "-C", str(repository), "add", "SECURITY.md"], check=True)
@@ -286,7 +298,7 @@ class SupportedVersionsTests(unittest.TestCase):
             try:
                 os.chdir(repository)
                 with patch.dict(os.environ, environment), \
-                        patch.object(refresh, "fetch_releases", return_value=[]), \
+                        patch.object(refresh, "fetch_releases", return_value=releases), \
                         patch.object(refresh, "publish_review_pr") as create_pr:
                     self.assertEqual(refresh.main(), 0)
                     create_pr.assert_not_called()
@@ -301,6 +313,7 @@ class SupportedVersionsTests(unittest.TestCase):
             self.assertEqual(current_head, original_head)
             self.assertNotEqual(remote_branch.returncode, 0)
             self.assertEqual(patch_file.read_text(encoding="utf-8"), "")
+            self.assertEqual(policy_file.read_text(encoding="utf-8"), default_policy)
 
     def test_branch_operation_failure_keeps_patch_based_on_fetched_default(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -310,8 +323,7 @@ class SupportedVersionsTests(unittest.TestCase):
             repository.mkdir()
             subprocess.run(["git", "init", "-b", "main", str(repository)], check=True, capture_output=True)
             subprocess.run(["git", "init", "--bare", str(remote)], check=True, capture_output=True)
-            default_policy = (Path(__file__).resolve().parents[1] / "SECURITY.md").read_text()
-            (repository / "SECURITY.md").write_text(default_policy, encoding="utf-8")
+            default_policy = seed_policy(repository, [])
             subprocess.run(["git", "-C", str(repository), "config", "user.name", "Fixture"], check=True)
             subprocess.run(["git", "-C", str(repository), "config", "user.email", "fixture@example.invalid"], check=True)
             subprocess.run(["git", "-C", str(repository), "add", "SECURITY.md"], check=True)
@@ -360,9 +372,7 @@ class SupportedVersionsTests(unittest.TestCase):
             repository.mkdir()
             subprocess.run(["git", "init", "-b", "main", str(repository)], check=True, capture_output=True)
             subprocess.run(["git", "init", "--bare", str(remote)], check=True, capture_output=True)
-            (repository / "SECURITY.md").write_bytes(
-                (Path(__file__).resolve().parents[1] / "SECURITY.md").read_bytes()
-            )
+            seed_policy(repository, [])
             subprocess.run(["git", "-C", str(repository), "add", "SECURITY.md"], check=True)
             subprocess.run([
                 "git", "-C", str(repository), "-c", "user.name=Fixture",
